@@ -53,7 +53,7 @@ echo "== copie vers /opt/tarpin-haut/app"
 # No owners or groups (-a would keep the Mac's uid): on the server the code is root's, read by the service.
 rsync -rlptDzR --delete --stats --rsync-path="sudo rsync" \
   --exclude 'data/viral-store.json*' --exclude '.DS_Store' \
-  dist server server.ts scripts game-src package.json package-lock.json levels vendor data landing deploy \
+  dist server server.ts src/daily.ts scripts game-src package.json package-lock.json levels vendor data landing deploy \
   "$HOST:/opt/tarpin-haut/app/"
 
 echo "== installation sur le serveur"
