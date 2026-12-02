@@ -1,0 +1,6 @@
+{
+  "name": "Tarpin Haut — Drone Marseille 3D",
+  "description": "Simulateur FPV de drone, micro-avion et trottinette dans un Marseille 3D de 20 km² reconstruit rue par rue : Défi du Jour avec drone fantôme, classement mondial des pilotes, livraison express et freestyle.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

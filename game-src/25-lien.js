@@ -1,0 +1,162 @@
+/* ------------------------------------------------------------------ links to a place, street search, photos, the loading screen
+   What makes a flight worth passing on: an address that opens the game in a given street (?niveau=global&d=x,z, or ?lieu=vieux-port),
+   a search of the street names on the start map, and a photo of the view signed with the name of the street. */
+const MARQUE = 'Tarpin Haut';                                         // the name of the game: « tarpin », Marseille for « very »
+const SITE = 'atoll92.github.io/drone-au-bureau';                    // printed on the photos
+const LIEUX = [                                                      // slug, name, x, z (level axes of « Marseille global », game units)
+  ['vieux-port', 'Vieux-Port', -83, 75.8], ['mucem', 'MUCEM · fort Saint-Jean', -331.6, 45.8], ['arenc', 'Arenc · tour CMA CGM', -262, -462], ['pointe-rouge', 'Pointe Rouge', -175, 1490], ['bonne-mere', 'Notre-Dame de la Garde', -140.6, 389], ['velodrome', 'Stade Vélodrome', 337.5, 747.1],
+  ['vallon-des-auffes', 'Vallon des Auffes', -560, 357], ['plages-du-prado', 'Plages du Prado · David', -59.3, 1052], ['cite-radieuse', 'Cité radieuse', 373.8, 1004.6], ['longchamp', 'Palais Longchamp', 299.2, -180.4],
+  ['panier', 'Le Panier', -230.9, -49], ['la-plaine', 'La Plaine', 151.1, 91], ['cours-julien', 'Cours Julien', 97.2, 123.2], ['saint-charles', 'Gare Saint-Charles', 28.9, -122.2], ['canebiere', 'La Canebière', 6.8, 23.1],
+  ['pharo', 'Palais du Pharo', -386, 129.4], ['borely', 'Parc Borély', 98.3, 1035.2], ['catalans', 'Plage des Catalans', -462.6, 215.1], ['castellane', 'Place Castellane', 111.4, 325.8], ['major', 'La Major', -283.2, -32.1],
+  ['friche', 'Friche la Belle de Mai', 227.3, -342.2], ['opera', 'Opéra', -46.9, 127.6], ['prefecture', 'Préfecture', 11, 228.7], ['reformes', 'Les Réformés', 138.9, -42.1], ['prophete', 'Plage du Prophète', -312.3, 691.6], ['refuge', 'Place du Refuge', -232.8, -17.4]];
+MAPS.global.rues = 'levels/maps/global-rues.json';
+const TELEPHONE_GRAND = false;                                      // true once the whole city has been seen to hold on real phones: links then open it there too
+const lien = { note: '', rues: null, ruesFor: '', ruesFail: false };
+const plain = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/* The address of the page says where to start: applied once, before the level played last is opened, then taken out of the address
+   so that a reload does not bring the player back there. A phone gets the small level: the whole city is too heavy to promise. */
+function lienBoot() {
+  let q; try { q = new URLSearchParams(location.search); } catch { return; }
+  const lieu = LIEUX.find((l) => l[0] === (q.get('lieu') || '').toLowerCase()), d = (q.get('d') || '').split(',').map(Number), ciel = q.get('ciel'); let cc = circDec(q.get('circuit') || '');
+  let niv = lieu ? 'global' : q.get('niveau') || (cc ? 'global' : null), pt = lieu ? { x: lieu[2], z: lieu[3] } : d.length === 2 && d.every(Number.isFinite) ? { x: d[0], z: d[1] } : null;
+  if (!['bureau', 'marseille', 'bb', 'global'].includes(niv)) niv = null;
+  const strip = () => { try { for (const k of ['lieu', 'niveau', 'd', 'ciel', 'grand', 'nouveau', 'circuit', 't']) q.delete(k); const s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch { /* the address stays as it is */ } };
+  if (!niv && !ciel) {
+    return;
+  }
+  if (q.get('nouveau') === '1' && store.get('drone-bureau-niveau')) { strip(); return; }      // « for a first visit only »: a player who already has a level keeps it
+  if (niv) {
+    if (LITE && !TELEPHONE_GRAND && (niv === 'bb' || niv === 'global') && q.get('grand') !== '1') { lien.note = cc ? "Ce circuit se court dans tout Marseille, trop lourd pour un téléphone : ouvrez son lien sur un ordinateur." : "Sur téléphone, on commence par le quartier de la rue d'Italie. Toute la ville est dans « Niveau » : elle est lourde, mieux vaut un ordinateur."; cc = null; niv = 'marseille'; pt = null; }
+    if (cc && CIRC.LEVELS.includes(niv)) {                              // a circuit sent by someone: kept for this level, and raced as soon as it opens
+      const t = parseFloat(q.get('t')); store.set('drone-bureau-circuit-recu-' + niv, JSON.stringify({ c: circEnc(cc), t: t > 0 && t < 36000 ? +t.toFixed(2) : 0 })); store.set('drone-bureau-circuit-ouvrir', niv); pt = null;
+    }
+    store.set('drone-bureau-niveau', niv); store.set('drone-bureau-niveau-essai', '');
+    if (pt && MAPS[niv]) { store.set('drone-bureau-depart-' + niv, JSON.stringify({ x: +pt.x.toFixed(2), z: +pt.z.toFixed(2) })); setPlay('libre', true); }
+  }
+  if (ciel && AMB_ORDER.includes(ciel)) amb.once = ciel;
+  strip();
+}
+/* the address that opens the game where the craft is (in flight or paused), or at the chosen start (in the menu) */
+function lienHere() {
+  const fly = game.state === 'paused' || game.state === 'play', x = fly ? drone.pos.x : depart.at ? depart.at.x : depart.home.x, z = fly ? drone.pos.z : depart.at ? depart.at.z : depart.home.z;
+  const u = new URL(location.href); u.search = ''; u.hash = ''; u.searchParams.set('niveau', world.cityId); u.searchParams.set('d', x.toFixed(1) + ',' + z.toFixed(1));
+  if (settings.weather && AMB_ORDER.includes(amb.id)) u.searchParams.set('ciel', amb.id);
+  return { url: u.toString().replace('%2C', ','), where: placeName(x, z) };
+}
+function placeName(x, z) { if (!world.city) return ''; const o = city.off, st = streetAt(x - o.x, z - o.z), L = dist.list; return [st, L ? L[dist.cur].name.split(' · ')[0] : ''].filter(Boolean).join(', '); }
+async function lienShare() {
+  if (!departOk()) return; const { url, where } = lienHere(), text = where ? `Viens voler tarpin haut : ${where}, Marseille.` : 'Viens voler tarpin haut au-dessus de Marseille.';
+  if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) { try { await navigator.share({ title: MARQUE, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); toast('Lien copié : il ouvre le jeu ici' + (where ? ' (' + where + ')' : '')); }
+  catch { scanStatus('Lien de ce lieu : ' + url); }
+}
+
+/* ---- street search on the start map: the names of every district of the level, one point each, plus the well-known places */
+function ruesLoad() {
+  const id = world.cityId, m = MAPS[id]; $('sm-find').hidden = !(m && m.rues); $('sm-q').value = ''; $('sm-res').textContent = '';
+  if (!m || !m.rues || lien.ruesFor === id) return; lien.ruesFor = id; lien.rues = null; lien.ruesFail = false;
+  fetch(m.rues).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((j) => { if (lien.ruesFor !== id) return; lien.rues = j.n.map((n, i) => ({ n, k: plain(n), x: j.p[2 * i], z: j.p[2 * i + 1] })); if (depart.open && $('sm-q').value) ruesFind(); })
+    .catch((e) => { console.error(e); if (lien.ruesFor === id) { lien.ruesFail = true; lien.ruesFor = ''; } });
+}
+function ruesFind() {
+  const box = $('sm-res'), q = plain($('sm-q').value), add = (r) => {
+    const li = document.createElement('li'), b = document.createElement('button'), n = document.createElement('span'), t = document.createElement('small'), L = dist.list;
+    const d = L && L.find((qd, i) => districtRects(qd, i).some((c) => r.x > c[0] && r.x < c[2] && r.z > c[1] && r.z < c[3]));
+    b.type = 'button'; n.textContent = r.n; t.textContent = r.tag || (d ? d.name.split(' · ')[0] : ''); b.append(n, t); li.append(b); box.append(li);
+    b.addEventListener('click', () => ruesPick(r));
+  };
+  box.textContent = '';
+  if (!q) { if (world.cityId === 'global' && document.activeElement === $('sm-q')) for (const l of LIEUX.slice(0, 8)) add({ n: l[1], x: l[2], z: l[3], tag: 'lieu' }); return; }      // nothing typed yet: the places everyone asks for
+  const words = q.split(' '), hit = (k) => { let s = 0; for (const w of words) { const i = (' ' + k).indexOf(' ' + w); if (i < 0) { if (!k.includes(w)) return -1; s += 3; } else s += i ? 1 : 0; } return s + k.length * 0.001; };
+  const out = []; if (world.cityId === 'global') for (const l of LIEUX) { const s = hit(plain(l[1] + ' ' + l[0])); if (s >= 0) out.push({ s: s - 1, n: l[1], x: l[2], z: l[3], tag: 'lieu' }); }
+  const known = new Set(out.map((r) => plain(r.n))); for (const r of lien.rues || []) { const s = hit(r.k); if (s >= 0 && !known.has(r.k)) out.push({ s, n: r.n, x: r.x, z: r.z, tag: '' }); }
+  out.sort((a, b) => a.s - b.s);
+  if (!out.length) { const li = document.createElement('li'); li.className = 'none'; li.textContent = lien.rues ? 'Aucune rue de ce nom dans la zone modélisée. Touchez la carte pour choisir un point.' : lien.ruesFail ? 'La liste des rues est indisponible : touchez la carte.' : 'Chargement des rues…'; box.append(li); return; }
+  for (const r of out.slice(0, 8)) add(r);
+}
+function ruesPick(r) {
+  const V = depart.view; depart.pick = { x: r.x, z: r.z }; V.k = Math.max(V.k, Math.max(depart.fit * 2, 6) * 0.6); V.x = r.x; V.z = r.z + 50 / V.k; departClampView();
+  $('sm-q').value = r.n; $('sm-res').textContent = ''; departInfo(r.n + ' : « Partir d\'ici » pour valider'); $('sm-ok').disabled = false; departDraw(); $('sm-ok').focus?.();
+}
+$('sm-q').addEventListener('input', ruesFind); $('sm-q').addEventListener('focus', ruesFind);
+$('sm-q').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); $('sm-res').querySelector('button')?.click(); } else if (e.code === 'Escape') { if ($('sm-q').value) { $('sm-q').value = ''; ruesFind(); } else departClose(); } });
+$('btn-share').addEventListener('click', lienShare);
+
+/* ---- photo: the view as it was drawn (no instruments), signed with the street like a Marseille street plate */
+const photo = { want: false, busy: false };
+function photoAsk() { if (photo.busy || (game.state !== 'play' && game.state !== 'replay')) return; photo.want = true; }
+function photoTake() {                                               // called straight after the frame is drawn: the picture is still in the canvas
+  photo.want = false; photo.busy = true;
+  try {
+    const W = canvas.width, H = canvas.height, k = Math.min(1, 2560 / W), w = Math.round(W * k), h = Math.round(H * k), cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const g = cv.getContext('2d'), u = h / 1080, P = game.state === 'replay' ? camera.position : drone.pos, where = placeName(P.x, P.z), st = where.split(', ')[0].replace(/^\d+\s*(bis|ter|[a-c])?\s+/i, '');                // the plate bears the street, not the house number
+    g.drawImage(canvas, 0, 0, w, h);
+    const sh = g.createLinearGradient(0, h - 190 * u, 0, h); sh.addColorStop(0, 'rgba(8,14,20,0)'); sh.addColorStop(1, 'rgba(8,14,20,.62)'); g.fillStyle = sh; g.fillRect(0, h - 190 * u, w, 190 * u);
+    const name = (world.city ? st || where || 'Marseille' : world.name || MARQUE).toUpperCase(), pad = 34 * u, ph = 78 * u; g.font = `800 ${46 * u}px "Big Shoulders Display","Arial Narrow",sans-serif`; g.textBaseline = 'middle';
+    const pw = Math.min(w - 2 * pad, g.measureText(name).width + 56 * u), x0 = pad, y0 = h - pad - ph - 30 * u, rr = (x, y, a, b, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + a, y, x + a, y + b, r); g.arcTo(x + a, y + b, x, y + b, r); g.arcTo(x, y + b, x, y, r); g.arcTo(x, y, x + a, y, r); g.closePath(); };
+    rr(x0, y0, pw, ph, 7 * u); g.fillStyle = '#17408b'; g.fill(); rr(x0 + 6 * u, y0 + 6 * u, pw - 12 * u, ph - 12 * u, 3 * u); g.lineWidth = 2.2 * u; g.strokeStyle = '#f3efe4'; g.stroke();
+    g.fillStyle = '#f3efe4'; g.fillText(name, x0 + 28 * u, y0 + ph / 2 + 2 * u, pw - 56 * u);
+    g.font = `${19 * u}px "Share Tech Mono",ui-monospace,Menlo,monospace`; g.fillStyle = 'rgba(243,239,228,.92)';
+    g.fillText(MARQUE + ' · ' + (world.city ? 'Marseille à vol de drone · ' : '') + SITE, x0 + 2 * u, h - pad - 4 * u, w - 2 * pad);
+    const slug = plain(st || where || world.name || 'vol').replace(/ /g, '-').slice(0, 40) || 'vol', file = `marseille-${slug}-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.jpg`;
+    cv.toBlob(async (b) => {
+      try {
+        if (!b) throw new Error('image vide');
+        const f = new File([b], file, { type: 'image/jpeg' });
+        if (window.matchMedia?.('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f], title: MARQUE }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+        const a = document.createElement('a'), url = URL.createObjectURL(b); a.href = url; a.download = file; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+        toast('Photo enregistrée' + (st ? ' : ' + st : ''));
+      } catch (e) { console.error(e); toast("La photo n'a pas pu être enregistrée"); } finally { photo.busy = false; }
+    }, 'image/jpeg', 0.92);
+  } catch (e) { console.error(e); photo.busy = false; toast("La photo n'a pas pu être enregistrée"); }
+}
+$('btn-photo').addEventListener('click', photoAsk);
+
+/* ---- clip: twelve seconds of the flight as an upright video (9:16, the shape of phone feeds), signed like the photos. The middle of the
+   view is copied to a small canvas after each frame and that canvas is recorded: nothing leaves the device, the file is saved at the end. */
+const clip = { on: false, cv: null, g: null, rec: null, parts: [], t: 0, len: 12, name: '', nt: 0 };
+function clipToggle() {
+  if (clip.on) { clipStop(); return; } if (game.state !== 'play' && game.state !== 'replay') return;
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast('Ce navigateur ne sait pas enregistrer de vidéo'); return; }
+  const cv = clip.cv = document.createElement('canvas'); cv.width = 720; cv.height = 1280; clip.g = cv.getContext('2d');
+  const type = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  try { clip.rec = new MediaRecorder(cv.captureStream(30), type ? { mimeType: type, videoBitsPerSecond: 8e6 } : undefined); } catch (e) { console.error(e); toast("L'enregistrement n'a pas pu démarrer"); return; }
+  clip.parts = []; clip.rec.ondataavailable = (e) => { if (e.data && e.data.size) clip.parts.push(e.data); };
+  clip.rec.onstop = () => { const b = new Blob(clip.parts, { type: clip.rec.mimeType || 'video/webm' }); if (!b.size) { toast("Le clip est vide : l'enregistrement a échoué"); return; }
+    const a = document.createElement('a'), url = URL.createObjectURL(b); a.href = url; a.download = `tarpin-haut-${plain(clip.name || 'vol').replace(/ /g, '-').slice(0, 40) || 'vol'}-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.${/mp4/.test(b.type) ? 'mp4' : 'webm'}`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 8000); toast('Clip enregistré'); };
+  clip.rec.start(); clip.on = true; clip.t = 0; clip.nt = 0; $('btn-clip').classList.add('rec'); toast(`Enregistrement : ${clip.len} s (J pour arrêter avant)`);
+}
+function clipFrame(dt) {                                             // straight after the frame is drawn
+  const g = clip.g, W = 720, H = 1280, cw = canvas.width, ch = canvas.height, wide = cw / ch > 9 / 16, sw = wide ? ch * 9 / 16 : cw, sh = wide ? ch : cw * 16 / 9;
+  g.drawImage(canvas, (cw - sw) / 2, (ch - sh) / 2, sw, sh, 0, 0, W, H);
+  if ((clip.nt -= dt) <= 0) { clip.nt = 0.5; const P = game.state === 'replay' ? camera.position : drone.pos; clip.name = world.city ? (placeName(P.x, P.z).split(', ')[0].replace(/^\d+\s*(bis|ter|[a-c])?\s+/i, '') || 'Marseille') : (world.name || MARQUE); }
+  const sh2 = g.createLinearGradient(0, H - 260, 0, H); sh2.addColorStop(0, 'rgba(8,14,20,0)'); sh2.addColorStop(1, 'rgba(8,14,20,.7)'); g.fillStyle = sh2; g.fillRect(0, H - 260, W, 260);
+  const name = clip.name.toUpperCase(); g.font = '800 44px "Big Shoulders Display","Arial Narrow",sans-serif'; g.textBaseline = 'middle'; const pw = Math.min(W - 60, g.measureText(name).width + 52), x0 = 30, y0 = H - 168;
+  g.fillStyle = '#17408b'; g.beginPath(); g.roundRect ? g.roundRect(x0, y0, pw, 74, 7) : g.rect(x0, y0, pw, 74); g.fill(); g.strokeStyle = '#f3efe4'; g.lineWidth = 2.2; g.strokeRect(x0 + 6, y0 + 6, pw - 12, 62); g.fillStyle = '#f3efe4'; g.fillText(name, x0 + 26, y0 + 39, pw - 52);
+  g.font = '22px "Share Tech Mono",ui-monospace,Menlo,monospace'; g.fillStyle = 'rgba(243,239,228,.94)'; g.fillText(MARQUE + ' · ' + SITE, x0 + 2, H - 52, W - 60);
+  if ((clip.t += dt) >= clip.len) clipStop();
+}
+function clipStop() { if (!clip.on) return; clip.on = false; $('btn-clip').classList.remove('rec'); try { clip.rec.stop(); } catch (e) { console.error(e); } }
+$('btn-clip').addEventListener('click', clipToggle);
+
+/* ---- the way back to the page that presents the game, where the support link lives (only where that page exists: not in a copy of the game alone) */
+if (/github\.io$/.test(location.hostname) || location.hostname === 'game.test') $('lnk-soutien').hidden = false;
+/* ---- visits: a count without cookies, off until COMPTEUR holds the address of a GoatCounter site (https://<name>.goatcounter.com/count) */
+const COMPTEUR = '';
+if (/^https:\/\/[a-z0-9-]+\.goatcounter\.com\/count$/.test(COMPTEUR)) { const s = document.createElement('script'); s.async = true; s.src = 'https://gc.zgo.at/count.js'; s.dataset.goatcounter = COMPTEUR; document.head.append(s); }
+
+/* ---- a level being fetched: a real bar (the big levels weigh tens of megabytes) and the controls to read meanwhile */
+const loadUi = { on: 0, which: '' };
+const mo = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',');
+function loadBegin(title) {
+  loadUi.on++; loadUi.which = ''; $('ld-title').textContent = title; $('ld-fill').style.width = '0'; $('ld-bar').classList.add('busy'); $('ld-sub').textContent = 'Connexion…';
+  const k = $('ld-keys'); k.textContent = ''; for (const n of $('keys').children) { if (k.children.length >= 12) break; k.append(n.cloneNode(true)); } $('loading').hidden = false;
+}
+function loadBytes(which, got, total) {
+  if (!loadUi.on || (loadUi.which && loadUi.which !== which)) return; loadUi.which = which; const known = total > 0 && got <= total;
+  $('ld-bar').classList.toggle('busy', !known); if (known) $('ld-fill').style.width = (got / total * 100).toFixed(1) + '%';
+  $('ld-sub').textContent = known ? `${mo(got)} / ${mo(total)} Mo` : `${mo(got)} Mo reçus`;
+}
+function loadSay(text) { if (!loadUi.on) return; loadUi.which = ''; $('ld-bar').classList.add('busy'); $('ld-sub').textContent = text; }
+function loadEnd() { loadUi.on = Math.max(0, loadUi.on - 1); if (!loadUi.on) $('loading').hidden = true; }

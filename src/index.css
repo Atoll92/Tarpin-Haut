@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: "Big Shoulders Display", "Arial Narrow", "Helvetica Neue", sans-serif;
+    --font-osd: "Share Tech Mono", ui-monospace, Menlo, Consolas, monospace;
+    --font-body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-osd {
+  font-family: var(--font-osd);
+  font-variant-numeric: tabular-nums;
+}
+
+.font-body {
+  font-family: var(--font-body);
+}

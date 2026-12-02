@@ -1,0 +1,242 @@
+/* ------------------------------------------------------------------ flight recorder
+   Thirty times a second the craft, the dog and the course progress are written to a buffer.
+   Sounds are logged as events so the replay can play them back at the right moment. */
+const REC_HZ = 30, RS = 16, DOG_STATES = ['rest', 'alert', 'chase', 'crouch', 'jump', 'fall', 'land', 'hold', 'return'], CRAFT_STATES = ['fly', 'crash', 'held'];
+const rec = { data: new Float32Array(RS * REC_HZ * 90), n: 0, t: 0, acc: 0, on: false, events: [], craft: '', world: '' };
+function recPush() {
+  if ((rec.n + 1) * RS > rec.data.length) {
+    if (rec.n > REC_HZ * 600) { rec.on = false; return; }                           // ten minutes is plenty
+    const nd = new Float32Array(rec.data.length * 2); nd.set(rec.data); rec.data = nd;
+  }
+  const o = rec.n * RS, a = rec.data, d = drone;
+  a[o] = d.pos.x; a[o + 1] = d.pos.y; a[o + 2] = d.pos.z; a[o + 3] = d.quat.x; a[o + 4] = d.quat.y; a[o + 5] = d.quat.z; a[o + 6] = d.quat.w;
+  a[o + 7] = isPlane() ? d.throttle : isCar() ? clamp(d.thrust / 8, 0, 1) : clamp(d.thrust / (G * 2.2), 0, 1); a[o + 8] = CRAFT_STATES.indexOf(d.state) + (d.landed ? 4 : 0); a[o + 9] = game.next;
+  a[o + 10] = dog.pos.x; a[o + 11] = dog.pos.y; a[o + 12] = dog.pos.z; a[o + 13] = dog.heading; a[o + 14] = DOG_STATES.indexOf(dog.state); a[o + 15] = dog.speed;
+  rec.n++;
+}
+function recStart() { rec.n = 0; rec.t = 0; rec.acc = 0; rec.on = true; rec.events.length = 0; rec.craft = settings.craft; rec.world = world.name; recPush(); }
+function recTick(h) { if (!rec.on) return; rec.t += h; rec.acc += h; if (rec.acc >= 1 / REC_HZ) { rec.acc -= 1 / REC_HZ; recPush(); } }
+function recClear() { rec.n = 0; rec.on = false; }
+const hasReplay = () => rec.n > REC_HZ * 1.5 && rec.craft === settings.craft && rec.world === world.name;
+for (const k of Object.keys(sfx)) {
+  if (k === 'ui') continue;
+  const f = sfx[k]; sfx[k] = (a) => { if (rec.on && game.state === 'play') rec.events.push([rec.t, k, a]); f(a); };
+}
+
+/* ------------------------------------------------------------------ replay: playback and an automatic director
+   The director knows the whole flight in advance, so it can put a camera where the craft is about to pass:
+   tripod fly-bys, a crane, a camera waiting behind the next gate, tracking shots, an orbit, the dog's side of the story. */
+const rp = {
+  t: 0, dur: 0, speed: 1, slow: 1, paused: false, from: 'finished', live: null, passes: [], evI: 0, shot: null, cuts: 0, lastKind: '', lost: 0, onboard: false,
+  cam: new V3(), look: new V3(), dir: new V3(1, 0, 0), fov: 50, lastNext: -1, lastDog: -1, dogT: 0, crashT: -9, wasCrash: false,
+};
+const SHOT_NAME = { start: 'Ouverture', flyby: 'Trépied', crane: 'Grue', gate: 'Porte', chase: 'Poursuite', lead: 'Face', side: 'Travelling', orbit: 'Orbite', corner: 'Plongée', dog: 'Chien', onboard: 'Embarquée', impact: 'Ralenti' };
+const SPEEDS = [1, 0.5, 0.25];
+const small = () => isPlane() || isCar();
+const rigScale = () => (isPlane() ? 0.42 : isCar() ? 0.5 : 1);   // cameras sit closer to the small craft
+const _ra = new V3(), _rb = new V3(), _rc = new V3(), _rd = new V3(), _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion();
+function recPos(t, out) {
+  const f = clamp(t * REC_HZ, 0, rec.n - 1), i = Math.min(rec.n - 2, Math.floor(f)), k = f - i, a = rec.data, o = i * RS, p = o + RS;
+  return out.set(lerp(a[o], a[p], k), lerp(a[o + 1], a[p + 1], k), lerp(a[o + 2], a[p + 2], k));
+}
+function recVel(t, out) { recPos(t + 0.05, out); recPos(t - 0.05, _rd); return out.sub(_rd).multiplyScalar(10); }
+function snapLive() {
+  const d = drone, g = dog, pick = (o, ks) => Object.fromEntries(ks.map((k) => [k, o[k]]));
+  return {
+    d: pick(d, ['yaw', 'pitch', 'roll', 'pr', 'rr', 'yawRate', 'thrust', 'throttle', 'state', 'landed', 'grounded', 'airT', 't', 'autoLift', 'launchCd', 'stall', 'bank']),
+    dv: [d.pos.clone(), d.vel.clone(), d.quat.clone(), d.omega.clone(), d.spin.clone()],
+    g: pick(g, ['heading', 'speed', 'state', 't', 'restFor', 'chaseT', 'repath', 'barkT', 'jumpCd', 'held']), gv: [g.pos.clone(), g.vel.clone()],
+    game: pick(game, ['next', 'time', 'running', 'caught', 'crashes', 'record']), splits: game.splits.slice(), prev: game.prev.clone(), aim: { ...aim },
+  };
+}
+function restoreLive(s) {
+  const d = drone, g = dog; Object.assign(d, s.d); d.pos.copy(s.dv[0]); d.vel.copy(s.dv[1]); d.quat.copy(s.dv[2]); d.omega.copy(s.dv[3]); d.spin.copy(s.dv[4]);
+  Object.assign(g, s.g); g.pos.copy(s.gv[0]); g.vel.copy(s.gv[1]); g.path = null;
+  Object.assign(game, s.game); game.splits = s.splits; game.prev.copy(s.prev); Object.assign(aim, s.aim); paintGates(game.next); updatePips();
+}
+function startReplay() {
+  if (!hasReplay()) return;
+  if (rec.on) recPush();
+  rp.live = snapLive(); rp.from = game.menuKind || 'menu'; rp.dur = (rec.n - 1) / REC_HZ; rp.speed = 1; rp.paused = false; rp.cuts = 0; rp.passes = [];
+  for (let i = 1; i < rec.n; i++) { const a = rec.data[i * RS + 9], b = rec.data[(i - 1) * RS + 9]; if (a === b + 1) rp.passes.push({ t: i / REC_HZ, idx: b }); }
+  seekReplay(0, true);
+  game.state = 'replay'; unlockMouse(); $('menu').hidden = true; $('osd').hidden = true; $('touch').hidden = true; touchRelease(); $('replay').hidden = false; initAudio();
+  $('rp-play').textContent = 'Pause'; $('rp-speed').textContent = 'Vitesse 1×';
+}
+function stopReplay() { livReplayEnd(); rp.onboard = false; $('replay').hidden = true; restoreLive(rp.live); openMenu(rp.from); }
+function seekReplay(t, fade) {
+  rp.t = clamp(t, 0, rp.dur); rp.shot = null; rp.slow = 1; rp.lastNext = -1; rp.lastDog = -1; rp.crashT = -9; rp.wasCrash = false; if (fade) fx.fade = 0;
+  rp.evI = rec.events.findIndex((e) => e[0] >= rp.t); if (rp.evI < 0) rp.evI = rec.events.length;
+}
+function updateReplay(dt) {
+  const playing = !rp.paused;
+  if (playing) {
+    // slow motion on the moments worth a second look
+    const s = rp.shot; let slow = 1;
+    if (s && s.kind === 'gate' && Math.abs(rp.t - s.passT) < 0.2) slow = 0.4;
+    if (dog.state === 'jump' || dog.state === 'fall') slow = 0.3;
+    if (rp.t - rp.crashT < 0.5) slow = 0.35;
+    rp.slow = damp(rp.slow, slow, 9, dt); rp.t += dt * rp.speed * rp.slow;
+    if (rp.t >= rp.dur) { seekReplay(0, true); }
+    while (rp.evI < rec.events.length && rec.events[rp.evI][0] <= rp.t) { const e = rec.events[rp.evI++]; if (e[0] > rp.t - 0.3) sfx[e[1]](e[2]); }
+  }
+  // ---- put the world in its recorded state
+  const f = clamp(rp.t * REC_HZ, 0, rec.n - 1), i = Math.min(rec.n - 2, Math.floor(f)), a = rec.data, o = i * RS, p = o + RS, d = drone;
+  let k = f - i; if (Math.hypot(a[p] - a[o], a[p + 1] - a[o + 1], a[p + 2] - a[o + 2]) > 0.6) k = k < 0.5 ? 0 : 1;      // respawn: jump, do not slide
+  d.pos.set(lerp(a[o], a[p], k), lerp(a[o + 1], a[p + 1], k), lerp(a[o + 2], a[p + 2], k));
+  d.quat.copy(_rq.set(a[o + 3], a[o + 4], a[o + 5], a[o + 6])).slerp(_rq2.set(a[p + 3], a[p + 4], a[p + 5], a[p + 6]), k);
+  const code = a[k < 0.5 ? o + 8 : p + 8], pw = lerp(a[o + 7], a[p + 7], k); d.state = CRAFT_STATES[code & 3]; d.landed = code >= 4;
+  if (isPlane()) d.throttle = pw; else if (isCar()) { d.thrust = pw * 8; d.yaw = Math.atan2(2 * (d.quat.x * d.quat.z + d.quat.w * d.quat.y), 1 - 2 * (d.quat.x * d.quat.x + d.quat.y * d.quat.y)); } else d.thrust = pw * G * 2.2;
+  recVel(rp.t, d.vel);
+  if (d.state === 'crash' && !rp.wasCrash) rp.crashT = rp.t; rp.wasCrash = d.state === 'crash';
+  const next = a[o + 9];
+  if (next !== rp.lastNext) { if (playing && next === rp.lastNext + 1 && world.gates[next - 1]) world.gates[next - 1].flash = 1; game.next = next; paintGates(next); rp.lastNext = next; }
+  dog.pos.set(lerp(a[o + 10], a[p + 10], k), lerp(a[o + 11], a[p + 11], k), lerp(a[o + 12], a[p + 12], k));
+  let dh = a[p + 13] - a[o + 13]; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); dog.heading = a[o + 13] + dh * k; dog.speed = playing ? lerp(a[o + 15], a[p + 15], k) * rp.slow * rp.speed : 0;
+  const ds = a[o + 14]; if (ds !== rp.lastDog) { dog.state = DOG_STATES[ds] || 'rest'; rp.dogT = 0; rp.lastDog = ds; } else rp.dogT += dt * rp.slow; dog.t = rp.dogT;
+  directReplay(dt);
+  $('rp-fill').style.width = `${(rp.t / rp.dur * 100).toFixed(2)}%`;
+  const mm = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`; $('rp-time').textContent = `${mm(rp.t)} / ${mm(rp.dur)}`;
+}
+
+/* ---- director */
+function clearView(a, b) {
+  const n = Math.min(500, Math.max(2, Math.ceil(a.distanceTo(b) / 0.08)));
+  for (let s = 1; s < n; s++) { const f = s / n; if (pointBlocked(lerp(a.x, b.x, f), lerp(a.y, b.y, f), lerp(a.z, b.z, f))) return false; }
+  return true;
+}
+function camOk(p) {
+  const b = world.bounds;
+  return p.x > b.min.x + 0.15 && p.x < b.max.x - 0.15 && p.z > b.min.z + 0.15 && p.z < b.max.z - 0.15 && p.y > b.min.y + 0.08 && p.y < b.max.y - 0.12 && !pointBlocked(p.x, p.y, p.z) && !pointBlocked(p.x, p.y - 0.06, p.z);
+}
+function makeShot(kind, pass) {
+  const t = rp.t, P = recPos(t, new V3()), Vv = recVel(t, new V3()), F = world.groundAt ? world.groundAt(P.x, P.z) : 0, H = world.city ? Math.min(world.bounds.max.y, P.y + 5) : world.bounds.max.y, cs = rigScale();
+  const dir = Vv.clone().setY(0); if (dir.lengthSq() < 0.1) dir.set(0, 0, -1).applyQuaternion(drone.quat).setY(0); if (dir.lengthSq() < 1e-4) dir.set(1, 0, 0); dir.normalize();
+  const perp = new V3(-dir.z, 0, dir.x), s = { kind, t0: t, dur: 3, pos: new V3(), fov: 46, k: 7, side: Math.random() < 0.5 ? -1 : 1 };
+  const sides = Math.random() < 0.5 ? [1, -1] : [-1, 1];
+  if (kind === 'start') {
+    for (const sd of sides) { s.pos.copy(P).addScaledVector(dir, 0.6 * cs).addScaledVector(perp, 0.42 * sd * cs); s.pos.y = Math.max(F + 0.09, P.y + 0.02); if (camOk(s.pos) && clearView(s.pos, P)) { s.fov = 38; s.dur = 2.4; s.k = 10; return s; } }
+    return null;
+  }
+  if (kind === 'flyby' || kind === 'crane') {
+    for (let tries = 0; tries < 3; tries++) {
+      const ta = Math.min(rp.dur, t + rand(0.8, 1.5)), A = recPos(ta, new V3()), dA = recVel(ta, new V3()).setY(0); if (dA.lengthSq() < 0.05) dA.copy(dir); dA.normalize();
+      const pr = new V3(-dA.z, 0, dA.x);
+      for (const sd of sides) for (const dist of [1.0, 0.7, 1.4]) for (const h of kind === 'crane' ? [isPlane() ? Math.max(F + 0.12, A.y - 0.3) : F + 0.14] : isCar() ? [F + 0.12, F + 0.26, F + 0.5] : isPlane() ? [A.y + 0.1, A.y - 0.14, F + 0.2] : [F + 0.22, A.y + 0.28, F + 0.95]) {
+        s.pos.copy(A).addScaledVector(pr, sd * dist * cs); s.pos.y = clamp(h, F + 0.12, H - 0.25);
+        if (!camOk(s.pos) || !clearView(s.pos, A) || !clearView(s.pos, P)) continue;
+        if (kind === 'crane') { s.y0 = s.pos.y; s.y1 = clamp(A.y + 0.75 * cs, F + (small() ? 0.3 : 0.9), H - 0.3); _ra.copy(s.pos).setY(s.y1); if (!camOk(_ra) || !clearView(_ra, A)) continue; }
+        s.fov = dist > 1.2 ? 34 : 42; s.dur = ta - t + rand(1.3, 2.0); return s;
+      }
+    }
+    return null;
+  }
+  if (kind === 'gate') {
+    if (!pass) return null;
+    const g = world.gates[pass.idx], vd = recVel(pass.t, new V3()); if (!g || vd.lengthSq() < 0.2) return null; vd.normalize();
+    const pr = new V3(-vd.z, 0, vd.x);
+    for (const dist of [1.15, 0.8, 0.55]) for (const sd of sides) {
+      s.pos.copy(g.pos).addScaledVector(vd, dist * (small() ? 0.6 : 1)).addScaledVector(pr, 0.2 * sd * cs); s.pos.y = isCar() ? F + 0.12 : clamp(g.pos.y - 0.06 + vd.y * dist, F + 0.12, H - 0.25);
+      if (camOk(s.pos) && clearView(s.pos, g.pos)) { s.fov = 44; s.dur = pass.t - t + 0.5; s.passT = pass.t; s.k = 9; return s; }
+    }
+    return null;
+  }
+  if (kind === 'corner') {
+    const b = world.bounds, corners = [];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const c = new V3(sx > 0 ? b.max.x - 0.35 : b.min.x + 0.35, H - 0.35, sz > 0 ? b.max.z - 0.35 : b.min.z + 0.35); if (camOk(c) && clearView(c, P) && c.distanceTo(P) > 2) corners.push(c); }
+    if (!corners.length) return null; s.pos.copy(pickOf(corners)); s.zoom = 0.85 * cs; s.fov = 30; s.dur = rand(3.2, 4.4); s.k = 4; return s;
+  }
+  if (kind === 'impact') {
+    for (let i = 0; i < 10; i++) { const a = rand(0, 6.28), r = rand(0.9, 1.5) * cs; s.pos.set(P.x + Math.cos(a) * r, clamp(P.y + rand(-0.2, 0.5) * cs, F + 0.12, H - 0.25), P.z + Math.sin(a) * r); if (camOk(s.pos) && clearView(s.pos, P)) { s.fov = 40; s.dur = 1.6; s.k = 6; return s; } }
+    return null;
+  }
+  if (kind === 'dog') { s.dur = 5; s.fov = 48; s.ang = rand(0, 6.28); }
+  else if (kind === 'chase') { s.dur = rand(3.6, 5); s.fov = 54; s.k = 6; }
+  else if (kind === 'lead') { s.dur = rand(3, 4.2); s.fov = 48; }
+  else if (kind === 'side') { s.dur = rand(3.2, 4.6); s.fov = 44; }
+  else if (kind === 'orbit') { s.dur = rand(3.6, 5); s.fov = 46; s.ang = Math.atan2(-dir.z, -dir.x) + rand(-0.6, 0.6); s.rad = rand(0.8, 1.1) * cs; s.w = (Math.random() < 0.5 ? -1 : 1) * rand(0.6, 1.0); }
+  else if (kind === 'onboard') { if (drone.state !== 'fly' || (drone.landed && !isCar())) return null; s.dur = rand(2.2, 3.2); s.fov = 96; }
+  rigTarget(s, P, s.pos); if (!camOk(s.pos)) { for (const f of [0.7, 0.45, 0.25]) { _ra.copy(P).lerp(s.pos, f); if (camOk(_ra)) { s.pos.copy(_ra); break; } } }
+  return s;
+}
+/* Where a moving camera rig wants to be right now. */
+function rigTarget(s, P, out) {
+  const dir = rp.dir, px = -dir.z, pz = dir.x, c = rigScale();
+  if (s.kind === 'chase') out.set(P.x - dir.x * 1.3 * c, P.y + 0.38 * c, P.z - dir.z * 1.3 * c);
+  else if (s.kind === 'lead') out.set(P.x + (dir.x * 1.25 + px * 0.3 * s.side) * c, P.y + 0.1 * c, P.z + (dir.z * 1.25 + pz * 0.3 * s.side) * c);
+  else if (s.kind === 'side') out.set(P.x + (px * 1.05 * s.side + dir.x * 0.25) * c, P.y + 0.04 * c, P.z + (pz * 1.05 * s.side + dir.z * 0.25) * c);
+  else if (s.kind === 'orbit') out.set(P.x + Math.cos(s.ang) * s.rad, P.y + 0.28 * c, P.z + Math.sin(s.ang) * s.rad);
+  else if (s.kind === 'dog') {
+    const D = dog.pos;
+    if (dog.state === 'hold') out.set(D.x + Math.cos(s.ang) * 0.95, D.y + 0.36, D.z + Math.sin(s.ang) * 0.95);
+    else { let tx = P.x - D.x, tz = P.z - D.z; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l; out.set(D.x - tx * 0.9 - tz * 0.5 * s.side, 0.32, D.z - tz * 0.9 + tx * 0.5 * s.side); }
+  } else out.copy(P);
+  return out;
+}
+function pickShot() {
+  const t = rp.t, last = rp.lastKind, hunting = dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump' || dog.state === 'fall' || dog.state === 'hold', order = [];
+  if (t < 0.8) order.push('start');
+  if (drone.state === 'crash') order.push('impact');
+  if (hunting && last !== 'dog') order.push('dog');
+  const pass = rp.passes.find((p) => p.t > t + 0.7 && p.t < t + 2.8);
+  if (pass && last !== 'gate' && Math.random() < 0.6) order.push('gate');
+  const pool = [['flyby', 2.6], ['crane', 1.1], ['side', 1.3], ['corner', 1], ['orbit', 1], ['chase', 1.2], ['lead', 1], ['onboard', 0.55]].filter((e) => e[0] !== last && !(world.city && e[0] === 'corner'));      // a city has no room corner to shoot from: the search for one cost long rays for nothing
+  while (pool.length) { let r = Math.random() * pool.reduce((a, e) => a + e[1], 0), i = 0; while (i < pool.length - 1 && (r -= pool[i][1]) > 0) i++; order.push(pool.splice(i, 1)[0][0]); }
+  order.push('chase');
+  if (drone.vel.lengthSq() > 0.2) rp.dir.copy(drone.vel).setY(0).normalize();
+  for (const k of order) {
+    const s = makeShot(k, pass); if (!s) continue;
+    rp.shot = s; rp.lastKind = k; rp.cam.copy(s.pos); rp.look.copy(drone.pos); rp.fov = s.fov; rp.lost = 0;
+    $('rp-cam').textContent = `Cam ${(rp.cuts++ % 8) + 1} · ${SHOT_NAME[k]}`; return;
+  }
+}
+function directReplay(dt) {
+  const s = rp.shot, t = rp.t, P = drone.pos, hunting = dog.state === 'jump' || dog.state === 'fall' || dog.state === 'hold';
+  let cut = !s || t - s.t0 > s.dur || t < s.t0;
+  if (s && !cut) {
+    if (s.kind !== 'onboard') { rp.lost = clearView(rp.cam, P) ? 0 : rp.lost + dt; if (rp.lost > 0.45 || (s.kind !== 'corner' && rp.cam.distanceTo(P) > 7 * rigScale())) cut = true; }
+    if (drone.state === 'crash' && s.kind !== 'impact' && t - rp.crashT < 0.1) cut = true;
+    if (hunting && s.kind !== 'dog' && t - s.t0 > 0.5) cut = true;
+    if (s.kind === 'onboard' && drone.state !== 'fly') cut = true;
+    if (isCar() && s.kind === 'corner' && t - s.t0 > 2.5) cut = true;
+  }
+  if (cut) pickShot();
+}
+function replayCamera(dt) {
+  if (livReplayCam()) return;                                                          // a long throw seen again: the camera by the customer's door
+  const s = rp.shot; if (!s) return; const P = drone.pos, V = drone.vel, now = performance.now() * 0.001, tl = rp.t - s.t0;
+  rp.onboard = s.kind === 'onboard';
+  if (rp.onboard) {
+    setFov(small() ? 88 : 96); camera.position.copy(P).addScaledVector(_up.set(0, 1, 0).applyQuaternion(drone.quat), isPlane() ? 0.012 : 0.03);
+    camera.quaternion.slerp(small() ? drone.quat : _rq.copy(drone.quat).multiply(_tilt), 1 - Math.exp(-20 * dt)); return;
+  }
+  if (V.lengthSq() > 0.25) rp.dir.lerp(_rb.copy(V).setY(0).normalize(), 1 - Math.exp(-3 * dt)).normalize();
+  const moving = s.kind === 'chase' || s.kind === 'lead' || s.kind === 'side' || s.kind === 'orbit' || s.kind === 'dog';
+  if (moving) {
+    if (s.kind === 'orbit' || s.kind === 'dog') s.ang += (s.w || 0.5) * dt;
+    rigTarget(s, P, _rc);
+    if (!camOk(_rc)) { for (const f of [0.75, 0.5, 0.3]) { _ra.copy(s.kind === 'dog' ? dog.pos : P).lerp(_rc, f); _ra.y = Math.max(_ra.y, 0.2); if (camOk(_ra)) { _rc.copy(_ra); break; } } }
+    const kk = s.kind === 'chase' ? 3.5 : 5; rp.cam.x = damp(rp.cam.x, _rc.x, kk, dt); rp.cam.y = damp(rp.cam.y, _rc.y, kk, dt); rp.cam.z = damp(rp.cam.z, _rc.z, kk, dt);
+  } else if (s.kind === 'start') rp.cam.addScaledVector(_rb.copy(P).sub(rp.cam).setY(0).normalize(), 0.06 * dt);          // slow push-in
+  else if (s.kind === 'crane') { const u = clamp(tl / s.dur, 0, 1); rp.cam.y = lerp(s.y0, s.y1, u * u * (3 - 2 * u)); }
+  // look: lead the craft a little so it has room in front of it
+  if (s.kind === 'dog') { _ra.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z); if (dog.state !== 'hold') _ra.lerp(P, 0.5); } else _ra.copy(P).addScaledVector(V, s.kind === 'start' ? 0 : 0.12 * rigScale());
+  rp.look.x = damp(rp.look.x, _ra.x, s.k, dt); rp.look.y = damp(rp.look.y, _ra.y, s.k, dt); rp.look.z = damp(rp.look.z, _ra.z, s.k, dt);
+  if (s.zoom) rp.fov = damp(rp.fov, clamp(2 * Math.atan(s.zoom / Math.max(0.5, rp.cam.distanceTo(P))) / DEG, isPlane() ? 10 : 14, 52), 3, dt);
+  else if (s.kind === 'flyby' || s.kind === 'start') rp.fov = Math.max(s.fov - 6, rp.fov - 1.4 * dt);                      // slow zoom-in
+  camera.position.copy(rp.cam); camera.lookAt(rp.look); setFov(rp.fov);
+  const hh = rp.fov / 50; camera.rotateZ((Math.sin(now * 1.1) * 0.004 + Math.sin(now * 2.7) * 0.0025) * hh); camera.rotateX(Math.sin(now * 1.7) * 0.002 * hh);   // a hand on the camera
+}
+function replayKey(code) {
+  if (code === 'Escape') stopReplay();
+  else if (code === 'Space' || code === 'KeyP') toggleReplayPause();
+  else if (code === 'ArrowLeft') seekReplay(rp.t - 3);
+  else if (code === 'ArrowRight') seekReplay(rp.t + 3);
+  else if (code === 'KeyV') cycleReplaySpeed();
+}
+function toggleReplayPause() { rp.paused = !rp.paused; $('rp-play').textContent = rp.paused ? 'Lecture' : 'Pause'; }
+function cycleReplaySpeed() { rp.speed = SPEEDS[(SPEEDS.indexOf(rp.speed) + 1) % SPEEDS.length]; $('rp-speed').textContent = `Vitesse ${String(rp.speed).replace('.', ',')}×`; }
+$('rp-play').addEventListener('click', toggleReplayPause);
+$('rp-speed').addEventListener('click', cycleReplaySpeed);
+$('rp-exit').addEventListener('click', stopReplay);
+$('rp-line').addEventListener('click', (e) => { const r = e.currentTarget.getBoundingClientRect(); seekReplay((e.clientX - r.left) / r.width * rp.dur); });
