@@ -2,7 +2,7 @@
    python3 mkrues.py <drone dir> -> levels/maps/global-rues.json   { n: [names], p: [x, z, x, z, ...] }"""
 import gzip, json, struct, sys, math, re
 root = sys.argv[1]
-src = open(f'{root}/src/20-districts.js', encoding='utf8').read()
+src = open(f'{root}/game-src/20-districts.js', encoding='utf8').read()
 D = [('global', (0.0, 0.0), None)]
 for m in re.finditer(r"\{ id: '(global-[a-z0-9]+)', off: \[([-\d.]+), ([-\d.]+)\], box: \[([-\d., ]+)\]", src):
     D.append((m.group(1), (float(m.group(2)), float(m.group(3))), [float(v) for v in m.group(4).split(',')]))
