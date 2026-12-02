@@ -3,46 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assembleEngineCss, assembleEngineJs } from './scripts/build-game.mjs';
+import { dailyChallengeFor, parisDayKey } from './src/daily.ts';      // the challenge of the day (Europe/Paris), shared with the home screen
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isProd = process.env.NODE_ENV === 'production';
 
-const DAILY_THEMES = [
-  {
-    id: 'corniche-velodrome-cma',
-    title: 'Chrono IA · La Corniche (Vélodrome → CMA CGM)',
-    subtitle: 'Décollage du Vélodrome, toute la route de la Corniche Kennedy, viaduc du Vallon des Auffes, Pharo, MUCEM, La Major et Tour CMA CGM avant 00:00 !',
-    level: 'global',
-    lieu: 'velodrome',
-    courseId: 'corniche-velodrome-cma',
-    mode: 'race',
-    rivals: 2,
-    craft: 'quad',
-    ambiance: 'doree',
-    targetScore: 5000,
-    durationSec: 370,
-    km: 9.2,
-    gatesCount: 24,
-    spot: { x: 372.8, z: 767.2, yOffset: 10 },
-  },
-  {
-    id: 'grand-tour-chrono-ia',
-    title: 'Chrono IA · Grand Tour de Marseille',
-    subtitle: '24 portes de l’Ombrière à la Bonne Mère, Longchamp et l’arche de la Porte d’Aix contre le meilleur chrono IA !',
-    level: 'global',
-    lieu: 'vieux-port',
-    courseId: 'grand-tour-marseille',
-    mode: 'race',
-    rivals: 2,
-    craft: 'quad',
-    ambiance: 'mistral',
-    targetScore: 5000,
-    durationSec: 365,
-    km: 11.1,
-    gatesCount: 24,
-    spot: { x: -81.5, z: 93.6, yOffset: 10 },
-  },
-];
 
 interface PlayerStat {
   pilotId: string;
@@ -136,14 +101,6 @@ function getRankedPlayers() {
     .slice(0, 50);
 }
 
-function utcDayKey(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function dailyChallengeFor(dateStr: string) {
-  // Featured flagship Défi du Jour: La Corniche Vélodrome -> Tour CMA CGM AI Countdown!
-  return { date: dateStr, ...DAILY_THEMES[0] };
-}
 
 function sanitizePilotId(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -249,7 +206,7 @@ async function startServer() {
 
   // API: Daily Marseille Challenge + #1 Ghost Drone
   app.get('/api/daily', (_req, res) => {
-    const day = utcDayKey();
+    const day = parisDayKey();
     const challenge = dailyChallengeFor(day);
     const entry = storeData.daily[day] || { runs: [], ghost: null, ghostPilot: '' };
     res.json({
@@ -261,7 +218,7 @@ async function startServer() {
   });
 
   app.post('/api/daily/submit', (req, res) => {
-    const day = utcDayKey();
+    const day = parisDayKey();
     const body = req.body as Record<string, unknown>;
     const pilotId = sanitizePilotId(body.pilotId);
     const pilotName = sanitizePilotName(body.pilotName, pilotId);

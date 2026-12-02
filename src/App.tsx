@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import VersionNotice from './VersionNotice';
+import { dailyChallengeFor, parisDayKey } from './daily';
+import DailyRivals, { useDailyRivals } from './DailyRivals';
 import {
   Camera,
   Check,
   Copy,
   Flag,
   Flame,
+  GraduationCap,
   MapPin,
   Navigation,
   Play,
@@ -143,52 +146,13 @@ const CURATED_SPOTS: SpotCard[] = [
   },
 ];
 
-const DAILY_THEMES = [
-  {
-    id: 'corniche-velodrome-cma',
-    title: 'Chrono IA · La Corniche (Vélodrome → CMA CGM)',
-    subtitle: 'Décollage du Vélodrome, toute la route de la Corniche Kennedy, viaduc du Vallon des Auffes, Pharo, MUCEM, La Major et Tour CMA CGM avant 00:00 !',
-    level: 'global',
-    lieu: 'velodrome',
-    courseId: 'corniche-velodrome-cma' as OfficialCourseId,
-    mode: 'race' as const,
-    rivals: 2,
-    craft: 'quad' as const,
-    ambiance: 'doree',
-    targetScore: 5000,
-    durationSec: 370,
-    km: 9.2,
-    gatesCount: 24,
-    spot: { x: 372.8, z: 767.2, yOffset: 10 },
-  },
-  {
-    id: 'grand-tour-chrono-ia',
-    title: 'Chrono IA · Grand Tour de Marseille',
-    subtitle: '24 portes de l’Ombrière à la Bonne Mère, Longchamp et l’arche de la Porte d’Aix contre le meilleur chrono IA !',
-    level: 'global',
-    lieu: 'vieux-port',
-    courseId: 'grand-tour-marseille' as OfficialCourseId,
-    mode: 'race' as const,
-    rivals: 2,
-    craft: 'quad' as const,
-    ambiance: 'mistral',
-    targetScore: 5000,
-    durationSec: 365,
-    km: 11.1,
-    gatesCount: 24,
-    spot: { x: -81.5, z: 93.6, yOffset: 10 },
-  },
-];
-
 const LOCAL_PLAYERS_KEY = 'tarpin-local-players';
 const localDailyKey = (day: string) => `tarpin-local-daily-${day}`;
 
-function utcDayKey(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+const utcDayKey = parisDayKey;                                             // the day of Marseille: the challenge changes at midnight there (src/daily.ts)
 
 function localDailyChallenge(dateStr = utcDayKey()) {
-  return { date: dateStr, ...DAILY_THEMES[0] };
+  return dailyChallengeFor(dateStr);
 }
 
 function computePlayerScore(p: Pick<PlayerRanked, 'style' | 'km' | 'eur' | 'sard'>): number {
@@ -314,6 +278,7 @@ export default function App() {
   const [selectedCourse, setSelectedCourse] = useState<OfficialCourseId>('corniche-velodrome-cma');
   const [raceRivals, setRaceRivals] = useState<number>(2);
   const [raceAmbiance, setRaceAmbiance] = useState<string>('doree');
+  const [dailyRivals, setDailyRivals] = useDailyRivals();
   const [launchingId, setLaunchingId] = useState<string | null>(null);
 
   const [pilotName, setPilotName] = useState<string>(() => {
@@ -496,6 +461,17 @@ export default function App() {
     };
   }, [refreshDaily, refreshLeaderboard]);
 
+  // the end of the tutorial (game-src/48-tuto.js) opens one of the shell's windows: the circuits or the daily challenge
+  useEffect(() => {
+    const onOpen = (ev: Event) => {
+      const what = (ev as CustomEvent<string>).detail;
+      if (what === 'daily') refreshDaily();
+      if (what === 'daily' || what === 'grand-tour') setModal(what);
+    };
+    window.addEventListener('tarpin:ouvrir', onOpen);
+    return () => window.removeEventListener('tarpin:ouvrir', onOpen);
+  }, [refreshDaily]);
+
   // Échap closes any window of the shell, wherever the focus is (and the engine does not also take it for « resume »)
   useEffect(() => {
     if (modal === 'none') return;
@@ -572,7 +548,7 @@ export default function App() {
     setLaunchingId('daily');
     setModal('none');
     try {
-      await window.__tarpin.startDailyChallenge(dailyData);
+      await window.__tarpin.startDailyChallenge(dailyData, { rivals: dailyRivals });
     } finally {
       setLaunchingId(null);
     }
@@ -900,14 +876,14 @@ export default function App() {
                 refreshDaily();
                 setModal('daily');
               }}
-              title="Le défi du jour : battre le temps des rivaux IA sur La Corniche, du Vélodrome à la tour CMA CGM"
+              title="Le défi du jour : un parcours de Marseille contre le chrono de l’IA, son fantôme et, si vous voulez, des rivaux IA"
               className="flex flex-col items-start rounded border border-[#ff9447] bg-[#ff7a1a] px-2.5 py-2 text-left text-[#140a01] transition hover:brightness-110"
             >
               <span className="flex items-center gap-1.5 font-display text-[19px] font-extrabold uppercase leading-none tracking-wide">
                 <Flame className="h-4 w-4 shrink-0" />
                 Défi du jour
               </span>
-              <span className="mt-1 font-osd text-[11px] uppercase tracking-wider">Battre l’IA · {formatClock(dailyAiTargetSec)}</span>
+              <span className="mt-1 font-osd text-[11px] uppercase tracking-wider">{dailyData?.challenge?.number ? `N° ${dailyData.challenge.number} · ` : ''}Battre l’IA · {formatClock(dailyAiTargetSec)}</span>
             </button>
             <button
               type="button"
@@ -957,6 +933,15 @@ export default function App() {
           </div>
           <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#2b4558]/70 pt-2">
             <span className="font-osd text-[11px] uppercase tracking-[0.14em] text-[#9fb2bf]">Ou à votre façon :</span>
+            <button
+              type="button"
+              onClick={() => window.__tarpin?.startTutorial?.()}
+              title="Une minute au-dessus du Vieux-Port : décoller, tourner, monter, plonger, se poser"
+              className="flex shrink-0 items-center gap-1 whitespace-nowrap font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf] hover:text-[#ff7a1a]"
+            >
+              <GraduationCap className="h-3.5 w-3.5" />
+              Tutoriel
+            </button>
             <button
               type="button"
               onClick={() => window.__tarpin?.exportPostcard()}
@@ -1260,7 +1245,7 @@ export default function App() {
             <div className="flex items-start justify-between border-b border-[#2b4558] bg-[#142736] px-5 py-4">
               <div>
                 <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#ff7a1a]">
-                  Défi du jour · contre la montre · {new Date(dailyData.challenge.date + 'T12:00:00Z').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}
+                  Défi du jour{dailyData.challenge.number ? ` n° ${dailyData.challenge.number}` : ''} · contre la montre · {new Date(dailyData.challenge.date + 'T12:00:00Z').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}
                 </div>
                 <h2 className="font-display text-3xl font-black uppercase">
                   {dailyData.challenge.title}
@@ -1294,21 +1279,26 @@ export default function App() {
                   </div>
                 </div>
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                  <div className="text-[11px] uppercase text-[#9fb2bf]">Rivaux IA</div>
+                  <div className="text-[11px] uppercase text-[#9fb2bf]">Avec vous</div>
                   <div className="mt-0.5 truncate text-sm text-[#35d4ff]">
-                    {dailyData.ghostPilot ? `Fantôme de ${dailyData.ghostPilot}` : `${dailyData.challenge.rivals ?? 2} rivaux, niveau fort`}
+                    {[dailyData.ghostPilot ? `Fantôme de ${dailyData.ghostPilot}` : '', dailyRivals ? `${dailyRivals} IA fort${dailyRivals > 1 ? 's' : ''}` : 'Seul'].filter(Boolean).join(' · ')}
                   </div>
                 </div>
               </div>
 
               <div className="rounded border border-[#ff7a1a]/40 bg-[#141a22] p-3.5 text-xs text-[#d6dfe5] leading-relaxed">
                 <strong className="font-osd uppercase tracking-wider text-[#ff7a1a]">La règle : </strong>
-                le compte à rebours part au décollage du Stade Vélodrome, réglé sur le meilleur temps des rivaux IA. Passez les 24 portes le long de la <b>Corniche Kennedy</b> (Roucas-Blanc, Prophète, viaduc du Vallon des Auffes, Catalans, Pharo, MUCEM, La Major) jusqu’au sommet de la <b>tour CMA CGM</b> avant qu’il n’arrive à zéro.
+                {dailyData.challenge.courseId === 'grand-tour-marseille'
+                  ? <>le compte à rebours part au décollage sous l’<b>Ombrière</b>, réglé sur le meilleur temps de l’IA. Passez les 24 portes du <b>Grand Tour</b> (Bonne Mère, Castellane, La Plaine, Longchamp, Porte d’Aix, La Major) avant qu’il n’arrive à zéro.</>
+                  : <>le compte à rebours part au décollage du Stade Vélodrome, réglé sur le meilleur temps de l’IA. Passez les 24 portes le long de la <b>Corniche Kennedy</b> (Roucas-Blanc, Prophète, viaduc du Vallon des Auffes, Catalans, Pharo, MUCEM, La Major) jusqu’au sommet de la <b>tour CMA CGM</b> avant qu’il n’arrive à zéro.</>}
+                {' '}Le fantôme du meilleur pilote du jour vole avec vous ; un nouveau défi chaque jour à minuit.
               </div>
+
+              <DailyRivals value={dailyRivals} onChange={setDailyRivals} ghostPilot={dailyData.ghostPilot} />
 
               <div>
                 <div className="mb-2 font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
-                  Étapes clés · Vélodrome → Tour CMA CGM
+                  Étapes clés · {dailyData.challenge.courseId === 'grand-tour-marseille' ? 'Ombrière → Vieux-Port' : 'Vélodrome → Tour CMA CGM'}
                 </div>
                 <div className="grid gap-1.5 sm:grid-cols-2">
                   {(dailyData.challenge.courseId === 'grand-tour-marseille' ? GRAND_TOUR_STAGES : CORNICHE_STAGES).map((stage) => (
@@ -1328,7 +1318,7 @@ export default function App() {
                 </div>
                 {dailyData.leaderboard.length === 0 ? (
                   <div className="rounded border border-[#2b4558] bg-[#0c1822] p-4 text-center text-sm text-[#9fb2bf]">
-                    Personne n’a encore battu l’IA aujourd’hui. À vous d’être le premier au sommet de la tour CMA CGM.
+                    Personne n’a encore battu l’IA aujourd’hui. À vous d’ouvrir le tableau : votre vol deviendra le fantôme à battre.
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -1589,7 +1579,7 @@ export default function App() {
                     }`}
                   >
                     <div className="flex items-center justify-between font-osd text-[10px] uppercase tracking-wider">
-                      <span className="text-[#ff7a1a]">Littoral · défi du jour</span>
+                      <span className="text-[#ff7a1a]">Littoral</span>
                       <span className="text-[#9fb2bf]">9,2 km</span>
                     </div>
                     <div className="mt-0.5 font-display text-xl font-bold uppercase text-[#f3efe4]">
@@ -1714,21 +1704,24 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    disabled={!!launchingId}
-                    onClick={() => handleLaunchGrandTour({ courseId: selectedCourse, countdown: false })}
-                    className="flex items-center gap-2 rounded border border-[#86dba8] bg-[#142736] px-4 py-2.5 font-osd text-xs font-bold uppercase tracking-wider text-[#86dba8] hover:bg-[#86dba8] hover:text-[#091118]"
+                    onClick={() => {
+                      refreshDaily();
+                      setModal('daily');
+                    }}
+                    title="Le contre-la-montre contre l’IA, avec le fantôme du jour, est le Défi du jour"
+                    className="flex items-center gap-2 rounded border border-[#ff7a1a] px-4 py-2.5 font-osd text-xs font-bold uppercase tracking-wider text-[#ff7a1a] hover:bg-[#ff7a1a] hover:text-[#091118]"
                   >
-                    <Flag className="h-4 w-4" />
-                    <span>Course</span>
+                    <Flame className="h-4 w-4" />
+                    <span>Contre la montre : Défi du jour</span>
                   </button>
                   <button
                     type="button"
                     disabled={!!launchingId}
-                    onClick={() => handleLaunchGrandTour({ courseId: selectedCourse, countdown: true })}
-                    className="flex items-center gap-2 rounded bg-[#ff7a1a] px-5 py-2.5 font-osd text-sm font-bold uppercase tracking-wider text-[#091118] hover:bg-[#ff9447]"
+                    onClick={() => handleLaunchGrandTour({ courseId: selectedCourse, countdown: false })}
+                    className="flex items-center gap-2 rounded bg-[#86dba8] px-5 py-2.5 font-osd text-sm font-bold uppercase tracking-wider text-[#091118] hover:brightness-110"
                   >
-                    <Flame className="h-4 w-4 fill-current" />
-                    <span>Contre la montre IA · {formatClock(aiSec)}</span>
+                    <Flag className="h-4 w-4" />
+                    <span>Course</span>
                   </button>
                 </div>
               </div>
