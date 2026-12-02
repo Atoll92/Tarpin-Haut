@@ -58,9 +58,17 @@ try {
   viral.sync.deviceKey = dk;
 } catch { /* fallback */ }
 
-/* ---- 0. The replay sample of a race on an official course (Grand Tour, Corniche, Défi du jour), for the scores server */
+/* ---- 0. The replay sample of a race on an official course (Grand Tour, Corniche, Défi du jour) or on a community circuit got from the
+   server ('c:<id>', 42-communaute.js), for the scores server */
 function viralProofCourse() {
-  return world.cityId === 'global' && settings.play === 'course' && !isCar() && !(typeof circIsOn === 'function' && circIsOn()) && typeof officialCourse !== 'undefined' ? officialCourse.cur : '';
+  if (typeof circIsOn === 'function' && circIsOn()) return typeof commCourseId === 'function' ? commCourseId() : '';
+  return world.cityId === 'global' && settings.play === 'course' && !isCar() && typeof officialCourse !== 'undefined' ? officialCourse.cur : '';
+}
+/* « R » or a crash puts the craft back at its last gate: the next frame is sampled at once, so that the server sees it put back there
+   (a strong quad is far from the gate half a second later, server/anticheat.ts) */
+{
+  const viralRespawnWas = respawnDrone;
+  respawnDrone = function (asked) { viralRespawnWas(asked); if (viral.proof.lastT >= 0) viral.proof.lastT = Math.min(viral.proof.lastT, game.time - 0.5); };
 }
 function viralProofTick() {
   const P = viral.proof;

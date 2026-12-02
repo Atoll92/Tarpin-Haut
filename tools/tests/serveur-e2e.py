@@ -1,15 +1,21 @@
 """The built game against a real scores server (server.ts), end to end, in a browser.
-   1. npm run build, then start the server:  NODE_ENV=production PORT=3100 DB_PATH=/tmp/t.sqlite node server.ts
-   2. .venv/bin/python tools/tests/serveur-e2e.py            (BASE=http://127.0.0.1:3100/ by default; OUT for the pictures)
+   1. npm run build
+   2. .venv/bin/python tools/tests/serveur-e2e.py   starts its own server (port 3199, an empty database in a temporary folder, transfer
+      codes of 4 s, an admin token of its own) and stops it at the end; or, with BASE=http://127.0.0.1:3100/ and ADMIN=<token>, uses a
+      server already running (the transfer code's expiry is then skipped). OUT for the pictures.
    The page is the site as the server gives it (or, with BASE pointing at another origin, the GitHub Pages build made with VITE_API_BASE).
    What it does: the home screen asks the server (not the device) for the boards; a name and a quarter are synced with the device key;
    the Défi du jour (Corniche) is started for real and flown by hand through its 24 gates at 9 game units a second (the craft posed
    frame by frame, cine.puppet, so that the engine's own gate check, race clock and replay sample run); the result form is sent; the
    server's verdict is printed, then the boards. GL=gpu uses the machine's GPU, HEADED=1 shows the window."""
-import asyncio, json, os, pathlib, sys
+import asyncio, json, os, pathlib, secrets, shutil, subprocess, sys, tempfile, time, urllib.request
 from playwright.async_api import async_playwright
 
-BASE = os.environ.get('BASE', 'http://127.0.0.1:3100/')
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+OWN = 'BASE' not in os.environ
+BASE = os.environ.get('BASE', 'http://127.0.0.1:3199/')
+ADMIN = os.environ.get('ADMIN', secrets.token_hex(16))
+TTL = 4
 OUT = pathlib.Path(os.environ.get('OUT', pathlib.Path(__file__).resolve().parents[2] / '.test' / 'out')); OUT.mkdir(parents=True, exist_ok=True)
 API = os.environ.get('API', BASE)                     # where the scores server is, when the page comes from elsewhere
 SPEED = float(os.environ.get('SPEED', '9'))
@@ -38,7 +44,145 @@ FLY = """async ([speed]) => {
   return { next: game.next, time: game.time, state: game.state };
 }"""
 
+def start_server():
+    tmp = tempfile.mkdtemp(prefix='tarpin-e2e-')
+    env = {**os.environ, 'NODE_ENV': 'production', 'PORT': '3199', 'HOST': '127.0.0.1', 'DB_PATH': tmp + '/t.sqlite', 'BACKUP_DIR': tmp + '/b',
+           'ADMIN_TOKEN': ADMIN, 'TRANSFER_CODE_TTL_SEC': str(TTL), 'LEGACY_JSON': tmp + '/none.json'}
+    p = subprocess.Popen(['node', '--disable-warning=ExperimentalWarning', 'server.ts'], cwd=ROOT, env=env)
+    for _ in range(60):
+        try:
+            urllib.request.urlopen(BASE + 'api/health', timeout=1); return p, tmp
+        except Exception: time.sleep(0.5)
+    p.kill(); raise SystemExit('the server did not start')
+
+CHECKS = []
+def check(name, ok, extra=''):
+    CHECKS.append((name, bool(ok)))
+    print(('  ok  ' if ok else '  NOT OK  ') + name, extra)
+
+async def api(page, method, path, body=None, ip=None, admin=False):
+    h = {'Content-Type': 'application/json'}
+    if ip: h['X-Forwarded-For'] = ip
+    if admin: h['Authorization'] = 'Bearer ' + ADMIN
+    r = await page.request.fetch(API + 'api/' + path, method=method, headers=h, data=json.dumps(body) if body is not None else None)
+    try: j = await r.json()
+    except Exception: j = None
+    return r.status, j
+
+async def devices_and_circuits(page):
+    """« Jouer sur un autre appareil » and « Circuits de la communauté », from the page's own client (window.__tarpin.comm)"""
+    C = 'window.__tarpin.comm'
+    me = await page.evaluate("({ id: window.__tarpin.getState().pilotId })")
+    # a second device with a pilot of its own and some tallies
+    other = {'pilotId': 'p-e2e-autre', 'deviceKey': 'e2e-autre-appareil-0123456789'}
+    st, _ = await api(page, 'POST', 'players/sync', {**other, 'pilotName': 'Téléphone', 'km': 0.4, 'eur': 12})
+    check('second device synced', st == 200)
+    r = await page.evaluate(C + '.transfertCode()')
+    check('transfer code made by the page', r['ok'] and len(r['data']['code']) == 10, r.get('data', {}).get('code'))
+    code = r['data']['code']
+    check('its link opens the game', r['data']['url'].endswith('play.html?transfert=' + code.replace('-', '')))
+    st, j = await api(page, 'POST', 'me/transfert/voir', {'code': code})
+    check('the code names the pilot', st == 200 and j['pilotName'] == 'Testeur Serveur', j)
+    st, j = await api(page, 'POST', 'me/lier', {**other, 'code': code})
+    check('linking merges the second device’s pilot', st == 200 and j['pilotId'] == me['id'] and j['merged'] and abs(j['merged']['km'] - 0.4) < 1e-6, j)
+    st, _ = await api(page, 'POST', 'me/lier', {**other, 'code': code}, ip='10.9.0.1')
+    check('a code works once', st == 404)
+    st, j = await api(page, 'POST', 'players/sync', {**other, 'km': 0.05})
+    check('the second device now speaks for the first pilot', st == 200 and j.get('pilotId') == me['id'], j and j.get('pilotId'))
+    if OWN:
+        r = await page.evaluate(C + '.transfertCode()')
+        await asyncio.sleep(TTL + 1)
+        st, _ = await api(page, 'POST', 'me/lier', {'deviceKey': 'e2e-troisieme-0123456789', 'code': r['data']['code']}, ip='10.9.0.2')
+        check('a code expires', st == 404)
+    ids = await page.evaluate(C + '.identites()')
+    check('two devices on the pilot', ids['ok'] and len(ids['data']['identites']) == 2, ids)
+    o = [x for x in ids['data']['identites'] if not x['current']][0]
+    r = await page.evaluate(f'{C}.retirerIdentite({o["id"]})')
+    check('the other device removed', r['ok'] and r['data']['removed'])
+    mine = [x for x in ids['data']['identites'] if x['current']][0]
+    r = await page.evaluate(f'{C}.retirerIdentite({mine["id"]})')
+    check('the last device stays', not r['ok'] and r['status'] == 409, r)
+    good = (await page.evaluate(C + '.transfertCode()'))['data']['code']
+    for i in range(5):
+        await api(page, 'POST', 'me/lier', {'deviceKey': 'e2e-pirate-0123456789', 'code': 'ZZZZZZZ' + '23456'[i]}, ip='10.9.9.9')
+    st, _ = await api(page, 'POST', 'me/lier', {'deviceKey': 'e2e-pirate-0123456789', 'code': good}, ip='10.9.9.9')
+    check('five wrong codes lock the address out, even with the right one', st == 429)
+
+    # community circuits
+    gates = [[-60, 12, 20, 0, 'Départ'], [-60, 14, -30, 0], [-20, 16, -60, 1.57], [30, 14, -40, 3.14, 'Arrivée']]
+    r = await page.evaluate("(g) => window.__tarpin.comm.publish({ nom: 'Tour test e2e', gates: g })", gates)
+    check('circuit published, waiting for approval', r['ok'] and r['data']['statut'] == 'en-attente', r)
+    cid = r['data']['id']
+    r = await page.evaluate("(g) => window.__tarpin.comm.publish({ nom: 'Connard13', gates: g })", gates)
+    check('a rude name is refused with its reason', not r['ok'] and r['reason'] == 'refus' and r['status'] == 422, r.get('message'))
+    r = await page.evaluate(C + ".list({ niveau: 'global', tri: 'recent' })")
+    check('not listed before approval', r['ok'] and len(r['data']['circuits']) == 0)
+    st, _ = await api(page, 'POST', f'admin/circuits/{cid}', {'action': 'approuver'}, admin=True)
+    st2, _ = await api(page, 'GET', 'admin/circuits')
+    check('the admin approves (and the desk wants its token)', st == 200 and st2 == 401)
+    r = await page.evaluate(C + ".list({ niveau: 'global', tri: 'recent' })")
+    check('listed once approved', r['ok'] and r['data']['circuits'][0]['id'] == cid)
+    r = await page.evaluate(f'{C}.get({cid})')
+    check('fetched with its gates', r['ok'] and r['data']['gates'][0][4] == 'Départ')
+    ok = await page.evaluate(f"(async () => {{ const r = await {C}.get({cid}); return {C}.race(r.data); }})()")
+    await page.evaluate("window.__game.startGame()")
+    await page.wait_for_function("window.__game.game.state === 'play' && window.__game.world.gates.length === 4", timeout=30000)
+    check('raced in the page, its course is c:' + str(cid), ok and await page.evaluate(C + '.courseId()') == f'c:{cid}')
+    async with page.expect_response(lambda x: x.url.endswith('/api/runs') and x.request.method == 'POST', timeout=30000) as resp:
+        fl = await page.evaluate(FLY, [SPEED])
+    rr = await resp.value
+    print('circuit flight:', fl)
+    body = await rr.json()
+    check('its run is checked against its own gates and ranked', rr.status == 200 and body['status'] == 'ok' and body['rank'] == 1, {k: body.get(k) for k in ('status', 'rank', 'reasons')})
+    r = await page.evaluate(f'{C}.get({cid})')
+    check('the circuit’s record', r['ok'] and r['data']['bestSec'] and len(r['data']['runs']) == 1, r['data'].get('bestSec'))
+    r = await page.evaluate(f'{C}.like({cid})')
+    check('its author may not like it', not r['ok'] and r['status'] == 403)
+    r = await page.evaluate(f"{C}.report({cid}, 'vie-privee')")
+    check('nor report it', not r['ok'] and r['status'] == 403)
+    r = await page.evaluate(f'{C}.get({cid})')
+    check('its author reads its moderation', r['ok'] and r['data'].get('moderation') == {'statut': 'visible', 'motif': None}, r['data'].get('moderation'))
+
+    # the editor's way: big hoops, raced outside commRace, its finish told by tarpin:circuit-fini only
+    r = await page.evaluate("(g) => window.__tarpin.comm.publish({ nom: 'Grands cerceaux e2e', gates: g, sizes: [1.2, 1.2, 1.2, 1.2], iaSec: 25 })", gates)
+    check('published with sizes, an absolute link', r['ok'] and r['data']['lien'].startswith(BASE) and 'parcours=' + r['data']['slug'] in r['data']['lien'], r.get('data'))
+    c2 = r['data']['id']
+    await page.evaluate("window.__game.game.state = 'menu'")
+    await page.evaluate("(g) => { window.__game.circRun ? window.__game.circRun({ sol: false, gates: g.map((x) => x.slice(0, 4)) }) : null; }", gates)
+    ran = await page.evaluate("typeof window.__game.circRun === 'function'")
+    if not ran:   # the harness exposes no circRun: commRace, then forget the id, as an editor that raced it on its own would
+        await page.evaluate(f"(async () => {{ const r = await {C}.get({c2}); {C}.race(r.data); }})()")
+    await page.evaluate("window.__game.startGame()")
+    await page.wait_for_function("window.__game.game.state === 'play' && window.__game.world.gates.length === 4", timeout=30000)
+    async with page.expect_response(lambda x: x.url.endswith('/api/runs') and x.request.method == 'POST', timeout=30000) as resp:
+        await page.evaluate(FLY, [SPEED])
+        await page.evaluate(f"window.dispatchEvent(new CustomEvent('tarpin:circuit-fini', {{ detail: {{ courseId: 'c:{c2}', id: {c2}, sec: window.__game.game.time, splits: [], crashes: 0, gates: 4, record: true }} }}))")
+    rr = await resp.value
+    body = await rr.json()
+    req = json.loads(rr.request.post_data)
+    check('tarpin:circuit-fini sends its run once, with its sample', rr.status == 200 and req['courseId'] == f'c:{c2}' and req['proof']['course'] == f'c:{c2}' and len(req['proof']['gates']) == 4,
+          {k: body.get(k) for k in ('status', 'rank', 'reasons')})
+    await page.wait_for_timeout(1500)
+    n = (await api(page, 'GET', f'circuits/{c2}'))[1]
+    check('one run on its board', len(n['runs']) == 1 and n['sizes'] == [1.2, 1.2, 1.2, 1.2] and n['iaSec'] == 25, len(n['runs']))
+    r = await page.evaluate(f"{C}.publish({{ nom: 'Grands cerceaux e2e v2', gates: {json.dumps(gates[:3])}, remplace: {c2} }})")
+    check('replaced by its author: same id, board started again', r['ok'] and r['data']['id'] == c2 and len((await api(page, 'GET', f'circuits/{c2}'))[1]['runs']) == 0, r.get('data'))
+
+    r = await page.evaluate(f'{C}.delete({cid})')
+    check('its author removes it', r['ok'] and r['data']['deleted'])
+
 async def main():
+    srv = start_server() if OWN else None
+    try:
+        await run()
+    finally:
+        if srv:
+            srv[0].terminate(); srv[0].wait(10); shutil.rmtree(srv[1], ignore_errors=True)
+    bad = [n for n, ok in CHECKS if not ok]
+    print('E2E', 'OK' if not bad else 'NOT OK: ' + ', '.join(bad))
+    sys.exit(0 if not bad else 1)
+
+async def run():
     gl = os.environ.get('GL', 'soft')
     args = ['--no-sandbox', '--ignore-gpu-blocklist', '--enable-webgl'] + (['--enable-gpu', '--use-angle=metal'] if gl == 'gpu' else ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
     async with async_playwright() as pw:
@@ -67,7 +211,12 @@ async def main():
         await page.wait_for_timeout(1500)
         r = await page.evaluate(FLY, [SPEED])
         print('flight:', r)
-        await page.wait_for_selector('input[placeholder="Ex: Minot_13"]', timeout=30000)
+        try:
+            await page.wait_for_selector('input[placeholder="Ex: Minot_13"]', timeout=30000)
+        except Exception:
+            await page.screenshot(path=str(OUT / 'serveur-2-sans-formulaire.png'))
+            print('state:', await page.evaluate("({ s: window.__game.game.state, d: window.__game.viral ? window.__game.viral.daily.active : null })"))
+            raise
         await page.screenshot(path=str(OUT / 'serveur-2-arrivee.png'))
         await page.fill('input[placeholder="Ex: Minot_13"]', 'Testeur Serveur')
         async with page.expect_response(lambda x: '/api/daily/submit' in x.url) as resp:
@@ -81,9 +230,9 @@ async def main():
         print('daily board:', [(x['pilotName'], x['score'], x.get('timeSec')) for x in board['leaderboard']], 'ghost frames:', len(board['ghost'] or []))
         quart = json.loads(await (await page.request.get(API + 'api/quartiers')).text())
         print('quarters:', [(q['id'], q['km'], q['pilots']) for q in quart['quartiers'][:3]])
+        check('the daily run is taken', res.status == 200 and body.get('status') == 'ok', body.get('reasons'))
+        await devices_and_circuits(page)
+        await page.screenshot(path=str(OUT / 'serveur-4-circuit.png'))
         await b.close()
-        ok = res.status == 200 and body.get('status') == 'ok'
-        print('E2E', 'OK' if ok else 'NOT OK')
-        sys.exit(0 if ok else 1)
 
 asyncio.run(main())
