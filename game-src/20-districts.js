@@ -62,7 +62,9 @@ function districtFirst(id) {
 /* A level opened on another district than its first does not know its own start nor its course: both are in the first district's pack,
    and are taken from it the day that one is built. */
 function districtAdopt(d) {
-  if (!dist.pending || !d.state) return; dist.pending = false; const H = d.state.data.head, C = d.state.col, o = d.off;
+  if (!dist.pending || !d.state) return; dist.pending = false;
+  if (typeof officialCourse !== 'undefined' && officialCourse.cur !== GRAND_TOUR.id) return;
+  const H = d.state.data.head, C = d.state.col, o = d.off;
   const builtC = cityCoursesFor(world.cityId, H, C, o[0], o[1], true), courses = builtC.courses, list = isCar() ? courses.ground : courses.air, sp0 = isCar() ? builtC.spawns.ground : builtC.spawns.air;
   world.courseSpawns = builtC.spawns;
   if (circIsOn()) circ.keep = courses; else { world.courses = courses; setGates(list); }
@@ -130,6 +132,7 @@ function districtUpdate(dt) {
   if ((dist.t -= dt) > 0) return; dist.t = 0.35;
   // Never freeze mid-race by downloading/building neighbouring districts when the entire course lies inside the active district
   if (raceContainedInCurrentDistrict()) return;
+  const nearM = !freeRoam() && game.state === 'play' ? 920 : dist.near;
   let builtOne = false;
   for (let i = 0; i < L.length; i++) {
     const d = L[i];
@@ -142,7 +145,7 @@ function districtUpdate(dt) {
       if (gd < gap) gap = gd;
     }
     if (d.state) { if (i !== 0 && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } continue; }
-    if (gap > dist.near) continue;
+    if (gap > nearM) continue;
     if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } continue; }
     if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.08; break; }
     if (!builtOne) { districtBuild(i); builtOne = true; dist.t = 0.5; break; }

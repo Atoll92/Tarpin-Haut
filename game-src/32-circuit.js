@@ -12,8 +12,12 @@ const CIRC = { MIN: 2, MAX: 12, MAXPRO: 64, R_AIR: 0.5, R_SOL: 0.45, BACK: 5, LE
 const GRAND_TOUR = {
   id: 'grand-tour-marseille',
   title: 'Grand Tour de Marseille',
+  shortTitle: 'Grand Tour',
   km: 11.1,
   spawn: [-81.5, 93.6],
+  spawnDistrict: 0,
+  spawnFallbackY: -3.2,
+  aiBestSec: 365,
   medals: {
     quad: { or: 360, argent: 435, bronze: 540 },
   },
@@ -44,19 +48,147 @@ const GRAND_TOUR = {
     [-124, 0.9, 89, 1.042, 'Arrivée Vieux-Port'],
   ],
 };
-function cityCoursesFor(which, H, C, ox = 0, oz = 0, useGrandTour = true) {
+/* Curated 24-gate Corniche seafront course (9.7 km real scale, 8 contiguous coastal districts):
+   Stade Vélodrome pitch launch -> over the white wave roof -> Avenue du Prado -> Parc Borély -> Statue de David -> Plages du Prado
+   -> Plage du Prophète -> Corniche Kennedy -> Anse de la Fausse-Monnaie -> straight through the middle open stone arch of
+   Viaduc du Vallon des Auffes -> Monument aux Héros de l'Armée d'Orient -> Anse de Malmousque -> Plage des Catalans
+   -> Cap du Pharo -> Fort Saint-Jean & MUCEM -> Esplanade J4 -> Cathédrale de la Major -> Les Docks · La Joliette
+   -> Quai d'Arenc -> Tour La Marseillaise -> vertical climb finale atop Tour CMA CGM (147 m). */
+const CORNICHE_TOUR = {
+  id: 'corniche-velodrome-cma',
+  title: 'La Corniche · Vélodrome → CMA CGM',
+  shortTitle: 'La Corniche',
+  km: 9.7,
+  spawn: [372.8, 767.2],
+  spawnDistrict: 1,
+  spawnFallbackY: -1.28,
+  aiBestSec: 390,
+  medals: {
+    quad: { or: 375, argent: 445, bronze: 540 },
+  },
+  gates: [
+    [370.0, 16.5, 771.0, -0.635, 'Envol du Vélodrome'],
+    [334.0, 20.0, 822.0, -0.615, 'Toit du Vélodrome'],
+    [215.0, 7.5, 912.0, -0.923, 'Avenue du Prado'],
+    [78.0, 6.0, 972.0, -1.158, 'Parc Borély'],
+    [-54.0, 2.2, 1008.0, -1.305, 'Statue de David · Prado'],
+    [-170.0, 1.2, 955.0, -1.999, 'Plages du Prado'],
+    [-275.0, 1.6, 842.0, -2.393, 'Anse du Prophète'],
+    [-365.0, 2.4, 720.0, -2.506, 'Plage du Prophète'],
+    [-454.0, 4.2, 585.0, -2.559, 'Corniche Kennedy'],
+    [-614.0, 7.2, 456.0, -2.249, 'Anse de la Fausse-Monnaie'],
+    [-588.0, 1.4, 346.0, 2.909, 'Entrée Vallon des Auffes'],
+    [-561.53, -1.95, 361.89, 1.023, 'Arche du Vallon des Auffes'],
+    [-551.3, 2.4, 368.1, 1.025, 'Port du Vallon des Auffes'],
+    [-578.0, 5.6, 330.0, -2.530, "Héros de l'Armée d'Orient"],
+    [-578.0, 2.4, 238.0, 3.142, 'Anse de Malmousque'],
+    [-522.0, 4.2, 182.0, 2.356, 'Plage des Catalans'],
+    [-448.0, 10.2, 122.0, 2.252, 'Cap du Pharo'],
+    [-366.0, 5.0, 62.0, 2.202, 'Fort Saint-Jean & MUCEM'],
+    [-348.0, 5.2, -6.0, 2.883, 'Esplanade J4 · Paquebot'],
+    [-298.0, 9.5, -78.0, 2.535, 'Cathédrale de la Major'],
+    [-274.0, 8.5, -245.0, 2.999, 'Les Docks · La Joliette'],
+    [-268.0, 15.5, -395.0, 3.102, "Quai d'Arenc"],
+    [-264.0, 26.5, -432.0, 3.034, 'Tour La Marseillaise'],
+    [-276.6, 36.2, -470.6, -2.826, 'Sommet Tour CMA CGM'],
+  ],
+};
+const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR];
+const officialCourse = { cur: GRAND_TOUR.id };
+function officialCourseById(id) {
+  return OFFICIAL_COURSES.find((c) => c.id === id) || GRAND_TOUR;
+}
+function activeOfficialCourse() {
+  return officialCourseById(officialCourse.cur);
+}
+function officialCourseBestKey(courseId, craft) {
+  const c = officialCourseById(courseId);
+  if (c.id === GRAND_TOUR.id) return `drone-bureau-record-ville-global-${craft}`;
+  return `drone-bureau-record-ville-global-${c.id}-${craft}`;
+}
+function officialAiBestSec(courseOrId) {
+  const c = typeof courseOrId === 'string' ? officialCourseById(courseOrId) : (courseOrId || activeOfficialCourse());
+  let best = c.aiBestSec || 365;
+  try {
+    const saved = parseFloat(store.get('tarpin-ia-best-' + c.id) || '0');
+    if (Number.isFinite(saved) && saved >= 60 && saved < best) best = saved;
+  } catch { /* ignore */ }
+  return Math.round(best * 10) / 10;
+}
+function officialRecordAiTime(courseId, sec) {
+  const c = officialCourseById(courseId);
+  if (!Number.isFinite(sec) || sec < 60 || sec > c.aiBestSec * 1.5) return;
+  const cur = officialAiBestSec(c);
+  if (sec < cur) {
+    try { store.set('tarpin-ia-best-' + c.id, sec.toFixed(2)); } catch { /* ignore */ }
+  }
+}
+function officialGateSplits(course, totalSec) {
+  const sp = course.spawn;
+  const pts = [[sp[0], course.spawnFallbackY || 0, sp[1]], ...course.gates.map((g) => [g[0], g[1], g[2]])];
+  const cum = [];
+  let sum = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    sum += Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    cum.push(sum);
+  }
+  const tot = Math.max(1e-3, sum);
+  return cum.map((d) => (d / tot) * totalSec);
+}
+function cityCoursesFor(which, H, C, ox = 0, oz = 0, useGrandTour = true, courseOverride = null) {
   const gate = (g, r, lift) => ({ pos: [g[0] + ox, lift === undefined ? g[1] : C.groundAt(g[0], g[2]) + lift, g[2] + oz], yaw: g[3], r, name: g[4] || '' });
   const isGT = useGrandTour && which === 'global';
-  const air = (isGT ? GRAND_TOUR.gates : H.air).map((g) => gate(g, 0.5));
+  const course = isGT ? (courseOverride || activeOfficialCourse()) : null;
+  const air = isGT
+    ? course.gates.map((g) => ({ pos: [g[0], g[1], g[2]], yaw: g[3], r: 0.5, name: g[4] || '' }))
+    : H.air.map((g) => gate(g, 0.5));
   const ground = H.car.map((g) => gate(g, 0.45, 0.45));
-  const spAir = isGT ? GRAND_TOUR.spawn : H.spawn;
-  const spGround = H.spawn;
-  const mkSpawn = (sp, list) => {
-    const pos = new V3(sp[0] + ox, C.groundAt(sp[0], sp[1]), sp[1] + oz);
-    const yaw = list[0] ? Math.atan2(-(list[0].pos[0] - pos.x), -(list[0].pos[2] - pos.z)) : 0;
+  const mkSpawnAir = () => {
+    if (!isGT) {
+      const sp = H.spawn, pos = new V3(sp[0] + ox, C.groundAt(sp[0], sp[1]), sp[1] + oz);
+      const yaw = air[0] ? Math.atan2(-(air[0].pos[0] - pos.x), -(air[0].pos[2] - pos.z)) : 0;
+      return { pos, yaw };
+    }
+    const sp = course.spawn;
+    const inThis = dist.list ? dist.cur === (course.spawnDistrict || 0) : true;
+    const gx = sp[0] - (inThis ? ox : 0), gz = sp[1] - (inThis ? oz : 0);
+    const gy = inThis && C ? C.groundAt(gx, gz) : (course.spawnFallbackY ?? -1.5);
+    const pos = new V3(sp[0], gy, sp[1]);
+    const yaw = air[0] ? Math.atan2(-(air[0].pos[0] - pos.x), -(air[0].pos[2] - pos.z)) : 0;
     return { pos, yaw };
   };
-  return { courses: { air, ground }, spawns: { air: mkSpawn(spAir, air), ground: mkSpawn(spGround, ground) } };
+  const mkSpawnGround = () => {
+    const sp = H.spawn, pos = new V3(sp[0] + ox, C.groundAt(sp[0], sp[1]), sp[1] + oz);
+    const yaw = ground[0] ? Math.atan2(-(ground[0].pos[0] - pos.x), -(ground[0].pos[2] - pos.z)) : 0;
+    return { pos, yaw };
+  };
+  return { courses: { air, ground }, spawns: { air: mkSpawnAir(), ground: mkSpawnGround() } };
+}
+async function selectOfficialCourse(courseId, quiet = false) {
+  const c = officialCourseById(courseId);
+  officialCourse.cur = c.id;
+  if (!world.city || world.cityId !== 'global') return c;
+  const targetDist = c.spawnDistrict || 0;
+  if (dist.list && dist.cur !== targetDist) {
+    const L = dist.list;
+    const far = !L[targetDist].data;
+    if (far) loadBegin(L[targetDist].name.split(' · ')[0]);
+    try { await districtGoto(targetDist); } finally { if (far) loadEnd(); }
+  }
+  const H = city.data.head, C = city.col, o = city.off;
+  const builtC = cityCoursesFor('global', H, C, o.x, o.z, true, c);
+  world.courseSpawns = builtC.spawns;
+  if (circIsOn()) circOff();
+  world.courses = builtC.courses;
+  const list = isCar() ? world.courses.ground : world.courses.air;
+  const sp0 = isCar() ? world.courseSpawns.ground : world.courseSpawns.air;
+  setGates(list);
+  depart.home.copy(sp0.pos); depart.homeYaw = sp0.yaw; world.bed.copy(depart.home);
+  depart.at = null; depart.label = '';
+  world.spawn.pos.copy(sp0.pos); world.spawn.yaw = sp0.yaw;
+  if (!quiet && game.state !== 'play') { recClear(); resetRun(); openMenu('menu'); }
+  return c;
 }
 const circ = { mine: { sol: false, gates: [] }, recu: null, cur: null, course: null, keep: null, group: new THREE.Group() };
 scene.add(circ.group); GAME_KEYS.add('KeyX'); GAME_KEYS.add('Backspace'); GAME_KEYS.add('KeyV');

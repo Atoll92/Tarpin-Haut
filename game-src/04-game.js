@@ -348,24 +348,29 @@ droneBlob.rotation.x = -Math.PI / 2; droneBlob.visible = false; droneBlob.userDa
 /* ------------------------------------------------------------------ game flow */
 const game = { state: 'menu', next: 0, time: 0, running: false, caught: 0, crashes: 0, prev: new V3(), orbit: 0, splits: [], best: null, record: false, safe: new V3(), safeYaw: 0, safeT: 0, hasSafe: false };
 const fmt = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`; };
-const bestKey = () => (circIsOn() ? circRecKey(circ.cur) : `drone-bureau-record-${world.isScan ? 'scan-' + scan.name : world.city ? (world.cityId === 'marseille' ? 'marseille-italie' : 'ville-' + world.cityId) : LEVEL_BUREAU.id}-${settings.craft}`);      // one record per level and craft (the first city level keeps the key it always had)
+const bestKey = () => (circIsOn() ? circRecKey(circ.cur) : world.city && world.cityId === 'global' && !world.isScan ? officialCourseBestKey(activeOfficialCourse().id, settings.craft) : `drone-bureau-record-${world.isScan ? 'scan-' + scan.name : world.city ? (world.cityId === 'marseille' ? 'marseille-italie' : 'ville-' + world.cityId) : LEVEL_BUREAU.id}-${settings.craft}`);      // one record per level, official course, and craft
 function loadBest() { try { const b = JSON.parse(store.get(bestKey()) || 'null'); return b && b.time > 0 && Array.isArray(b.splits) ? b : null; } catch { return null; } }
 const MEDAL_NAME = { or: 'Médaille d\'or', argent: 'Médaille d\'argent', bronze: 'Médaille de bronze' };
 function activeMedals() {
   if (world.isScan || circIsOn()) return null;
-  if (world.city) return world.cityId === 'global' && !isCar() ? GRAND_TOUR.medals[settings.craft] || null : null;
+  if (world.city) return world.cityId === 'global' && !isCar() ? activeOfficialCourse().medals[settings.craft] || null : null;
   return LEVEL_BUREAU.medals[settings.craft] || null;
 }
 function medalFor(t) { const m = activeMedals(); if (!m) return null; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
 
 function resetRun() {
   Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0 });
+  if (typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race') {
+    const D = viral.daily;
+    D.timeLeft = D.targetSec; D.elapsed = 0; D.paceDelta = 0; D.stress = 0;
+    D.won = false; D.finished = false; D.lastTickStep = -1; D.lastWarnMark = 999; D.recFrames = []; D.recTimer = 0;
+  }
   placeDrone(world.spawn.pos, world.spawn.yaw, true); game.prev.copy(drone.pos);
   dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare();
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
-  if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${GRAND_TOUR.title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
+  if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${activeOfficialCourse().title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
   const t = freeRoam() ? (isCar() ? 'Balade libre' : 'Vol libre') : isCar() ? 'Zou !' : 'Gaz !';
   if (isCar()) return [t, touchAxes.active ? 'Stick gauche pour rouler, boutons Saut et Turbo à droite' : 'Flèches pour rouler, Espace pour sauter et déraper, Maj pour le turbo'];
   if (settings.mode === 'mouse') return [t, 'Espace pour monter, Z (W) pour avancer'];
@@ -416,11 +421,37 @@ function checkGate() {
     if ((isCar() ? Math.hypot(_v.x - g.pos.x, _v.z - g.pos.z) : _v.distanceTo(g.pos)) < g.r * 0.95) {
       g.flash = 1; game.fovPunch = 6.5; triggerGateBurst(g); game.splits.push(game.time); game.next++; paintGates(game.next); sfx.gate(); updatePips(); if (isCar()) trottGate();
       window.dispatchEvent(new CustomEvent('tarpin:tick'));
-      if (game.next >= world.gates.length) { finishRun(); return; }
-      const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
-      const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
-      const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
-      showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+      const isDailyRace = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
+      if (game.next >= world.gates.length) {
+        if (isDailyRace) {
+          const best = loadBest(); game.record = !best || game.time < best.time;
+          if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
+          sfx.finish(); recPush(); rec.on = false;
+          finishDailyRace(true);
+          return;
+        }
+        finishRun(); return;
+      }
+      if (isDailyRace) {
+        const aiSplit = viral.daily.gateSplits && viral.daily.gateSplits[game.next - 1];
+        const dlt = typeof aiSplit === 'number' ? game.time - aiSplit : null;
+        if (dlt !== null) {
+          viral.daily.paceDelta = dlt;
+          if (dlt <= 0) blip(740, 0.12, 'triangle', 0.16, 1080, 0, 0.45);
+          else blip(320, 0.16, 'sawtooth', 0.14, 210, 0, 0.5);
+        }
+        const nextG = world.gates[game.next];
+        const title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
+        const subParts = [];
+        if (dlt !== null) subParts.push(dlt <= 0 ? `−${Math.abs(dlt).toFixed(2)} s AVANCE IA` : `+${Math.abs(dlt).toFixed(2)} s RETARD IA`);
+        if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
+        showBanner(title, subParts.join('  ·  '), 1.7, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+      } else {
+        const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
+        const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
+        const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
+        showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+      }
     }
   }
   game.prev.copy(drone.pos);
@@ -451,7 +482,7 @@ function setCraft(c) {
   if (game.state !== 'play') { resetRun(); openMenu('menu'); }
 }
 function setPlay(p, quiet) {
-  if (p !== 'course') circOff();                                     // free roam gives the level its own course back
+  if (p !== 'course') { circOff(); if (typeof viral !== 'undefined' && viral.daily.mode === 'race') { viral.daily.active = false; viral.daily.stress = 0; } }                                     // free roam gives the level its own course back
   settings.play = p === 'course' ? 'course' : 'libre'; store.set('drone-bureau-jeu', settings.play);
   $('play-libre').setAttribute('aria-pressed', String(freeRoam())); $('play-course').setAttribute('aria-pressed', String(!freeRoam()));
   world.gateGroup.visible = !freeRoam() && !livOn(); syncGateGuides(game.next); lightsOn(); renderKeys();
@@ -640,7 +671,12 @@ function updateHud(dt) {
   const hunting = dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump';
   if (hunting) pointAt($('dogarrow'), _t.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z), 'chien'); else $('dogarrow').hidden = true;
   if ((osd.t -= dt) > 0) return; osd.t = 0.08;
-  const total = world.gates.length, lvOn = livOn(); $('osd-time').textContent = lvOn ? mmss(liv.clock) : total ? fmt(game.time) : ''; $('pips').style.visibility = lvOn ? 'hidden' : '';
+  const total = world.gates.length, lvOn = livOn();
+  const dailyCd = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
+  const timeEl = $('osd-time');
+  timeEl.textContent = lvOn ? mmss(liv.clock) : dailyCd ? fmt(viral.daily.timeLeft) : total ? fmt(game.time) : '';
+  timeEl.style.color = dailyCd && viral.daily.timeLeft <= 15 ? '#ff3b3b' : dailyCd && viral.daily.timeLeft <= 35 ? '#ffb020' : '';
+  $('pips').style.visibility = lvOn ? 'hidden' : '';
   $('osd-gates').innerHTML = lvOn ? `Service · <b>${liv.n}</b> livré${liv.n > 1 ? 's' : ''}` : total ? `Porte <b>${Math.min(game.next + 1, total)}</b>/${total}` : car ? 'Balade libre' : 'Vol libre';
   $('osd-mode').textContent = car ? 'Trottinette' : MODE_LABEL[settings.mode];
   $('osd-alt').textContent = car ? (d.drift ? 'Dérapage' : d.turbo ? 'Turbo' : '') : (world.city ? `Alt ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * city.col.S).toFixed(0)} m` : `Alt ${Math.max(0, d.pos.y - craftR()).toFixed(1)} m`);

@@ -17,6 +17,7 @@ import {
 import type {
   DailyFinishPayload,
   DailyResponse,
+  OfficialCourseId,
   PlayerRanked,
   StreetEntry,
   TarpinState,
@@ -33,6 +34,17 @@ const GRAND_TOUR_STAGES = [
   '17–19 · Palais Longchamp, La Friche & Saint-Charles',
   "20–21 · Passage dans l'arche de la Porte d'Aix",
   '22–24 · Le Panier, La Major & Sprint Vieux-Port',
+];
+
+const CORNICHE_STAGES = [
+  '01–02 · Envol du Stade Vélodrome & Toit Vague',
+  '03–05 · Avenue du Prado, Parc Borély & Statue de David',
+  '06–08 · Plages du Prado → Anse & Plage du Prophète',
+  '09–10 · Corniche Kennedy & Anse de la Fausse-Monnaie',
+  '11–13 · Passage SOUS l’Arche du Vallon des Auffes',
+  "14–16 · Armée d'Orient, Malmousque & Plage des Catalans",
+  '17–20 · Cap du Pharo, Fort Saint-Jean, MUCEM & La Major',
+  '21–24 · Docks, La Marseillaise & Sommet Tour CMA CGM',
 ];
 
 interface SpotCard {
@@ -131,76 +143,38 @@ const CURATED_SPOTS: SpotCard[] = [
 
 const DAILY_THEMES = [
   {
-    id: 'vieux-port-ombriere',
-    title: 'Slalom du Vieux-Port',
-    subtitle: 'Passez sous l’Ombrière et filez au ras des mâts à pleine vitesse',
-    level: 'global',
-    lieu: 'vieux-port',
-    craft: 'quad' as const,
-    ambiance: 'doree',
-    targetScore: 1200,
-    durationSec: 60,
-    spot: { x: -83, z: 75.8, yOffset: 10 },
-  },
-  {
-    id: 'plongeon-bonne-mere',
-    title: 'Plongeon de la Bonne Mère',
-    subtitle: 'Décollez de la colline de Vauban et enchaînez les plongeons vers le port',
-    level: 'global',
-    lieu: 'bonne-mere',
-    craft: 'quad' as const,
-    ambiance: 'crepuscule',
-    targetScore: 1500,
-    durationSec: 60,
-    spot: { x: -140.6, z: 389, yOffset: 24 },
-  },
-  {
-    id: 'soiree-velodrome',
-    title: 'Nuit au Vélodrome',
-    subtitle: 'Plongez dans l’arène illuminée et frôlez la couverture du stade',
+    id: 'corniche-velodrome-cma',
+    title: 'Chrono IA · La Corniche (Vélodrome → CMA CGM)',
+    subtitle: 'Décollage du Vélodrome, arche du Vallon des Auffes, Pharo, MUCEM et ascension finale de la tour CMA CGM avant 00:00 !',
     level: 'global',
     lieu: 'velodrome',
-    craft: 'quad' as const,
-    ambiance: 'match',
-    targetScore: 1400,
-    durationSec: 60,
-    spot: { x: 337.5, z: 747.1, yOffset: 18 },
-  },
-  {
-    id: 'rues-panier-major',
-    title: 'Rues du Panier & Major',
-    subtitle: 'Enchaînez les passages étroits entre les façades historiques',
-    level: 'global',
-    lieu: 'panier',
-    craft: 'quad' as const,
-    ambiance: 'matin',
-    targetScore: 1300,
-    durationSec: 60,
-    spot: { x: -230.9, z: -49, yOffset: 12 },
-  },
-  {
-    id: 'arches-vallon',
-    title: 'Arches du Vallon des Auffes',
-    subtitle: 'Passez sous le viaduc et rasez les flots de la Corniche',
-    level: 'global',
-    lieu: 'vallon-des-auffes',
-    craft: 'quad' as const,
-    ambiance: 'mistral',
-    targetScore: 1600,
-    durationSec: 60,
-    spot: { x: -560, z: 357, yOffset: 14 },
-  },
-  {
-    id: 'rue-italie-express',
-    title: "Sprint Rue d'Italie",
-    subtitle: 'Accès rapide : rase-mottes et frôlements au cœur du 6e arrondissement',
-    level: 'marseille',
-    lieu: 'rue-italie',
+    courseId: 'corniche-velodrome-cma' as OfficialCourseId,
+    mode: 'race' as const,
+    rivals: 2,
     craft: 'quad' as const,
     ambiance: 'doree',
-    targetScore: 1000,
-    durationSec: 60,
-    spot: { x: 0, z: 0, yOffset: 8 },
+    targetScore: 5000,
+    durationSec: 390,
+    km: 9.7,
+    gatesCount: 24,
+    spot: { x: 372.8, z: 767.2, yOffset: 10 },
+  },
+  {
+    id: 'grand-tour-chrono-ia',
+    title: 'Chrono IA · Grand Tour de Marseille',
+    subtitle: '24 portes de l’Ombrière à la Bonne Mère, Longchamp et l’arche de la Porte d’Aix contre le meilleur chrono IA !',
+    level: 'global',
+    lieu: 'vieux-port',
+    courseId: 'grand-tour-marseille' as OfficialCourseId,
+    mode: 'race' as const,
+    rivals: 2,
+    craft: 'quad' as const,
+    ambiance: 'mistral',
+    targetScore: 5000,
+    durationSec: 365,
+    km: 11.1,
+    gatesCount: 24,
+    spot: { x: -81.5, z: 93.6, yOffset: 10 },
   },
 ];
 
@@ -212,12 +186,7 @@ function utcDayKey(): string {
 }
 
 function localDailyChallenge(dateStr = utcDayKey()) {
-  let hash = 0;
-  for (let i = 0; i < dateStr.length; i++) {
-    hash = (hash * 31 + dateStr.charCodeAt(i)) | 0;
-  }
-  const idx = Math.abs(hash) % DAILY_THEMES.length;
-  return { date: dateStr, ...DAILY_THEMES[idx] };
+  return { date: dateStr, ...DAILY_THEMES[0] };
 }
 
 function computePlayerScore(p: Pick<PlayerRanked, 'style' | 'km' | 'eur' | 'sard'>): number {
@@ -334,6 +303,7 @@ export default function App() {
   const [streetQuery, setStreetQuery] = useState('');
   const [spotCraft, setSpotCraft] = useState<'quad' | 'car'>('quad');
   const raceCraft = 'quad' as const;                                        // the race is flown by drone (the plane was taken out on 2 December 2026)
+  const [selectedCourse, setSelectedCourse] = useState<OfficialCourseId>('corniche-velodrome-cma');
   const [raceRivals, setRaceRivals] = useState<number>(2);
   const [raceAmbiance, setRaceAmbiance] = useState<string>('doree');
   const [launchingId, setLaunchingId] = useState<string | null>(null);
@@ -588,18 +558,23 @@ export default function App() {
   };
 
   const handleLaunchGrandTour = async (opts?: {
+    courseId?: OfficialCourseId;
     craft?: 'quad';
     withRivals?: number;
     ambiance?: string;
+    countdown?: boolean;
   }) => {
     if (!window.__tarpin || launchingId) return;
-    setLaunchingId('grand-tour');
+    const cid = opts?.courseId ?? selectedCourse;
+    setLaunchingId(cid);
     setModal('none');
     try {
       await window.__tarpin.startDefaultRace({
+        courseId: cid,
         craft: opts?.craft ?? raceCraft,
         withRivals: opts?.withRivals ?? raceRivals,
         ambiance: opts?.ambiance ?? raceAmbiance,
+        countdown: !!opts?.countdown,
         startNow: true,
       });
     } finally {
@@ -634,6 +609,10 @@ export default function App() {
           score: dailyFinish.score,
           bestCombo: dailyFinish.bestCombo,
           maxKmh: dailyFinish.maxKmh,
+          timeSec: dailyFinish.timeSec,
+          timeLeft: dailyFinish.timeLeft,
+          gatesPassed: dailyFinish.gatesPassed,
+          won: dailyFinish.won,
           ghost: dailyFinish.ghost,
         }),
       });
@@ -652,9 +631,13 @@ export default function App() {
         score: dailyFinish.score,
         bestCombo: dailyFinish.bestCombo,
         maxKmh: dailyFinish.maxKmh,
+        timeSec: dailyFinish.timeSec,
+        timeLeft: dailyFinish.timeLeft,
+        gatesPassed: dailyFinish.gatesPassed,
+        won: dailyFinish.won,
         createdAt: new Date().toISOString(),
       });
-      bucket.runs.sort((a, b) => b.score - a.score || b.bestCombo - a.bestCombo);
+      bucket.runs.sort((a, b) => b.score - a.score || (a.timeSec ?? 9999) - (b.timeSec ?? 9999) || b.bestCombo - a.bestCombo);
       bucket.runs = bucket.runs.slice(0, 25);
 
       let isNewRecord = false;
@@ -716,11 +699,124 @@ export default function App() {
 
   const inFlight = gameState?.state === 'play' || gameState?.state === 'replay';
   const showMenuWidgets = !inFlight;
+  const isRaceCountdown = inFlight && !!gameState?.dailyActive && gameState?.dailyMode === 'race';
+  const stress = isRaceCountdown ? (gameState?.dailyStress ?? 0) : 0;
+  const cdLeft = gameState?.dailyTimeLeft ?? 0;
+  const cdTarget = Math.max(1, gameState?.dailyTargetSec ?? 390);
+  const cdCritical = isRaceCountdown && cdLeft <= 15 && !!gameState?.dailyRunning;
+  const cdWarn = isRaceCountdown && cdLeft <= 35 && !cdCritical && !!gameState?.dailyRunning;
+  const paceDelta = gameState?.dailyPaceDelta ?? 0;
+  const pilotPct = Math.min(100, Math.max(0, ((gameState?.gateNext ?? 0) / Math.max(1, gameState?.gateTotal ?? 24)) * 100));
+  const aiPct = Math.min(100, Math.max(0, ((cdTarget - cdLeft) / cdTarget) * 100));
+  const dailyAiTargetSec = dailyData?.challenge?.courseId === 'grand-tour-marseille'
+    ? (gameState?.grandTourAiBest ?? dailyData?.challenge?.durationSec ?? 365)
+    : (gameState?.cornicheAiBest ?? dailyData?.challenge?.durationSec ?? 390);
 
   return (
     <>
-      {/* Live Daily Challenge HUD Strip during active flight */}
-      {inFlight && gameState?.dailyActive && (
+      {/* Adrenaline Edge Vignette when AI Countdown tension rises */}
+      {isRaceCountdown && stress > 0.05 && (
+        <div
+          className={`pointer-events-none fixed inset-0 z-20 transition-opacity duration-150 ${cdCritical ? 'animate-pulse' : ''}`}
+          style={{
+            boxShadow: `inset 0 0 ${Math.round(65 + stress * 120)}px rgba(255, ${cdCritical ? 28 : 76}, ${cdCritical ? 28 : 18}, ${(0.18 + stress * 0.52).toFixed(2)})`,
+          }}
+        />
+      )}
+
+      {/* High-Stakes AI Countdown HUD Strip (New Défi du Jour) */}
+      {isRaceCountdown && gameState && (
+        <div className="pointer-events-none fixed top-3 left-1/2 z-30 w-[min(94vw,680px)] -translate-x-1/2">
+          <div
+            className={`pointer-events-auto overflow-hidden rounded border bg-[#091118]/94 text-[#f3efe4] shadow-2xl transition-colors ${
+              cdCritical
+                ? 'border-[#ff3b3b] shadow-[0_0_28px_rgba(255,59,59,0.55)]'
+                : cdWarn
+                  ? 'border-[#ffb020]'
+                  : 'border-[#ff7a1a]/75'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+              <div className="flex items-center gap-2.5">
+                <Flame className={`h-4 w-4 shrink-0 ${cdCritical ? 'animate-bounce text-[#ff3b3b]' : 'text-[#ff7a1a]'}`} />
+                <div
+                  className={`font-osd text-2xl font-bold tracking-tight tabular-nums leading-none ${
+                    cdCritical
+                      ? 'text-[#ff3b3b]'
+                      : cdWarn
+                        ? 'text-[#ffb020]'
+                        : 'text-[#ffd23a]'
+                  }`}
+                >
+                  {formatRaceTime(cdLeft)}
+                </div>
+                {!gameState.dailyRunning ? (
+                  <span className="rounded bg-[#ff7a1a] px-2 py-0.5 font-osd text-[10px] font-bold uppercase tracking-wider text-[#091118]">
+                    Décollez · Chrono armé
+                  </span>
+                ) : (
+                  <span
+                    className={`rounded px-2 py-0.5 font-osd text-xs font-bold tabular-nums uppercase ${
+                      paceDelta <= 0
+                        ? 'bg-[#123326] text-[#86dba8]'
+                        : 'bg-[#3b1218] text-[#ff5c5c]'
+                    }`}
+                  >
+                    {paceDelta <= 0
+                      ? `−${Math.abs(paceDelta).toFixed(1)}s IA`
+                      : `+${Math.abs(paceDelta).toFixed(1)}s IA`}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5 text-xs font-osd">
+                {gameState.nextGateName && (
+                  <span className="hidden sm:inline font-display text-sm font-bold uppercase tracking-wide text-[#f3efe4]">
+                    {gameState.nextGateName}
+                  </span>
+                )}
+                <span className="text-[#86dba8] tabular-nums">
+                  {Math.min((gameState.gateNext ?? 0) + 1, gameState.gateTotal ?? 24)}/{gameState.gateTotal ?? 24}
+                </span>
+                {(gameState.iaTotal ?? 1) > 1 && (
+                  <span className="rounded border border-[#2b4558] bg-[#142736] px-1.5 py-0.5 text-[11px] text-[#35d4ff] tabular-nums">
+                    {gameState.iaRank === 1 ? '1er' : `${gameState.iaRank}e`}/{gameState.iaTotal}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => window.__tarpin?.finishDailyEarly()}
+                  className="rounded border border-[#2b4558] bg-[#142736] px-2 py-0.5 text-[11px] uppercase tracking-wider text-[#9fb2bf] hover:border-[#ff7a1a] hover:text-[#f3efe4]"
+                >
+                  Stop
+                </button>
+              </div>
+            </div>
+
+            {/* Live YOU vs AI Progress Duel Bar */}
+            <div className="relative h-2 w-full bg-[#132230]">
+              <div
+                className="absolute inset-y-0 left-0 bg-[#35d4ff]/45 transition-all duration-100"
+                style={{ width: `${aiPct.toFixed(1)}%` }}
+              />
+              <div
+                className={`absolute inset-y-0 left-0 transition-all duration-100 ${
+                  pilotPct >= aiPct ? 'bg-[#86dba8]' : 'bg-[#ff7a1a]'
+                }`}
+                style={{ width: `${pilotPct.toFixed(1)}%` }}
+              />
+              <div
+                className="absolute top-0 bottom-0 w-1 bg-[#ff3b3b] shadow-[0_0_8px_#ff3b3b]"
+                style={{ left: `calc(${aiPct.toFixed(1)}% - 2px)` }}
+                title="Rythme meilleur temps IA"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Legacy Style Daily HUD Strip (fallback if style mode) */}
+      {inFlight && gameState?.dailyActive && gameState?.dailyMode !== 'race' && (
         <div className="pointer-events-none fixed top-3 left-1/2 z-30 -translate-x-1/2">
           <div className="pointer-events-auto flex items-center gap-4 rounded border border-[#ff7a1a]/60 bg-[#091118]/92 px-4 py-1.5 text-[#f3efe4] shadow-lg">
             <div className="flex items-center gap-2">
@@ -738,14 +834,6 @@ export default function App() {
               <span className="text-[#9fb2bf]">SCORE </span>
               <span className="text-[#86dba8]">{gameState.dailyScore}</span>
             </div>
-            {gameState.hasGhost && (
-              <>
-                <div className="h-4 w-px bg-[#2b4558] hidden sm:block" />
-                <div className="hidden font-osd text-xs text-[#35d4ff] sm:block">
-                  FANTÔME : {gameState.ghostPilot || '#1'}
-                </div>
-              </>
-            )}
             <button
               type="button"
               onClick={() => window.__tarpin?.finishDailyEarly()}
@@ -757,7 +845,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Live Grand Tour Checkpoint Strip during active race flight */}
+      {/* Live Official Course Checkpoint Strip during normal race flight */}
       {inFlight && !gameState?.dailyActive && gameState?.play === 'course' && gameState?.nextGateName && (
         <div className="pointer-events-none fixed top-3 left-1/2 z-30 -translate-x-1/2">
           <div className="flex items-center gap-3 rounded border border-[#86dba8]/60 bg-[#091118]/90 px-4 py-1.5 text-[#f3efe4] shadow-lg">
@@ -781,25 +869,25 @@ export default function App() {
         <div className="pointer-events-none fixed top-4 right-4 z-30 hidden md:flex items-center gap-1.5 rounded border border-[#2b4558]/90 bg-[#080f16]/94 p-1.5 shadow-xl">
           <button
             type="button"
-            onClick={() => setModal('grand-tour')}
-            title="Circuit officiel Grand Tour de Marseille (24 portes)"
-            className="pointer-events-auto flex items-center gap-1.5 rounded bg-[#142736] px-3 py-1.5 font-osd text-xs uppercase tracking-wider text-[#86dba8] transition hover:bg-[#86dba8] hover:text-[#080f16]"
-          >
-            <Flag className="h-3.5 w-3.5 shrink-0" />
-            <span>Grand Tour{gameState?.grandTourBest ? ` · ${formatRaceTime(gameState.grandTourBest)}` : ''}</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => {
               refreshDaily();
               setModal('daily');
             }}
-            title="Défi du Jour avec drone fantôme"
-            className="pointer-events-auto flex items-center gap-1.5 rounded px-3 py-1.5 font-osd text-xs uppercase tracking-wider text-[#ff7a1a] transition hover:bg-[#142736] hover:text-[#ffd23a]"
+            title="Nouveau Défi du Jour : Contre-la-montre IA sur La Corniche (Vélodrome → Tour CMA CGM)"
+            className="pointer-events-auto flex items-center gap-1.5 rounded bg-[#ff7a1a] px-3 py-1.5 font-osd text-xs font-bold uppercase tracking-wider text-[#080f16] transition hover:bg-[#ff9447]"
           >
             <Flame className="h-3.5 w-3.5 shrink-0" />
-            <span>Défi du Jour</span>
+            <span>Défi du Jour · {formatClock(dailyAiTargetSec)}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setModal('grand-tour')}
+            title="Circuits officiels : La Corniche (Vélodrome → CMA CGM) & Grand Tour de Marseille"
+            className="pointer-events-auto flex items-center gap-1.5 rounded bg-[#142736] px-3 py-1.5 font-osd text-xs uppercase tracking-wider text-[#86dba8] transition hover:bg-[#86dba8] hover:text-[#080f16]"
+          >
+            <Flag className="h-3.5 w-3.5 shrink-0" />
+            <span>Circuits{gameState?.cornicheBest ? ` · ${formatRaceTime(gameState.cornicheBest)}` : gameState?.grandTourBest ? ` · ${formatRaceTime(gameState.grandTourBest)}` : ''}</span>
           </button>
 
           <button
@@ -1157,7 +1245,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 3: DÉFI DU JOUR & DRONE FANTÔME */}
+      {/* MODAL 3: NOUVEAU DÉFI DU JOUR (CONTRE-LA-MONTRE IA) */}
       {modal === 'daily' && dailyData && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
@@ -1166,11 +1254,11 @@ export default function App() {
             if (e.key === 'Escape') setModal('none');
           }}
         >
-          <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded border border-[#ff7a1a]/70 bg-[#091118] text-[#f3efe4] shadow-2xl">
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded border border-[#ff7a1a]/80 bg-[#091118] text-[#f3efe4] shadow-2xl">
             <div className="flex items-start justify-between border-b border-[#2b4558] bg-[#142736] px-5 py-4">
               <div>
                 <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#ff7a1a]">
-                  Défi du Jour · {dailyData.challenge.date}
+                  Défi du Jour · Contre-la-montre IA · {dailyData.challenge.date}
                 </div>
                 <h2 className="font-display text-3xl font-black uppercase">
                   {dailyData.challenge.title}
@@ -1190,23 +1278,44 @@ export default function App() {
 
             <div className="overflow-y-auto p-5 space-y-4">
               <div className="grid grid-cols-3 gap-2.5 text-center font-osd tabular-nums">
-                <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                  <div className="text-[11px] uppercase text-[#9fb2bf]">Chrono</div>
-                  <div className="mt-0.5 text-xl text-[#ffd23a]">
-                    {dailyData.challenge.durationSec} s
+                <div className="rounded border border-[#ff3b3b]/50 bg-[#1e1217] p-3">
+                  <div className="text-[11px] uppercase text-[#ff7a7a]">Temps IA à battre</div>
+                  <div className="mt-0.5 text-2xl font-bold text-[#ffd23a]">
+                    {formatRaceTime(dailyAiTargetSec)}
                   </div>
                 </div>
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                  <div className="text-[11px] uppercase text-[#9fb2bf]">Objectif</div>
+                  <div className="text-[11px] uppercase text-[#9fb2bf]">Parcours</div>
                   <div className="mt-0.5 text-xl text-[#86dba8]">
-                    {dailyData.challenge.targetScore} pts
+                    {dailyData.challenge.gatesCount ?? 24} portes · {dailyData.challenge.km ?? 9.7} km
                   </div>
                 </div>
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                  <div className="text-[11px] uppercase text-[#9fb2bf]">Fantôme #1</div>
+                  <div className="text-[11px] uppercase text-[#9fb2bf]">Rivaux IA</div>
                   <div className="mt-0.5 truncate text-sm text-[#35d4ff]">
-                    {dailyData.ghostPilot || 'Place libre !'}
+                    {dailyData.ghostPilot ? `Fantôme ${dailyData.ghostPilot}` : `${dailyData.challenge.rivals ?? 2} IA Fort en live`}
                   </div>
+                </div>
+              </div>
+
+              <div className="rounded border border-[#ff7a1a]/40 bg-[#141a22] p-3.5 text-xs text-[#d6dfe5] leading-relaxed">
+                <strong className="font-osd uppercase tracking-wider text-[#ff7a1a]">Règle haute tension : </strong>
+                Le compte à rebours se déclenche dès votre décollage du Stade Vélodrome, calibré sur le meilleur temps IA. Enchaînez les 24 portes le long de la Corniche — dont le passage <b>sous l’arche du Vallon des Auffes</b> — jusqu’au sommet de la <b>Tour CMA CGM</b> avant <b>00:00.00</b> !
+              </div>
+
+              <div>
+                <div className="mb-2 font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
+                  Étapes clés · Vélodrome → Tour CMA CGM
+                </div>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {(dailyData.challenge.courseId === 'grand-tour-marseille' ? GRAND_TOUR_STAGES : CORNICHE_STAGES).map((stage) => (
+                    <div
+                      key={stage}
+                      className="rounded border border-[#2b4558] bg-[#0c1822] px-3 py-1.5 font-osd text-[11px] text-[#f3efe4]"
+                    >
+                      {stage}
+                    </div>
+                  ))}
                 </div>
               </div>
 
@@ -1216,7 +1325,7 @@ export default function App() {
                 </div>
                 {dailyData.leaderboard.length === 0 ? (
                   <div className="rounded border border-[#2b4558] bg-[#0c1822] p-4 text-center text-sm text-[#9fb2bf]">
-                    Aucun chrono enregistré aujourd’hui. Signez le premier vol pour devenir le Drone Fantôme #1 à battre !
+                    Personne n’a encore battu le chrono IA aujourd’hui. Soyez le premier à franchir la Tour CMA CGM avant 00:00 !
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -1232,9 +1341,18 @@ export default function App() {
                           <span className="font-body font-semibold text-[#f3efe4]">
                             {run.pilotName}
                           </span>
+                          {run.won && (
+                            <span className="rounded bg-[#123326] px-1.5 py-0.5 text-[10px] uppercase text-[#86dba8]">
+                              IA Battue
+                            </span>
+                          )}
                         </div>
-                        <div className="flex items-center gap-4 text-xs">
-                          <span className="text-[#9fb2bf]">×{run.bestCombo}</span>
+                        <div className="flex items-center gap-3 text-xs">
+                          {typeof run.timeSec === 'number' && run.won ? (
+                            <span className="text-[#ffd23a]">{formatRaceTime(run.timeSec)}</span>
+                          ) : typeof run.gatesPassed === 'number' ? (
+                            <span className="text-[#9fb2bf]">{run.gatesPassed}/24 portes</span>
+                          ) : null}
                           <span className="text-[#9fb2bf]">{run.maxKmh} km/h</span>
                           <span className="text-sm text-[#86dba8]">{run.score} pts</span>
                         </div>
@@ -1258,8 +1376,8 @@ export default function App() {
                   onClick={handleLaunchDaily}
                   className="flex items-center gap-2 rounded bg-[#ff7a1a] px-5 py-2.5 font-osd text-sm font-bold uppercase tracking-wider text-[#091118] hover:bg-[#ff9447]"
                 >
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>Lancer le Défi ({dailyData.challenge.durationSec}s)</span>
+                  <Flame className="h-4 w-4 fill-current" />
+                  <span>Battre l’IA ({formatClock(dailyAiTargetSec)})</span>
                 </button>
               </div>
             </div>
@@ -1267,7 +1385,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 4: RÉSULTAT DÉFI DU JOUR & PARTAGE VIRAL */}
+      {/* MODAL 4: RÉSULTAT DÉFI DU JOUR (IA BATTUE vs TEMPS ÉCOULÉ) */}
       {modal === 'daily-result' && dailyFinish && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
@@ -1276,14 +1394,30 @@ export default function App() {
             if (e.key === 'Escape') setModal('none');
           }}
         >
-          <div className="w-full max-w-lg rounded border border-[#ff7a1a] bg-[#091118] p-5 text-[#f3efe4] shadow-2xl">
+          <div
+            className={`w-full max-w-lg rounded border bg-[#091118] p-5 text-[#f3efe4] shadow-2xl ${
+              dailyFinish.won ? 'border-[#86dba8]' : 'border-[#ff3b3b]'
+            }`}
+          >
             <div className="flex items-start justify-between">
               <div>
-                <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#ff7a1a]">
-                  Run Terminé · {dailyFinish.challenge.title}
+                <div
+                  className={`font-osd text-xs uppercase tracking-[0.14em] ${
+                    dailyFinish.won ? 'text-[#86dba8]' : 'text-[#ff5c5c]'
+                  }`}
+                >
+                  {dailyFinish.mode === 'race'
+                    ? dailyFinish.won
+                      ? `CHRONO IA BATTU · ${dailyFinish.challenge.title}`
+                      : `TEMPS ÉCOULÉ · ${dailyFinish.challenge.title}`
+                    : `Run Terminé · ${dailyFinish.challenge.title}`}
                 </div>
                 <h2 className="font-display text-4xl font-black uppercase">
-                  {dailyFinish.score} Points de Style
+                  {dailyFinish.mode === 'race'
+                    ? dailyFinish.won
+                      ? `IA Battue ! −${(dailyFinish.timeLeft ?? 0).toFixed(2)} s`
+                      : `Stoppé à ${dailyFinish.gatesPassed ?? 0}/${dailyFinish.gatesTotal ?? 24} portes`
+                    : `${dailyFinish.score} Points de Style`}
                 </h2>
               </div>
               <button
@@ -1297,17 +1431,29 @@ export default function App() {
 
             <div className="mt-4 grid grid-cols-3 gap-2.5 text-center font-osd tabular-nums">
               <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                <div className="text-[11px] uppercase text-[#9fb2bf]">Combo Max</div>
-                <div className="mt-0.5 text-2xl text-[#ffd23a]">×{dailyFinish.bestCombo}</div>
+                <div className="text-[11px] uppercase text-[#9fb2bf]">
+                  {dailyFinish.mode === 'race' ? 'Votre Chrono' : 'Combo Max'}
+                </div>
+                <div className="mt-0.5 text-2xl text-[#ffd23a]">
+                  {dailyFinish.mode === 'race'
+                    ? formatRaceTime(dailyFinish.timeSec ?? 0)
+                    : `×${dailyFinish.bestCombo}`}
+                </div>
               </div>
               <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
                 <div className="text-[11px] uppercase text-[#9fb2bf]">Pointe</div>
                 <div className="mt-0.5 text-2xl text-[#86dba8]">{dailyFinish.maxKmh} km/h</div>
               </div>
               <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                <div className="text-[11px] uppercase text-[#9fb2bf]">Objectif</div>
-                <div className="mt-0.5 text-lg text-[#f3efe4]">
-                  {dailyFinish.score >= dailyFinish.challenge.targetScore ? 'VALIDÉ' : `${dailyFinish.challenge.targetScore} pts`}
+                <div className="text-[11px] uppercase text-[#9fb2bf]">
+                  {dailyFinish.mode === 'race' ? 'Chrono IA' : 'Objectif'}
+                </div>
+                <div className="mt-0.5 text-xl text-[#f3efe4]">
+                  {dailyFinish.mode === 'race'
+                    ? formatRaceTime(dailyFinish.targetSec ?? 390)
+                    : dailyFinish.score >= dailyFinish.challenge.targetScore
+                      ? 'VALIDÉ'
+                      : `${dailyFinish.challenge.targetScore} pts`}
                 </div>
               </div>
             </div>
@@ -1335,14 +1481,14 @@ export default function App() {
                   className="flex w-full items-center justify-center gap-2 rounded bg-[#ff7a1a] py-2.5 font-osd text-sm font-bold uppercase tracking-wider text-[#091118] hover:bg-[#ff9447] disabled:opacity-50"
                 >
                   <Flag className="h-4 w-4" />
-                  <span>{submitting ? 'Publication…' : 'Publier & Sauver Fantôme'}</span>
+                  <span>{submitting ? 'Publication…' : dailyFinish.won ? 'Publier Chrono & Fantôme' : 'Enregistrer ma tentative'}</span>
                 </button>
               </form>
             ) : (
               <div className="mt-4 rounded border border-[#86dba8] bg-[#142736] p-3 text-center font-osd text-sm text-[#86dba8]">
                 {submitResult.isNewRecord
                   ? 'NOUVEAU RECORD ! Votre vol est maintenant le Drone Fantôme #1 à battre.'
-                  : 'Score publié au classement du jour et ajouté à votre profil pilote !'}
+                  : 'Résultat publié au classement du jour et ajouté à votre profil pilote !'}
               </div>
             )}
 
@@ -1352,7 +1498,11 @@ export default function App() {
                 onClick={() =>
                   window.__tarpin?.exportPostcard({
                     title: `DÉFI DU JOUR · ${dailyFinish.challenge.title.toUpperCase()}`,
-                    scoreText: `${dailyFinish.score} PTS · COMBO ×${dailyFinish.bestCombo}`,
+                    scoreText: dailyFinish.mode === 'race'
+                      ? dailyFinish.won
+                        ? `IA BATTUE · ${formatRaceTime(dailyFinish.timeSec ?? 0)}`
+                        : `${dailyFinish.gatesPassed ?? 0}/24 PORTES · ${dailyFinish.maxKmh} KM/H`
+                      : `${dailyFinish.score} PTS · COMBO ×${dailyFinish.bestCombo}`,
                   })
                 }
                 className="flex items-center justify-center gap-1.5 rounded border border-[#2b4558] bg-[#142736] px-3 py-2 font-osd text-xs uppercase text-[#f3efe4] hover:border-[#ff7a1a]"
@@ -1371,159 +1521,216 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleLaunchDaily}
-                className="flex items-center justify-center gap-1.5 rounded border border-[#ff7a1a] bg-[#0c1822] px-3 py-2 font-osd text-xs uppercase text-[#ff7a1a] hover:bg-[#ff7a1a] hover:text-[#091118]"
+                className="flex items-center justify-center gap-1.5 rounded border border-[#ff7a1a] bg-[#0c1822] px-3 py-2 font-osd text-xs font-bold uppercase text-[#ff7a1a] hover:bg-[#ff7a1a] hover:text-[#091118]"
               >
                 <Play className="h-3.5 w-3.5" />
-                <span>Rejouer</span>
+                <span>Revanche</span>
               </button>
             </div>
           </div>
         </div>
       )}
-      {/* MODAL 5: GRAND TOUR DE MARSEILLE (CIRCUIT PAR DÉFAUT 24 PORTES) */}
-      {modal === 'grand-tour' && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
-          onKeyDown={(e) => {
-            e.stopPropagation();
-            if (e.key === 'Escape') setModal('none');
-          }}
-        >
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded border border-[#86dba8]/70 bg-[#091118] text-[#f3efe4] shadow-2xl">
-            <div className="flex items-start justify-between border-b border-[#2b4558] bg-[#142736] px-5 py-4">
-              <div>
-                <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#86dba8]">
-                  Circuit Officiel par Défaut · 24 Portes · 11,1 km
-                </div>
-                <h2 className="font-display text-3xl font-black uppercase">
-                  Grand Tour de Marseille
-                </h2>
-                <p className="mt-1 text-sm text-[#9fb2bf]">
-                  Départ sous l’Ombrière, rase-mottes sur le Vieux-Port, ascension de la Bonne Mère, Palais Longchamp, La Friche et passage dans l’arche de la Porte d’Aix.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModal('none')}
-                className="rounded border border-[#2b4558] p-2 text-[#9fb2bf] hover:border-[#86dba8] hover:text-[#f3efe4]"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
 
-            <div className="overflow-y-auto p-5 space-y-4">
-              <div className="grid grid-cols-3 gap-2.5 text-center font-osd tabular-nums">
-                <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                  <div className="text-[11px] uppercase text-[#ffd23a]">Médaille d’Or</div>
-                  <div className="mt-0.5 text-xl text-[#ffd23a]">
-                    06:00
-                  </div>
-                </div>
-                <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                  <div className="text-[11px] uppercase text-[#cfd6da]">Argent</div>
-                  <div className="mt-0.5 text-xl text-[#cfd6da]">
-                    07:15
-                  </div>
-                </div>
-                <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                  <div className="text-[11px] uppercase text-[#9fb2bf]">Votre Record</div>
-                  <div className="mt-0.5 text-xl text-[#86dba8]">
-                    {gameState?.grandTourBest ? formatRaceTime(gameState.grandTourBest) : '—'}
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-2 font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
-                  Tracé des 24 portes · sans coupure
-                </div>
-                <div className="grid gap-1.5 sm:grid-cols-2">
-                  {GRAND_TOUR_STAGES.map((stage) => (
-                    <div
-                      key={stage}
-                      className="rounded border border-[#2b4558] bg-[#0c1822] px-3 py-1.5 font-osd text-xs text-[#f3efe4]"
-                    >
-                      {stage}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
+      {/* MODAL 5: CIRCUITS OFFICIELS (LA CORNICHE + GRAND TOUR DE MARSEILLE) */}
+      {modal === 'grand-tour' && (() => {
+        const isCorniche = selectedCourse === 'corniche-velodrome-cma';
+        const stages = isCorniche ? CORNICHE_STAGES : GRAND_TOUR_STAGES;
+        const bestSec = isCorniche ? gameState?.cornicheBest : gameState?.grandTourBest;
+        const aiSec = isCorniche ? (gameState?.cornicheAiBest ?? 390) : (gameState?.grandTourAiBest ?? 365);
+        return (
+          <div
+            className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape') setModal('none');
+            }}
+          >
+            <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded border border-[#86dba8]/70 bg-[#091118] text-[#f3efe4] shadow-2xl">
+              <div className="flex items-start justify-between border-b border-[#2b4558] bg-[#142736] px-5 py-4">
                 <div>
-                  <div className="mb-1.5 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
-                    Rivaux IA (Drone)
+                  <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#86dba8]">
+                    {isCorniche
+                      ? 'Nouveau Circuit Littoral · 24 Portes · 9,7 km · 8 Quartiers'
+                      : 'Circuit Officiel · 24 Portes · 11,1 km'}
                   </div>
-                  <div className="flex overflow-hidden rounded border border-[#2b4558] bg-[#142736]">
-                    {[0, 1, 2, 3].map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        disabled={false}
-                        onClick={() => setRaceRivals(n)}
-                        className={`flex-1 py-2 font-osd text-xs uppercase transition disabled:opacity-40 ${
-                          raceRivals === n
-                            ? 'bg-[#ff7a1a] font-bold text-[#091118]'
-                            : 'text-[#9fb2bf] hover:text-[#f3efe4]'
-                        }`}
-                      >
-                        {n === 0 ? 'Solo' : `${n} IA`}
-                      </button>
-                    ))}
-                  </div>
+                  <h2 className="font-display text-3xl font-black uppercase">
+                    {isCorniche ? 'La Corniche · Vélodrome → CMA CGM' : 'Grand Tour de Marseille'}
+                  </h2>
+                  <p className="mt-1 text-sm text-[#9fb2bf]">
+                    {isCorniche
+                      ? 'Décollage depuis la pelouse du Vélodrome, plages du Prado, David, Prophète, passage sous l’arche du Vallon des Auffes, Pharo, MUCEM, La Major et final vertical au sommet de la Tour CMA CGM.'
+                      : 'Départ sous l’Ombrière, rase-mottes sur le Vieux-Port, ascension de la Bonne Mère, Palais Longchamp, La Friche et passage dans l’arche de la Porte d’Aix.'}
+                  </p>
                 </div>
-
-                <div>
-                  <div className="mb-1.5 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
-                    Ciel
-                  </div>
-                  <div className="flex overflow-hidden rounded border border-[#2b4558] bg-[#142736]">
-                    {(
-                      [
-                        ['doree', 'Doré'],
-                        ['mistral', 'Mistral'],
-                        ['crepuscule', 'Soir'],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setRaceAmbiance(id)}
-                        className={`flex-1 py-2 font-osd text-xs uppercase transition ${
-                          raceAmbiance === id
-                            ? 'bg-[#ffd23a] font-bold text-[#091118]'
-                            : 'text-[#9fb2bf] hover:text-[#f3efe4]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setModal('none')}
-                  className="rounded border border-[#2b4558] px-4 py-2.5 font-osd text-xs uppercase tracking-wider text-[#9fb2bf] hover:text-[#f3efe4]"
+                  className="rounded border border-[#2b4558] p-2 text-[#9fb2bf] hover:border-[#86dba8] hover:text-[#f3efe4]"
                 >
-                  Fermer
+                  <X className="h-5 w-5" />
                 </button>
-                <button
-                  type="button"
-                  disabled={!!launchingId}
-                  onClick={() => handleLaunchGrandTour()}
-                  className="flex items-center gap-2 rounded bg-[#86dba8] px-5 py-2.5 font-osd text-sm font-bold uppercase tracking-wider text-[#091118] hover:bg-[#9fe8bd]"
-                >
-                  <Flag className="h-4 w-4" />
-                  <span>Lancer le Grand Tour (24 portes)</span>
-                </button>
+              </div>
+
+              <div className="overflow-y-auto p-5 space-y-4">
+                {/* Official Course Switcher */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCourse('corniche-velodrome-cma')}
+                    className={`rounded border p-3 text-left transition ${
+                      isCorniche
+                        ? 'border-[#ff7a1a] bg-[#1e2630]'
+                        : 'border-[#2b4558] bg-[#0c1822] hover:border-[#86dba8]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-osd text-[10px] uppercase tracking-wider">
+                      <span className="text-[#ff7a1a]">Nouveau · Défi du Jour</span>
+                      <span className="text-[#9fb2bf]">9,7 km</span>
+                    </div>
+                    <div className="mt-0.5 font-display text-xl font-bold uppercase text-[#f3efe4]">
+                      La Corniche (Vélodrome → CMA CGM)
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCourse('grand-tour-marseille')}
+                    className={`rounded border p-3 text-left transition ${
+                      !isCorniche
+                        ? 'border-[#86dba8] bg-[#142736]'
+                        : 'border-[#2b4558] bg-[#0c1822] hover:border-[#86dba8]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-osd text-[10px] uppercase tracking-wider">
+                      <span className="text-[#86dba8]">Classique</span>
+                      <span className="text-[#9fb2bf]">11,1 km</span>
+                    </div>
+                    <div className="mt-0.5 font-display text-xl font-bold uppercase text-[#f3efe4]">
+                      Grand Tour de Marseille
+                    </div>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5 text-center font-osd tabular-nums">
+                  <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
+                    <div className="text-[11px] uppercase text-[#ffd23a]">Médaille d’Or</div>
+                    <div className="mt-0.5 text-xl text-[#ffd23a]">
+                      {isCorniche ? '06:15' : '06:00'}
+                    </div>
+                  </div>
+                  <div className="rounded border border-[#ff3b3b]/50 bg-[#1e1217] p-3">
+                    <div className="text-[11px] uppercase text-[#ff7a7a]">Meilleur IA</div>
+                    <div className="mt-0.5 text-xl text-[#ff7a1a]">
+                      {formatRaceTime(aiSec)}
+                    </div>
+                  </div>
+                  <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
+                    <div className="text-[11px] uppercase text-[#9fb2bf]">Votre Record</div>
+                    <div className="mt-0.5 text-xl text-[#86dba8]">
+                      {bestSec ? formatRaceTime(bestSec) : '—'}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-2 font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
+                    Tracé des 24 portes · sans coupure
+                  </div>
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {stages.map((stage) => (
+                      <div
+                        key={stage}
+                        className="rounded border border-[#2b4558] bg-[#0c1822] px-3 py-1.5 font-osd text-xs text-[#f3efe4]"
+                      >
+                        {stage}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <div className="mb-1.5 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
+                      Rivaux IA (Drone)
+                    </div>
+                    <div className="flex overflow-hidden rounded border border-[#2b4558] bg-[#142736]">
+                      {[0, 1, 2, 3].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setRaceRivals(n)}
+                          className={`flex-1 py-2 font-osd text-xs uppercase transition ${
+                            raceRivals === n
+                              ? 'bg-[#ff7a1a] font-bold text-[#091118]'
+                              : 'text-[#9fb2bf] hover:text-[#f3efe4]'
+                          }`}
+                        >
+                          {n === 0 ? 'Solo' : `${n} IA`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
+                      Ciel
+                    </div>
+                    <div className="flex overflow-hidden rounded border border-[#2b4558] bg-[#142736]">
+                      {(
+                        [
+                          ['doree', 'Doré'],
+                          ['mistral', 'Mistral'],
+                          ['crepuscule', 'Soir'],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setRaceAmbiance(id)}
+                          className={`flex-1 py-2 font-osd text-xs uppercase transition ${
+                            raceAmbiance === id
+                              ? 'bg-[#ffd23a] font-bold text-[#091118]'
+                              : 'text-[#9fb2bf] hover:text-[#f3efe4]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setModal('none')}
+                    className="rounded border border-[#2b4558] px-4 py-2.5 font-osd text-xs uppercase tracking-wider text-[#9fb2bf] hover:text-[#f3efe4]"
+                  >
+                    Fermer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!!launchingId}
+                    onClick={() => handleLaunchGrandTour({ courseId: selectedCourse, countdown: false })}
+                    className="flex items-center gap-2 rounded border border-[#86dba8] bg-[#142736] px-4 py-2.5 font-osd text-xs font-bold uppercase tracking-wider text-[#86dba8] hover:bg-[#86dba8] hover:text-[#091118]"
+                  >
+                    <Flag className="h-4 w-4" />
+                    <span>Course au Chrono</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!!launchingId}
+                    onClick={() => handleLaunchGrandTour({ courseId: selectedCourse, countdown: true })}
+                    className="flex items-center gap-2 rounded bg-[#ff7a1a] px-5 py-2.5 font-osd text-sm font-bold uppercase tracking-wider text-[#091118] hover:bg-[#ff9447]"
+                  >
+                    <Flame className="h-4 w-4 fill-current" />
+                    <span>Défi Chrono IA ({formatClock(aiSec)})</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </>
   );
 }

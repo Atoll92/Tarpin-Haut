@@ -1,3 +1,5 @@
+export type OfficialCourseId = 'grand-tour-marseille' | 'corniche-velodrome-cma';
+
 export interface TarpinState {
   state: 'menu' | 'play' | 'paused' | 'replay';
   city: boolean;
@@ -18,7 +20,13 @@ export interface TarpinState {
   eur: number;
   sard: number;
   dailyActive: boolean;
+  dailyMode?: 'race' | 'style';
+  dailyCourseId?: OfficialCourseId;
   dailyTimeLeft: number;
+  dailyTargetSec?: number;
+  dailyPaceDelta?: number;
+  dailyStress?: number;
+  dailyRunning?: boolean;
   dailyScore: number;
   dailyTitle: string;
   hasGhost: boolean;
@@ -26,8 +34,14 @@ export interface TarpinState {
   gateNext?: number;
   gateTotal?: number;
   nextGateName?: string;
+  activeCourseId?: OfficialCourseId;
   grandTourBest?: number;
+  cornicheBest?: number;
+  grandTourAiBest?: number;
+  cornicheAiBest?: number;
   iaRivals?: number;
+  iaRank?: number;
+  iaTotal?: number;
 }
 
 export interface PlayerRanked {
@@ -50,10 +64,15 @@ export interface DailyChallenge {
   subtitle: string;
   level: string;
   lieu: string;
+  courseId?: OfficialCourseId;
+  mode?: 'race' | 'style';
+  rivals?: number;
   craft: 'quad' | 'plane' | 'car';
   ambiance: string;
   targetScore: number;
   durationSec: number;
+  km?: number;
+  gatesCount?: number;
   spot?: { x: number; z: number; yOffset: number };
 }
 
@@ -63,6 +82,10 @@ export interface DailyRun {
   score: number;
   bestCombo: number;
   maxKmh: number;
+  timeSec?: number;
+  timeLeft?: number;
+  gatesPassed?: number;
+  won?: boolean;
   createdAt: string;
 }
 
@@ -75,6 +98,13 @@ export interface DailyResponse {
 
 export interface DailyFinishPayload {
   challenge: DailyChallenge;
+  mode?: 'race' | 'style';
+  won?: boolean;
+  timeSec?: number;
+  targetSec?: number;
+  timeLeft?: number;
+  gatesPassed?: number;
+  gatesTotal?: number;
   score: number;
   bestCombo: number;
   maxKmh: number;
@@ -102,10 +132,12 @@ export interface TarpinBridge {
     startNow?: boolean;
   }): Promise<void>;
   startDefaultRace(opts?: {
+    courseId?: OfficialCourseId;
     craft?: 'quad' | 'plane' | 'car';
     withRivals?: number | null;
     ambiance?: string;
     startNow?: boolean;
+    countdown?: boolean;
   }): Promise<void>;
   startDailyChallenge(dailyData: DailyResponse): Promise<void>;
   stopDailyChallenge(): void;

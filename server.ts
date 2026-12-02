@@ -9,76 +9,38 @@ const isProd = process.env.NODE_ENV === 'production';
 
 const DAILY_THEMES = [
   {
-    id: 'vieux-port-ombriere',
-    title: 'Slalom du Vieux-Port',
-    subtitle: 'Passez sous l’Ombrière et filez au ras des mâts à pleine vitesse',
-    level: 'global',
-    lieu: 'vieux-port',
-    craft: 'quad',
-    ambiance: 'doree',
-    targetScore: 1200,
-    durationSec: 60,
-    spot: { x: -83, z: 75.8, yOffset: 10 },
-  },
-  {
-    id: 'plongeon-bonne-mere',
-    title: 'Plongeon de la Bonne Mère',
-    subtitle: 'Décollez de la colline de Vauban et enchaînez les plongeons vers le port',
-    level: 'global',
-    lieu: 'bonne-mere',
-    craft: 'quad',
-    ambiance: 'crepuscule',
-    targetScore: 1500,
-    durationSec: 60,
-    spot: { x: -140.6, z: 389, yOffset: 24 },
-  },
-  {
-    id: 'soiree-velodrome',
-    title: 'Nuit au Vélodrome',
-    subtitle: 'Plongez dans l’arène illuminée et frôlez la couverture du stade',
+    id: 'corniche-velodrome-cma',
+    title: 'Chrono IA · La Corniche (Vélodrome → CMA CGM)',
+    subtitle: 'Décollage du Vélodrome, arche du Vallon des Auffes, Pharo, MUCEM et ascension finale de la tour CMA CGM avant 00:00 !',
     level: 'global',
     lieu: 'velodrome',
-    craft: 'quad',
-    ambiance: 'match',
-    targetScore: 1400,
-    durationSec: 60,
-    spot: { x: 337.5, z: 747.1, yOffset: 18 },
-  },
-  {
-    id: 'rues-panier-major',
-    title: 'Rues du Panier & Major',
-    subtitle: 'Enchaînez les passages étroits entre les façades historiques',
-    level: 'global',
-    lieu: 'panier',
-    craft: 'quad',
-    ambiance: 'matin',
-    targetScore: 1300,
-    durationSec: 60,
-    spot: { x: -230.9, z: -49, yOffset: 12 },
-  },
-  {
-    id: 'arches-vallon',
-    title: 'Arches du Vallon des Auffes',
-    subtitle: 'Passez sous le viaduc et rasez les flots de la Corniche',
-    level: 'global',
-    lieu: 'vallon-des-auffes',
-    craft: 'quad',
-    ambiance: 'mistral',
-    targetScore: 1600,
-    durationSec: 60,
-    spot: { x: -560, z: 357, yOffset: 14 },
-  },
-  {
-    id: 'rue-italie-express',
-    title: "Sprint Rue d'Italie",
-    subtitle: 'Accès rapide : rase-mottes et frôlements au cœur du 6e arrondissement',
-    level: 'marseille',
-    lieu: 'rue-italie',
+    courseId: 'corniche-velodrome-cma',
+    mode: 'race',
+    rivals: 2,
     craft: 'quad',
     ambiance: 'doree',
-    targetScore: 1000,
-    durationSec: 60,
-    spot: { x: 0, z: 0, yOffset: 8 },
+    targetScore: 5000,
+    durationSec: 390,
+    km: 9.7,
+    gatesCount: 24,
+    spot: { x: 372.8, z: 767.2, yOffset: 10 },
+  },
+  {
+    id: 'grand-tour-chrono-ia',
+    title: 'Chrono IA · Grand Tour de Marseille',
+    subtitle: '24 portes de l’Ombrière à la Bonne Mère, Longchamp et l’arche de la Porte d’Aix contre le meilleur chrono IA !',
+    level: 'global',
+    lieu: 'vieux-port',
+    courseId: 'grand-tour-marseille',
+    mode: 'race',
+    rivals: 2,
+    craft: 'quad',
+    ambiance: 'mistral',
+    targetScore: 5000,
+    durationSec: 365,
+    km: 11.1,
+    gatesCount: 24,
+    spot: { x: -81.5, z: 93.6, yOffset: 10 },
   },
 ];
 
@@ -100,6 +62,10 @@ interface DailyRun {
   score: number;
   bestCombo: number;
   maxKmh: number;
+  timeSec?: number;
+  timeLeft?: number;
+  gatesPassed?: number;
+  won?: boolean;
   createdAt: string;
 }
 
@@ -175,12 +141,8 @@ function utcDayKey(): string {
 }
 
 function dailyChallengeFor(dateStr: string) {
-  let hash = 0;
-  for (let i = 0; i < dateStr.length; i++) {
-    hash = (hash * 31 + dateStr.charCodeAt(i)) | 0;
-  }
-  const idx = Math.abs(hash) % DAILY_THEMES.length;
-  return { date: dateStr, ...DAILY_THEMES[idx] };
+  // Featured flagship Défi du Jour: La Corniche Vélodrome -> Tour CMA CGM AI Countdown!
+  return { date: dateStr, ...DAILY_THEMES[0] };
 }
 
 function sanitizePilotId(raw: unknown): string {
@@ -306,6 +268,10 @@ async function startServer() {
     const score = Math.max(0, Math.min(500000, Math.round(Number(body.score) || 0)));
     const bestCombo = Math.max(1, Math.min(99, Math.round(Number(body.bestCombo) || 1)));
     const maxKmh = Math.max(0, Math.min(400, Math.round(Number(body.maxKmh) || 0)));
+    const timeSec = Number.isFinite(Number(body.timeSec)) ? Math.max(0, Math.min(3600, Number(body.timeSec))) : undefined;
+    const timeLeft = Number.isFinite(Number(body.timeLeft)) ? Math.max(0, Math.min(3600, Number(body.timeLeft))) : undefined;
+    const gatesPassed = Number.isFinite(Number(body.gatesPassed)) ? Math.max(0, Math.min(64, Math.round(Number(body.gatesPassed)))) : undefined;
+    const won = typeof body.won === 'boolean' ? body.won : undefined;
 
     if (score <= 0) {
       return res.status(400).json({ error: 'Score invalide' });
@@ -323,9 +289,13 @@ async function startServer() {
       score,
       bestCombo,
       maxKmh,
+      timeSec,
+      timeLeft,
+      gatesPassed,
+      won,
       createdAt: new Date().toISOString(),
     });
-    bucket.runs.sort((a, b) => b.score - a.score || b.bestCombo - a.bestCombo);
+    bucket.runs.sort((a, b) => b.score - a.score || (a.timeSec ?? 9999) - (b.timeSec ?? 9999) || b.bestCombo - a.bestCombo);
     bucket.runs = bucket.runs.slice(0, 25);
 
     let isNewRecord = false;

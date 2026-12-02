@@ -5863,6 +5863,7 @@ function cosquerSign(wM, hM) {                                               // 
 function buildVillaMed(M, g, K) {                                            // the Villa Méditerranée: a white C, its top floor thrown 36 m out over a basin, towards the open sea (north-north-west); +X is that way
   const { std, mk, box, obb } = K, H = M.top - M.base, L = M.len, W = M.wid, back = Math.min(24, L * 0.4), th = 5.6;
   const white = std(0xf1f0ea, 0.55), gl = mucemGlass(L - 6, 1.9, 1, { base: '#18222b' }), tip = mucemGlass(W - 5, 3.4, 1, { base: '#1d2a34' }), hall = mucemGlass(W - 8, 6.5, 1, { base: '#1f2b33' });
+  for (const [m, c, v] of [[gl, 0xf2f6ff, 1.25], [tip, 0xf2f6ff, 1.1], [hall, 0xffe2b8, 0.7]]) { m.emissive = new THREE.Color(c); m.emissiveIntensity = 0; amb.night.push({ mat: m, key: 'emissiveIntensity', day: 0, night: v }); }      // at dusk the flying floor glows a cold white from inside, the hall warmer (Matthieu Colin's picture)
   box(g, back, H, W, -L / 2 + back / 2, 0, 0, white);                                                                 // the upright part, landward
   box(g, L, th, W, 0, H - th, 0, white);                                                                              // the flying floor
   box(g, L - 6, 1.9, W + 0.16, 0, H - th + 1.9, 0, [white, white, white, white, gl, gl]); box(g, 0.2, 3.4, W - 5, L / 2 + 0.02, H - th + 1.1, 0, [tip, tip, white, white, white, white]);
@@ -5977,7 +5978,9 @@ function districtFirst(id) {
 /* A level opened on another district than its first does not know its own start nor its course: both are in the first district's pack,
    and are taken from it the day that one is built. */
 function districtAdopt(d) {
-  if (!dist.pending || !d.state) return; dist.pending = false; const H = d.state.data.head, C = d.state.col, o = d.off;
+  if (!dist.pending || !d.state) return; dist.pending = false;
+  if (typeof officialCourse !== 'undefined' && officialCourse.cur !== GRAND_TOUR.id) return;
+  const H = d.state.data.head, C = d.state.col, o = d.off;
   const builtC = cityCoursesFor(world.cityId, H, C, o[0], o[1], true), courses = builtC.courses, list = isCar() ? courses.ground : courses.air, sp0 = isCar() ? builtC.spawns.ground : builtC.spawns.air;
   world.courseSpawns = builtC.spawns;
   if (circIsOn()) circ.keep = courses; else { world.courses = courses; setGates(list); }
@@ -6045,6 +6048,7 @@ function districtUpdate(dt) {
   if ((dist.t -= dt) > 0) return; dist.t = 0.35;
   // Never freeze mid-race by downloading/building neighbouring districts when the entire course lies inside the active district
   if (raceContainedInCurrentDistrict()) return;
+  const nearM = !freeRoam() && game.state === 'play' ? 920 : dist.near;
   let builtOne = false;
   for (let i = 0; i < L.length; i++) {
     const d = L[i];
@@ -6057,7 +6061,7 @@ function districtUpdate(dt) {
       if (gd < gap) gap = gd;
     }
     if (d.state) { if (i !== 0 && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } continue; }
-    if (gap > dist.near) continue;
+    if (gap > nearM) continue;
     if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } continue; }
     if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.08; break; }
     if (!builtOne) { districtBuild(i); builtOne = true; dist.t = 0.5; break; }
@@ -7101,8 +7105,12 @@ const CIRC = { MIN: 2, MAX: 12, MAXPRO: 64, R_AIR: 0.5, R_SOL: 0.45, BACK: 5, LE
 const GRAND_TOUR = {
   id: 'grand-tour-marseille',
   title: 'Grand Tour de Marseille',
+  shortTitle: 'Grand Tour',
   km: 11.1,
   spawn: [-81.5, 93.6],
+  spawnDistrict: 0,
+  spawnFallbackY: -3.2,
+  aiBestSec: 365,
   medals: {
     quad: { or: 360, argent: 435, bronze: 540 },
   },
@@ -7133,19 +7141,147 @@ const GRAND_TOUR = {
     [-124, 0.9, 89, 1.042, 'Arrivée Vieux-Port'],
   ],
 };
-function cityCoursesFor(which, H, C, ox = 0, oz = 0, useGrandTour = true) {
+/* Curated 24-gate Corniche seafront course (9.7 km real scale, 8 contiguous coastal districts):
+   Stade Vélodrome pitch launch -> over the white wave roof -> Avenue du Prado -> Parc Borély -> Statue de David -> Plages du Prado
+   -> Plage du Prophète -> Corniche Kennedy -> Anse de la Fausse-Monnaie -> straight through the middle open stone arch of
+   Viaduc du Vallon des Auffes -> Monument aux Héros de l'Armée d'Orient -> Anse de Malmousque -> Plage des Catalans
+   -> Cap du Pharo -> Fort Saint-Jean & MUCEM -> Esplanade J4 -> Cathédrale de la Major -> Les Docks · La Joliette
+   -> Quai d'Arenc -> Tour La Marseillaise -> vertical climb finale atop Tour CMA CGM (147 m). */
+const CORNICHE_TOUR = {
+  id: 'corniche-velodrome-cma',
+  title: 'La Corniche · Vélodrome → CMA CGM',
+  shortTitle: 'La Corniche',
+  km: 9.7,
+  spawn: [372.8, 767.2],
+  spawnDistrict: 1,
+  spawnFallbackY: -1.28,
+  aiBestSec: 390,
+  medals: {
+    quad: { or: 375, argent: 445, bronze: 540 },
+  },
+  gates: [
+    [370.0, 16.5, 771.0, -0.635, 'Envol du Vélodrome'],
+    [334.0, 20.0, 822.0, -0.615, 'Toit du Vélodrome'],
+    [215.0, 7.5, 912.0, -0.923, 'Avenue du Prado'],
+    [78.0, 6.0, 972.0, -1.158, 'Parc Borély'],
+    [-54.0, 2.2, 1008.0, -1.305, 'Statue de David · Prado'],
+    [-170.0, 1.2, 955.0, -1.999, 'Plages du Prado'],
+    [-275.0, 1.6, 842.0, -2.393, 'Anse du Prophète'],
+    [-365.0, 2.4, 720.0, -2.506, 'Plage du Prophète'],
+    [-454.0, 4.2, 585.0, -2.559, 'Corniche Kennedy'],
+    [-614.0, 7.2, 456.0, -2.249, 'Anse de la Fausse-Monnaie'],
+    [-588.0, 1.4, 346.0, 2.909, 'Entrée Vallon des Auffes'],
+    [-561.53, -1.95, 361.89, 1.023, 'Arche du Vallon des Auffes'],
+    [-551.3, 2.4, 368.1, 1.025, 'Port du Vallon des Auffes'],
+    [-578.0, 5.6, 330.0, -2.530, "Héros de l'Armée d'Orient"],
+    [-578.0, 2.4, 238.0, 3.142, 'Anse de Malmousque'],
+    [-522.0, 4.2, 182.0, 2.356, 'Plage des Catalans'],
+    [-448.0, 10.2, 122.0, 2.252, 'Cap du Pharo'],
+    [-366.0, 5.0, 62.0, 2.202, 'Fort Saint-Jean & MUCEM'],
+    [-348.0, 5.2, -6.0, 2.883, 'Esplanade J4 · Paquebot'],
+    [-298.0, 9.5, -78.0, 2.535, 'Cathédrale de la Major'],
+    [-274.0, 8.5, -245.0, 2.999, 'Les Docks · La Joliette'],
+    [-268.0, 15.5, -395.0, 3.102, "Quai d'Arenc"],
+    [-264.0, 26.5, -432.0, 3.034, 'Tour La Marseillaise'],
+    [-276.6, 36.2, -470.6, -2.826, 'Sommet Tour CMA CGM'],
+  ],
+};
+const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR];
+const officialCourse = { cur: GRAND_TOUR.id };
+function officialCourseById(id) {
+  return OFFICIAL_COURSES.find((c) => c.id === id) || GRAND_TOUR;
+}
+function activeOfficialCourse() {
+  return officialCourseById(officialCourse.cur);
+}
+function officialCourseBestKey(courseId, craft) {
+  const c = officialCourseById(courseId);
+  if (c.id === GRAND_TOUR.id) return `drone-bureau-record-ville-global-${craft}`;
+  return `drone-bureau-record-ville-global-${c.id}-${craft}`;
+}
+function officialAiBestSec(courseOrId) {
+  const c = typeof courseOrId === 'string' ? officialCourseById(courseOrId) : (courseOrId || activeOfficialCourse());
+  let best = c.aiBestSec || 365;
+  try {
+    const saved = parseFloat(store.get('tarpin-ia-best-' + c.id) || '0');
+    if (Number.isFinite(saved) && saved >= 60 && saved < best) best = saved;
+  } catch { /* ignore */ }
+  return Math.round(best * 10) / 10;
+}
+function officialRecordAiTime(courseId, sec) {
+  const c = officialCourseById(courseId);
+  if (!Number.isFinite(sec) || sec < 60 || sec > c.aiBestSec * 1.5) return;
+  const cur = officialAiBestSec(c);
+  if (sec < cur) {
+    try { store.set('tarpin-ia-best-' + c.id, sec.toFixed(2)); } catch { /* ignore */ }
+  }
+}
+function officialGateSplits(course, totalSec) {
+  const sp = course.spawn;
+  const pts = [[sp[0], course.spawnFallbackY || 0, sp[1]], ...course.gates.map((g) => [g[0], g[1], g[2]])];
+  const cum = [];
+  let sum = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    sum += Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    cum.push(sum);
+  }
+  const tot = Math.max(1e-3, sum);
+  return cum.map((d) => (d / tot) * totalSec);
+}
+function cityCoursesFor(which, H, C, ox = 0, oz = 0, useGrandTour = true, courseOverride = null) {
   const gate = (g, r, lift) => ({ pos: [g[0] + ox, lift === undefined ? g[1] : C.groundAt(g[0], g[2]) + lift, g[2] + oz], yaw: g[3], r, name: g[4] || '' });
   const isGT = useGrandTour && which === 'global';
-  const air = (isGT ? GRAND_TOUR.gates : H.air).map((g) => gate(g, 0.5));
+  const course = isGT ? (courseOverride || activeOfficialCourse()) : null;
+  const air = isGT
+    ? course.gates.map((g) => ({ pos: [g[0], g[1], g[2]], yaw: g[3], r: 0.5, name: g[4] || '' }))
+    : H.air.map((g) => gate(g, 0.5));
   const ground = H.car.map((g) => gate(g, 0.45, 0.45));
-  const spAir = isGT ? GRAND_TOUR.spawn : H.spawn;
-  const spGround = H.spawn;
-  const mkSpawn = (sp, list) => {
-    const pos = new V3(sp[0] + ox, C.groundAt(sp[0], sp[1]), sp[1] + oz);
-    const yaw = list[0] ? Math.atan2(-(list[0].pos[0] - pos.x), -(list[0].pos[2] - pos.z)) : 0;
+  const mkSpawnAir = () => {
+    if (!isGT) {
+      const sp = H.spawn, pos = new V3(sp[0] + ox, C.groundAt(sp[0], sp[1]), sp[1] + oz);
+      const yaw = air[0] ? Math.atan2(-(air[0].pos[0] - pos.x), -(air[0].pos[2] - pos.z)) : 0;
+      return { pos, yaw };
+    }
+    const sp = course.spawn;
+    const inThis = dist.list ? dist.cur === (course.spawnDistrict || 0) : true;
+    const gx = sp[0] - (inThis ? ox : 0), gz = sp[1] - (inThis ? oz : 0);
+    const gy = inThis && C ? C.groundAt(gx, gz) : (course.spawnFallbackY ?? -1.5);
+    const pos = new V3(sp[0], gy, sp[1]);
+    const yaw = air[0] ? Math.atan2(-(air[0].pos[0] - pos.x), -(air[0].pos[2] - pos.z)) : 0;
     return { pos, yaw };
   };
-  return { courses: { air, ground }, spawns: { air: mkSpawn(spAir, air), ground: mkSpawn(spGround, ground) } };
+  const mkSpawnGround = () => {
+    const sp = H.spawn, pos = new V3(sp[0] + ox, C.groundAt(sp[0], sp[1]), sp[1] + oz);
+    const yaw = ground[0] ? Math.atan2(-(ground[0].pos[0] - pos.x), -(ground[0].pos[2] - pos.z)) : 0;
+    return { pos, yaw };
+  };
+  return { courses: { air, ground }, spawns: { air: mkSpawnAir(), ground: mkSpawnGround() } };
+}
+async function selectOfficialCourse(courseId, quiet = false) {
+  const c = officialCourseById(courseId);
+  officialCourse.cur = c.id;
+  if (!world.city || world.cityId !== 'global') return c;
+  const targetDist = c.spawnDistrict || 0;
+  if (dist.list && dist.cur !== targetDist) {
+    const L = dist.list;
+    const far = !L[targetDist].data;
+    if (far) loadBegin(L[targetDist].name.split(' · ')[0]);
+    try { await districtGoto(targetDist); } finally { if (far) loadEnd(); }
+  }
+  const H = city.data.head, C = city.col, o = city.off;
+  const builtC = cityCoursesFor('global', H, C, o.x, o.z, true, c);
+  world.courseSpawns = builtC.spawns;
+  if (circIsOn()) circOff();
+  world.courses = builtC.courses;
+  const list = isCar() ? world.courses.ground : world.courses.air;
+  const sp0 = isCar() ? world.courseSpawns.ground : world.courseSpawns.air;
+  setGates(list);
+  depart.home.copy(sp0.pos); depart.homeYaw = sp0.yaw; world.bed.copy(depart.home);
+  depart.at = null; depart.label = '';
+  world.spawn.pos.copy(sp0.pos); world.spawn.yaw = sp0.yaw;
+  if (!quiet && game.state !== 'play') { recClear(); resetRun(); openMenu('menu'); }
+  return c;
 }
 const circ = { mine: { sol: false, gates: [] }, recu: null, cur: null, course: null, keep: null, group: new THREE.Group() };
 scene.add(circ.group); GAME_KEYS.add('KeyX'); GAME_KEYS.add('Backspace'); GAME_KEYS.add('KeyV');
@@ -8179,7 +8315,7 @@ function ecranFrame(dt) { fosdFrame(dt); miniFrame(dt); }
      roof were read on a satellite view (looked at, not copied): from the north end, the stage wall, the gymnasium some 45 m in, the lifts and
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
-const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815] }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140] }, 'global-c2': { orient: [1716, 1717] } };
+const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815] }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
   for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
@@ -8194,6 +8330,7 @@ function colinExtras(D, G, S, Bs, segs) {
   if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); }
   if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); }
   if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); }
+  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
 function colinFrac(G, S, b) {
@@ -8437,6 +8574,54 @@ function colinOrient(G, S, bA, bB, segs) {
   solid(s0, s1, gm - gap / 2, gm + gap / 2, 0, top * 0.5);
 }
 
+/* ------------------------------------------------------------------ La Porte Bleue (PietriArchitectes, quais d'Arenc), 2 December 2026
+   Finished in September 2023, after the LiDAR: the pack has only the bare car park where it stands, at the foot of La Marseillaise. Its
+   outline is the building of OpenStreetMap (way 722707045, « Tour La Porte Bleue », read through Nominatim), in metres of global-n1 (x east,
+   y north). After Street View (October 2024, looked at, nothing copied) and the press of its delivery: 17 storeys, some 53 m to the roof,
+   behind 414 white precast concrete vaults, one a bay and a storey, round-headed, deep; on the narrow fronts a great arch over three bays and
+   two storeys (the « porte ») two thirds of the way up; above the roof one more row of open vaults against the sky. Here: on each wall
+   a skin of glass and white slabs, and in front of it two skins of white concrete cut out by their alpha (the vault's face, and half a metre
+   behind it its reveal, a shade darker, its opening a little wider), the row of the crown with nothing behind, a flat roof. It collides as one box. */
+const PB_RING = [[-279.9, -657.0], [-271.9, -671.2], [-276.1, -673.8], [-268.6, -686.1], [-264.3, -683.7], [-255.6, -697.7], [-239.5, -690.5], [-259.6, -645.3]];
+function colinPorteBleue(G, S, y0, segs) {
+  const u = 1 / S, R = PB_RING.map(([x, y]) => [x * u, -y * u]), n = R.length, FL = 17, fh = 3.1, hM = FL * fh, hW = hM * u, CROWN = fh, ppm = 10;
+  const rnd = (k) => { const v = Math.sin(k * 12.9898 + 7.233) * 43758.5453; return v - Math.floor(v); };
+  const arch = (g, x0, y1, w, h) => { const r = w / 2; g.beginPath(); g.moveTo(x0, y1); g.lineTo(x0, y1 - h + r); g.arc(x0 + r, y1 - h + r, r, Math.PI, 0); g.lineTo(x0 + w, y1); g.closePath(); g.fill(); };      // a round-headed opening, its foot at y1
+  const face = new THREE.MeshStandardMaterial({ color: 0xf4f2ec, roughness: 0.75, alphaTest: 0.5, side: THREE.DoubleSide }), reveal = new THREE.MeshStandardMaterial({ color: 0xd9d5cc, roughness: 0.85, alphaTest: 0.5, side: THREE.DoubleSide });
+  let len0 = 0, th = 0;
+  for (let i = 0; i < n; i++) {
+    const a = R[i], c = R[(i + 1) % n], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz), lenM = len * S; if (lenM > len0) { len0 = lenM; th = Math.atan2(dz, dx); }
+    const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
+    const yaw = Math.atan2(nx, nz), mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2, cols = Math.max(1, Math.round(lenM / 3.4)), narrow = lenM > 14 && lenM < 26;
+    // ---- the glass behind: dark panes in light frames, a white slab at each floor, rooms lit at night
+    const W = Math.round(lenM * ppm), H = Math.round(hM * ppm), bw = W / cols, rh = H / FL, ga = newCanvas(W, H), g = ga.getContext('2d'), em = newCanvas(W, H), y = em.getContext('2d');
+    const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#6f8597'); gr.addColorStop(1, '#2e3a44'); g.fillStyle = gr; g.fillRect(0, 0, W, H); y.fillStyle = '#000'; y.fillRect(0, 0, W, H);
+    for (let f = 0; f < FL; f++) { const yy = H - (f + 1) * rh;
+      for (let k = 0; k < cols; k++) { const id = i * 7717 + f * 97 + k, x0 = k * bw; g.fillStyle = '#cfd3d4'; g.fillRect(x0 + bw * 0.5 - 1, yy, 2, rh);
+        if (rnd(id) < 0.3) { g.fillStyle = 'rgba(232,230,222,0.6)'; g.fillRect(x0 + bw * 0.15, yy + rh * 0.1, bw * 0.7, rh * (0.2 + rnd(id + 0.5) * 0.4)); }                // a curtain half drawn
+        if (rnd(id + 0.71) < 0.45) { y.fillStyle = `rgba(255,${222 + Math.floor(rnd(id + 0.2) * 28)},${176 + Math.floor(rnd(id + 0.9) * 60)},${0.45 + rnd(id + 0.3) * 0.55})`; y.fillRect(x0 + bw * 0.15, yy + rh * 0.15, bw * 0.7, rh * 0.75); } }
+      g.fillStyle = '#ecebe6'; g.fillRect(0, yy + rh - rh * 0.1, W, rh * 0.1); }
+    const glass = new THREE.MeshStandardMaterial({ map: toTex(ga, true, false), roughness: 0.25, metalness: 0.4, envMapIntensity: 1.1, emissive: 0xffffff, emissiveMap: toTex(em, true, false), emissiveIntensity: 0 }); amb.night.push({ mat: glass, key: 'emissiveIntensity', day: 0, night: 0.85 });
+    { const m = new THREE.Mesh(new THREE.PlaneGeometry(len, hW), glass); m.position.set(mx + nx * 0.15 * u, y0 + hW / 2, mz + nz * 0.15 * u); m.rotation.y = yaw; m.receiveShadow = true; G.add(m); }
+    // ---- the vaults: two skins cut out by their alpha, the crown row above the roof
+    const HV = Math.round((hM + CROWN) * ppm), rows = FL + 1;
+    for (const [mat, off, t] of [[face, 1.6, 0.13], [reveal, 0.9, 0.07]]) {
+      const ca = newCanvas(W, HV), q = ca.getContext('2d'); q.fillStyle = '#fff'; q.fillRect(0, 0, W, HV); q.globalCompositeOperation = 'destination-out'; q.fillStyle = '#000';
+      const big = narrow && cols >= 4, bk0 = Math.floor(cols / 2) - 1, bf0 = 11;                                                                    // the great arch: three bays, storeys 11 and 12
+      for (let f = 0; f < rows; f++) { const foot = HV - f * rh - rh * 0.07;
+        for (let k = 0; k < cols; k++) { if (big && f >= bf0 && f <= bf0 + 1 && k >= bk0 && k <= bk0 + 2) continue; arch(q, k * bw + bw * t, foot, bw * (1 - 2 * t), rh * (0.93 - t * 0.6)); } }
+      if (big) arch(q, bk0 * bw + bw * t, HV - bf0 * rh - rh * 0.07, bw * (3 - 2 * t), rh * (1.93 - t * 0.6));
+      const tex = toTex(ca, true, false); tex.anisotropy = ANISO; const lm = new THREE.MeshStandardMaterial({ color: mat.color, roughness: mat.roughness, alphaMap: tex, alphaTest: 0.5, side: THREE.DoubleSide });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(len + 2 * off * u, (hM + CROWN) * u), lm); m.position.set(mx + nx * off * u, y0 + (hM + CROWN) * u / 2, mz + nz * off * u); m.rotation.y = yaw; m.castShadow = true; m.receiveShadow = true; G.add(m);
+    }
+  }
+  // ---- the roof, its parapet hidden behind the crown; the tower collides as one box round its outline
+  const sh = new THREE.Shape(R.map(([x, z]) => new THREE.Vector2(x, -z))), rg = new THREE.ShapeGeometry(sh); rg.rotateX(-Math.PI / 2);
+  const roof = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ color: 0xbdb8ae, roughness: 0.9 })); roof.position.y = y0 + hW; roof.receiveShadow = true; G.add(roof);
+  const ca = Math.cos(th), sa = Math.sin(th); let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9; for (const [x, z] of R) { const p = x * ca + z * sa, w = -x * sa + z * ca; a0 = Math.min(a0, p); a1 = Math.max(a1, p); b0 = Math.min(b0, w); b1 = Math.max(b1, w); }
+  const pm = (a0 + a1) / 2, wm = (b0 + b1) / 2; segs.push(['obb', pm * ca - wm * sa, pm * sa + wm * ca, y0, y0 + hW + CROWN * u, (a1 - a0) / 2 + 1.6 * u, (b1 - b0) / 2 + 1.6 * u, ca, sa]);
+}
+
 /* === 41-ia.js === */
 /* ------------------------------------------------------------------ AI rivals: drones that race the course beside the pilot
    In a race over a city (a circuit of one's own, one received by link, or the level's own course), up to three AI drones take the start
@@ -8590,7 +8775,7 @@ function iaStep(b, R, h) {
   b.prev.copy(P); P.addScaledVector(V, h); collideSphere(P, IA.R, b.hit);
   const g = R.gates[b.next]; if (!g || b.state !== 'fly') return;                     // its own next gate, crossed the way the pilot's are
   const s0 = _iaV.copy(b.prev).sub(g.pos).dot(g.n), s1 = _iaV.copy(P).sub(g.pos).dot(g.n);
-  if (s0 * s1 < 0) { _iaV.copy(b.prev).lerp(P, s0 / (s0 - s1)); if (_iaV.distanceTo(g.pos) < g.r * 0.95) { b.next++; b.gT = b.t; if (b.next >= R.gates.length) { b.state = 'done'; b.time = b.t; } } }
+  if (s0 * s1 < 0) { _iaV.copy(b.prev).lerp(P, s0 / (s0 - s1)); if (_iaV.distanceTo(g.pos) < g.r * 0.95) { b.next++; b.gT = b.t; if (b.next >= R.gates.length) { b.state = 'done'; b.time = b.t; if (!b.sim && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, b.time); } } }
 }
 
 /* ---- self-play: simulated laps, nothing drawn, a few milliseconds a frame */
@@ -8617,6 +8802,7 @@ function* iaTrainGen(R, lvl) {
     sig = sig.map((s, k) => Math.max(IA.SIG[k] * 0.15, Math.sqrt(top.reduce((a, e) => a + (e[1][k] - mu[k]) ** 2, 0) / top.length) * 1.2 + s * 0.2));
   }
   if (best && best.t > 0 && (!kept || best.c < kept.c)) store.set(iaStoreKey(), JSON.stringify({ p: best.p.map((v) => +v.toFixed(3)), c: +best.c.toFixed(2), t: +best.t.toFixed(2) }));
+  if (best && best.t > 0 && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, best.t);
   const k = iaParams(); ia.trainTxt = k ? `Rivaux entraînés sur ce parcours · meilleur tour d'essai ${fmt(k.t)}` : 'Les rivaux n\'ont pas trouvé de tour sans faute : ils courront avec leurs réglages de base';
   for (const b of ia.bots) b.p = k ? k.p : IA.DEF;
   return best;
@@ -8865,8 +9051,17 @@ const viral = {
   trails: null,
   daily: {
     active: false,
+    mode: 'race',
+    courseId: 'corniche-velodrome-cma',
     challenge: null,
+    targetSec: 390,
     timeLeft: 0,
+    gateSplits: null,
+    paceDelta: 0,
+    stress: 0,
+    won: false,
+    lastTickStep: -1,
+    lastWarnMark: 999,
     startStyle: 0,
     ghostFrames: null,
     ghostPilot: '',
@@ -9064,6 +9259,22 @@ function ensureGhostMesh() {
   return g;
 }
 
+function dailyStressTickAudio(left, stress) {
+  if (!audio.ctx) return;
+  if (left <= 5) {
+    // Urgent double-time cockpit countdown beeps under 5s
+    blip(1080 + (5 - left) * 90, 0.065, 'square', 0.14, 920, 0, 0.45);
+    blip(72, 0.12, 'sine', 0.22, 42, 0, 0.35);
+  } else if (left <= 15) {
+    // Heartbeat thump + crisp cockpit tick every second under 15s
+    blip(880, 0.045, 'triangle', 0.11, 780, 0, 0.4);
+    blip(64, 0.14, 'sine', 0.18 + stress * 0.1, 38, 0, 0.3);
+  } else if (left <= 30) {
+    // Subtle pulse every 2 seconds under 30s
+    blip(620, 0.04, 'sine', 0.07, 560, 0, 0.35);
+  }
+}
+
 function updateDailyGhost(dt) {
   const D = viral.daily;
   const inReplay = game.state === 'replay';
@@ -9072,24 +9283,106 @@ function updateDailyGhost(dt) {
     return;
   }
   if (!inReplay && !D.finished) {
-    D.elapsed += dt;
-    D.timeLeft = Math.max(0, D.timeLeft - dt);
-    D.recTimer += dt;
-    if (D.recTimer >= 0.1 && D.recFrames.length < 700 && drone.state === 'fly') {
-      D.recTimer = 0;
-      D.recFrames.push([
-        +D.elapsed.toFixed(2),
-        +drone.pos.x.toFixed(3),
-        +drone.pos.y.toFixed(3),
-        +drone.pos.z.toFixed(3),
-        +drone.quat.x.toFixed(3),
-        +drone.quat.y.toFixed(3),
-        +drone.quat.z.toFixed(3),
-        +drone.quat.w.toFixed(3),
-      ]);
-    }
-    if (D.timeLeft <= 0) {
-      finishDailyChallenge();
+    if (D.mode === 'race') {
+      // In race countdown mode, clock starts ticking the instant the drone lifts off (matching game.time & AI pacer!)
+      if (game.running) {
+        const prevLeft = D.timeLeft;
+        D.elapsed = game.time;
+        D.timeLeft = Math.max(0, D.targetSec - game.time);
+
+        // Compute continuous pace delta against AI split pace
+        const totalGates = world.gates.length || 24;
+        if (D.gateSplits && D.gateSplits.length === totalGates) {
+          const gIdx = clamp(game.next, 0, totalGates - 1);
+          const prevSplit = gIdx > 0 ? D.gateSplits[gIdx - 1] : 0;
+          const nextSplit = D.gateSplits[gIdx];
+          let frac = 0;
+          const g = world.gates[gIdx];
+          if (g) {
+            const p0 = gIdx > 0 ? world.gates[gIdx - 1].pos : world.spawn.pos;
+            const segLen = Math.max(1, p0.distanceTo(g.pos));
+            frac = clamp(1 - drone.pos.distanceTo(g.pos) / segLen, 0, 1);
+          }
+          const expectedNow = lerp(prevSplit, nextSplit, frac);
+          D.paceDelta = game.time - expectedNow;
+        }
+
+        // Compute stress intensity (0..1) from clock pressure + falling behind AI pace
+        const clockStress = D.timeLeft <= 5 ? 1
+          : D.timeLeft <= 15 ? 0.65 + 0.35 * (1 - (D.timeLeft - 5) / 10)
+          : D.timeLeft <= 35 ? 0.25 + 0.4 * (1 - (D.timeLeft - 15) / 20)
+          : D.timeLeft <= 60 ? 0.12 * (1 - (D.timeLeft - 35) / 25)
+          : 0;
+        const paceStress = D.paceDelta > 2 ? clamp((D.paceDelta - 2) / 14, 0, 0.55) : 0;
+        D.stress = clamp(Math.max(clockStress, paceStress), 0, 1);
+
+        // Milestone dramatic banners
+        for (const mark of [60, 30, 15, 10]) {
+          if (prevLeft > mark && D.timeLeft <= mark && D.lastWarnMark > mark) {
+            D.lastWarnMark = mark;
+            const msg = mark === 60 ? 'DERNIÈRE MINUTE · POUSSEZ !'
+              : mark === 30 ? '30 SECONDES ! ACCÉLÈRE !'
+              : mark === 15 ? '15 SECONDES · TOUT DONNER !'
+              : '10 SECONDES !';
+            showBanner(`${mark} s RESTANTES`, msg, 1.5, 'bad');
+            if (audio.ctx) blip(mark <= 15 ? 980 : 660, 0.18, 'sawtooth', 0.14, 520, 0, 0.5);
+          }
+        }
+
+        // Rhythmic heartbeat & cockpit countdown ticks
+        const step = D.timeLeft <= 5 ? Math.floor(D.timeLeft * 2)
+          : D.timeLeft <= 15 ? Math.floor(D.timeLeft)
+          : D.timeLeft <= 30 ? Math.floor(D.timeLeft / 2)
+          : -1;
+        if (step >= 0 && step !== D.lastTickStep && D.timeLeft > 0) {
+          D.lastTickStep = step;
+          dailyStressTickAudio(D.timeLeft, D.stress);
+        }
+
+        // Record compact ghost frames (every 0.5s, up to 900 frames = 450s)
+        D.recTimer += dt;
+        if (D.recTimer >= 0.5 && D.recFrames.length < 900 && drone.state === 'fly') {
+          D.recTimer = 0;
+          D.recFrames.push([
+            +D.elapsed.toFixed(2),
+            +drone.pos.x.toFixed(2),
+            +drone.pos.y.toFixed(2),
+            +drone.pos.z.toFixed(2),
+            +drone.quat.x.toFixed(3),
+            +drone.quat.y.toFixed(3),
+            +drone.quat.z.toFixed(3),
+            +drone.quat.w.toFixed(3),
+          ]);
+        }
+
+        if (D.timeLeft <= 0) {
+          finishDailyRace(false);
+        }
+      } else {
+        D.stress = 0.08;
+        D.paceDelta = 0;
+      }
+    } else {
+      D.elapsed += dt;
+      D.timeLeft = Math.max(0, D.timeLeft - dt);
+      D.stress = D.timeLeft <= 10 ? clamp(1 - D.timeLeft / 10, 0.3, 1) : 0;
+      D.recTimer += dt;
+      if (D.recTimer >= 0.1 && D.recFrames.length < 700 && drone.state === 'fly') {
+        D.recTimer = 0;
+        D.recFrames.push([
+          +D.elapsed.toFixed(2),
+          +drone.pos.x.toFixed(3),
+          +drone.pos.y.toFixed(3),
+          +drone.pos.z.toFixed(3),
+          +drone.quat.x.toFixed(3),
+          +drone.quat.y.toFixed(3),
+          +drone.quat.z.toFixed(3),
+          +drone.quat.w.toFixed(3),
+        ]);
+      }
+      if (D.timeLeft <= 0) {
+        finishDailyChallenge();
+      }
     }
   }
 
@@ -9114,13 +9407,62 @@ function updateDailyGhost(dt) {
   mesh.visible = true;
 }
 
+function finishDailyRace(won) {
+  const D = viral.daily;
+  if (!D.active || D.finished) return;
+  D.finished = true;
+  D.won = !!won;
+  const elapsed = +game.time.toFixed(2);
+  const timeLeft = +Math.max(0, D.targetSec - elapsed).toFixed(2);
+  const gatesPassed = game.next;
+  const gatesTotal = world.gates.length || 24;
+  // High-stakes score: victory bonus + remaining seconds bonus + gate progress
+  const raceScore = won
+    ? Math.max(1000, Math.round(5000 + timeLeft * 40 + (viral.maxKmh || 0) * 4))
+    : Math.max(100, Math.round(gatesPassed * 120 + (viral.maxKmh || 0) * 2));
+
+  if (audio.ctx) {
+    if (won) {
+      blip(523.25, 0.14, 'triangle', 0.2, 659.25, 0, 0.5);
+      setTimeout(() => blip(783.99, 0.18, 'triangle', 0.2, 1046.5, 0, 0.55), 110);
+      setTimeout(() => blip(1046.5, 0.35, 'triangle', 0.22, 1318.5, 0, 0.6), 240);
+    } else {
+      blip(260, 0.26, 'sawtooth', 0.22, 150, 0, 0.55);
+      setTimeout(() => blip(150, 0.42, 'sawtooth', 0.22, 85, 0, 0.55), 220);
+    }
+  }
+
+  const payload = {
+    challenge: D.challenge,
+    mode: 'race',
+    won: !!won,
+    timeSec: elapsed,
+    targetSec: D.targetSec,
+    timeLeft,
+    gatesPassed,
+    gatesTotal,
+    score: raceScore,
+    bestCombo: viral.bestCombo,
+    maxKmh: viral.maxKmh,
+    ghost: won ? D.recFrames : [],
+  };
+  openMenu(won ? 'finished' : 'pause');
+  window.dispatchEvent(new CustomEvent('tarpin:daily-finish', { detail: payload }));
+}
+
 function finishDailyChallenge() {
   const D = viral.daily;
   if (!D.active || D.finished) return;
+  if (D.mode === 'race') {
+    finishDailyRace(game.next >= world.gates.length && D.timeLeft > 0);
+    return;
+  }
   D.finished = true;
   const finalScore = Math.max(0, (trott.style || 0) - D.startStyle);
   const payload = {
     challenge: D.challenge,
+    mode: 'style',
+    won: finalScore >= (D.challenge?.targetScore || 0),
     score: finalScore,
     bestCombo: viral.bestCombo,
     maxKmh: viral.maxKmh,
@@ -9200,9 +9542,9 @@ function viralFrame(dt) {
     flushPlayerSync();
   }
 
-  const stateKey = `${game.state}|${settings.play}|${world.cityId}|${game.next}`;
+  const stateKey = `${game.state}|${settings.play}|${world.cityId}|${game.next}|${typeof officialCourse !== 'undefined' ? officialCourse.cur : ''}`;
   _uiPulseT += dt;
-  const interval = viral.daily.active ? 0.25 : game.state === 'play' ? 0.75 : 0.4;
+  const interval = viral.daily.active ? 0.1 : game.state === 'play' ? 0.65 : 0.4;
   if (stateKey !== _lastUiState || _uiPulseT >= interval) {
     _lastUiState = stateKey;
     _uiPulseT = 0;
@@ -9292,11 +9634,15 @@ window.__tarpin = {
     const spdKmh = Math.round(drone.vel.length() * S * 3.6);
     const street = world.city ? placeName(drone.pos.x, drone.pos.z) : world.name;
     let grandTourBest = 0;
+    let cornicheBest = 0;
     try {
-      const rec = JSON.parse(store.get('drone-bureau-record-ville-global-quad') || 'null');
+      const rec = JSON.parse(store.get(officialCourseBestKey(GRAND_TOUR.id, 'quad')) || 'null');
       if (rec && rec.time > 0) grandTourBest = rec.time;
+      const recC = JSON.parse(store.get(officialCourseBestKey(CORNICHE_TOUR.id, 'quad')) || 'null');
+      if (recC && recC.time > 0) cornicheBest = recC.time;
     } catch { /* ignore */ }
     const nextGate = world.gates && world.gates[game.next] ? world.gates[game.next] : null;
+    const rankPair = typeof iaPlace1 === 'function' && typeof iaOn === 'function' && iaOn() ? iaPlace1() : null;
     return {
       state: game.state,
       city: !!world.city,
@@ -9317,7 +9663,13 @@ window.__tarpin = {
       eur: _totalEur,
       sard: _totalSard,
       dailyActive: viral.daily.active,
+      dailyMode: viral.daily.mode,
+      dailyCourseId: viral.daily.courseId,
       dailyTimeLeft: viral.daily.timeLeft,
+      dailyTargetSec: viral.daily.targetSec,
+      dailyPaceDelta: viral.daily.paceDelta,
+      dailyStress: viral.daily.stress,
+      dailyRunning: !!game.running,
       dailyScore: Math.max(0, (trott.style || 0) - viral.daily.startStyle),
       dailyTitle: viral.daily.challenge?.title || '',
       hasGhost: !!(viral.daily.ghostFrames && viral.daily.ghostFrames.length > 1),
@@ -9325,8 +9677,14 @@ window.__tarpin = {
       gateNext: game.next,
       gateTotal: world.gates ? world.gates.length : 0,
       nextGateName: nextGate && nextGate.name ? nextGate.name : '',
+      activeCourseId: typeof officialCourse !== 'undefined' ? officialCourse.cur : GRAND_TOUR.id,
       grandTourBest,
+      cornicheBest,
+      grandTourAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(GRAND_TOUR) : 365,
+      cornicheAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(CORNICHE_TOUR) : 390,
       iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
+      iaRank: rankPair ? rankPair[0] : 1,
+      iaTotal: rankPair ? rankPair[1] : 1,
     };
   },
   setPilotName(name) {
@@ -9369,7 +9727,7 @@ window.__tarpin = {
       startGame();
     }
   },
-  async startDefaultRace({ craft = 'quad', withRivals = null, ambiance = 'doree', startNow = true } = {}) {
+  async startDefaultRace({ courseId = 'grand-tour-marseille', craft = 'quad', withRivals = null, ambiance = 'doree', startNow = true, countdown = false } = {}) {
     viral.daily.active = false;
     if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false;
     const chosenCraft = craft === 'car' ? 'car' : 'quad';
@@ -9385,6 +9743,7 @@ window.__tarpin = {
     if (ambiance && typeof setAmbChoice === 'function') {
       setAmbChoice(ambiance);
     }
+    const course = await selectOfficialCourse(courseId, true);
     setPlay('course', true);
     if (world.courses) setGates(isCar() ? world.courses.ground : world.courses.air);
     if (world.courseSpawns) {
@@ -9392,20 +9751,71 @@ window.__tarpin = {
       depart.home.copy(sp0.pos);
       depart.homeYaw = sp0.yaw;
       world.bed.copy(depart.home);
-    }
-    if (typeof departApply === 'function') {
-      await departApply(null);
+      world.spawn.pos.copy(sp0.pos);
+      world.spawn.yaw = sp0.yaw;
     }
     viral.bestCombo = 1;
     viral.maxKmh = 0;
     viral.runStyle = 0;
+    if (countdown && !isCar()) {
+      const targetSec = officialAiBestSec(course);
+      const D = viral.daily;
+      D.challenge = {
+        date: new Date().toISOString().slice(0, 10),
+        id: course.id,
+        title: `Chrono IA · ${course.shortTitle}`,
+        subtitle: `Battez le meilleur temps IA (${fmt(targetSec)}) avant 00:00 !`,
+        level: 'global',
+        lieu: course.id === CORNICHE_TOUR.id ? 'velodrome' : 'vieux-port',
+        courseId: course.id,
+        craft: 'quad',
+        ambiance,
+        mode: 'race',
+        targetScore: 5000,
+        durationSec: Math.round(targetSec),
+      };
+      D.mode = 'race';
+      D.courseId = course.id;
+      D.targetSec = targetSec;
+      D.timeLeft = targetSec;
+      D.gateSplits = officialGateSplits(course, targetSec);
+      D.paceDelta = 0;
+      D.stress = 0;
+      D.won = false;
+      D.lastTickStep = -1;
+      D.lastWarnMark = 999;
+      D.elapsed = 0;
+      D.recFrames = [];
+      D.recTimer = 0;
+      D.ghostFrames = null;
+      D.ghostPilot = '';
+      D.finished = false;
+      D.active = true;
+      if (typeof ia !== 'undefined') {
+        ia.n = Math.max(1, withRivals === null ? 1 : clamp(Math.round(withRivals), 0, 3));
+        ia.lvl = 'fort';
+        store.set('drone-bureau-ia-n', String(ia.n));
+        store.set('drone-bureau-ia-niveau', 'fort');
+        if (typeof iaUi === 'function') iaUi();
+      }
+    }
     if (startNow) {
       startGame();
-      showBanner(
-        `${GRAND_TOUR.title} · ${world.gates.length} portes`,
-        isCar() ? 'Course urbaine Marseille · au chrono' : `${GRAND_TOUR.km} km · Passez sous L'Ombrière !`,
-        2.8
-      );
+      if (countdown && !isCar()) {
+        showBanner(
+          `CHRONO IA · ${fmt(viral.daily.targetSec)}`,
+          `${course.title} · Décollez pour lancer le compte à rebours !`,
+          3.2,
+          'bad'
+        );
+      } else {
+        const sub = isCar()
+          ? 'Course urbaine Marseille · au chrono'
+          : course.id === CORNICHE_TOUR.id
+            ? `${course.km} km · Sortez du Vélodrome cap sur la Corniche !`
+            : `${course.km} km · Passez sous L'Ombrière !`;
+        showBanner(`${course.title} · ${world.gates.length} portes`, sub, 2.8);
+      }
     }
   },
   async startDailyChallenge(dailyData) {
@@ -9416,6 +9826,64 @@ window.__tarpin = {
     D.ghostPilot = dailyData.ghostPilot || '';
     D.active = false;
     D.finished = false;
+
+    if (ch.mode === 'race' || ch.courseId) {
+      const course = officialCourseById(ch.courseId || CORNICHE_TOUR.id);
+      // Launch on the course with live "fort" AI Pacer!
+      setCraft('quad');
+      await setLevel('global');
+      if (typeof circOff === 'function') circOff();
+      if (settings.delivery && typeof setDelivery === 'function') setDelivery(false);
+      if (ch.ambiance && typeof setAmbChoice === 'function') setAmbChoice(ch.ambiance);
+      await selectOfficialCourse(course.id, true);
+      setPlay('course', true);
+      if (world.courses) setGates(world.courses.air);
+      if (world.courseSpawns) {
+        const sp0 = world.courseSpawns.air;
+        depart.home.copy(sp0.pos);
+        depart.homeYaw = sp0.yaw;
+        world.bed.copy(depart.home);
+        world.spawn.pos.copy(sp0.pos);
+        world.spawn.yaw = sp0.yaw;
+      }
+      if (typeof ia !== 'undefined') {
+        ia.n = Math.max(1, ch.rivals || 1);
+        ia.lvl = 'fort';
+        store.set('drone-bureau-ia-n', String(ia.n));
+        store.set('drone-bureau-ia-niveau', 'fort');
+        if (typeof iaUi === 'function') iaUi();
+      }
+
+      const aiBest = officialAiBestSec(course);
+      const targetSec = ch.durationSec && ch.durationSec > 60 ? Math.min(aiBest, ch.durationSec) : aiBest;
+      D.mode = 'race';
+      D.courseId = course.id;
+      D.targetSec = targetSec;
+      D.timeLeft = targetSec;
+      D.gateSplits = officialGateSplits(course, targetSec);
+      D.paceDelta = 0;
+      D.stress = 0;
+      D.won = false;
+      D.lastTickStep = -1;
+      D.lastWarnMark = 999;
+      D.elapsed = 0;
+      D.recFrames = [];
+      D.recTimer = 0;
+      D.startStyle = trott.style || 0;
+      D.active = true;
+      viral.bestCombo = 1;
+      viral.maxKmh = 0;
+      viral.runStyle = 0;
+      startGame();
+      showBanner(
+        `DÉFI DU JOUR · ${fmt(targetSec)} À BATTRE`,
+        `${course.title} · Battez l'IA avant 00:00 !`,
+        3.4,
+        'bad'
+      );
+      return;
+    }
+
     await this.launchSpot({
       level: ch.level,
       lieu: ch.lieu,
@@ -9423,8 +9891,11 @@ window.__tarpin = {
       ambiance: ch.ambiance || 'doree',
       startNow: false,
     });
+    D.mode = 'style';
     D.active = true;
     D.timeLeft = ch.durationSec || 60;
+    D.targetSec = D.timeLeft;
+    D.stress = 0;
     D.elapsed = 0;
     D.recFrames = [];
     D.recTimer = 0;
@@ -9436,6 +9907,7 @@ window.__tarpin = {
   },
   stopDailyChallenge() {
     viral.daily.active = false;
+    viral.daily.stress = 0;
     if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false;
   },
   finishDailyEarly() {
@@ -9803,24 +10275,29 @@ droneBlob.rotation.x = -Math.PI / 2; droneBlob.visible = false; droneBlob.userDa
 /* ------------------------------------------------------------------ game flow */
 const game = { state: 'menu', next: 0, time: 0, running: false, caught: 0, crashes: 0, prev: new V3(), orbit: 0, splits: [], best: null, record: false, safe: new V3(), safeYaw: 0, safeT: 0, hasSafe: false };
 const fmt = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`; };
-const bestKey = () => (circIsOn() ? circRecKey(circ.cur) : `drone-bureau-record-${world.isScan ? 'scan-' + scan.name : world.city ? (world.cityId === 'marseille' ? 'marseille-italie' : 'ville-' + world.cityId) : LEVEL_BUREAU.id}-${settings.craft}`);      // one record per level and craft (the first city level keeps the key it always had)
+const bestKey = () => (circIsOn() ? circRecKey(circ.cur) : world.city && world.cityId === 'global' && !world.isScan ? officialCourseBestKey(activeOfficialCourse().id, settings.craft) : `drone-bureau-record-${world.isScan ? 'scan-' + scan.name : world.city ? (world.cityId === 'marseille' ? 'marseille-italie' : 'ville-' + world.cityId) : LEVEL_BUREAU.id}-${settings.craft}`);      // one record per level, official course, and craft
 function loadBest() { try { const b = JSON.parse(store.get(bestKey()) || 'null'); return b && b.time > 0 && Array.isArray(b.splits) ? b : null; } catch { return null; } }
 const MEDAL_NAME = { or: 'Médaille d\'or', argent: 'Médaille d\'argent', bronze: 'Médaille de bronze' };
 function activeMedals() {
   if (world.isScan || circIsOn()) return null;
-  if (world.city) return world.cityId === 'global' && !isCar() ? GRAND_TOUR.medals[settings.craft] || null : null;
+  if (world.city) return world.cityId === 'global' && !isCar() ? activeOfficialCourse().medals[settings.craft] || null : null;
   return LEVEL_BUREAU.medals[settings.craft] || null;
 }
 function medalFor(t) { const m = activeMedals(); if (!m) return null; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
 
 function resetRun() {
   Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0 });
+  if (typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race') {
+    const D = viral.daily;
+    D.timeLeft = D.targetSec; D.elapsed = 0; D.paceDelta = 0; D.stress = 0;
+    D.won = false; D.finished = false; D.lastTickStep = -1; D.lastWarnMark = 999; D.recFrames = []; D.recTimer = 0;
+  }
   placeDrone(world.spawn.pos, world.spawn.yaw, true); game.prev.copy(drone.pos);
   dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare();
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
-  if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${GRAND_TOUR.title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
+  if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${activeOfficialCourse().title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
   const t = freeRoam() ? (isCar() ? 'Balade libre' : 'Vol libre') : isCar() ? 'Zou !' : 'Gaz !';
   if (isCar()) return [t, touchAxes.active ? 'Stick gauche pour rouler, boutons Saut et Turbo à droite' : 'Flèches pour rouler, Espace pour sauter et déraper, Maj pour le turbo'];
   if (settings.mode === 'mouse') return [t, 'Espace pour monter, Z (W) pour avancer'];
@@ -9871,11 +10348,37 @@ function checkGate() {
     if ((isCar() ? Math.hypot(_v.x - g.pos.x, _v.z - g.pos.z) : _v.distanceTo(g.pos)) < g.r * 0.95) {
       g.flash = 1; game.fovPunch = 6.5; triggerGateBurst(g); game.splits.push(game.time); game.next++; paintGates(game.next); sfx.gate(); updatePips(); if (isCar()) trottGate();
       window.dispatchEvent(new CustomEvent('tarpin:tick'));
-      if (game.next >= world.gates.length) { finishRun(); return; }
-      const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
-      const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
-      const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
-      showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+      const isDailyRace = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
+      if (game.next >= world.gates.length) {
+        if (isDailyRace) {
+          const best = loadBest(); game.record = !best || game.time < best.time;
+          if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
+          sfx.finish(); recPush(); rec.on = false;
+          finishDailyRace(true);
+          return;
+        }
+        finishRun(); return;
+      }
+      if (isDailyRace) {
+        const aiSplit = viral.daily.gateSplits && viral.daily.gateSplits[game.next - 1];
+        const dlt = typeof aiSplit === 'number' ? game.time - aiSplit : null;
+        if (dlt !== null) {
+          viral.daily.paceDelta = dlt;
+          if (dlt <= 0) blip(740, 0.12, 'triangle', 0.16, 1080, 0, 0.45);
+          else blip(320, 0.16, 'sawtooth', 0.14, 210, 0, 0.5);
+        }
+        const nextG = world.gates[game.next];
+        const title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
+        const subParts = [];
+        if (dlt !== null) subParts.push(dlt <= 0 ? `−${Math.abs(dlt).toFixed(2)} s AVANCE IA` : `+${Math.abs(dlt).toFixed(2)} s RETARD IA`);
+        if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
+        showBanner(title, subParts.join('  ·  '), 1.7, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+      } else {
+        const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
+        const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
+        const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
+        showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+      }
     }
   }
   game.prev.copy(drone.pos);
@@ -9906,7 +10409,7 @@ function setCraft(c) {
   if (game.state !== 'play') { resetRun(); openMenu('menu'); }
 }
 function setPlay(p, quiet) {
-  if (p !== 'course') circOff();                                     // free roam gives the level its own course back
+  if (p !== 'course') { circOff(); if (typeof viral !== 'undefined' && viral.daily.mode === 'race') { viral.daily.active = false; viral.daily.stress = 0; } }                                     // free roam gives the level its own course back
   settings.play = p === 'course' ? 'course' : 'libre'; store.set('drone-bureau-jeu', settings.play);
   $('play-libre').setAttribute('aria-pressed', String(freeRoam())); $('play-course').setAttribute('aria-pressed', String(!freeRoam()));
   world.gateGroup.visible = !freeRoam() && !livOn(); syncGateGuides(game.next); lightsOn(); renderKeys();
@@ -10095,7 +10598,12 @@ function updateHud(dt) {
   const hunting = dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump';
   if (hunting) pointAt($('dogarrow'), _t.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z), 'chien'); else $('dogarrow').hidden = true;
   if ((osd.t -= dt) > 0) return; osd.t = 0.08;
-  const total = world.gates.length, lvOn = livOn(); $('osd-time').textContent = lvOn ? mmss(liv.clock) : total ? fmt(game.time) : ''; $('pips').style.visibility = lvOn ? 'hidden' : '';
+  const total = world.gates.length, lvOn = livOn();
+  const dailyCd = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
+  const timeEl = $('osd-time');
+  timeEl.textContent = lvOn ? mmss(liv.clock) : dailyCd ? fmt(viral.daily.timeLeft) : total ? fmt(game.time) : '';
+  timeEl.style.color = dailyCd && viral.daily.timeLeft <= 15 ? '#ff3b3b' : dailyCd && viral.daily.timeLeft <= 35 ? '#ffb020' : '';
+  $('pips').style.visibility = lvOn ? 'hidden' : '';
   $('osd-gates').innerHTML = lvOn ? `Service · <b>${liv.n}</b> livré${liv.n > 1 ? 's' : ''}` : total ? `Porte <b>${Math.min(game.next + 1, total)}</b>/${total}` : car ? 'Balade libre' : 'Vol libre';
   $('osd-mode').textContent = car ? 'Trottinette' : MODE_LABEL[settings.mode];
   $('osd-alt').textContent = car ? (d.drift ? 'Dérapage' : d.turbo ? 'Turbo' : '') : (world.city ? `Alt ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * city.col.S).toFixed(0)} m` : `Alt ${Math.max(0, d.pos.y - craftR()).toFixed(1)} m`);

@@ -150,7 +150,7 @@ function iaStep(b, R, h) {
   b.prev.copy(P); P.addScaledVector(V, h); collideSphere(P, IA.R, b.hit);
   const g = R.gates[b.next]; if (!g || b.state !== 'fly') return;                     // its own next gate, crossed the way the pilot's are
   const s0 = _iaV.copy(b.prev).sub(g.pos).dot(g.n), s1 = _iaV.copy(P).sub(g.pos).dot(g.n);
-  if (s0 * s1 < 0) { _iaV.copy(b.prev).lerp(P, s0 / (s0 - s1)); if (_iaV.distanceTo(g.pos) < g.r * 0.95) { b.next++; b.gT = b.t; if (b.next >= R.gates.length) { b.state = 'done'; b.time = b.t; } } }
+  if (s0 * s1 < 0) { _iaV.copy(b.prev).lerp(P, s0 / (s0 - s1)); if (_iaV.distanceTo(g.pos) < g.r * 0.95) { b.next++; b.gT = b.t; if (b.next >= R.gates.length) { b.state = 'done'; b.time = b.t; if (!b.sim && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, b.time); } } }
 }
 
 /* ---- self-play: simulated laps, nothing drawn, a few milliseconds a frame */
@@ -177,6 +177,7 @@ function* iaTrainGen(R, lvl) {
     sig = sig.map((s, k) => Math.max(IA.SIG[k] * 0.15, Math.sqrt(top.reduce((a, e) => a + (e[1][k] - mu[k]) ** 2, 0) / top.length) * 1.2 + s * 0.2));
   }
   if (best && best.t > 0 && (!kept || best.c < kept.c)) store.set(iaStoreKey(), JSON.stringify({ p: best.p.map((v) => +v.toFixed(3)), c: +best.c.toFixed(2), t: +best.t.toFixed(2) }));
+  if (best && best.t > 0 && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, best.t);
   const k = iaParams(); ia.trainTxt = k ? `Rivaux entraînés sur ce parcours · meilleur tour d'essai ${fmt(k.t)}` : 'Les rivaux n\'ont pas trouvé de tour sans faute : ils courront avec leurs réglages de base';
   for (const b of ia.bots) b.p = k ? k.p : IA.DEF;
   return best;
