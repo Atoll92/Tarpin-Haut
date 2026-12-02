@@ -150,7 +150,8 @@ if os.environ.get('PHONE', '1') == '1':
     await pg.locator('#tf-libre').tap(); await pg.wait_for_timeout(500)
     await pg.keyboard.press('Escape'); await pg.wait_for_timeout(600)
     # the whole city from a phone: warned, not blocked
-    pr = pg.evaluate("window.__tarpin.startDefaultRace({ courseId: 'grand-tour-marseille', withRivals: 0 }).then(() => 'done')")
+    import asyncio
+    pr = asyncio.ensure_future(pg.evaluate("window.__tarpin.startDefaultRace({ courseId: 'grand-tour-marseille', withRivals: 0 }).then(() => 'done')"))
     await pg.wait_for_timeout(800)
     check(await pg.evaluate("!document.getElementById('tuto-lourd').hidden"), 'phone: a card before the whole of Marseille')
     print('card', await pg.evaluate("document.getElementById('tuto-lourd').innerText.replace(/\\n/g, ' | ')"))

@@ -11022,7 +11022,7 @@ function tutoBuild() {
   const freeAt = (x, z) => { const y = g(x, z); return !pointBlocked(x, y + 0.4, z) && !pointBlocked(x, y + 1.2, z); };
   const padNear = (x, z) => { if (freeAt(x, z)) return { x, z }; for (let r = 0.75; r < 8; r += 0.75) for (let k = 0; k < 12; k++) { const a = k / 12 * 6.2832, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r; if (freeAt(px, pz)) return { x: px, z: pz }; } const s = departSpot(x, z); return s ? { x: s.x, z: s.z } : { x, z }; };
   const yawTo = (a, b) => Math.atan2(b[0] - a[0], b[2] - a[2]);                // a gate faces along the way from the one before
-  let pts, kind, r, spawn, pad, yaw0;
+  let pts, kind, r, spawn, pad, yaw0, own = null;
   if (lvl === 'global') {
     const s = departSpot(TUTO_VP.spawn[0], TUTO_VP.spawn[1]) || { x: TUTO_VP.spawn[0], z: TUTO_VP.spawn[1] };
     spawn = { x: s.x, z: s.z }; yaw0 = TUTO_VP.yaw; r = 0.9;
@@ -11038,11 +11038,12 @@ function tutoBuild() {
     const air = (world.courses && world.courses.air) || [], sp = world.courseSpawns ? world.courseSpawns.air : { pos: world.spawn.pos, yaw: world.spawn.yaw };
     spawn = { x: sp.pos.x, z: sp.pos.z }; yaw0 = sp.yaw; r = 0.62;
     pts = air.slice(0, 5).map((a) => [a.pos[0], a.pos[1], a.pos[2]]);
+    own = air.slice(0, 5).map((a) => (typeof a.yaw === 'number' ? a.yaw : null));   // the course's own facing: its gates turn corners of the street, where the way from the last gate would face a wall
     kind = ['decolle', 'avance', 'virage', 'toits', 'plongeon'].slice(0, pts.length);
     const after = air[5] ? air[5].pos : pts[pts.length - 1]; pad = padNear(after[0], after[2]);
   }
   const prev = [spawn.x, 0, spawn.z];
-  const gates = pts.map((p, i) => ({ pos: p, yaw: yawTo(i ? pts[i - 1] : prev, p), r, out: true, name: TT.title[kind[i]] }));
+  const gates = pts.map((p, i) => ({ pos: p, yaw: own && own[i] !== null ? own[i] : yawTo(i ? pts[i - 1] : prev, p), r, out: true, name: TT.title[kind[i]] }));
   return { gates, kind, spawn, yaw0, pad: new V3(pad.x, g(pad.x, pad.z), pad.z), variant: lvl === 'global' ? 'vieux-port' : 'rue-italie' };
 }
 
