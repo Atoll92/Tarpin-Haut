@@ -87,7 +87,8 @@ export function checkRace(course: Course, all: Map<string, Course>, claim: RaceC
         const [t, ...p] = gates[i];
         if (!(t > prevT) || t > T + PHYS.TIME_TOL) { hard.push(`gate-time:${i + 1}`); break; }
         const off = dist(p, course.gates[i].pos);
-        if (off > PHYS.GATE_TOL) { hard.push(`gate-far:${i + 1}:${off.toFixed(1)}u`); break; }
+        if (off > PHYS.GATE_TOL - 0.5 + course.gates[i].r) {   // a community circuit may have bigger hoops (sizes)
+          hard.push(`gate-far:${i + 1}:${off.toFixed(1)}u`); break; }
         // the straight line between two passes is the shortest way; the start's height is not known, so it is measured flat and 3 u shorter
         const d = i === 0 ? Math.max(0, Math.hypot(p[0] - prevP[0], p[2] - prevP[2]) - 3) : dist(p, prevP);
         const v = d / (t - prevT);

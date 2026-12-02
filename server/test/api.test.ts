@@ -648,6 +648,55 @@ describe('community circuits', () => {
     assert.equal((await call(s, 'DELETE', '/api/circuits/' + other, { pilotId: 'p-auth', deviceKey: key('p-auth') })).json.deleted, true);
   });
 
+  test("the editor's fields: sizes, iaSec, remixDe, remplace; voir tells its author the moderation", async () => {
+    const bad = await pub('p-ed', { sizes: [0.5, 2, 0.5, 0.5] });
+    assert.equal(bad.json.field, 'sizes');
+    assert.equal((await pub('p-ed', { sizes: [0.5, 0.5] })).json.field, 'sizes');
+    assert.equal((await pub('p-ed', { remixDe: 99999 })).json.field, 'remixDe');
+    const SIZES = [1.2, 1.2, 1.2, 1.2];
+    const r = await pub('p-ed', { nom: 'Grands cerceaux', sizes: SIZES, iaSec: 31.4, remixDe: id });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.equal(r.json.lien, `play.html?niveau=global&parcours=${r.json.slug}`);
+    const cid = r.json.id;
+    const g = await call(s, 'GET', '/api/circuits/' + cid);
+    assert.deepEqual(g.json.sizes, SIZES);
+    assert.equal(g.json.iaSec, 31.4);
+    assert.equal(g.json.remixDe, id);
+    // the big hoops are the anti-cheat's reference: a pass 1.5 u off the centre is inside a hoop of 1.2
+    const c = communityCourse(cid, 'x', GATES as number[][], null, 0.5, SIZES);
+    const f = fly(c, 8, { offset: 1.5 + 1.2 });
+    const run = await call(s, 'POST', '/api/runs', { pilotId: 'p-big', deviceKey: key('p-big'), courseId: 'c:' + cid, timeSec: f.timeSec,
+      proof: { v: 1, course: 'c:' + cid, gates: f.gates, frames: f.frames } });
+    assert.equal(run.status, 200, JSON.stringify(run.json));
+    // voir: the author is told the moderation, someone else is not
+    const mine = await call(s, 'POST', `/api/circuits/${cid}/voir`, { pilotId: 'p-ed', deviceKey: key('p-ed') });
+    assert.deepEqual(mine.json.moderation, { statut: 'en-attente', motif: null });
+    const other = await call(s, 'POST', `/api/circuits/${cid}/voir`, { pilotId: 'p-big', deviceKey: key('p-big') });
+    assert.equal(other.json.moderation, undefined);
+    assert.equal(other.json.runs.length, 1);
+    // replaced by its author: same id and slug, new gates, board started again; nobody else may
+    const G2 = [[-50, 10, 0, 0], [-50, 12, -40, 0], [0, 15, -60, 1.57]];
+    assert.equal((await pub('p-big', { remplace: cid, gates: G2 })).status, 403);
+    const rep = await pub('p-ed', { remplace: cid, nom: 'Grands cerceaux v2', gates: G2 });
+    assert.equal(rep.status, 200, JSON.stringify(rep.json));
+    assert.equal(rep.json.id, cid);
+    assert.equal(rep.json.slug, r.json.slug);
+    assert.equal(rep.json.statut, 'en-attente');
+    const g2 = await call(s, 'GET', '/api/circuits/' + cid);
+    assert.equal(g2.json.gates.length, 3);
+    assert.equal(g2.json.sizes, null);
+    assert.equal(g2.json.runs.length, 0);
+    assert.equal(g2.json.bestSec, null);
+    // a circuit removed by the admin: still 410 for others, its reason for its author
+    await call(s, 'POST', '/api/admin/circuits/' + cid, { action: 'retirer', motif: 'Doublon' }, { Authorization: 'Bearer ' + ADMIN });
+    assert.equal((await call(s, 'POST', `/api/circuits/${cid}/voir`, { pilotId: 'p-big', deviceKey: key('p-big') })).status, 410);
+    const told = await call(s, 'POST', `/api/circuits/${cid}/voir`, { pilotId: 'p-ed', deviceKey: key('p-ed') });
+    assert.deepEqual(told.json.moderation, { statut: 'retire', motif: 'Doublon' });
+    assert.equal((await pub('p-ed', { remplace: cid })).json.code, 'modere');
+    // a report may say motif instead of raison
+    assert.equal((await call(s, 'POST', `/api/circuits/${id}/signaler`, { pilotId: 'p-big', deviceKey: key('p-big'), motif: 'autre' })).status, 200);
+  });
+
   test('without pre-moderation a circuit is listed at once', async () => {
     const s2 = await start({ circuitsPremoderation: false });
     const r = await call(s2, 'POST', '/api/circuits', { pilotId: 'p-x', deviceKey: key('p-x'), niveau: 'bb', nom: 'BB express', gates: [[0, 10, 0, 0], [0, 10, 50, 0]] });

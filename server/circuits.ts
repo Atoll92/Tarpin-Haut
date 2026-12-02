@@ -1,7 +1,11 @@
 /* « Circuits de la communauté »: a circuit laid in the game, published by its author, raced by anyone with its own board.
    The API (all JSON; the client is game-src/42-communaute.js, window.__tarpin.comm):
-     POST   /api/circuits               {pilotId, deviceKey, niveau, nom, gates: [[x, y, z, yaw, label?], …], sol?, spawn?: [x, z], km?, bestSec?, replay?}
-                                        → 201 {id, slug, statut, km}. Game units and radians, as circ.gates in 32-circuit.js. Checks: the device key
+     POST   /api/circuits               {pilotId, deviceKey, niveau, nom, gates: [[x, y, z, yaw, label?], …], sol?, spawn?: [x, z], km?, bestSec?, replay?,
+                                         sizes?: [r, …] (hoop radii, 0.3 to 1.2, parallel to gates), iaSec? (the AI's time), remixDe? (id of the source
+                                         circuit), remplace? (id of one of the author's own circuits: same id and slug, new gates, its board starts again,
+                                         back to 'en-attente' under pre-moderation)}
+                                        → 201 {id, slug, statut, km, lien} (200 when replacing; lien: 'play.html?niveau=…&parcours=<slug>').
+                                        Game units and radians, as circ.gates in 32-circuit.js. Checks: the device key
                                         (as for runs), niveau among the levels with circuits, 2 to 64 gates inside the level, 8 m at least between
                                         two gates, 40 km at most in all, the name (1 to 40 characters) and gate labels (40) through the name
                                         filter, 5 a pilot a day, 50 kept a pilot, CIRCUITS_PER_HOUR for the server. km is computed here.
@@ -10,11 +14,13 @@
                                         selection}], page, suivant}. Only circuits the admin let into the lists (statut 'visible'; with
                                         CIRCUITS_PREMODERATION=1, the default, a new circuit waits as 'en-attente'). selection: the admin's
                                         picks; recent: newest first; populaires: likes, then runs; records: the latest record beaten first.
-     GET    /api/circuits/:id           (id or slug) → the circuit with its gates and its board (runs); playable at once, even before approval.
-                                        410 {statut} once hidden or removed.
+     GET    /api/circuits/:id           (id or slug) → the circuit with its gates, sizes, iaSec, remixDe and its board (runs); playable at once, even
+                                        before approval. 410 {statut} once hidden or removed.
+     POST   /api/circuits/:id/voir      {pilotId?, deviceKey?} the same, and for its author (recognised by the device key alone) also
+                                        moderation: {statut, motif}, with a 200 even when hidden or removed (then without runs).
      POST   /api/circuits/mes           {pilotId, deviceKey} → the author's own circuits, with their statut and the admin's reason (motif)
      POST   /api/circuits/:id/like      {pilotId, deviceKey} → {likes}; once a pilot, and only from a pilot who finished a run on it
-     POST   /api/circuits/:id/signaler  {pilotId, deviceKey, raison: injurieux|vie-privee|lieu-sensible|autre, detail?} → {recu: true}; once a
+     POST   /api/circuits/:id/signaler  {pilotId, deviceKey, raison (or motif): injurieux|vie-privee|lieu-sensible|autre, detail?} → {recu: true}; once a
                                         pilot. A report counts only from a pilot at least a day old who has flown, and once per address
                                         prefix (/24, /64); three that count hide the circuit until the admin decides.
      DELETE /api/circuits/:id           {pilotId, deviceKey} by its author → {deleted: true}
@@ -23,7 +29,7 @@
      POST /api/admin/circuits/:id {action: approuver|restaurer|retirer|supprimer|selection|deselection, motif?, label?}. */
 import crypto from 'node:crypto';
 import type { Request, Response, Router } from 'express';
-import { bump, cleanId, int, secret, type DB } from './db.ts';
+import { bump, cleanId, cleanKey, hashKey, int, secret, type DB } from './db.ts';
 import { communityCourse, insideLevel, type Course } from './gamedata.ts';
 import type { Ctx, PlayerRow } from './app.ts';
 import { acceptText } from './names.ts';
@@ -39,7 +45,7 @@ const PUBLIC = new Set(['visible', 'en-attente']);              // playable by i
 
 interface CircuitRow {
   id: number; slug: string; author_id: string | null; niveau: string; nom: string; sol: number; gates: string; spawn: string | null; km: number;
-  author_sec: number | null; replay: string | null; plays: number; likes: number; best_sec: number | null; best_player: string | null; best_at: string | null;
+  author_sec: number | null; replay: string | null; sizes: string | null; ia_sec: number | null; remix_de: number | null; plays: number; likes: number; best_sec: number | null; best_player: string | null; best_at: string | null;
   statut: string; motif: string | null; selection: number; selection_label: string | null; selected_at: string | null; created_at: string; updated_at: string;
 }
 type ListRow = CircuitRow & { auteur: string | null; best_pilot: string | null; portes: number };
@@ -80,7 +86,8 @@ export function makeCircuits(ctx: Ctx) {
     let c = courses.get(r.id);
     if (!c) {
       if (courses.size > 2000) courses.clear();
-      c = communityCourse(r.id, r.nom, JSON.parse(r.gates) as number[][], r.spawn ? (JSON.parse(r.spawn) as [number, number]) : null, r.km);
+      c = communityCourse(r.id, r.nom, JSON.parse(r.gates) as number[][], r.spawn ? (JSON.parse(r.spawn) as [number, number]) : null, r.km,
+        r.sizes ? (JSON.parse(r.sizes) as number[]) : null);
       courses.set(r.id, c);
     }
     return c;
@@ -109,7 +116,8 @@ export function makeCircuits(ctx: Ctx) {
 
   /* ---------------------------------------------------------------- what a published circuit must be */
   function validate(body: Record<string, unknown>): { error: string; field: string } | {
-    niveau: string; nom: string; sol: boolean; gates: (number | string)[][]; spawn: [number, number] | null; km: number; authorSec: number | null; replay: string | null } {
+    niveau: string; nom: string; sol: boolean; gates: (number | string)[][]; spawn: [number, number] | null; km: number; authorSec: number | null; replay: string | null;
+    sizes: number[] | null; iaSec: number | null; remixDe: number | null; remplace: number | null } {
     const niveau = typeof body.niveau === 'string' ? body.niveau : '';
     const lv = game.levels.get(niveau);
     if (!lv) return { error: 'Niveau inconnu', field: 'niveau' };
@@ -155,8 +163,32 @@ export function makeCircuits(ctx: Ctx) {
       replay = JSON.stringify(body.replay);
       if (replay.length > CIRCUIT.REPLAY_MAX) return { error: 'Vol enregistré trop long', field: 'replay' };
     }
-    return { niveau, nom: nom.text, sol: body.sol === true, gates, spawn, km, authorSec, replay };
+    let sizes: number[] | null = null;
+    if (body.sizes !== undefined && body.sizes !== null) {
+      const sz = body.sizes;
+      if (!Array.isArray(sz) || sz.length !== gates.length || !sz.every((r) => fin(r) && r >= 0.3 && r <= 1.2)) return { error: 'Tailles des portes : de 0.3 à 1.2, une par porte', field: 'sizes' };
+      sizes = sz.map((r: number) => Math.round(r * 100) / 100);
+      if (sizes.every((r) => r === 0.5)) sizes = null;
+    }
+    const iaSec = fin(body.iaSec) && body.iaSec > 0 && body.iaSec <= 3600 ? Math.round(body.iaSec * 100) / 100 : null;
+    const idOf = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : typeof v === 'string' && /^\d{1,12}$/.test(v) ? Number(v) : null);
+    let remixDe: number | null = null;
+    if (body.remixDe !== undefined && body.remixDe !== null && body.remixDe !== '') {
+      remixDe = idOf(body.remixDe) ?? (typeof body.remixDe === 'string' ? find(body.remixDe)?.id ?? null : null);
+      if (remixDe === null || !db.prepare('SELECT 1 FROM circuits WHERE id = ?').get(remixDe)) return { error: 'Circuit d’origine inconnu', field: 'remixDe' };
+    }
+    let remplace: number | null = null;
+    if (body.remplace !== undefined && body.remplace !== null && body.remplace !== '') {
+      remplace = idOf(body.remplace) ?? (typeof body.remplace === 'string' ? find(body.remplace)?.id ?? null : null);
+      if (remplace === null) return { error: 'Circuit à remplacer inconnu', field: 'remplace' };
+    }
+    return { niveau, nom: nom.text, sol: body.sol === true, gates, spawn, km, authorSec, replay, sizes, iaSec, remixDe, remplace };
   }
+
+  const lienOf = (r: { niveau: string; slug: string }) => `play.html?niveau=${encodeURIComponent(r.niveau)}&parcours=${r.slug}`;
+  /** the pilot a device key belongs to, without answering anything (POST /circuits/:id/voir) */
+  const ownerQ = db.prepare("SELECT pilot_id FROM pilot_identities WHERE kind = 'device' AND subject_hash = ?");
+  const keyOwner = (raw: unknown): string | null => { const k = cleanKey(raw); return k ? (ownerQ.get(hashKey(k)) as { pilot_id: string } | undefined)?.pilot_id ?? null : null; };
 
   function newSlug(): string {
     for (;;) {
@@ -166,7 +198,8 @@ export function makeCircuits(ctx: Ctx) {
   }
 
   function full(r: ListRow, withReplay: boolean) {
-    return { ...listOut(r), gates: JSON.parse(r.gates), spawn: r.spawn ? JSON.parse(r.spawn) : null, authorSec: r.author_sec, statut: r.statut,
+    return { ...listOut(r), gates: JSON.parse(r.gates), spawn: r.spawn ? JSON.parse(r.spawn) : null, sizes: r.sizes ? JSON.parse(r.sizes) : null,
+      iaSec: r.ia_sec, remixDe: r.remix_de, authorSec: r.author_sec, statut: r.statut, lien: lienOf(r),
       ...(withReplay && r.replay ? { replay: JSON.parse(r.replay) } : {}), runs: ctx.courseTop('course:c:' + r.id, 20) };
   }
 
@@ -212,8 +245,8 @@ export function makeCircuits(ctx: Ctx) {
     },
     exportFor(pid: string) {
       return {
-        circuits: (db.prepare('SELECT id, slug, niveau, nom, sol, gates, spawn, km, author_sec, plays, likes, statut, motif, selection, created_at, updated_at FROM circuits WHERE author_id = ?').all(pid) as CircuitRow[])
-          .map((r) => ({ ...r, gates: JSON.parse(r.gates), spawn: r.spawn ? JSON.parse(r.spawn) : null })),
+        circuits: (db.prepare('SELECT id, slug, niveau, nom, sol, gates, spawn, sizes, ia_sec, remix_de, km, author_sec, plays, likes, statut, motif, selection, created_at, updated_at FROM circuits WHERE author_id = ?').all(pid) as CircuitRow[])
+          .map((r) => ({ ...r, gates: JSON.parse(r.gates), spawn: r.spawn ? JSON.parse(r.spawn) : null, sizes: r.sizes ? JSON.parse(r.sizes) : null })),
         circuitLikes: db.prepare('SELECT circuit_id, created_at FROM circuit_likes WHERE player_id = ?').all(pid),
         circuitReports: db.prepare('SELECT circuit_id, raison, detail, ip_hash AS empreinte_adresse, created_at FROM circuit_reports WHERE player_id = ?').all(pid),
       };
@@ -228,6 +261,27 @@ export function makeCircuits(ctx: Ctx) {
         if (limited(res, limits.circuitIp, 'pub:' + ipOf(req))) return;
         const p = actor(req, res, true);
         if (!p) return;
+        if (v.remplace !== null) {
+          // the author's new version of one of his circuits: same id and slug; the runs flown on the old gates no longer stand
+          const old = db.prepare('SELECT * FROM circuits WHERE id = ?').get(v.remplace) as CircuitRow | undefined;
+          if (!old || old.statut === 'supprime') return void res.status(404).json({ error: 'Circuit à remplacer inconnu', code: 'inconnu' });
+          if (old.author_id !== p.id) return void res.status(403).json({ error: 'Seul son auteur peut le remplacer', code: 'pas-auteur' });
+          if (old.statut === 'retire' || old.statut === 'masque') return void res.status(409).json({ error: 'Circuit retenu par la modération : publiez-en un nouveau', code: 'modere' });
+          if (old.niveau !== v.niveau) return void res.status(422).json({ error: 'Le circuit remplacé est dans un autre niveau', field: 'niveau' });
+          const statut = cfg.circuitsPremoderation ? 'en-attente' : 'visible', at = iso();
+          db.transaction(() => {
+            db.prepare(`UPDATE circuits SET nom = ?, sol = ?, gates = ?, spawn = ?, km = ?, author_sec = ?, replay = ?, sizes = ?, ia_sec = ?,
+              remix_de = COALESCE(?, remix_de), plays = 0, best_sec = NULL, best_player = NULL, best_at = NULL, statut = ?, motif = NULL,
+              selection = CASE WHEN ? = 'visible' THEN selection ELSE 0 END, updated_at = ? WHERE id = ?`)
+              .run(v.nom, v.sol ? 1 : 0, JSON.stringify(v.gates), v.spawn ? JSON.stringify(v.spawn) : null, v.km, v.authorSec, v.replay,
+                v.sizes ? JSON.stringify(v.sizes) : null, v.iaSec, v.remixDe === old.id ? null : v.remixDe, statut, statut, at, old.id);
+            db.prepare('DELETE FROM runs WHERE board = ?').run('course:c:' + old.id);
+          })();
+          courses.delete(old.id);
+          ctx.dirty();
+          bump(db, 'circuit-replaced');
+          return void res.status(200).json({ id: old.id, slug: old.slug, statut, km: v.km, lien: lienOf(old), remplace: true });
+        }
         const day = new Date(now() - 86400_000).toISOString();
         const today = (db.prepare('SELECT count(*) AS n FROM circuits WHERE author_id = ? AND created_at > ?').get(p.id, day) as { n: number }).n;
         if (today >= CIRCUIT.PER_DAY) return void res.status(429).json({ error: `${CIRCUIT.PER_DAY} circuits par jour au plus`, code: 'quota-jour' });
@@ -235,11 +289,11 @@ export function makeCircuits(ctx: Ctx) {
         if (kept >= CIRCUIT.KEPT) return void res.status(409).json({ error: `${CIRCUIT.KEPT} circuits publiés au plus : retirez-en un`, code: 'quota' });
         if (limited(res, limits.circuitAll, 'all')) return;
         const at = iso(), slug = newSlug(), statut = cfg.circuitsPremoderation ? 'en-attente' : 'visible';
-        const info = db.prepare(`INSERT INTO circuits (slug, author_id, niveau, nom, sol, gates, spawn, km, author_sec, replay, statut, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(slug, p.id, v.niveau, v.nom, v.sol ? 1 : 0, JSON.stringify(v.gates), v.spawn ? JSON.stringify(v.spawn) : null,
-          v.km, v.authorSec, v.replay, statut, at, at);
+        const info = db.prepare(`INSERT INTO circuits (slug, author_id, niveau, nom, sol, gates, spawn, km, author_sec, replay, sizes, ia_sec, remix_de, statut, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(slug, p.id, v.niveau, v.nom, v.sol ? 1 : 0, JSON.stringify(v.gates), v.spawn ? JSON.stringify(v.spawn) : null,
+          v.km, v.authorSec, v.replay, v.sizes ? JSON.stringify(v.sizes) : null, v.iaSec, v.remixDe, statut, at, at);
         bump(db, 'circuit-new');
-        res.status(201).json({ id: Number(info.lastInsertRowid), slug, statut, km: v.km });
+        res.status(201).json({ id: Number(info.lastInsertRowid), slug, statut, km: v.km, lien: lienOf({ niveau: v.niveau, slug }) });
       });
 
       api.get('/circuits', (req, res) => {
@@ -265,6 +319,16 @@ export function makeCircuits(ctx: Ctx) {
         if (!PUBLIC.has(r.statut)) return void res.status(410).json({ error: r.statut === 'masque' ? 'Circuit signalé, en attente de vérification' : 'Circuit retiré', statut: r.statut, id: r.id });
         res.json(full(r, req.query.replay === '1'));
       });
+      api.post('/circuits/:id/voir', (req, res) => {
+        const body = req.body as Record<string, unknown>;
+        const r = find(String(req.params.id));
+        if (!r) return void res.status(404).json({ error: 'Circuit inconnu' });
+        const mine = !!r.author_id && keyOwner(body.deviceKey) === r.author_id;
+        if (!PUBLIC.has(r.statut) && !mine) return void res.status(410).json({ error: r.statut === 'masque' ? 'Circuit signalé, en attente de vérification' : 'Circuit retiré', statut: r.statut, id: r.id });
+        const out: Record<string, unknown> = PUBLIC.has(r.statut) ? full(r, body.replay === true) : { ...listOut(r), gates: JSON.parse(r.gates), statut: r.statut, lien: lienOf(r), runs: [] };
+        if (mine) out.moderation = { statut: r.statut, motif: r.motif };
+        res.json(out);
+      });
 
       api.post('/circuits/:id/like', (req, res) => {
         const r = find(String(req.params.id));
@@ -284,7 +348,8 @@ export function makeCircuits(ctx: Ctx) {
         const body = req.body as Record<string, unknown>;
         const r = find(String(req.params.id));
         if (!r || r.statut === 'supprime') return void res.status(404).json({ error: 'Circuit inconnu' });
-        const raison = typeof body.raison === 'string' && (RAISONS as readonly string[]).includes(body.raison) ? body.raison : '';
+        const asked = typeof body.raison === 'string' ? body.raison : body.motif;
+        const raison = typeof asked === 'string' && (RAISONS as readonly string[]).includes(asked) ? asked : '';
         if (!raison) return void res.status(400).json({ error: 'raison : ' + RAISONS.join(' | ') });
         const p = actor(req, res, false);
         if (!p) return;

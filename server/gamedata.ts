@@ -61,21 +61,22 @@ interface RawCourse { id: string; title: string; km: number; spawn: [number, num
 
 /** a community circuit as the anti-cheat reads it: its gates are the reference, its start a few metres before the first gate (circStart of
    32-circuit.js) unless the author gave one */
-export function communityCourse(id: number, nom: string, gates: number[][], spawn: [number, number] | null, km: number): Course {
+export function communityCourse(id: number, nom: string, gates: number[][], spawn: [number, number] | null, km: number, sizes: number[] | null = null): Course {
   const g0 = gates[0];
   const sp: [number, number] = spawn || [g0[0] + Math.sin(g0[3]) * 5, g0[2] + Math.cos(g0[3]) * 5];
-  return buildCourse({ id: 'c:' + id, title: nom, km, spawn: sp, spawnFallbackY: g0[1], gates: gates.map((g) => [g[0], g[1], g[2], g[3]] as [number, number, number, number]) });
+  return buildCourse({ id: 'c:' + id, title: nom, km, spawn: sp, spawnFallbackY: g0[1], gates: gates.map((g) => [g[0], g[1], g[2], g[3]] as [number, number, number, number]) }, 0.5, sizes);
 }
 
-export function buildCourse(c: RawCourse, r = 0.5): Course {
+/** r: the hoops' radius; sizes: one radius a gate (community circuits) */
+export function buildCourse(c: RawCourse, r = 0.5, sizes: number[] | null = null): Course {
   const spawn: Vec3 = [c.spawn[0], c.spawnFallbackY ?? 0, c.spawn[1]];
-  const gates = c.gates.map((g) => ({ pos: [g[0], g[1], g[2]] as Vec3, r, name: g[4] || '' }));
+  const gates = c.gates.map((g, k) => ({ pos: [g[0], g[1], g[2]] as Vec3, r: sizes?.[k] ?? r, name: g[4] || '' }));
   const minPathTo: number[] = [];
   let sum = 0, prev = spawn;
   for (let k = 0; k < gates.length; k++) {
     const p = gates[k].pos;
     const d = Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]);
-    sum += Math.max(0, d - (k === 0 ? r : 2 * r));
+    sum += Math.max(0, d - (k === 0 ? gates[k].r : gates[k].r + gates[k - 1].r));
     minPathTo.push(sum);
     prev = p;
   }

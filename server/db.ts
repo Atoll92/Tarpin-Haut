@@ -131,6 +131,9 @@ const MIGRATIONS: string[] = [
     km              REAL NOT NULL,
     author_sec      REAL,                                 -- the time the author says he flew (not checked: shown as such)
     replay          TEXT,                                 -- JSON, the author's flight as he sent it (at most 256 KB)
+    sizes           TEXT,                                 -- JSON [r, …] parallel to gates: hoop radii in game units, 0.3 to 1.2 (null: 0.5 each)
+    ia_sec          REAL,                                 -- the AI's time on it, as the author's game measured it (shown as a par)
+    remix_de        INTEGER,                              -- the circuit it was remixed from (its id; kept if that one goes)
     plays           INTEGER NOT NULL DEFAULT 0,           -- runs sent on it
     likes           INTEGER NOT NULL DEFAULT 0,
     best_sec        REAL,                                 -- the record: the best run that passed the anti-cheat on these gates
