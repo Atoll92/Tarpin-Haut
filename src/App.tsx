@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import VersionNotice from './VersionNotice';
+import Communaute from './Communaute';
 import {
   Camera,
   Check,
@@ -972,6 +973,7 @@ export default function App() {
       )}
 
       <VersionNotice quiet={inFlight} />
+      <Communaute gameState={gameState} />
 
       {/* MODAL 1: SPOTS MARSEILLE & RECHERCHE DE RUE */}
       {modal === 'spots' && (
