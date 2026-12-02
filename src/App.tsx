@@ -251,8 +251,21 @@ function writeLocalDailyBucket(day: string, bucket: LocalDailyBucket) {
   }
 }
 
+/* The scores server: VITE_API_BASE at build (e.g. https://46-62-226-166.sslip.io) sends './api/…' there; without it the API is asked
+   beside the page (npm run dev, or the site served by server.ts), except on GitHub Pages, which has none: static mode at once.
+   A POST to the API also carries what the engine adds for it (window.__tarpin.apiExtras: the device key, the replay sample of a race). */
+const API_BASE = String(import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
+type ApiExtras = { apiExtras?: (path: string) => Record<string, unknown> | null };
+
 async function fetchJsonSafe<T>(url: string, init?: RequestInit): Promise<T | null> {
   try {
+    if (url.startsWith('./api/')) {
+      if (API_BASE) url = `${API_BASE}/api/${url.slice(6)}`;
+      else if (/\.github\.io$/i.test(location.hostname)) return null;
+      const extras = init?.method === 'POST' && typeof init.body === 'string' ? (window.__tarpin as unknown as ApiExtras | undefined)?.apiExtras?.(url) : null;
+      if (extras && init && typeof init.body === 'string') init = { ...init, body: JSON.stringify({ ...extras, ...JSON.parse(init.body) }) };
+      init = { ...init, signal: init?.signal ?? AbortSignal.timeout(10000) };
+    }
     const res = await fetch(url, init);
     const ct = res.headers.get('content-type') || '';
     if (!res.ok || !ct.includes('application/json')) return null;
