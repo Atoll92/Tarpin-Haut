@@ -124,7 +124,7 @@ function updateViralTrails(dt) {
   const combo = trott.combo || 1;
   if (combo >= 5) _vc1.setHex(0xffd23a);
   else if (spdKmh > 55 || combo >= 3) _vc1.setHex(0xff7a1a);
-  else _vc1.setHex(0x52c7ff);
+  else _vc1.setHex(tutoTrailHex());                                   // the gold of the tutorial's badge, once earned (48-tuto.js), or the plain blue
 
   const syncRib = (rib) => {
     const cnt = rib.filled;
@@ -652,6 +652,7 @@ window.__tarpin = {
     flushPlayerSync(true);
   },
   async launchSpot({ level = 'global', lieu = '', x = null, z = null, craft = '', ambiance = '', startNow = true } = {}) {
+    if (!(await tutoLourdOk(level))) return;                       // a phone asked before the whole city (48-tuto.js)
     viral.daily.active = false;
     if (craft) setCraft(craft);
     if (level !== 'bureau' && level !== 'marseille' && level !== 'bb' && level !== 'global' && level !== 'monde') level = 'global';
@@ -684,6 +685,7 @@ window.__tarpin = {
     }
   },
   async startDefaultRace({ courseId = 'grand-tour-marseille', craft = 'quad', withRivals = null, ambiance = 'doree', startNow = true, countdown = false } = {}) {
+    if (!(await tutoLourdOk('global'))) return;
     viral.daily.active = false;
     if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false;
     const chosenCraft = craft === 'car' ? 'car' : 'quad';
@@ -774,8 +776,9 @@ window.__tarpin = {
       }
     }
   },
-  async startDailyChallenge(dailyData) {
+  async startDailyChallenge(dailyData, opts = {}) {             // opts.rivals: the AI rivals in the air, 0 to 3 (the daily and the old « Contre la montre IA » are one screen)
     const ch = dailyData.challenge;
+    if (!(await tutoLourdOk(ch.level || 'global'))) return;
     const D = viral.daily;
     D.challenge = ch;
     D.ghostFrames = Array.isArray(dailyData.ghost) ? dailyData.ghost : null;
@@ -803,7 +806,7 @@ window.__tarpin = {
         world.spawn.yaw = sp0.yaw;
       }
       if (typeof ia !== 'undefined') {
-        ia.n = Math.max(1, ch.rivals || 1);
+        ia.n = clamp(Math.round(typeof opts.rivals === 'number' ? opts.rivals : ch.rivals ?? 2), 0, 3);      // none: alone against the AI's time and the ghost
         ia.lvl = 'fort';
         store.set('drone-bureau-ia-n', String(ia.n));
         store.set('drone-bureau-ia-niveau', 'fort');

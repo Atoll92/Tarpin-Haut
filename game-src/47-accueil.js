@@ -40,6 +40,7 @@ function bienvFill() {
 }
 /* in flight: the first take-off of this device */
 function bienvFlight() {
+  if (tutoFirstFlight()) return;                             // a first visit, or « Tutoriel »: the tutorial takes the place of the card (48-tuto.js)
   if (!bienvAuto || store.get(BIENV_KEY) === '1' || cine.on) return;
   bienvShow('vol');
 }

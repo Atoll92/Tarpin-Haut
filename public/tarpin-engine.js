@@ -1511,6 +1511,7 @@ function updateDrone(dt) {
       if (floorish && d.airT > 0.34) { trottLand(d.airT, impact); d.airT = 0; }
       return;
     }
+    if (settings.mode === 'acro') { acroHit(n, vn); return; }                                // acro: bounces, tumbles and breaks by the metre (45-acro.js)
     d.vel.addScaledVector(n, -(1 + (floorish && impact < 2.2 ? 0 : 0.3)) * vn);
     _t.copy(d.vel).addScaledVector(n, -d.vel.dot(n)); d.vel.addScaledVector(_t, -0.12);
     if (impact > 5.0) { crashDrone(); return; }
@@ -1855,7 +1856,18 @@ function setQuality(q, manual) {
     for (const p of passes) fx.composer.addPass(p);
   }
   syncFx(); resize(); fx.acc = 0; fx.frames = 0; if (amb.on && world.city) applyAmbiance(false);
-  const el = $('btn-quality'); if (el) el.textContent = `Qualité : ${fx.auto ? 'auto (' + QUALITY_LABEL[q] + ')' : QUALITY_LABEL[q]}`;
+  qualityUi();
+}
+/* the four buttons « Qualité d'image » of the settings: Auto (it says which level it chose), Haute, Moyenne, Basse */
+function qualityUi() {
+  const cur = fx.auto ? 'auto' : fx.quality;
+  for (const k of ['auto', 'high', 'medium', 'low']) { const b = $('q-' + k); if (b) b.setAttribute('aria-pressed', String(k === cur)); }
+  const a = $('q-auto'); if (a && a.lastElementChild) a.lastElementChild.textContent = fx.auto ? `Ici : ${QUALITY_LABEL[fx.quality]}` : "S'adapte à l'appareil";
+}
+function setQualityChoice(nx) {
+  fx.trial = null; fx.hold = false; fx.drs = 1; store.set('drone-bureau-qualite', nx);
+  if (nx === 'auto') setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false); else setQuality(nx, true);
+  toast(`Qualité d'image : ${nx === 'auto' ? 'automatique (' + QUALITY_LABEL[fx.quality] + ')' : QUALITY_LABEL[nx]}`);
 }
 function syncFx() { if (fx.gtao) fx.gtao.enabled = !IS_SOFTWARE_GL && QUALITY[fx.quality].ao && !world.isScan && !world.city;
   fx.bloom.strength = world.isScan && !world.city ? 0.16 : world.city ? AMBIANCES[amb.id].bloom * (world.isScan ? 0.7 : 1) : 0.26; }
@@ -1871,11 +1883,7 @@ function resize() {
   if (air.dust) air.dust.material.uniforms.uScale.value = h * renderer.getPixelRatio() / 620;
 }
 window.addEventListener('resize', resize);
-function cycleQuality() {
-  fx.trial = null; fx.hold = false; fx.drs = 1; const order = ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
-  store.set('drone-bureau-qualite', nx);
-  if (nx === 'auto') setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false); else setQuality(nx, true);
-}
+function cycleQuality() { const order = ['auto', 'high', 'medium', 'low']; setQualityChoice(order[(order.indexOf(fx.auto ? 'auto' : fx.quality) + 1) % order.length]); }
 /* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
   if (!fx.auto || IS_SOFTWARE_GL || rawDt > 0.25 || document.visibilityState !== 'visible' || game.state !== 'play') return;
@@ -1916,6 +1924,7 @@ function renderFrame(dt, now) {
   u.uCA.value = reduceMotion ? 0.0005 : 0.0009 + fx.speed * 0.0022;
   u.uLetter.value = fx.letter; u.uDanger.value = fx.danger; u.uFade.value = fx.fade; u.uTime.value = now * 0.001;
   u.uGrain.value = fpv ? 0.034 : 0.024; u.uVig.value = (fpv ? 0.34 : 0.24) + fx.speed * 0.12;
+  if (typeof acroLens === 'function') acroLens(u, fpv);                                          // acro: its own lens and picture (45-acro.js)
   if (fx.composer) fx.composer.render(dt); else renderer.render(scene, camera);
 }
 
@@ -6621,19 +6630,41 @@ const COMPTEUR = '';
 if (/^https:\/\/[a-z0-9-]+\.goatcounter\.com\/count$/.test(COMPTEUR)) { const s = document.createElement('script'); s.async = true; s.src = 'https://gc.zgo.at/count.js'; s.dataset.goatcounter = COMPTEUR; document.head.append(s); }
 
 /* ---- a level being fetched: a real bar (the big levels weigh tens of megabytes) and the controls to read meanwhile */
-const loadUi = { on: 0, which: '' };
+const loadUi = { on: 0, which: '', tip: 0, tipT: null };
+/* what to know while the city comes: one at a time, a new one every few seconds */
+const LOAD_TIPS = [
+  ['Départ', "Dans le menu, « Choisir sur la carte » : cherchez votre rue et décollez devant chez vous."],
+  ['Course', 'Suivez la flèche orange : elle montre la prochaine porte, même cachée derrière un immeuble.'],
+  ['Crash', 'Après un crash, une touche ou un stick vous fait repartir tout de suite de la dernière porte.'],
+  ['Photo', 'O prend une photo de la vue, signée du nom de la rue ; J filme 12 secondes à la verticale.'],
+  ['Replay', "À l'arrivée, « Revoir le vol » : montage automatique, vue pilote, ou la caméra de votre choix."],
+  ['Style', 'En ville, raser le sol, frôler un mur ou passer sous l’Ombrière rapporte des points de style.'],
+  ['Mistral', 'Par mistral, le vent pousse le drone par rafales : à l’abri des immeubles, c’est plus calme.'],
+  ['Circuit', 'En vol libre, X pose une porte où vous êtes : votre circuit, puis un lien pour défier vos amis.'],
+  ['Vue', 'C passe de la vue FPV à la vue suivie ; R ramène à la dernière porte.'],
+  ['Ciel', 'L change d’heure et de météo en vol : heure dorée, nuit, orage…'],
+];
+function loadTip() {
+  const el = $('ld-tip'); if (!el) return; const [k, t] = LOAD_TIPS[loadUi.tip++ % LOAD_TIPS.length];
+  el.textContent = ''; const b = document.createElement('b'); b.textContent = k; el.append(b, t);
+}
 const mo = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',');
 function loadBegin(title) {
   loadUi.on++; loadUi.which = ''; $('ld-title').textContent = title; $('ld-fill').style.width = '0'; $('ld-bar').classList.add('busy'); $('ld-sub').textContent = 'Connexion…';
-  const k = $('ld-keys'); k.textContent = ''; for (const n of $('keys').children) { if (k.children.length >= 12) break; k.append(n.cloneNode(true)); } $('loading').hidden = false;
+  const k = $('ld-keys'); k.textContent = ''; let rows = 0;                        // the first group of the controls, whole pairs only (a key without its line was left at the end)
+  for (const n of $('keys').children) { if (n.className === 'grp') { if (rows) break; k.append(n.cloneNode(true)); continue; } if (n.tagName === 'DT' && rows >= 6) break; k.append(n.cloneNode(true)); if (n.tagName === 'DD') rows++; }
+  $('ld-keys').hidden = $('ld-h').hidden = LITE || touchAxes.active;                  // on a phone the keys mean nothing: the tips say enough
+  loadUi.tip = Math.floor(Math.random() * LOAD_TIPS.length); loadTip(); clearInterval(loadUi.tipT); loadUi.tipT = setInterval(loadTip, 5200);
+  tutoLoading();                                                                   // a newcomer, or the tutorial on its way: its first step's controls (48-tuto.js)
+  $('loading').hidden = false;
 }
 function loadBytes(which, got, total) {
   if (!loadUi.on || (loadUi.which && loadUi.which !== which)) return; loadUi.which = which; const known = total > 0 && got <= total;
   $('ld-bar').classList.toggle('busy', !known); if (known) $('ld-fill').style.width = (got / total * 100).toFixed(1) + '%';
-  $('ld-sub').textContent = known ? `${mo(got)} / ${mo(total)} Mo` : `${mo(got)} Mo reçus`;
+  $('ld-sub').textContent = known ? `${Math.round(got / total * 100)} % · ${mo(got)} / ${mo(total)} Mo` : `${mo(got)} Mo reçus`;
 }
 function loadSay(text) { if (!loadUi.on) return; loadUi.which = ''; $('ld-bar').classList.add('busy'); $('ld-sub').textContent = text; }
-function loadEnd() { loadUi.on = Math.max(0, loadUi.on - 1); if (!loadUi.on) $('loading').hidden = true; }
+function loadEnd() { loadUi.on = Math.max(0, loadUi.on - 1); if (!loadUi.on) { $('loading').hidden = true; clearInterval(loadUi.tipT); } }
 
 /* === 26-port.js === */
 /* ------------------------------------------------------------------ a cruise ship at the quay of the J4
@@ -7362,7 +7393,7 @@ async function selectOfficialCourse(courseId, quiet = false) {
 }
 const circ = { mine: { sol: false, gates: [] }, recu: null, cur: null, course: null, keep: null, group: new THREE.Group() };
 scene.add(circ.group); GAME_KEYS.add('KeyX'); GAME_KEYS.add('Backspace'); GAME_KEYS.add('KeyV');
-const circMax = () => (pro.on ? CIRC.MAXPRO : CIRC.MAX);                            // Pilote Pro lays long circuits; anyone can race one that came by a link
+const circMax = () => (proHas('longCircuits') ? CIRC.MAXPRO : CIRC.MAX);                            // Pilote Pro lays long circuits; anyone can race one that came by a link
 const circOk = () => departOk() && CIRC.LEVELS.includes(world.cityId);
 const circIsOn = () => !!circ.course && world.courses === circ.course;
 const circEnc = (c) => (c.sol ? 's' : 'a') + c.gates.map((g) => [g[0] * 10, g[1] * 10, g[2] * 10, g[3] / DEG].map((v) => Math.round(v) || 0).join('.')).join('_');
@@ -7403,7 +7434,7 @@ function circDrop() {
   if (!freeRoam()) { toast('Les portes de votre circuit se posent en mode Libre'); return; }
   const d = drone, sol = isCar(), m = circ.mine; if (d.state !== 'fly') return;
   if (m.gates.length && m.sol !== sol) { toast(m.sol ? 'Votre circuit est au sol : continuez en trottinette, ou effacez-le dans le menu' : 'Votre circuit est en l\'air : continuez en vol, ou effacez-le dans le menu'); return; }
-  if (m.gates.length >= circMax()) { toast(`${circMax()} portes : le circuit est complet${pro.on ? '' : ' (Pilote Pro en pose davantage)'}`); return; }
+  if (m.gates.length >= circMax()) { toast(`${circMax()} portes : le circuit est complet${proHas('longCircuits') ? '' : ' (le Passe Pilote Pro en pose davantage)'}`); return; }
   const gr = world.groundAt(d.pos.x, d.pos.z), y = sol ? gr + CIRC.R_SOL : Math.max(d.pos.y, gr + CIRC.R_AIR + 0.1), q = (v) => Math.round(v * 10) / 10, last = m.gates[m.gates.length - 1];
   if (last && Math.hypot(last[0] - d.pos.x, last[1] - y, last[2] - d.pos.z) < 1.5) { toast('Trop près de la porte précédente : avancez un peu'); return; }
   m.sol = sol; m.gates.push([q(d.pos.x), q(y), q(d.pos.z), Math.round(d.yaw / DEG) * DEG]); circSave(); circDraft(); sfx.gate();
@@ -7471,13 +7502,13 @@ function circUi() {
     : 'Votre circuit : en mode Libre, la touche X (ou le bouton « Porte ») pose une porte là où vous êtes, dans votre rue ou ailleurs. De 2 à ' + circMax() + ' portes, puis un lien à envoyer : qui l\'ouvre court votre circuit.';
   show('circ-run', n >= CIRC.MIN); show('circ-share', n >= CIRC.MIN); show('circ-undo', n); show('circ-clear', n); show('circ-off', on);
   $('circ-run').setAttribute('aria-pressed', String(on && circ.cur === m));
-  show('circ-lib', pro.on); if (pro.on) { const L = circLib(), s = $('circ-list'), was = s.value; s.textContent = ''; for (const c of L) { const o = document.createElement('option'); o.value = c.n; o.textContent = `${c.n} · ${(circDec(c.c, 1) || { gates: [] }).gates.length} portes`; s.append(o); } if (L.some((c) => c.n === was)) s.value = was; show('circ-list', L.length); show('circ-load', L.length); show('circ-del', L.length); show('circ-keep', n >= CIRC.MIN); show('circ-name', n >= CIRC.MIN); }
+  show('circ-lib', proHas('circuitLibrary')); if (proHas('circuitLibrary')) { const L = circLib(), s = $('circ-list'), was = s.value; s.textContent = ''; for (const c of L) { const o = document.createElement('option'); o.value = c.n; o.textContent = `${c.n} · ${(circDec(c.c, 1) || { gates: [] }).gates.length} portes`; s.append(o); } if (L.some((c) => c.n === was)) s.value = was; show('circ-list', L.length); show('circ-load', L.length); show('circ-del', L.length); show('circ-keep', n >= CIRC.MIN); show('circ-name', n >= CIRC.MIN); }
   iaUi();
 }
 /* Pilote Pro: as many circuits as one likes, kept by name for each level */
 function circLib() { try { const L = JSON.parse(store.get(circStoreKey('s-')) || '[]'); return Array.isArray(L) ? L.filter((c) => c && typeof c.n === 'string' && circDec(c.c, 1)) : []; } catch { return []; } }
 function circLibSave(L) { store.set(circStoreKey('s-'), JSON.stringify(L)); circUi(); }
-function circKeep() { const m = circ.mine; if (!pro.on || m.gates.length < CIRC.MIN) return; const L = circLib(), name = ($('circ-name').value.trim() || `Circuit ${L.length + 1}`).slice(0, 40), i = L.findIndex((c) => c.n === name), e = { n: name, c: circEnc(m) }; if (i >= 0) L[i] = e; else L.push(e); $('circ-name').value = ''; circLibSave(L); $('circ-list').value = name; toast(`« ${name} » gardé`); }
+function circKeep() { const m = circ.mine; if (!proHas('circuitLibrary') || m.gates.length < CIRC.MIN) return; const L = circLib(), name = ($('circ-name').value.trim() || `Circuit ${L.length + 1}`).slice(0, 40), i = L.findIndex((c) => c.n === name), e = { n: name, c: circEnc(m) }; if (i >= 0) L[i] = e; else L.push(e); $('circ-name').value = ''; circLibSave(L); $('circ-list').value = name; toast(`« ${name} » gardé`); }
 function circLoad() { const c = circLib().find((q) => q.n === $('circ-list').value), m = c && circDec(c.c, 1); if (!m) return; if (circIsOn() && circ.cur === circ.mine) circLeave(); circ.mine = m; circSave(); circDraft(); circUi(); toast(`« ${c.n} » repris : ${m.gates.length} portes`); }
 function circDel() { const n = $('circ-list').value; circLibSave(circLib().filter((c) => c.n !== n)); }
 $('circ-name').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.code === 'Enter' || e.code === 'NumpadEnter') circKeep(); });      // typing a name is not flying
@@ -7745,10 +7776,10 @@ function voitKit(u, alongX) {
 const voitPaint = (col) => Math.max(0, CAR_COLORS.indexOf(col));
 
 /* === 38-pro.js === */
-/* ------------------------------------------------------------------ « Pilote Pro »: a real radio, an acro mode with rates and a PID loop, the drone's tune
+/* ------------------------------------------------------------------ flight settings: a real radio, an acro mode with rates and a PID loop, the quad's tune
    For pilots who fly with a radio (RadioMaster, TBS, DJI… plugged in by USB, seen by the browser as a joystick) and want the sticks to do
-   what they do on a real quad. Off by default: `?pro=1` in the address turns it on for this browser (`?pro=0` off again), then the menu
-   has a button « Pilote Pro » that opens a page of flight settings, and a fourth way of flying, « Acro ».
+   what they do on a real quad. Free for everyone since 2 December 2026: the menu's button « Réglages de vol » opens the page, and the
+   fourth way of flying, « Acro », is in the list of modes. Only the tools of the paid « Passe Pilote Pro » ask for `pro.on` (PRO_PASS below).
    - Radio: which axis of the joystick is which stick. Two presets follow the channel order of EdgeTX/OpenTX radios (AETR, TAER); any other
      radio is assigned by hand, stick after stick (the browser does not say what an axis is). The gas stick does not spring back on most
      radios: its travel is the whole throttle, bottom = motors idle. A sprung gas stick (DJI) is assigned the same way.
@@ -7766,7 +7797,13 @@ const PRO = { AXES: ['roll', 'pitch', 'yaw'], AXIS_FR: { roll: 'Roulis', pitch: 
   STEPS: [['thr', 'Gaz : manche tout en bas, puis tout en haut'], ['yaw', 'Lacet : manche à fond à droite'], ['pitch', 'Tangage : manche à fond vers l\'avant'], ['roll', 'Roulis : manche à fond à droite']],
   PID: { KP: { roll: 0.9, pitch: 0.9, yaw: 0.35 }, KI: { roll: 0.12, pitch: 0.12, yaw: 0.06 }, KD: 0.02, LIM: { roll: 180, pitch: 180, yaw: 50 }, TAU: 0.02 } };
 const proDefaults = () => ({ radio: 'pad', map: null, dev: '', model: 'bf', bf: { roll: [1.15, 0.7, 0], pitch: [1.15, 0.7, 0], yaw: [1.15, 0.7, 0] }, act: { roll: [70, 670, 0], pitch: [70, 670, 0], yaw: [70, 670, 0] },
-  pid: { roll: [58, 50, 22], pitch: [44, 40, 20], yaw: [70, 45, 0] }, thr: [0, 100, 50, 0], idle: 0.04, angle: 55, tilt: 25, twr: 3.2, drag: 1, wash: 1 });
+  pid: { roll: [58, 50, 22], pitch: [44, 40, 20], yaw: [70, 45, 0] }, thr: [0, 100, 50, 0], idle: 0.04, angle: 55, tilt: 25, twr: 8.8, drag: 1, wash: 1,
+  // the acro model of 45-acro.js (fm 2): the quad, feedforward, TPA, air mode, the pack, real scale, how hard a knock breaks her, turtle by itself
+  fm: 2, quad: '5', ff: { roll: 120, pitch: 125, yaw: 120 }, tpa: [65, 1350], air: 1, batt: 1, reel: 1, solid: 11, turtle: 1,
+  // the camera: field of view across a 16:9 picture, lens, a digital or an analogue picture
+  fov: 126, lens: 'fpv', look: 'hd',
+  // the radio: a sprung gas stick (DJI), the dead band round the centre, axes turned round, switches (46-radio.js)
+  spring: 0, dead: 0.02, inv: { roll: 0, pitch: 0, yaw: 0, thr: 0 }, sw: { arm: null, turtle: null } });
 const pro = { on: false, cfg: proDefaults(), thr: null, radio: false, wiz: null, tiltQ: new THREE.Quaternion(), ui: null, seen: '', profs: {},
   pid: { i: { roll: 0, pitch: 0, yaw: 0 }, m: { roll: 0, pitch: 0, yaw: 0 }, lp: { roll: 0, pitch: 0, yaw: 0 }, n: { roll: 0, pitch: 0, yaw: 0 } } };
 /* a saved value is taken only where it has the shape of the default it replaces */
@@ -7777,9 +7814,19 @@ function proTake(def, v) {
   if (def && typeof def === 'object') { const o = {}; for (const k of Object.keys(def)) o[k] = proTake(def[k], v ? v[k] : undefined); return o; }
   return def;
 }
+/* ---- what is free and what needs the « Passe Pilote Pro » (decided 2 December 2026)
+   Free for everyone: the acro mode, a USB radio and its assignment, calibration and switches, rates, PID, the throttle curve, the quads,
+   the camera: the whole page of flight settings. The pass (`pro.on`: localStorage `drone-bureau-pro`, `?pro=1` / `?pro=0`) holds the tools
+   only, one key each below; a feature asks `proHas(key)`. Later: strong AI rivals, cosmetics. */
+const PRO_PASS = { export4k: 'Export 4K d\'un replay, image par image', longCircuits: 'Circuits de plus de 12 portes', circuitLibrary: 'Bibliothèque de circuits par niveau' };
+const proHas = (feature) => !!PRO_PASS[feature] && pro.on;
+const proSwOk = (w) => (w && typeof w === 'object' && (w.t === 'b' || w.t === 'a') && Number.isInteger(w.i) && w.i >= 0 && w.i < 64 && Number.isFinite(w.on) ? { t: w.t, i: w.i, on: w.on } : null);
 const proMapOk = (m) => !!m && typeof m === 'object' && ['thr', 'yaw', 'pitch', 'roll'].every((k) => Array.isArray(m[k]) && m[k].length >= 2 && m[k].every((x) => typeof x === 'number' && Number.isFinite(x)));
-(() => { try { const q = new URLSearchParams(location.search).get('pro'); if (q === '1' || q === '0') store.set('drone-bureau-pro', q); pro.on = store.get('drone-bureau-pro') !== '0';
-  const c = JSON.parse(store.get('drone-bureau-pro-reglages') || 'null'); if (c && typeof c === 'object') { pro.cfg = proTake(proDefaults(), c); pro.cfg.map = proMapOk(c.map) ? c.map : null; }
+(() => { try { const q = new URLSearchParams(location.search).get('pro'); if (q === '1' || q === '0') store.set('drone-bureau-pro', q); pro.on = store.get('drone-bureau-pro') === '1';
+  const c = JSON.parse(store.get('drone-bureau-pro-reglages') || 'null'); if (c && typeof c === 'object') { pro.cfg = proTake(proDefaults(), c); pro.cfg.map = proMapOk(c.map) ? c.map : null;
+    pro.cfg.sw = { arm: proSwOk(c.sw && c.sw.arm), turtle: proSwOk(c.sw && c.sw.turtle) };
+    if (c.fm !== 2) { pro.cfg.twr = proDefaults().twr; pro.cfg.fm = 2; } }                       // settings of the first acro model: its thrust ratio meant another thing
+  if (!['5', '3', '65'].includes(pro.cfg.quad)) pro.cfg.quad = '5'; if (!['rect', 'fpv', 'fish'].includes(pro.cfg.lens)) pro.cfg.lens = 'fpv'; if (!['hd', 'dvr'].includes(pro.cfg.look)) pro.cfg.look = 'hd';
   if (!PRO.RADIOS[pro.cfg.radio] || (pro.cfg.radio === 'custom' && !pro.cfg.map)) pro.cfg.radio = 'pad'; if (pro.cfg.model !== 'act') pro.cfg.model = 'bf';
   const p = JSON.parse(store.get('drone-bureau-pro-profils') || 'null'); if (p && typeof p === 'object') for (const k of Object.keys(p).slice(0, 24)) { const v = p[k]; if (v && (v.model === 'bf' || v.model === 'act') && Array.isArray(v.r) && v.r.length === 3 && v.r.every((a) => Array.isArray(a) && a.length === 3 && a.every((x) => Number.isFinite(x)))) pro.profs[k.slice(0, 28)] = v; } } catch { /* defaults */ } })();
 function proSave() { store.set('drone-bureau-pro-reglages', JSON.stringify(pro.cfg)); pro.tiltQ.setFromAxisAngle(_rt.set(1, 0, 0), pro.cfg.tilt * DEG); }
@@ -7791,14 +7838,21 @@ function proRate(x, axis) { const C = pro.cfg; return C.model === 'act' ? proAct
 /* the throttle curve: the stick's travel 0..1 -> the share of the thrust asked for (start, end, middle and expo as in Betaflight) */
 function proThr(t) { const [s, e, mid, ex] = pro.cfg.thr, m = clamp(mid / 100, 0.01, 0.99), x = ex / 100, d = t - m, y = d > 0 ? 1 - m : m, c = m + d * (1 - x + x * d * d / (y * y)); return clamp((s + (e - s) * c) / 100, 0, 1); }
 /* the radio to read: the one the sticks were assigned on when it is plugged in, otherwise the first device with four axes */
-function proPads() { try { return Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter((g) => g && g.connected); } catch { return []; } }
-function proPad() { const L = proPads().filter((g) => g.axes.length >= 4); return (pro.on && pro.cfg.dev && L.find((g) => g.id === pro.cfg.dev)) || L.find((g) => g.mapping !== 'standard' && pro.on && pro.cfg.radio !== 'pad') || L[0] || null; }
+function proPads() { let L = []; try { L = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter((g) => g && g.connected); } catch { /* blocked in a frame */ } return typeof radioExtra === 'function' ? L.concat(radioExtra()) : L; }
+/* with several devices plugged in (a radio, a pad, a 3D mouse, a virtual device), the one that moved last is the one in the hands */
+const proAct = new Map();
+function proPad() { const L = proPads().filter((g) => g.axes.length >= 4); if (!L.length) return null;
+  const now = performance.now(); for (const g of L) { const k = g.index + '|' + g.id, prev = proAct.get(k), a = Array.from(g.axes); if (!prev) proAct.set(k, { a, t: 0 }); else { if (a.some((v, i) => Math.abs(v - (prev.a[i] ?? v)) > 0.08)) { prev.t = now; prev.a = a; } } }
+  const last = L.slice().sort((x, y) => (proAct.get(y.index + '|' + y.id)?.t || 0) - (proAct.get(x.index + '|' + x.id)?.t || 0))[0];
+  return (pro.cfg.dev && L.find((g) => g.id === pro.cfg.dev)) || L.find((g) => g.mapping !== 'standard' && pro.cfg.radio !== 'pad' && proAct.get(g.index + '|' + g.id)?.t) || (proAct.get(last.index + '|' + last.id)?.t ? last : null) || L.find((g) => g.mapping !== 'standard' && pro.cfg.radio !== 'pad') || L[0]; }
 /* the four sticks read from a radio: null when the radio is a plain game pad, or not there */
 function proRadio(gp) {
-  if (!pro.on || pro.cfg.radio === 'pad') return null; const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio][1]; if (!M) return null;
-  const A = gp.axes, get = (k) => { const m = M[k]; if (!m || m[0] >= A.length) return null; const lo = m[2] ?? -1, hi = m[3] ?? 1, v = clamp((A[m[0]] - (lo + hi) / 2) / Math.max(0.05, (hi - lo) / 2), -1, 1) * m[1]; return v; };
+  if (pro.cfg.radio === 'pad') return null; const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio][1]; if (!M) return null;
+  // each axis: [index, sign, low end, high end, centre]; the centre (where the stick rests) may sit off the middle of the travel
+  const A = gp.axes, C = pro.cfg, get = (k) => { const m = M[k]; if (!m || m[0] >= A.length) return null; const lo = m[2] ?? -1, hi = m[3] ?? 1, mid = k !== 'thr' && Number.isFinite(m[4]) ? clamp(m[4], lo + 0.05, hi - 0.05) : (lo + hi) / 2, x = A[m[0]];
+    const v = clamp(x >= mid ? (x - mid) / Math.max(0.05, hi - mid) : (x - mid) / Math.max(0.05, mid - lo), -1, 1) * m[1]; return C.inv[k] ? -v : v; };
   const t = get('thr'), y = get('yaw'), p = get('pitch'), r = get('roll'); if (t === null || y === null || p === null || r === null) return null;
-  const c = (v) => (Math.abs(v) < 0.02 ? 0 : v); return { thr: (t + 1) / 2, yaw: c(y), pitch: c(p), roll: c(r) };
+  const db = clamp(C.dead, 0, 0.2), c = (v) => (Math.abs(v) <= db ? 0 : Math.sign(v) * (Math.abs(v) - db) / (1 - db)); return { thr: (t + 1) / 2, yaw: c(y), pitch: c(p), roll: c(r) };
 }
 /* the rate loop: for each axis the gap between the rate asked for and the rate she has becomes a torque (P), with what the gap has
    added up to (I, held back while the stick moves) and against her own angular acceleration (D); the motors follow with a lag and a limit.
@@ -7818,27 +7872,17 @@ function proPid(dt, sp) {
   }
   d.pr = w.pitch; d.rr = w.roll; d.yawRate = w.yaw;
 }
-function proPidReset() { const S = pro.pid; for (const a of PRO.AXES) S.i[a] = S.m[a] = S.lp[a] = S.n[a] = 0; }
-/* acro: body rates from the sticks through the rate loop, attitude kept as a quaternion, thrust straight from the gas */
-function flyAcro(dt) {
-  const d = drone, C = pro.cfg, air = d.grounded && d.thrust < G * 0.9 ? 0.15 : 1;
-  _up.set(0, 1, 0).applyQuaternion(d.quat);
-  if (d.landed) { d.quat.slerp(_q.setFromEuler(_e.set(0, d.yaw, 0)), 1 - Math.exp(-8 * dt)); d.pr = d.rr = 0; d.yawRate = damp(d.yawRate, -proRate(input.yaw, 'yaw') * DEG, 12, dt); proPidReset(); d.quat.multiply(_q.setFromEuler(_e.set(0, d.yawRate * dt, 0))).normalize(); }      // on the ground she sits level, ready to leave
-  else { proPid(dt, { pitch: -proRate(input.pitch, 'pitch') * DEG * air, roll: -proRate(input.roll, 'roll') * DEG * air, yaw: -proRate(input.yaw, 'yaw') * DEG }); d.quat.multiply(_q.setFromEuler(_e.set(d.pr * dt, d.yawRate * dt, d.rr * dt))).normalize(); }
-  _e.setFromQuaternion(d.quat, 'YXZ'); d.pitch = _e.x; d.yaw = _e.y; d.roll = _e.z; _up.set(0, 1, 0).applyQuaternion(d.quat);
-  // a radio gives the whole travel of its gas stick, through the throttle curve; keys, pads and touch sticks spring back to the middle, which is made the hover
-  const radio = pro.radio && pro.thr !== null, it = input.throttle, t = radio ? C.idle + (1 - C.idle) * proThr(pro.thr) : clamp(it >= 0 ? (1 + (C.twr - 1) * it) / C.twr : (1 + it) / C.twr, 0, 1);
-  d.thrust = damp(d.thrust, d.landed && (radio ? pro.thr < 0.04 : it < 0.08) ? 0 : G * C.twr * t, 24, dt);
-  const sp = d.vel.length(); d.vel.addScaledVector(_up, d.thrust * dt); d.vel.y -= G * dt; d.vel.addScaledVector(d.vel, -(0.3 + 0.1 * sp) * C.drag * dt);
-}
+function proPidReset() { const S = pro.pid; for (const a of PRO.AXES) S.i[a] = S.m[a] = S.lp[a] = S.n[a] = 0; if (typeof acroReset === 'function') acroReset(); }
+/* acro: the quad of 45-acro.js (motors, mixer, Betaflight's rate loop, the air, the pack) */
+function flyAcro(dt) { acroFly(dt); }
 const proRaw = () => settings.mode === 'manual' || settings.mode === 'acro';                      // the two ways of flying where nothing levels or aims for the pilot
-const proAngle = () => (pro.on ? pro.cfg.angle * DEG : 0.86);                                     // how far the manual mode lets her lean
+const proAngle = () => pro.cfg.angle * DEG;                                     // how far the manual mode lets her lean
 
 /* ---- a radio plugged in: said at once, so that a pilot knows the browser has seen it (it shows a device only once a stick has moved) */
 const proShort = (id) => String(id || 'sans nom').replace(/\s*\((STANDARD GAMEPAD )?Vendor:.*$/i, '').slice(0, 38) || 'sans nom';
 window.addEventListener('gamepadconnected', (e) => {
   const g = e.gamepad, radio = g.mapping !== 'standard' && g.axes.length >= 4; pro.seen = g.id;
-  if (pro.on && radio && (pro.cfg.radio === 'pad' || (pro.cfg.radio === 'custom' && pro.cfg.dev && pro.cfg.dev !== g.id))) toast(`Radio vue : ${proShort(g.id)} · menu, « Pilote Pro », « Assigner les manches »`);
+  if (radio && (pro.cfg.radio === 'pad' || (pro.cfg.radio === 'custom' && pro.cfg.dev && pro.cfg.dev !== g.id))) toast(`Radio vue : ${proShort(g.id)} · menu, « Réglages de vol », « Assigner les manches »`);
   else toast(`${radio ? 'Radio' : 'Manette'} vue : ${proShort(g.id)}`);
   proUi();
 });
@@ -7859,7 +7903,7 @@ function proWizard() {
     const atEnd = best >= 0 && (W.hi[best] - A[best] < 0.12 || A[best] - W.lo[best] < 0.12), ok = key === 'thr' ? span > 1.2 && atEnd : span > 0.6; W.hold = best >= 0 && ok ? W.hold + h : 0;
     if (W.hold >= 0.5) {
       if (key === 'thr') W.map.thr = [best, W.hi[best] - A[best] < A[best] - W.lo[best] ? 1 : -1, +W.lo[best].toFixed(3), +W.hi[best].toFixed(3)];
-      else { const s = Math.sign(A[best] - W.base[best]) || 1, half = Math.abs(A[best] - W.base[best]); W.map[key] = [best, s, +(W.base[best] - half).toFixed(3), +(W.base[best] + half).toFixed(3)]; }
+      else { const s = Math.sign(A[best] - W.base[best]) || 1, half = Math.abs(A[best] - W.base[best]); W.map[key] = [best, s, +(W.base[best] - half).toFixed(3), +(W.base[best] + half).toFixed(3), +W.base[best].toFixed(3)]; }
       W.i++; W.hold = 0; W.rest = 1.2;
       if (W.i >= PRO.STEPS.length) { clearInterval(W.timer); pro.cfg.map = W.map; pro.cfg.dev = W.dev; pro.cfg.radio = 'custom'; pro.wiz = null; proSave(); toast('Radio assignée : essayez les manches, les barres doivent suivre'); } }
     proUi();
@@ -7867,7 +7911,7 @@ function proWizard() {
   proUi();
 }
 
-/* ---- the page of flight settings (the button « Pilote Pro » of the menu): one card per subject, numbers typed or stepped */
+/* ---- the page of flight settings (the button « Réglages de vol » of the menu): one card per subject, numbers typed or stepped */
 function proBuild() {
   const B = $('pro-body'), U = pro.ui = { sync: [], max: {} }, C = () => pro.cfg, el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props || {}); e.append(...kids); return e; };
   const sel = (id, opts) => { const s = el('select', { id }); for (const [v, t] of opts) s.append(el('option', { value: v, textContent: t })); return s; };
@@ -7896,20 +7940,35 @@ function proBuild() {
   U.psave = btn('Sauvegarder le profil', () => { const name = U.pname.value.trim().slice(0, 28); if (!name) { U.pname.focus(); toast('Donnez un nom au profil'); return; } if (!pro.profs[name] && Object.keys(pro.profs).length >= 24) { toast('24 profils au plus : supprimez-en un'); return; } const m = C().model; pro.profs[name] = { model: m, r: PRO.AXES.map((a) => C()[m][a].slice()) }; keepProfs(); U.profs(); U.prof.value = 'u:' + name; U.pdel.disabled = false; U.pname.value = ''; toast(`Profil « ${name} » gardé`); });
   U.pdel = btn('Supprimer le profil', () => { const v = U.prof.value; if (!v.startsWith('u:')) return; delete pro.profs[v.slice(2)]; keepProfs(); U.profs(); });
   U.prof.addEventListener('change', () => { U.pdel.disabled = !U.prof.value.startsWith('u:'); }); U.profs();
-  // the rate loop
-  const pid = el('div', { className: 'pro-grid g4' }, el('span'), ...head('P', 'I', 'D'));
-  for (const a of PRO.AXES) pid.append(el('span', { textContent: PRO.AXIS_FR[a] }), ...[0, 1, 2].map((k) => num(`${PRO.AXIS_FR[a]} · ${'PID'[k]}`, 0, 250, 1, () => C().pid[a][k], (v) => { C().pid[a][k] = Math.round(v); })));
+  // the rate loop: P, I, D and feedforward per axis, TPA
+  const pid = el('div', { className: 'pro-grid g5' }, el('span'), ...head('P', 'I', 'D', 'F'));
+  for (const a of PRO.AXES) pid.append(el('span', { textContent: PRO.AXIS_FR[a] }), ...[0, 1, 2].map((k) => num(`${PRO.AXIS_FR[a]} · ${'PID'[k]}`, 0, 250, 1, () => C().pid[a][k], (v) => { C().pid[a][k] = Math.round(v); })), num(`${PRO.AXIS_FR[a]} · F`, 0, 500, 1, () => C().ff[a], (v) => { C().ff[a] = Math.round(v); }));
+  const tpa = el('div', { className: 'pro-grid g4' }, el('b', { textContent: 'TPA %' }), num('TPA, part du D retirée à plein gaz', 0, 100, 1, () => C().tpa[0], (v) => { C().tpa[0] = Math.round(v); }), el('b', { textContent: 'Seuil gaz' }), num('TPA, seuil des gaz', 1000, 2000, 10, () => C().tpa[1], (v) => { C().tpa[1] = Math.round(v); }));
+  // small helpers of the new cards: a box to tick, a list to choose from
+  const chk = (label, get, set, title) => { const i = el('input', { type: 'checkbox', checked: !!get() }); i.addEventListener('change', () => { set(i.checked ? 1 : 0); proSave(); proUi(); }); U.sync.push(() => { i.checked = !!get(); }); return el('label', { className: 'pro-chk', title: title || '' }, i, el('span', { textContent: label })); };
+  const pick = (label, opts, get, set) => { const s = sel('', opts); s.value = get(); s.addEventListener('change', () => { set(s.value); proSave(); proUi(); }); U.sync.push(() => { s.value = get(); }); return el('label', { className: 'pro-row' }, el('span', { textContent: label }), s); };
+  // the quad: which one, and what can be changed of it
+  U.hover = el('p', { className: 'pro-note pro-live' });
+  const quad = pick('Quad', Object.entries(ACRO.QUADS).map(([k, q]) => [k, q.name]), () => C().quad, (v) => { C().quad = v; C().twr = ACRO.QUADS[v].twr; acroNewPack(); toast(`${ACRO.QUADS[v].name} : poussée ${ACRO.QUADS[v].twr} × son poids`); });
+  // the radio: its travels, its switches, a DJI radio over USB, what the computer says of a device
+  const radioBtns = el('div', { className: 'circ-btns' }, U.assign, btn('Calibrer les courses…', () => radioCalibrate()), btn('Interrupteurs…', () => radioSwitches()), btn('DJI RC-N1 / RC231 (USB)…', () => radioDji()), btn('Diagnostic USB…', () => radioHid()));
+  const inv = el('div', { className: 'pro-chks' }, el('span', { textContent: 'Inverser :' }), ...['thr', 'yaw', 'pitch', 'roll'].map((k) => chk({ thr: 'Gaz', yaw: 'Lacet', pitch: 'Tangage', roll: 'Roulis' }[k], () => C().inv[k], (v) => { C().inv[k] = v; })));
+  U.sw = el('p', { className: 'pro-live' }); U.hid = el('p', { className: 'pro-live', hidden: true });
   // gas
   const TH = ['Début', 'Fin', 'Mid', 'Expo'], gas = el('div', { className: 'pro-grid g4' }, ...TH.flatMap((n, k) => [el('b', { textContent: n }), num('Gaz · ' + n, 0, 100, 1, () => C().thr[k], (v) => { C().thr[k] = Math.round(v); })]));
   U.gcurve = el('canvas', { width: 300, height: 130, className: 'pro-curve' });
-  U.reset = btn('Paramètres par défaut', () => { const keep = { radio: C().radio, map: C().map, dev: C().dev }; pro.cfg = Object.assign(proDefaults(), keep); proSave(); rates(); proUi(); toast('Rates, PID, gaz et drone remis aux valeurs par défaut'); });
+  U.reset = btn('Paramètres par défaut', () => { const keep = { radio: C().radio, map: C().map, dev: C().dev, sw: C().sw, inv: C().inv, spring: C().spring, dead: C().dead }; pro.cfg = Object.assign(proDefaults(), keep); proSave(); rates(); proUi(); toast('Rates, PID, gaz et drone remis aux valeurs par défaut'); });
   U.close = btn('Fermer', proClose);
   B.append(
-    card('Radio', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Type' }), U.radio), el('div', { className: 'circ-btns' }, U.assign), U.step, U.sticks, U.live),
-    card('Drone (mode Acro)', '', slide('Caméra FPV, inclinaison', 0, 60, 1, () => C().tilt, (v) => { C().tilt = v; }, '°'), slide('Poussée pour le poids', 1.8, 8, 0.1, () => C().twr, (v) => { C().twr = v; }, ' ×'), slide('Traînée', 0.4, 1.6, 0.05, () => C().drag, (v) => { C().drag = v; }, ' ×'), slide('Turbulences en descente', 0, 2, 0.1, () => C().wash, (v) => { C().wash = v; }, ' ×')),
+    card('Radio', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Type' }), U.radio), radioBtns, U.step, U.sticks, U.live, U.sw, U.hid,
+      el('div', { className: 'pro-chks' }, chk('Gaz à ressort (revient au centre : DJI…)', () => C().spring, (v) => { C().spring = v; }, 'Le centre du manche de gaz tient le quad en l\'air, comme au clavier'), el('label', { className: 'pro-chk' }, el('span', { textContent: 'Zone morte' }), num('Zone morte des manches', 0, 0.2, 0.01, () => C().dead, (v) => { C().dead = v; }))), inv),
+    card('Quad (mode Acro)', '', quad, U.hover, slide('Poussée pour le poids', 1.5, 14, 0.1, () => C().twr, (v) => { C().twr = v; }, ' ×'), slide('Traînée', 0.4, 1.6, 0.05, () => C().drag, (v) => { C().drag = v; }, ' ×'), slide('Turbulences en descente', 0, 2, 0.1, () => C().wash, (v) => { C().wash = v; }, ' ×'), slide('Résiste aux chocs jusqu\'à', 4, 30, 1, () => C().solid, (v) => { C().solid = v; }, ' m/s'),
+      el('div', { className: 'pro-chks' }, chk('Échelle réelle', () => C().reel, (v) => { C().reel = v; }, 'La ville est à 1:4 : en acro, le quad y vole en mètres réels (gravité, poussée, traînée)'), chk('Air mode', () => C().air, (v) => { C().air = v; }, 'Toute l\'autorité des moteurs gardée à gaz coupés'), chk('Batterie (chute de tension)', () => C().batt, (v) => { C().batt = v; acroNewPack(); }), chk('Turtle sans interrupteur', () => C().turtle, (v) => { C().turtle = v; }, 'Sur le dos au sol : le manche de roulis ou de tangage la retourne'))),
+    card('Caméra FPV', '', slide('Inclinaison', 0, 60, 1, () => C().tilt, (v) => { C().tilt = v; }, '°'), slide('Champ de vision (16:9)', 80, 160, 1, () => C().fov, (v) => { C().fov = v; }, '°'),
+      pick('Objectif', [['rect', 'Rectiligne'], ['fpv', 'Grand-angle FPV'], ['fish', 'Fisheye']], () => C().lens, (v) => { C().lens = v; }), pick('Image', [['hd', 'Numérique HD'], ['dvr', 'Analogique (DVR)']], () => C().look, (v) => { C().look = v; })),
     card('Rates', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Modèle sélectionné' }), U.model), U.rates, U.curve),
     card('Profils de rates', '', U.prof, el('div', { className: 'circ-btns' }, U.papply), U.pname, el('div', { className: 'circ-btns' }, U.psave, U.pdel)),
-    card('PID', '', pid, el('p', { className: 'pro-note', textContent: 'Une boucle de vitesse par axe. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre les turbulences.' })),
+    card('PID', '', pid, tpa, el('p', { className: 'pro-note', textContent: 'La boucle de Betaflight, mêmes échelles. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre le vent et les turbulences ; F donne d\'avance le couple que demande le manche. TPA retire du D à plein gaz.' })),
     card('Mode stabilisé (Manuel)', '', el('label', { className: 'pro-row' }, el('span', { textContent: 'Angle limite' }), num('Angle limite', 20, 80, 1, () => C().angle, (v) => { C().angle = Math.round(v); }), el('output', { textContent: '°' }))),
     card('Gaz', '', gas, U.gcurve, el('label', { className: 'pro-row' }, el('span', { textContent: 'Ralenti des moteurs en vol' }), num('Ralenti des moteurs', 0, 0.2, 0.01, () => C().idle, (v) => { C().idle = v; }), el('output'))),
   );
@@ -7923,6 +7982,7 @@ function proDraw() {
     x.strokeStyle = ink; x.lineWidth = 1; x.beginPath(); x.moveTo(W / 2 + 0.5, 0); x.lineTo(W / 2 + 0.5, H); x.moveTo(0, H / 2 + 0.5); x.lineTo(W, H / 2 + 0.5); x.stroke(); x.font = '11px ui-monospace, monospace'; x.fillStyle = 'rgba(243,239,228,.75)'; x.textAlign = 'right'; x.fillText(`${Math.round(top)} deg/s`, W / 2 - 5, 12);
     PRO.AXES.forEach((a, k) => { x.strokeStyle = PRO.AXIS_COL[a]; x.lineWidth = 2; x.globalAlpha = 0.9; x.beginPath(); for (let i = 0; i <= 80; i++) { const s = i / 40 - 1, y = H / 2 - proRate(s, a) / top * (H / 2 - 6) + (k - 1) * 0.8; i ? x.lineTo(i / 80 * (W - 4) + 2, y) : x.moveTo(2, y); } x.stroke(); }); x.globalAlpha = 1;
     for (const a of PRO.AXES) if (U.max[a]) U.max[a].textContent = String(Math.round(Math.abs(proRate(1, a)))); }
+  if (U.hover) { const Q = acroQuad(), C = pro.cfg; U.hover.textContent = `${Math.round(Q.m * 1000)} g · ${(C.twr * Q.m * G / 4 / G * 1000).toFixed(0)} g de poussée par moteur · vol stationnaire vers ${Math.round(acroHover() * 100)} % de gaz · ${Q.cells}S ${Q.mah} mAh`; }
   { const c = U.gcurve, x = c.getContext('2d'), W = c.width, H = c.height; x.clearRect(0, 0, W, H); x.strokeStyle = ink; x.lineWidth = 1; x.strokeRect(0.5, 0.5, W - 1, H - 1); x.beginPath(); x.moveTo(W / 2 + 0.5, 0); x.lineTo(W / 2 + 0.5, H); x.moveTo(0, H / 2 + 0.5); x.lineTo(W, H / 2 + 0.5); x.stroke();
     x.strokeStyle = '#ff7a1a'; x.lineWidth = 2; x.beginPath(); for (let i = 0; i <= 60; i++) { const y = H - 3 - proThr(i / 60) * (H - 6); i ? x.lineTo(i / 60 * (W - 4) + 2, y) : x.moveTo(2, y); } x.stroke(); }
 }
@@ -7937,14 +7997,14 @@ function proLive() {
   const line = (g) => `${proShort(g.id)} · ${g.axes.length} axes, ${g.buttons.length} boutons` + (g.axes.length < 4 ? ' (pas assez d\'axes pour une radio)' : '');
   let t = all.map(line).join('  |  ');
   if (gp) { t += ` · axes ${Array.from(gp.axes, (v, i) => `${i}:${v >= 0 ? '+' : ''}${v.toFixed(2)}`).join(' ')}`; t += R ? ` · gaz ${Math.round(R.thr * 100)} %` : pro.cfg.radio === 'pad' ? (gp.mapping !== 'standard' ? ' · pas encore assignée : « Assigner les manches »' : ' · lue comme une manette de jeu') : ' · pas assez d\'axes pour ce réglage'; }
-  U.live.textContent = t;
+  U.live.textContent = t; if (U.sw) U.sw.textContent = radioSwLine();
 }
-function proOpen() { if (!pro.on) return; $('proset').hidden = false; proUi(); pro.ui.close.focus?.(); $('proset').scrollTop = 0; }
+function proOpen() { $('proset').hidden = false; proUi(); pro.ui.close.focus?.(); $('proset').scrollTop = 0; }
 function proClose() { if (pro.wiz) proWizard(); $('proset').hidden = true; $('btn-pro').focus?.(); }
 function proUi() {
-  $('btn-pro').hidden = !pro.on; $('mode-acro').hidden = !pro.on; $('rp-4k').hidden = !pro.on; if (!pro.on || $('proset').hidden) return; if (!pro.ui) proBuild(); const U = pro.ui, W = pro.wiz;
+  $('btn-pro').hidden = false; $('mode-acro').hidden = false; $('rp-4k').hidden = !proHas('export4k'); if ($('proset').hidden) return; if (!pro.ui) proBuild(); const U = pro.ui, W = pro.wiz;
   U.radio.value = pro.cfg.radio; U.model.value = pro.cfg.model; U.sync.forEach((f) => f()); U.rs.forEach((f) => f()); U.assign.textContent = W ? 'Annuler l\'assignation' : 'Assigner les manches…';
-  U.step.hidden = !W; if (W) U.step.textContent = W.rest > 0 ? `${W.i} sur 4 · relâchez les manches…` : `${W.i + 1} sur 4 · ${PRO.STEPS[W.i][1]}, et tenez-le une demi-seconde`;
+  const RW = typeof radioWizText === 'function' ? radioWizText() : ''; U.step.hidden = !W && !RW; if (RW) U.step.textContent = RW; if (W) U.step.textContent = W.rest > 0 ? `${W.i} sur 4 · relâchez les manches…` : `${W.i + 1} sur 4 · ${PRO.STEPS[W.i][1]}, et tenez-le une demi-seconde`;
   proDraw();
 }
 $('btn-pro').addEventListener('click', proOpen);
@@ -8210,6 +8270,7 @@ function proDrawPilotHud(g, W, H) {
 }
 async function proExport(opt = {}) {
   if (pro.exp) { pro.exp.stop = true; return null; }
+  if (!proHas('export4k')) return null;
   if (game.state !== 'replay') return null;
   if (!window.VideoEncoder || !window.VideoFrame) { toast('Ce navigateur ne sait pas encoder un film image par image : il faut Chrome ou Edge sur ordinateur'); return null; }
   const fps = opt.fps || 30, sizes = opt.w ? [[opt.w, opt.h]] : [[3840, 2160], [2560, 1440], [1920, 1080]]; let cfg = null;
@@ -8291,17 +8352,21 @@ function fosdFrame(dt) {
   if (fosd.w !== Math.round(W * dpr) || fosd.h !== Math.round(H * dpr)) { fosd.w = cv.width = Math.round(W * dpr); fosd.h = cv.height = Math.round(H * dpr); fosd.g = cv.getContext('2d'); }
   const g = fosd.g, u = clamp(Math.min(H / 720, W / 900), 0.62, 1.7), cx = W / 2, cy = H / 2, unit = ecranUnit();
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  // the battery of the flight: four cells that sag with the gas and empty over some six minutes; a pack costs nothing here, it is only read
-  const thr = clamp(d.thrust / (G * pro.cfg.twr), 0, 1); if (d.landed && d.thrust < 0.5) { if (fosd.air > 20) { fosd.used = 0; fosd.air = 0; } } else { fosd.air += dt; fosd.used = Math.min(1, fosd.used + dt * (0.12 + 0.88 * thr * thr) / 150); }
-  fosd.volt = damp(fosd.volt, 16.8 - 2.4 * fosd.used - 1.1 * thr, 3, dt);
+  // the battery: the pack of the acro model (45-acro.js) when it is on, its voltage under load, what has been drawn; otherwise a gauge only read
+  const thr = clamp(d.thrust / (G * pro.cfg.twr), 0, 1), batt = pro.cfg.batt && game.state !== 'replay', Q = acroQuad(); if (d.landed && d.thrust < 0.5) { if (fosd.air > 20) { fosd.used = 0; fosd.air = 0; } } else fosd.air += dt;
+  if (batt) { fosd.used = 1 - acro.soc; fosd.volt = damp(fosd.volt, acro.volt, 12, dt); } else { fosd.used = Math.min(1, fosd.used + (d.landed && d.thrust < 0.5 ? 0 : dt * (0.12 + 0.88 * thr * thr) / 150)); fosd.volt = damp(fosd.volt, Q.cells * (4.2 - 0.6 * fosd.used) - Q.cells * 0.27 * thr, 3, dt); }
   // top left: the mode in its box, the battery
   { const x = 22 * u, y = 34 * u, bw = 78 * u, bh = 30 * u; g.lineWidth = 2 * u; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeRect(x - 1, y - bh / 2 - 1, bw + 2, bh + 2); g.strokeStyle = '#fff'; g.beginPath(); g.roundRect(x, y - bh / 2, bw, bh, 9 * u); g.stroke();
-    fosdText(g, 'ACRO', x + bw / 2, y + u, 20 * u, 'center'); const low = fosd.volt < 14.2; fosdText(g, `${fosd.volt.toFixed(1)}V`, x + bw + 18 * u, y + u, 17 * u, 'left', low ? '#ff5a4a' : '#fff');
+    fosdText(g, 'ACRO', x + bw / 2, y + u, 20 * u, 'center'); const low = fosd.volt < Q.cells * 3.5; fosdText(g, `${fosd.volt.toFixed(1)}V`, x + bw + 18 * u, y + u, 17 * u, 'left', low ? '#ff5a4a' : '#fff');
+    if (batt) fosdText(g, `${Math.round(acro.mah)} mAh  ${acro.amp.toFixed(1)} A`, x, y + 30 * u, 14 * u, 'left');
     const bx = x + bw + 76 * u; g.strokeStyle = '#fff'; g.lineWidth = 1.5 * u; g.strokeRect(bx, y - 7 * u, 26 * u, 14 * u); g.fillStyle = low ? '#ff5a4a' : '#fff'; g.fillRect(bx + 26 * u, y - 3 * u, 2.5 * u, 6 * u); g.fillRect(bx + 2 * u, y - 5 * u, 22 * u * clamp(1 - fosd.used, 0.04, 1), 10 * u); }
   // top centre: the clock of the course (or of the flight), the gate and the time since the last one
   { const gates = world.gates.length, lv = livOn(), t = lv ? liv.clock : gates ? game.time : fosd.air, lap = gates ? game.time - (game.splits[game.splits.length - 1] || 0) : 0;
     fosdText(g, fosdClock(Math.max(0, t)), cx, 34 * u, 26 * u, 'center');
     fosdText(g, lv ? `SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}` : gates ? `PORTE ${Math.min(game.next + 1, gates)}/${gates}   ${fosdClock(lap)}` : 'VOL LIBRE', cx, 62 * u, 15 * u, 'center'); }
+  // what Betaflight's OSD says in the middle: disarmed, the arming refused for the gas, turtle, a pack at its end
+  { const warn = game.state === 'replay' ? '' : acro.turtle ? 'TURTLE' : acro.block ? 'ARMEMENT : GAZ EN BAS' : !acro.armed ? 'DÉSARMÉ' : batt && fosd.volt < Q.cells * 3.3 ? 'BATTERIE FAIBLE' : '';
+    if (warn) fosdText(g, warn, cx, H * 0.33, 24 * u, 'center', acro.armed ? '#ffd23a' : '#fff'); }
   // the compass tape: the heading at its middle, a mark every 15 degrees, the four winds named
   { const hd = ((-d.yaw / DEG) % 360 + 360) % 360, y = Math.max(104 * u, H * 0.17), half = 150 * u, pxDeg = half / 67.5, N = { 0: 'N', 90: 'E', 180: 'S', 270: 'O' };
     for (let a = Math.ceil((hd - 67.5) / 15) * 15; a <= hd + 67.5; a += 15) { const x = cx + (a - hd) * pxDeg, n = ((a % 360) + 360) % 360, big = n % 90 === 0;
@@ -8318,7 +8383,7 @@ function fosdFrame(dt) {
     const L = inRp ? [rp.sticks.yaw, rp.sticks.thr] : [input.yaw, radio ? pro.thr * 2 - 1 : input.throttle], R = inRp ? [rp.sticks.roll, rp.sticks.pitch] : [input.roll, input.pitch];
     for (const [k, P] of [[0, L], [1, R]]) { const x = cx + (k ? gap / 2 : -gap / 2 - s); g.fillStyle = 'rgba(10,14,18,.28)'; g.fillRect(x, y, s, s); g.setLineDash([5 * u, 4 * u]); g.lineWidth = 1.5 * u; g.strokeStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.moveTo(x + s / 2, y); g.lineTo(x + s / 2, y + s); g.moveTo(x, y + s / 2); g.lineTo(x + s, y + s / 2); g.stroke(); g.setLineDash([]);
       const px = x + s / 2 + clamp(P[0], -1, 1) * (s / 2 - 5 * u), py = y + s / 2 - clamp(P[1], -1, 1) * (s / 2 - 5 * u); g.lineWidth = 4 * u; g.strokeStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); g.lineWidth = 2 * u; g.strokeStyle = '#fff'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); }
-    fosdText(g, `GAZ ${Math.round(thr * 100)} %`, cx, y + s + 15 * u, 13 * u, 'center');
+    fosdText(g, `GAZ ${Math.round((game.state === 'replay' ? thr : acro.thr) * 100)} %`, cx, y + s + 15 * u, 13 * u, 'center');
     if (rec.on) { const ry = H * 0.8; g.fillStyle = '#ff3b30'; g.beginPath(); g.arc(30 * u, ry, 6 * u, 0, 6.2832); g.fill(); fosdText(g, 'Rec.', 42 * u, ry + u, 16 * u, 'left', '#ff5a4a'); } }
 }
 
@@ -9613,7 +9678,7 @@ function updateViralTrails(dt) {
   const combo = trott.combo || 1;
   if (combo >= 5) _vc1.setHex(0xffd23a);
   else if (spdKmh > 55 || combo >= 3) _vc1.setHex(0xff7a1a);
-  else _vc1.setHex(0x52c7ff);
+  else _vc1.setHex(tutoTrailHex());                                   // the gold of the tutorial's badge, once earned (48-tuto.js), or the plain blue
 
   const syncRib = (rib) => {
     const cnt = rib.filled;
@@ -10141,6 +10206,7 @@ window.__tarpin = {
     flushPlayerSync(true);
   },
   async launchSpot({ level = 'global', lieu = '', x = null, z = null, craft = '', ambiance = '', startNow = true } = {}) {
+    if (!(await tutoLourdOk(level))) return;                       // a phone asked before the whole city (48-tuto.js)
     viral.daily.active = false;
     if (craft) setCraft(craft);
     if (level !== 'bureau' && level !== 'marseille' && level !== 'bb' && level !== 'global' && level !== 'monde') level = 'global';
@@ -10173,6 +10239,7 @@ window.__tarpin = {
     }
   },
   async startDefaultRace({ courseId = 'grand-tour-marseille', craft = 'quad', withRivals = null, ambiance = 'doree', startNow = true, countdown = false } = {}) {
+    if (!(await tutoLourdOk('global'))) return;
     viral.daily.active = false;
     if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false;
     const chosenCraft = craft === 'car' ? 'car' : 'quad';
@@ -10263,8 +10330,9 @@ window.__tarpin = {
       }
     }
   },
-  async startDailyChallenge(dailyData) {
+  async startDailyChallenge(dailyData, opts = {}) {             // opts.rivals: the AI rivals in the air, 0 to 3 (the daily and the old « Contre la montre IA » are one screen)
     const ch = dailyData.challenge;
+    if (!(await tutoLourdOk(ch.level || 'global'))) return;
     const D = viral.daily;
     D.challenge = ch;
     D.ghostFrames = Array.isArray(dailyData.ghost) ? dailyData.ghost : null;
@@ -10292,7 +10360,7 @@ window.__tarpin = {
         world.spawn.yaw = sp0.yaw;
       }
       if (typeof ia !== 'undefined') {
-        ia.n = Math.max(1, ch.rivals || 1);
+        ia.n = clamp(Math.round(typeof opts.rivals === 'number' ? opts.rivals : ch.rivals ?? 2), 0, 3);      // none: alone against the AI's time and the ghost
         ia.lvl = 'fort';
         store.set('drone-bureau-ia-n', String(ia.n));
         store.set('drone-bureau-ia-niveau', 'fort');
@@ -10368,6 +10436,918 @@ window.__tarpin = {
     else startGame();
   },
 };
+
+/* === 45-acro.js === */
+/* ------------------------------------------------------------------ the acro mode, built as a quad is built (free; settings in 38-pro.js)
+   What used to turn the sticks straight into angular accelerations is now a small quad made of its parts, stepped 480 times a second:
+   - Four motors on the arms of an X frame (Betaflight's order and spin directions, props in). Each one is told an output by the mixer,
+     its speed follows with a spool-up time and a limit on how fast it can change, and its thrust goes as the square of its speed
+     (thrust ∝ ω²). The thrust falls as the air comes through the disc faster (climbing, a punch-out: the prop's pitch speed), rises a
+     little in forward flight (translational lift) and close to the ground (ground effect, Cheeseman and Bennett), and turns rough and
+     uneven when she sinks into her own wake (vortex ring, « prop wash »).
+   - The torques: each motor's thrust on its arm (roll, pitch), the drag of each prop on the air and the reaction of its rotor speeding
+     up or slowing down (yaw: why a yaw input snaps in at once and then holds), the gyroscopic coupling of the body (ω × Iω), the
+     inertia of the body per axis.
+   - The flight controller: Betaflight's rate PID with its own scalings (P 0.032029, I 0.244381, D 0.000529, the sum divided by 1000 into
+     the mixer, limits 500 / 500 / 400), D on the gyro through a 100 Hz low-pass, I held back while the stick moves (iterm relax) and
+     while the mixer is saturated, feedforward on the stick's speed, TPA on D past 1350 µs, and the mixer of Betaflight: air mode keeps
+     the whole range of the PID at zero throttle, without it the motors clip at idle; when the corrections ask for more than the motors
+     have, they are scaled down and the throttle gives way.
+   - The air: drag of the body per axis (a flat plate from above, a small front), the drag of the spinning props in their own plane.
+   - The pack: open-circuit voltage by state of charge, sag under current (internal resistance), the motors' top speed with it; a
+     5-inch 1300 mAh lasts some three minutes of hard flying. Optional.
+   - Three quads with real-world numbers: a 5-inch freestyle on 6S (650 g, 8.8 : 1), a 3-inch cinewhoop with a GoPro (450 g, 4.9 : 1),
+     a 65 mm tiny whoop on 1S (21 g, 3.4 : 1). Sources of the orders of size: manufacturers' thrust tables for 2306 / 1804 / 0702 motors
+     on those props, the usual weights of such builds, inertias summed from the weights of motors, pack and frame on their arms.
+   - Real scale: the city is drawn at 1:4 and the rest of the game falls at 9.81 game units a second², four times a real metre's
+     gravity there: in acro the quad is flown in metres (gravity, thrust, drag), so that she falls, climbs and carries her speed as a
+     real one does in the streets of the model. A switch puts back the game's scale.
+   - Arming from a switch of the radio (refused with the gas up, as Betaflight does), turtle mode when she lies upside down (a switch,
+     or by itself: the roll or pitch stick flips her), light knocks that bounce and set her tumbling, hard ones that break her.
+   Everything in SI units inside; the game's units at the edges (`acroU`). */
+const ACRO = {
+  RHO: 1.225, KP: 0.032029, KI: 0.244381, KD: 0.000529, KF: 0.00013754, MIX: 1000, LIM: { roll: 500, pitch: 500, yaw: 400 }, ILIM: 400, HZ: 480,
+  AX: { roll: 'z', pitch: 'x', yaw: 'y' },
+  // m kg; twr thrust / weight; arm m (motor's distance from each axis of the X); I kg m² about body x (pitch), y (yaw), z (roll); tau s (spool-up);
+  // slew: the most a motor's speed can change, share of its top speed per second; kq: prop torque / thrust (m); jr: rotor inertia kg m²;
+  // wmax rad/s at full output; vps m/s: the prop's pitch speed at full output; rp m: prop radius; cd: drag area Cd·A m² side, top, front;
+  // ch: drag of the props in their plane, N per m/s at full output; pack: cells, mAh, internal resistance Ω, current at full output A
+  QUADS: {
+    '5': { name: '5 pouces freestyle · 6S · 650 g', m: 0.65, twr: 8.8, arm: 0.078, I: [0.0025, 0.0040, 0.0022], tau: 0.022, slew: 20, kq: 0.0115, jr: 9e-6, wmax: 3450, vps: 58, rp: 0.0635, cd: [0.012, 0.03, 0.010], ch: 0.2, cells: 6, mah: 1300, rint: 0.025, imax: 130 },
+    '3': { name: '3 pouces cinewhoop · 4S · 450 g avec GoPro', m: 0.45, twr: 4.9, arm: 0.051, I: [0.0013, 0.0019, 0.0012], tau: 0.02, slew: 24, kq: 0.009, jr: 2.5e-6, wmax: 4200, vps: 34, rp: 0.038, cd: [0.018, 0.05, 0.016], ch: 0.35, cells: 4, mah: 850, rint: 0.04, imax: 60 },
+    '65': { name: 'Tiny whoop 65 mm · 1S · 21 g', m: 0.021, twr: 3.4, arm: 0.023, I: [1.1e-5, 1.8e-5, 1.0e-5], tau: 0.015, slew: 30, kq: 0.0028, jr: 3e-8, wmax: 5750, vps: 18, rp: 0.0155, cd: [0.0012, 0.004, 0.0011], ch: 0.02, cells: 1, mah: 300, rint: 0.06, imax: 12 },
+  },
+  // the four motors in Betaflight's order: 1 rear right, 2 front right, 3 rear left, 4 front left; x right, z back (forward is -z); s +1 counter-clockwise from above
+  MOT: [[1, 1, -1], [1, -1, 1], [-1, 1, 1], [-1, -1, -1]],
+  LENS: { rect: 0, fpv: 0.24, fish: 0.55 },
+};
+const acro = {
+  w: new V3(), thr: 0, r: [0, 0, 0, 0], c: [0, 0, 0, 0], wn: [0, 0, 0, 0], wt: [0, 0, 0, 0], wh: [0, 0, 0, 0], armed: true, block: false, turtle: false, sat: false, agl: 99, washS: 0,
+  soc: 1, volt: 25.2, amp: 0, mah: 0, restT: 0, cost: 0,
+  pid: { i: { roll: 0, pitch: 0, yaw: 0 }, dl: { roll: 0, pitch: 0, yaw: 0 }, gPrev: { roll: 0, pitch: 0, yaw: 0 }, s1: { roll: 0, pitch: 0, yaw: 0 }, s2: { roll: 0, pitch: 0, yaw: 0 }, sPrev: { roll: 0, pitch: 0, yaw: 0 }, relax: { roll: 0, pitch: 0, yaw: 0 }, sum: { roll: 0, pitch: 0, yaw: 0 } },
+};
+const _acQ = new THREE.Quaternion(), _acQi = new THREE.Quaternion(), _acV = new V3(), _acW = new V3(), _acB = new V3(), _acT = new V3(), _acF = new V3();
+const acroQuad = () => ACRO.QUADS[pro.cfg.quad] || ACRO.QUADS['5'];
+/* metres in a game unit for the flight: the city's 4 in real scale, otherwise 1 (the game's own feel) */
+const acroU = () => (pro.cfg.reel && world.city && city.col ? city.col.S : 1);
+/* open-circuit voltage of a LiPo cell by state of charge (a usual discharge curve at rest) */
+function acroVoc(soc) { const P = [[0, 3.27], [0.05, 3.5], [0.1, 3.6], [0.2, 3.7], [0.4, 3.78], [0.6, 3.87], [0.8, 4.0], [0.9, 4.08], [1, 4.2]], s = clamp(soc, 0, 1); for (let i = 1; i < P.length; i++) if (s <= P[i][0]) { const [a, va] = P[i - 1], [b, vb] = P[i]; return va + (vb - va) * (s - a) / (b - a); } return 4.2; }
+/* the motors' speed for an output: an ESC's duty against a loaded prop, a little under linear at the top; vf the pack's voltage against the reference */
+const acroRpm = (c, vf) => vf * c * (1.15 - 0.15 * c);
+const acroVf = () => (pro.cfg.batt ? clamp(acro.volt / (acroQuad().cells * 4.0), 0.3, 1.06) : 1);
+/* the throttle that holds her up, level and still: what a sprung stick (keys, pad, touch, a DJI radio) gives at its centre */
+function acroHover() {
+  const C = pro.cfg, Q = acroQuad(), r = Math.sqrt(1 / Math.max(1.05, C.twr));
+  const vf = C.batt ? clamp((Q.cells * acroVoc(acro.soc) - (Q.imax * r * r * r + 0.6 * Q.cells / 6) * Q.rint) / (Q.cells * 4.0), 0.3, 1.06) : 1;   // the pack as it sags at the hover's current
+  const q = 1.3225 - 0.6 * r / vf, c = q > 0 ? (1.15 - Math.sqrt(q)) / 0.3 : 1; return clamp((c - C.idle) / (1 - C.idle), 0.02, 0.98); }
+function acroReset() { const P = acro.pid; for (const a of PRO.AXES) P.i[a] = P.dl[a] = P.gPrev[a] = P.s1[a] = P.s2[a] = P.sPrev[a] = P.relax[a] = P.sum[a] = 0; acro.wn.fill(0); }
+function acroNewPack() { const Q = acroQuad(); acro.soc = 1; acro.mah = 0; acro.amp = 0; acro.volt = Q.cells * 4.2; }
+acroNewPack();
+
+/* one tick of the game (1/120 s): the sticks, the switches, then the quad stepped at 480 Hz */
+function acroFly(dt) {
+  const t0 = performance.now(), d = drone, C = pro.cfg, Q = acroQuad(), u = acroU(), m = Q.m, Tmax = C.twr * m * G / 4;
+  _up.set(0, 1, 0).applyQuaternion(d.quat);
+  // gas: a radio's whole travel through its curve; a sprung stick has the hover at its centre
+  const radio = pro.radio && pro.thr !== null, sprung = !radio || C.spring, it = radio ? pro.thr * 2 - 1 : input.throttle;
+  let thr; if (!sprung) thr = proThr(pro.thr); else { const hv = acroHover(); thr = it >= 0 ? hv + (1 - hv) * it : hv * (1 + it); if (d.landed && it < 0.08) thr = 0; }
+  const low = sprung ? it < 0.1 : pro.thr < 0.05; acro.thr = thr;
+  // arming: from the radio's switch when one is assigned (refused while the gas is up), otherwise always armed
+  const sw = typeof radioSw === 'function' ? radioSw('arm') : null;
+  if (sw === null) { acro.armed = true; acro.block = false; } else if (!sw) { acro.armed = false; acro.block = false; } else if (!acro.armed) { if (low) { acro.armed = true; acro.block = false; } else acro.block = true; }
+  const tsw = typeof radioSw === 'function' ? radioSw('turtle') : null, turtleOk = tsw === null ? !!C.turtle : tsw;
+  // the height of the props over what is under her, in metres (ground effect)
+  acro.agl = typeof ecranAlt === 'function' ? ecranAlt() * u : 99;
+  // the battery between two flights: a fresh pack once she has sat still on the ground for four seconds
+  if (d.landed && (thr < 0.05 || !acro.armed)) { acro.restT += dt; if (acro.restT > 4 && acro.soc < 0.97) { acroNewPack(); if (C.batt && game.state === 'play') toast('Batterie neuve'); } } else acro.restT = 0;
+  // setpoints in degrees per second, as before (stick right / forward / right = negative body rates)
+  const sp = { roll: -proRate(input.roll, 'roll'), pitch: -proRate(input.pitch, 'pitch'), yaw: -proRate(input.yaw, 'yaw') };
+  const w = acro.w.set(d.pr, d.yawRate, d.rr), n = Math.max(1, Math.ceil(dt * ACRO.HZ - 1e-6)), h = dt / n;
+  if (d.landed) {                                                                                       // on the ground: she rests on her feet, or on her back
+    acroReset(); w.set(0, 0, 0); acro.turtle = false;
+    const inv = _up.y < 0; _e.setFromQuaternion(d.quat, 'YXZ');
+    if (inv && acro.armed && turtleOk && (Math.abs(input.roll) > 0.3 || Math.abs(input.pitch) > 0.3)) {          // turtle: two motors spun backwards roll her over
+      acro.turtle = true; const ax = Math.abs(input.roll) >= Math.abs(input.pitch) ? _acV.set(0, 0, -Math.sign(input.roll)) : _acV.set(-Math.sign(input.pitch), 0, 0);
+      d.quat.multiply(_acQ.setFromAxisAngle(ax, 5 * dt)).normalize();
+    } else {
+      _acQ.setFromEuler(_e.set(0, _e.y, inv ? Math.PI : 0, 'YXZ')); d.quat.slerp(_acQ, 1 - Math.exp(-8 * dt));
+    }
+    for (let i = 0; i < 4; i++) { const tgt = acro.armed && !acro.turtle ? acroRpm(C.idle + (1 - C.idle) * (inv ? 0 : thr), acroVf()) : 0; acro.r[i] += (tgt - acro.r[i]) * (1 - Math.exp(-dt / Q.tau)); }
+    let T = 0; for (let i = 0; i < 4; i++) T += Tmax * acro.r[i] * acro.r[i]; if (inv) T = 0;
+    d.thrust = T / m; _up.set(0, 1, 0).applyQuaternion(d.quat); d.vel.addScaledVector(_up, d.thrust * dt / u); d.vel.y -= G * dt / u;
+  } else for (let s = 0; s < n; s++) acroStep(h, sp, thr, Tmax, u);
+  d.pr = w.x; d.yawRate = w.y; d.rr = w.z;
+  _e.setFromQuaternion(d.quat, 'YXZ'); d.pitch = _e.x; d.yaw = _e.y; d.roll = _e.z; _up.set(0, 1, 0).applyQuaternion(d.quat);
+  acro.cost = acro.cost * 0.98 + (performance.now() - t0) * 0.02;
+}
+
+/* 1/480 s of flight: the flight controller, the mixer, the motors, the pack, the forces and torques */
+function acroStep(h, sp, thr, Tmax, u) {
+  const d = drone, C = pro.cfg, Q = acroQuad(), P = acro.pid, w = acro.w, m = Q.m, vf = acroVf();
+  // the stick's setpoint smoothed as Betaflight smooths the radio's frames (here the browser's, one a frame): two first-order steps at 35 Hz
+  const kS = 1 - Math.exp(-2 * Math.PI * 35 * h), kD = 1 - Math.exp(-2 * Math.PI * 100 * h), kR = 1 - Math.exp(-2 * Math.PI * 15 * h);
+  const tpa = 1 - (C.tpa[0] / 100) * clamp((thr - (C.tpa[1] - 1000) / 1000) / Math.max(0.05, 1 - (C.tpa[1] - 1000) / 1000), 0, 1);
+  const out = {};
+  for (const a of PRO.AXES) {
+    const g = w[ACRO.AX[a]] / DEG, K = C.pid[a];
+    P.s1[a] += (sp[a] - P.s1[a]) * kS; P.s2[a] += (P.s1[a] - P.s2[a]) * kS; const spS = P.s2[a], dsp = (spS - P.sPrev[a]) / h; P.sPrev[a] = spS;
+    const e = spS - g; P.relax[a] += (spS - P.relax[a]) * kR; const relax = a === 'yaw' ? 1 : clamp(1 - Math.abs(spS - P.relax[a]) / 40, 0, 1);
+    if (!acro.sat && acro.armed) P.i[a] = clamp(P.i[a] + ACRO.KI * K[1] * e * h * relax, -ACRO.ILIM, ACRO.ILIM);
+    const dg = (g - P.gPrev[a]) / h; P.gPrev[a] = g; P.dl[a] += (dg - P.dl[a]) * kD;
+    const sum = ACRO.KP * K[0] * e + P.i[a] - ACRO.KD * K[2] * P.dl[a] * tpa + ACRO.KF * C.ff[a] * dsp;
+    out[a] = clamp(sum, -ACRO.LIM[a], ACRO.LIM[a]) / ACRO.MIX; P.sum[a] = out[a];
+  }
+  // the mixer (Betaflight's): corrections first, the throttle placed where they fit
+  const mix = [0, 0, 0, 0]; let lo = 1e9, hi = -1e9;
+  for (let i = 0; i < 4; i++) { const M = ACRO.MOT[i]; mix[i] = out.roll * M[0] - out.pitch * M[1] - out.yaw * M[2]; lo = Math.min(lo, mix[i]); hi = Math.max(hi, mix[i]); }
+  let t = thr; const range = hi - lo; acro.sat = range > 1;
+  if (range > 1) { for (let i = 0; i < 4; i++) mix[i] /= range; if (C.air) t = 0.5; lo /= range; hi /= range; }
+  else if (C.air || t > 0.5) t = clamp(t, -lo, 1 - hi);
+  // the motors: output -> speed (spool-up, slew limit, the pack's voltage), the yaw of their rotors speeding up
+  let yawRotor = 0, cube = 0;
+  for (let i = 0; i < 4; i++) {
+    const c = acro.armed ? clamp(C.idle + (1 - C.idle) * (mix[i] + t), C.idle, 1) : 0, tgt = acroRpm(c, vf), r0 = acro.r[i]; acro.c[i] = c;
+    let dr = (tgt - r0) * (1 - Math.exp(-h / (tgt >= r0 ? Q.tau : Q.tau * 1.3))); dr = clamp(dr, -Q.slew * h, Q.slew * h); acro.r[i] = r0 + dr;
+    yawRotor += -ACRO.MOT[i][2] * Q.jr * Q.wmax * dr / h; cube += acro.r[i] * acro.r[i] * acro.r[i];
+  }
+  // the pack
+  if (C.batt) { const I = Q.imax * cube / 4 / Math.max(0.3, vf) + 0.6 * Q.cells / 6; acro.amp = I; acro.mah += I * h / 3.6; acro.soc = Math.max(0, 1 - acro.mah / Q.mah); acro.volt = Q.cells * acroVoc(acro.soc) - I * Q.rint; }
+  else { acro.amp = 0; acro.volt = Q.cells * 4.0; }
+  // the air seen from the body (m/s): x right, y up, z back
+  _acQi.copy(d.quat).invert(); _acB.copy(d.vel).multiplyScalar(u).applyQuaternion(_acQi);
+  const vAx = _acB.y, vPl = Math.hypot(_acB.x, _acB.z);
+  // vortex ring: sinking along her thrust into her own wake, slowly enough across it
+  const vh = Math.sqrt(Math.max(0.01, m * G / 4) / (2 * ACRO.RHO * Math.PI * Q.rp * Q.rp)), sink = -vAx / vh;
+  const washS = acro.washS = C.wash * clamp((sink - 0.3) / 0.5, 0, 1) * clamp((2.4 - sink) / 0.9, 0, 1) * clamp(1 - vPl / (1.6 * vh), 0, 1);
+  const kN = 1 - Math.exp(-2 * Math.PI * 20 * h), ge = Math.min(1.3, 1 / (1 - Math.pow(Q.rp / (4 * Math.max(acro.agl, Q.rp * 0.6)), 2)));     // ground effect (Cheeseman and Bennett)
+  let T = 0; const tq = _acT.set(0, yawRotor, 0);
+  for (let i = 0; i < 4; i++) {
+    const M = ACRO.MOT[i], r = acro.r[i], vp = Math.max(1, r * Q.vps);
+    let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed) k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));
+    if (washS > 0) { if ((acro.wt[i] -= h) <= 0) { acro.wt[i] = 0.02 + Math.random() * 0.05; acro.wh[i] = Math.random(); } acro.wn[i] += (acro.wh[i] - acro.wn[i]) * kN; k *= 1 - washS * (0.1 + 0.45 * acro.wn[i]); } else acro.wn[i] *= 1 - kN;     // gusts of her own wake, a few hundredths of a second each, each prop its own
+    const Ti = Tmax * r * r * k * Math.min(1.25, ge); T += Ti;
+    tq.x += -M[1] * Q.arm * Ti; tq.z += M[0] * Q.arm * Ti; tq.y += -M[2] * Q.kq * Ti;
+  }
+  // the body turns: torques, a little air damping, ω × Iω
+  const I = Q.I; _acW.set(w.x * I[0], w.y * I[1], w.z * I[2]); _acV.crossVectors(w, _acW);
+  w.x += (tq.x - _acV.x - 0.02 * I[0] * w.x) / I[0] * h; w.y += (tq.y - _acV.y - 0.05 * I[1] * w.y) / I[1] * h; w.z += (tq.z - _acV.z - 0.02 * I[2] * w.z) / I[2] * h;
+  const wl = w.length(); if (wl > 1e-9) d.quat.multiply(_acQ.setFromAxisAngle(_acV.copy(w).divideScalar(wl), wl * h)).normalize();
+  // the forces: thrust, the drag of the body per axis, the drag of the props in their plane; then gravity
+  const half = 0.5 * ACRO.RHO * C.drag, rm = (acro.r[0] + acro.r[1] + acro.r[2] + acro.r[3]) / 4;
+  _acF.set(-half * Q.cd[0] * Math.abs(_acB.x) * _acB.x - Q.ch * rm * _acB.x, T - half * Q.cd[1] * Math.abs(_acB.y) * _acB.y, -half * Q.cd[2] * Math.abs(_acB.z) * _acB.z - Q.ch * rm * _acB.z).applyQuaternion(d.quat);
+  d.vel.addScaledVector(_acF, h / (m * u)); d.vel.y -= G * h / u;
+  d.thrust = T / m;
+}
+
+/* a knock in acro (called by the collision of updateDrone): light ones bounce and turn her, a prop strike sets her tumbling, a hard one breaks her */
+function acroHit(n, vn) {
+  const d = drone, C = pro.cfg, Q = acroQuad(), u = acroU(), imp = -vn * u;
+  if (imp > C.solid) { d.vel.addScaledVector(n, -1.3 * vn); crashDrone(); return; }
+  const e = imp < 1.5 ? 0.05 : imp < 4 ? 0.25 : 0.35;
+  d.vel.addScaledVector(n, -(1 + e) * vn);
+  _acT.copy(d.vel).addScaledVector(n, -d.vel.dot(n)); const vt = _acT.length() * u, jt = Math.min(vt, 0.35 * (1 + e) * imp);
+  if (vt > 1e-4) d.vel.addScaledVector(_acT, -jt / vt);
+  // the angular impulse of the rub at the edge of the frame, and of a prop that strikes
+  if (vt > 1e-4) {
+    _acV.copy(n).multiplyScalar(-Q.arm * 1.4); _acB.copy(_acT).multiplyScalar(-Q.m * jt / vt); _acW.crossVectors(_acV, _acB).applyQuaternion(_acQi.copy(d.quat).invert());
+    _acW.set(_acW.x / Q.I[0], _acW.y / Q.I[1], _acW.z / Q.I[2]); const L = _acW.length(); if (L > 25) _acW.multiplyScalar(25 / L);
+    d.pr += _acW.x; d.yawRate += _acW.y; d.rr += _acW.z;
+  }
+  if (imp > 2.5) { const k = Math.min(15, imp * 1.2); d.pr += rand(-1, 1) * k; d.rr += rand(-1, 1) * k; d.yawRate += rand(-1, 1) * k * 0.4; }
+  if (imp > 1.1) { sfx.bump(clamp(imp / 2, 1, 5)); d.shake = Math.max(d.shake, Math.min(1, imp / 8)); }
+}
+
+/* the FPV camera of acro: a fixed lens (no field of view that breathes with speed), tilted up, shaken only by knocks */
+function acroCam() {
+  const C = pro.cfg, d = drone; setFov(clamp(2 * Math.atan(Math.tan(C.fov * DEG / 2) / (16 / 9)) / DEG, 30, 150));
+  camera.quaternion.copy(d.quat).multiply(pro.tiltQ);
+  if (d.shake > 0) camera.quaternion.multiply(_q.setFromEuler(_e.set(rand(-1, 1) * d.shake * 0.03, 0, rand(-1, 1) * d.shake * 0.05)));
+  camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.03); camPos.copy(camera.position);
+  return true;
+}
+/* the lens pass of the acro view: its distortion, no speed streaks or zoom blur, the clean picture of a digital link or the noise of analogue */
+let acroDvrEl = null;
+function acroLens(U, fpv) {
+  const on = fpv && settings.mode === 'acro' && !isCar(), dvr = on && pro.cfg.look === 'dvr';
+  if (on) { U.uK.value = ACRO.LENS[pro.cfg.lens] ?? 0.24; U.uBlur.value = 0; U.uSpeed.value = 0; U.uGrain.value = dvr ? 0.09 : 0.02; U.uCA.value = dvr ? 0.0035 : 0.0006; U.uVig.value = dvr ? 0.46 : 0.3; }
+  if (!acroDvrEl && dvr) { const el = acroDvrEl = document.createElement('div'); el.id = 'acro-dvr'; el.setAttribute('aria-hidden', 'true'); $('view').insertAdjacentElement('afterend', el); }
+  if (acroDvrEl) { if (acroDvrEl.hidden === dvr) acroDvrEl.hidden = !dvr; if (dvr) { acroDvrEl.style.opacity = (0.75 + Math.random() * 0.25).toFixed(2); acroDvrEl.style.backgroundPositionY = `${Math.floor(Math.random() * 3)}px`; } }
+}
+
+/* === 46-radio.js === */
+/* ------------------------------------------------------------------ the radio of the flight settings: travels, switches, DJI radios, what the computer sees
+   - Calibration of the travels (« Calibrer les courses ») : the sticks moved into every corner for five seconds, then let go: the ends of
+     every axis and where each stick rests are read, and the assigned map gets them (a radio whose sticks do not reach ±1, or whose centre
+     sits off the middle, flies true after it).
+   - Switches (« Interrupteurs ») : the arm switch, then turtle, found by flipping them (a button or an axis that jumps). With an arm
+     switch the quad arms only with the gas down, as Betaflight does; without one she is always armed.
+   - DJI RC-N1 / RC231 (the radio of the Mini, Air and Mavic): it is not a joystick for the computer but a serial port (« DJI USB VCOM For
+     Protocol », vendor 0x2ca3). Chrome and Edge open it (WebSerial) once the player picks it: the radio is put in its simulator mode and
+     asked for its sticks 50 times a second over DJI's own protocol (DUML), as the open-source bridges do (github.com/IvanYaky/
+     DJI_RC-N1_SIMULATOR_FLY_DCL, pverhaert/DJI_RCN1_for_drone_simulators). It then shows as one more radio, axes in AETR order, gas sprung.
+   - The DJI FPV Remote Controller 2 and 3 are USB joysticks (HID) for the computer: they come through the browser's gamepads like any
+     radio; their gas stick springs back unless its spring was taken out.
+   - « Diagnostic USB » (WebHID): the browser's list of the USB devices the system presents as HID, and for the one picked whether the
+     system calls it a joystick or a game pad. A radio that shows there as one but never in the gamepads is a browser matter; one that is
+     not there at all is not a joystick for the system (wrong mode, a cable for charging only, DJI's serial radios). */
+const RADIO = { DJI_VID: 0x2ca3, STEPS: [['arm', 'Armement'], ['turtle', 'Turtle']] };
+const radio = { wiz: null, dji: null, djiPad: null, hidText: '' };
+/* a switch's state: null when none is assigned (or its radio is not there), otherwise on or off */
+function radioSw(name) {
+  const w = pro.cfg.sw && pro.cfg.sw[name]; if (!w) return null; const gp = proPad(); if (!gp) return null;
+  if (w.t === 'b') { const b = gp.buttons[w.i]; return b ? (b.pressed || b.value > 0.5) === w.on > 0.5 : null; }
+  const x = gp.axes[w.i]; if (x === undefined) return null; const off = Number.isFinite(w.off) ? w.off : -w.on; return Math.abs(x - w.on) < Math.abs(x - off);
+}
+function radioSwLine() {
+  const S = pro.cfg.sw || {}, say = (k, fr) => { const w = S[k], st = radioSw(k); return `${fr} : ${w ? `${w.t === 'b' ? 'bouton' : 'axe'} ${w.i}${st === null ? '' : st ? ' · ACTIF' : ' · repos'}` : 'aucun'}`; };
+  const extra = settings.mode === 'acro' ? ` · ${acro.armed ? 'armé' : 'désarmé'}${acro.block ? ' (gaz à baisser pour armer)' : ''}` : '';
+  return `Interrupteurs · ${say('arm', 'armement')} · ${say('turtle', 'turtle')}${extra}`;
+}
+/* the travels: five seconds in every corner, then the sticks let go */
+function radioCalibrate() {
+  if (radio.wiz) { radioWizEnd('Calibration annulée'); return; }
+  const gp = proPad(); if (!gp) { toast('Aucune radio vue : branchez-la en USB, allumée, et bougez un manche'); return; }
+  const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio] && PRO.RADIOS[pro.cfg.radio][1]; if (!M) { toast('Assignez d\'abord les manches (ou choisissez un type de radio)'); return; }
+  const W = radio.wiz = { kind: 'cal', dev: gp.id, t: 0, lo: Array.from(gp.axes), hi: Array.from(gp.axes), rest: null, map: JSON.parse(JSON.stringify(M)), last: performance.now() };
+  W.timer = setInterval(() => {
+    const now = performance.now(), h = Math.min(0.5, (now - W.last) / 1000); W.last = now; W.t += h; const g = proPads().find((x) => x.id === W.dev); if (!g) return; const A = g.axes;
+    if (W.t < 5) for (let i = 0; i < A.length; i++) { W.lo[i] = Math.min(W.lo[i], A[i]); W.hi[i] = Math.max(W.hi[i], A[i]); }
+    else if (W.t > 6.5) {
+      for (const k of ['thr', 'yaw', 'pitch', 'roll']) { const m = W.map[k]; if (!m) continue; const i = m[0], lo = W.lo[i], hi = W.hi[i]; if (hi - lo < 0.5) continue; m[2] = +lo.toFixed(3); m[3] = +hi.toFixed(3); m[4] = +clamp(A[i], lo, hi).toFixed(3); }
+      pro.cfg.map = W.map; pro.cfg.radio = 'custom'; pro.cfg.dev = W.dev; proSave(); radioWizEnd('Courses calibrées : les barres doivent aller aux bords et revenir au centre');
+      return;
+    }
+    proUi();
+  }, 50);
+  proUi();
+}
+/* the switches: each one flipped in turn; eight seconds without a move skips it */
+function radioSwitches() {
+  if (radio.wiz) { radioWizEnd('Interrupteurs : fini'); return; }
+  const gp = proPad(); if (!gp) { toast('Aucune radio vue : branchez-la en USB, allumée, et bougez un manche'); return; }
+  const used = new Set(Object.values(pro.cfg.radio === 'custom' && pro.cfg.map ? pro.cfg.map : (PRO.RADIOS[pro.cfg.radio] && PRO.RADIOS[pro.cfg.radio][1]) || {}).map((m) => m[0]));
+  const snap = (g) => ({ a: Array.from(g.axes), b: g.buttons.map((x) => (x.pressed || x.value > 0.5 ? 1 : 0)) });
+  const W = radio.wiz = { kind: 'sw', dev: gp.id, i: 0, t: 0, base: snap(gp), last: performance.now(), sw: { ...(pro.cfg.sw || {}) } };
+  W.timer = setInterval(() => {
+    const now = performance.now(), h = Math.min(0.5, (now - W.last) / 1000); W.last = now; W.t += h; const g = proPads().find((x) => x.id === W.dev); if (!g) return; const S = snap(g), [key] = RADIO.STEPS[W.i];
+    let found = null; for (let i = 0; i < S.b.length && !found; i++) if (S.b[i] !== W.base.b[i]) found = { t: 'b', i, on: S.b[i], off: W.base.b[i] };
+    for (let i = 0; i < S.a.length && !found; i++) if (!used.has(i) && Math.abs(S.a[i] - W.base.a[i]) > 0.6) found = { t: 'a', i, on: +S.a[i].toFixed(3), off: +W.base.a[i].toFixed(3) };
+    if (found || W.t > 8) { W.sw[key] = found; W.i++; W.t = 0; if (found) toast(`${RADIO.STEPS[W.i - 1][1]} : ${found.t === 'b' ? 'bouton' : 'axe'} ${found.i}`); W.base = S;
+      if (W.i >= RADIO.STEPS.length) { pro.cfg.sw = W.sw; proSave(); radioWizEnd(W.sw.arm ? 'Armement assigné : gaz en bas pour armer' : 'Pas d\'interrupteur d\'armement : le quad reste armé'); return; } }
+    proUi();
+  }, 50);
+  proUi();
+}
+function radioWizEnd(msg) { const W = radio.wiz; if (W) clearInterval(W.timer); radio.wiz = null; if (msg) toast(msg); proUi(); }
+function radioWizText() {
+  const W = radio.wiz; if (!W) return '';
+  if (W.kind === 'cal') return W.t < 5 ? `Calibration · manches dans tous les coins, plusieurs tours (${Math.ceil(5 - W.t)} s)` : 'Calibration · relâchez les manches, gaz tout en bas…';
+  return `Interrupteurs ${W.i + 1} sur ${RADIO.STEPS.length} · basculez l'interrupteur « ${RADIO.STEPS[W.i][1]} » (rien en ${Math.ceil(8 - W.t)} s : aucun)`;
+}
+
+/* ---- DJI RC-N1 / RC231 over its serial port: DUML packets (header CRC8 seeded 0x77, CRC16 seeded 0x3692, both reflected tables) */
+const radioCrc8T = (() => { const t = new Uint8Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x8c : c >>> 1; t[i] = c; } return t; })();
+const radioCrc16T = (() => { const t = new Uint16Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x8408 : c >>> 1; t[i] = c; } return t; })();
+function radioDuml(src, tgt, type, set, id, payload = []) {
+  const len = 13 + payload.length, p = [0x55, len & 0xff, (len >> 8) | 0x04]; let c8 = 0x77; for (const b of p) c8 = radioCrc8T[(b ^ c8) & 0xff]; p.push(c8);
+  p.push(src, tgt, 0xeb, 0x34, type, set, id, ...payload); let c = 0x3692; for (const b of p) c = (c >>> 8) ^ radioCrc16T[(b ^ c) & 0xff]; p.push(c & 0xff, c >> 8); return new Uint8Array(p);
+}
+/* a 38-byte answer to « channel values »: four sticks and the camera wheel, 364..1684 round 1024 */
+function radioDjiParse(pk) {
+  if (pk.length !== 38) return false; const v = (o) => clamp(((pk[o] | (pk[o + 1] << 8)) - 1024) / 660, -1, 1);
+  if (!radio.djiPad) radio.djiPad = { id: 'DJI RC-N1 / RC231 (USB série)', index: 90, connected: true, mapping: '', axes: [0, 0, 0, 0, 0, 0], buttons: [0, 1].map(() => ({ pressed: false, value: 0 })), timestamp: 0 };
+  const P = radio.djiPad; P.axes[0] = v(13); P.axes[1] = v(16); P.axes[2] = v(19); P.axes[3] = v(22); P.axes[4] = v(25); P.timestamp = performance.now();
+  P.buttons[0].pressed = P.axes[4] > 0.9; P.buttons[0].value = +P.buttons[0].pressed; P.buttons[1].pressed = P.axes[4] < -0.9; P.buttons[1].value = +P.buttons[1].pressed; return true;
+}
+async function radioDji() {
+  if (radio.dji) { radioDjiStop('Radio DJI déconnectée'); return; }
+  if (!navigator.serial) { toast('Ce navigateur ne parle pas aux ports série : Chrome ou Edge sur un ordinateur'); return; }
+  let port; try { port = await navigator.serial.requestPort({ filters: [{ usbVendorId: RADIO.DJI_VID }] }); } catch { toast('Aucune radio DJI choisie : allumée, câble USB-C sur sa prise du bas, puis réessayez'); return; }
+  try { await port.open({ baudRate: 115200 }); } catch (e) { toast('Le port de la radio DJI est pris (une autre application ?)'); return; }
+  const D = radio.dji = { port, writer: port.writable.getWriter(), reader: port.readable.getReader(), buf: [], n: 0, alive: true, timer: 0 };
+  try { await D.writer.write(radioDuml(0x0a, 0x06, 0x40, 0x06, 0x24, [0x01])); } catch { radioDjiStop('La radio DJI ne répond pas'); return; }   // its simulator mode: otherwise the sticks come slowly
+  D.timer = setInterval(() => { if (D.alive) D.writer.write(radioDuml(0x0a, 0x06, 0x40, 0x06, 0x01)).catch(() => {}); }, 20);
+  toast('Radio DJI reliée : lue dans l\'ordre AETR, gaz à ressort'); pro.cfg.radio = 'aetr'; pro.cfg.spring = 1; pro.cfg.dev = radio.djiPad ? radio.djiPad.id : 'DJI RC-N1 / RC231 (USB série)'; proSave(); proUi();
+  (async () => {
+    try { for (;;) { const { value, done } = await D.reader.read(); if (done || !D.alive) break; for (const b of value) D.buf.push(b);
+      for (;;) { const s = D.buf.indexOf(0x55); if (s < 0) { D.buf.length = 0; break; } if (s > 0) D.buf.splice(0, s); if (D.buf.length < 3) break; const len = (D.buf[1] | (D.buf[2] << 8)) & 0x3ff; if (len < 13) { D.buf.shift(); continue; } if (D.buf.length < len) break; const pk = D.buf.splice(0, len); if (radioDjiParse(pk)) D.n++; }
+      if (D.buf.length > 4096) D.buf.length = 0; } } catch { /* unplugged */ }
+    if (D.alive) radioDjiStop('Radio DJI débranchée');
+  })();
+}
+function radioDjiStop(msg) { const D = radio.dji; if (!D) return; D.alive = false; clearInterval(D.timer); radio.dji = null; radio.djiPad = null; try { D.reader.cancel(); D.reader.releaseLock(); } catch { /* gone */ } try { D.writer.releaseLock(); } catch { /* gone */ } D.port.close().catch(() => {}); if (msg) toast(msg); proUi(); }
+/* the radios that are not the browser's gamepads (a DJI radio over its serial port), read with them */
+const radioExtra = () => (radio.djiPad && performance.now() - radio.djiPad.timestamp < 1000 ? [radio.djiPad] : []);
+
+/* ---- what the system presents: the WebHID chooser lists every HID device; the one picked is described */
+const RADIO_KNOWN = { '1209:4f54': 'EdgeTX / OpenTX (RadioMaster, Jumper, TBS…)', '0483:5710': 'OpenTX ancien (Jumper, FrSky…)', '2ca3': 'DJI', '28de': 'Valve', '054c': 'Sony', '045e': 'Microsoft', '1915': 'BetaFPV / ELRS' };
+async function radioHid() {
+  const U = pro.ui; if (!U) return; U.hid.hidden = false;
+  if (!navigator.hid) { U.hid.textContent = 'Diagnostic USB : ce navigateur n\'a pas WebHID (Chrome ou Edge sur ordinateur). Les manettes restent lues par le navigateur.'; return; }
+  let L; try { L = await navigator.hid.requestDevice({ filters: [] }); } catch { L = []; }
+  if (!L.length) { U.hid.textContent = 'Diagnostic USB : aucun appareil choisi. Si la radio n\'apparaît pas dans la liste du navigateur, le système ne la voit pas comme un appareil HID : câble de charge seulement, radio éteinte, ou pas en mode joystick (EdgeTX : « USB Joystick (HID) » au branchement ; DJI RC-N1 : bouton « DJI RC-N1 / RC231 »).'; return; }
+  const hex = (n) => n.toString(16).padStart(4, '0'), pads = proPads();
+  U.hid.textContent = 'Diagnostic USB · ' + L.map((dv) => {
+    const vp = `${hex(dv.vendorId)}:${hex(dv.productId)}`, who = RADIO_KNOWN[vp] || RADIO_KNOWN[hex(dv.vendorId)] || '', kinds = dv.collections.map((c) => (c.usagePage === 1 ? { 4: 'joystick', 5: 'manette', 8: 'multi-axes', 2: 'souris', 6: 'clavier' }[c.usage] || `usage ${c.usage}` : `page 0x${c.usagePage.toString(16)}`));
+    const joy = dv.collections.some((c) => c.usagePage === 1 && [4, 5, 8].includes(c.usage)), seen = pads.some((g) => g.id.toLowerCase().includes(hex(dv.vendorId)) || (dv.productName && g.id.includes(dv.productName)));
+    return `${dv.productName || 'sans nom'} (${vp}${who ? ' · ' + who : ''}) : ${kinds.join(', ') || 'aucune collection'} · ` + (joy ? (seen ? 'vue aussi comme manette par le navigateur' : 'joystick pour le système mais pas encore vue par le navigateur : bougez un manche à fond, page au premier plan, puis rouvrez cette page') : 'ce n\'est pas un joystick pour le système');
+  }).join('  |  ');
+}
+/* a radio plugged in: an EdgeTX or OpenTX joystick is read AETR at once; a DJI one is told sprung */
+window.addEventListener('gamepadconnected', (e) => {
+  const id = String(e.gamepad.id || '').toLowerCase(); if (e.gamepad.mapping === 'standard') return;
+  if (pro.cfg.radio === 'pad' && !pro.cfg.map && /1209.*4f54|0483.*5710|edgetx|opentx/.test(id)) { pro.cfg.radio = 'aetr'; proSave(); setTimeout(() => toast('Radio EdgeTX vue : lue dans l\'ordre AETR. Autre ordre : « Assigner les manches »'), 3300); }
+  if (/2ca3|dji/.test(id) && !pro.cfg.spring) { pro.cfg.spring = 1; proSave(); setTimeout(() => toast('Radio DJI vue : gaz à ressort. « Assigner les manches » pour la lire'), 3300); }
+});
+/* the handles of the tests, given once window.__game exists (end of 04-game.js; not in a release build) */
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { PRO_PASS, proHas, acro, ACRO, acroFly, acroHit, acroReset, proPidReset, acroHover, acroQuad, acroNewPack, acroU, acroCam, radio, RADIO, radioDuml, radioDjiParse, radioDji, radioSw, radioSwLine, radioCalibrate, radioSwitches, radioHid, radioExtra }); });
+
+/* === 47-accueil.js === */
+/* ------------------------------------------------------------------ the first flight: how to fly, and what to do first
+   A card over the view at the first take-off of a device (never again once read): the controls of whatever the player holds (keyboard,
+   mouse, gamepad or radio, fingers; guessed, and a tab away), then three steps. It does not stop the game: the craft waits on the
+   ground until the first throttle, and the card goes by itself after a few seconds in the air, or on « Compris » / Entrée.
+   From the pause, « Commandes » shows the same card over the menu. Automated browsers (the tests) do not get it unasked (?accueil=1). */
+const BIENV_KEY = 'tarpin-bienvenue';
+const bienv = { open: false, ctx: 'vol', tab: 'clavier', airT: 0 };
+const bienvAuto = !navigator.webdriver || /[?&]accueil=1/.test(location.search);
+function bienvGuess() {
+  try { if ([...(navigator.getGamepads?.() || [])].some((g) => g && g.connected)) return 'manette'; } catch { /* no gamepads here */ }
+  if (touchAxes.active || window.matchMedia?.('(pointer: coarse)').matches) return 'tactile';
+  return !isCar() && settings.mode === 'mouse' ? 'souris' : 'clavier';
+}
+function bienvRows(tab) {
+  const car = isCar(), raw = !car && (settings.mode === 'manual' || settings.mode === 'acro');
+  if (tab === 'souris' && car) tab = 'clavier';
+  if (tab === 'clavier') return car ? [['Flèches', 'Accélérer, freiner (puis reculer), tourner'], ['Espace', 'Saut ; maintenu dans un virage : dérapage, et le turbo se charge'], ['Maj', 'Turbo'], ['R', 'Revenir à la dernière porte'], ['C', 'Vue guidon ou poursuite'], ['Échap', 'Pause, réglages']]
+    : [['Z / S', raw ? 'Gaz : plus, moins (W / S en QWERTY)' : 'Monter, descendre (W / S en QWERTY)'], ['Q / D', 'Pivoter à gauche, à droite (A / D)'], ['Flèches', raw ? 'Incliner : avancer, reculer, glisser. Rien ne freine pour vous' : 'Avancer, reculer, glisser : il freine seul quand on lâche'], ['R', 'Revenir à la dernière porte (au départ en vol libre)'], ['C · M', 'Vue FPV ou suivie · mode de pilotage'], ['Échap', 'Pause, réglages']];
+  if (tab === 'souris') return [['Souris', 'Le drone va où vous regardez'], ['Z / S', 'Avancer, reculer (W / S)'], ['Espace · Maj', 'Monter, descendre'], ['Échap', 'Libère la souris : pause'], ['Mode', settings.mode === 'mouse' ? 'Mode « Souris » choisi' : 'Choisissez « Souris » dans le menu, ou la touche M en vol']];
+  if (tab === 'manette') return car ? [['R2 · L2', 'Accélérer · freiner'], ['Stick gauche', 'Tourner'], ['Croix (A)', 'Saut, dérapage en virage'], ['L1', 'Turbo'], ['Carré (X)', 'Revenir à la dernière porte'], ['Options', 'Pause']]
+    : [['Stick gauche', 'Gaz (haut, bas) et rotation (gauche, droite)'], ['Stick droit', 'Avancer, reculer, glisser'], ['Croix (A)', 'Décoller depuis le menu, reprendre'], ['Carré (X)', 'Revenir à la dernière porte'], ['Triangle (Y)', 'Changer de vue'], ['Options', 'Pause'], ...(pro.on ? [['Radio USB', 'Pilote Pro : assignez vos manches dans « Pilote Pro » du menu']] : [])];
+  return car ? [['Stick gauche', 'Accélérer, freiner, tourner'], ['Saut · Turbo', 'Les boutons ronds à droite'], ['Menu', 'En haut à droite : pause, réglages']]
+    : [['Stick gauche', 'Haut : monter, bas : descendre ; à gauche, à droite : tourner'], ['Stick droit', 'Avancer, reculer, glisser'], ['Menu', 'En haut à droite : pause, réglages']];
+}
+function bienvSteps(tab) {
+  const car = isCar(), touch = tab === 'tactile', gates = !freeRoam() && world.gates.length > 0 && !livOn();
+  const up = car ? (touch ? 'Poussez le stick gauche vers le haut pour partir.' : 'Accélérez, puis sautez et dérapez dans les virages : le turbo se charge.')
+    : tab === 'manette' ? 'Montez de quelques mètres : stick gauche vers le haut.' : touch ? 'Montez de quelques mètres : stick gauche vers le haut.' : tab === 'souris' ? 'Montez de quelques mètres avec Espace, puis regardez où aller.' : 'Montez de quelques mètres avec Z (W), puis avancez avec la flèche du haut.';
+  const go = gates ? 'Suivez la flèche orange jusqu\'à la porte et passez-la par le milieu. Le chrono part au décollage.'
+    : world.city ? 'Vol libre : allez où vous voulez. Le menu fait partir de votre rue (« Choisir sur la carte ») ou d\'un monument.' : 'Vol libre : allez où vous voulez.';
+  const oops = gates ? `Un choc trop fort, c'est le crash : vous repartez de la dernière porte${touch ? '' : ' (une touche pour repartir plus vite)'}.`
+    : touch ? 'Le bouton Photo garde la vue, signée du nom de la rue ; Menu met en pause.' : 'O prend une photo, J filme 12 s à la verticale ; Échap met en pause.';
+  return [up, go, oops];
+}
+function bienvFill() {
+  const k = $('bv-keys'); k.textContent = '';
+  for (const [a, b] of bienvRows(bienv.tab)) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = a; dd.textContent = b; k.append(dt, dd); }
+  const o = $('bv-steps'); o.textContent = ''; for (const t of bienvSteps(bienv.tab)) { const li = document.createElement('li'); li.textContent = t; o.append(li); }
+  for (const b of $('bv-tabs').children) { b.setAttribute('aria-pressed', String(b.dataset.k === bienv.tab)); b.hidden = b.dataset.k === 'souris' && isCar(); }
+}
+/* in flight: the first take-off of this device */
+function bienvFlight() {
+  if (tutoFirstFlight()) return;                             // a first visit, or « Tutoriel »: the tutorial takes the place of the card (48-tuto.js)
+  if (!bienvAuto || store.get(BIENV_KEY) === '1' || cine.on) return;
+  bienvShow('vol');
+}
+function bienvShow(ctx) {
+  bienv.ctx = ctx; bienv.tab = bienvGuess(); bienv.airT = 0; bienv.open = true;
+  const B = $('bienvenue'); B.classList.toggle('bv-menu', ctx === 'menu');
+  $('bv-kicker').textContent = ctx === 'menu' ? 'Aide' : 'Premier vol'; $('bv-t').textContent = ctx === 'menu' ? 'Les commandes' : isCar() ? 'En selle' : 'Pour décoller';
+  $('bv-go').textContent = ctx === 'menu' ? 'Reprendre le vol' : 'Compris'; $('bv-close').hidden = ctx !== 'menu'; $('bv-close').textContent = 'Fermer';
+  bienvFill(); B.hidden = false; if (ctx === 'menu') $('bv-go').focus?.();
+}
+function bienvHide(read) {
+  if (!bienv.open) return; bienv.open = false; $('bienvenue').hidden = true;
+  if (read) store.set(BIENV_KEY, '1');
+}
+/* the « Commandes » button of the pause */
+function bienvOpen() { bienvShow('menu'); }
+/* each frame: a pilot who has stayed in the air for a few seconds has found the controls */
+function bienvTick(dt) {
+  if (!bienv.open) return;
+  if (bienv.ctx === 'vol') {
+    if (game.state !== 'play') { bienvHide(false); return; }
+    const air = drone.state === 'fly' && !drone.landed && (isCar() ? drone.vel.length() > 0.5 : true);
+    if (air && (bienv.airT += dt) > 6) bienvHide(true);
+  } else if (game.state === 'play' || game.state === 'replay') bienvHide(false);
+}
+$('bv-tabs').addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (!b) return; bienv.tab = b.dataset.k; bienvFill(); b.blur?.(); });
+$('bv-go').addEventListener('click', (e) => { e.currentTarget.blur?.(); const ctx = bienv.ctx; bienvHide(true); if (ctx === 'menu' && game.state === 'paused') resumeGame(); });
+$('bv-close').addEventListener('click', () => bienvHide(false));
+window.addEventListener('keydown', (e) => {
+  if (!bienv.open) return;
+  if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); $('bv-go').click(); }
+  else if (e.code === 'Escape' && bienv.ctx === 'menu') { e.preventDefault(); e.stopImmediatePropagation(); bienvHide(false); }
+}, true);
+
+/* === 48-tuto.js === */
+/* ------------------------------------------------------------------ the tutorial: a first minute over the Vieux-Port
+   The owner (2 December 2026): « penses aussi à créer un tutoriel très cool ». Then the commercial review: short and by doing, never a
+   manual. A player who has never flown on this device takes off into it at the first « Décoller » (one flow: it takes the place of the
+   « Avant de décoller » card, whose controls are its first step); anyone can play it again from the home screen (« Tutoriel ») or from the
+   card of the controls. Four gates over the Vieux-Port, each teaching one thing by doing it (take off and go forward, turn, climb over
+   the roofs of the quai de Rive-Neuve, dive into the cours d'Estienne-d'Orves), then a landing on a circle: about a minute. On a phone,
+   the small level of the rue d'Italie and five of its own gates instead, same steps, touch prompts. A voice from the control tower
+   (Fanny) says one short line a step; the prompts follow what the player holds (keyboard, gamepad or radio, fingers). A will-o'-the-wisp
+   flies ahead to the next goal. « Passer » is there the whole time, « Je sais voler » up front (pushed forward when a gamepad or a radio
+   is plugged in). At the end a badge kept on the device, a golden trail behind the drone (cosmetic), a postcard, and three doors: free
+   flight here, a course, the daily challenge; and, for those who want it, one more step in the acro mode (a flip).
+   After the tutorial, the rest is taught where it is useful: a hint the first time a key would help (view, photo, back to the gate,
+   turbo, mini-map, one's own gate), once per device.
+   Also here: the card a phone gets before the whole of Marseille (« Charger quand même » / « Rester léger »), and the level a first
+   visit opens. Measured, without any identifier, through `tuto:*` events on window (and GoatCounter once COMPTEUR is set). */
+const TUTO_KEY = 'tarpin-tuto', TUTO_BADGE = 'tarpin-brevet', TUTO_TRAIL = 'tarpin-trainee', TUTO_HINTS = 'tarpin-astuces', TUTO_HEAVY = 'tarpin-telephone-lourd';
+const tutoQ = (() => { try { return new URLSearchParams(location.search); } catch { return new URLSearchParams(''); } })();
+const tutoLang = (tutoQ.get('lang') || '').slice(0, 2) === 'en' ? 'en' : 'fr';
+/* A first visit: nothing on this device says it has flown before (read once, before the level, the links and the first flight write
+   anything). Automated browsers (the tests) do not get the tutorial or the hints unasked: ?tuto=1, ?astuces=1. */
+const tutoVeteran = (() => {
+  try {
+    if (store.get(TUTO_KEY) || store.get('tarpin-bienvenue') === '1' || store.get('drone-bureau-niveau')) return true;
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i) || ''; if (k.startsWith('drone-bureau-record')) return true; }
+  } catch { /* no storage: a newcomer every time, the tutorial stays skippable */ }
+  return false;
+})();
+const tutoAuto = (!navigator.webdriver || tutoQ.get('tuto') === '1') && !tutoVeteran;
+
+/* ---- the words, in one table (an English version beside the French one) */
+const TUTO_TXT = {
+  fr: {
+    who: 'Fanny · tour du Vieux-Port', whoSmall: 'Fanny · tour de contrôle', kicker: 'Tutoriel', step: 'Étape', of: 'sur',
+    skip: 'Passer', know: 'Je sais voler', next: 'Étape suivante', padNote: 'Une manette branchée : vous savez peut-être déjà voler.',
+    title: { decolle: 'Décoller', avance: 'Tout droit', virage: 'Tourner', toits: 'Au-dessus des toits', plongeon: 'Le plongeon', pose: 'Se poser', acro: 'Un flip en acro' },
+    line: {
+      decolle: 'Bonjour ! Ici Fanny, à la tour du Vieux-Port. On décolle, et on passe la première porte.',
+      decolleSmall: 'Bonjour ! Ici Fanny, à la tour de contrôle. On décolle, et on passe la première porte.',
+      avance: 'Parfait. Tout droit dans la rue : la porte suivante vous attend.',
+      virage: 'Bien. La porte suivante est sur le côté : on tourne.',
+      toits: 'Maintenant, plus haut que les toits. La Bonne Mère vous regarde.',
+      toitsSmall: 'Maintenant, plus haut que les toits.',
+      plongeon: 'Et là… on plonge, entre les façades !',
+      pose: 'Dernière chose : posez-vous sur le cercle, tout en douceur.',
+      acro: 'En acro, rien ne remet le drone à plat. Un flip, pour voir ?',
+      crash: 'Peuchère ! Rien de cassé : on repart de la dernière porte.',
+      far: 'Un peu à côté : visez le cercle orange.',
+      stuck: 'Pas de souci : « Étape suivante » vous y emmène.',
+    },
+    goal: { gate: 'Passez la porte orange', air: 'Montez de quelques mètres', pad: 'Posez-vous dans le cercle', flip: 'Faites un tour complet, puis rattrapez-le' },
+    rows: {
+      clavier: {
+        decolle: [['Z', 'monter (W en QWERTY)']], decolleAir: [['↑', 'avancer'], ['Relâchez', 'il freine et tient sa hauteur tout seul']],
+        avance: [['↑', 'avancer'], ['← →', 'glisser de côté']], virage: [['Q / D', 'pivoter (A / D en QWERTY)'], ['↑', 'avancer vers la porte']],
+        toits: [['Z + ↑', 'monter en avançant']], plongeon: [['S + ↑', 'descendre en fonçant']], pose: [['Relâchez ↑', 'il freine seul'], ['S', 'descendre doucement']],
+        acro: [['Z', 'des gaz : montez haut'], ['↓ à fond', 'basculer en arrière'], ['Z', 'des gaz une fois à l\'endroit']],
+      },
+      manette: {
+        decolle: [['Stick gauche ↑', 'monter']], decolleAir: [['Stick droit ↑', 'avancer'], ['Lâchez', 'il freine et tient sa hauteur']],
+        avance: [['Stick droit ↑', 'avancer'], ['Stick droit ← →', 'glisser de côté']], virage: [['Stick gauche ← →', 'pivoter'], ['Stick droit ↑', 'avancer']],
+        toits: [['Stick gauche ↑ + stick droit ↑', 'monter en avançant']], plongeon: [['Stick gauche ↓ + stick droit ↑', 'piquer en fonçant']], pose: [['Lâchez le stick droit', 'il freine seul'], ['Stick gauche ↓', 'descendre doucement']],
+        acro: [['Stick gauche ↑', 'des gaz : montez haut'], ['Stick droit ↓ à fond', 'basculer en arrière'], ['Stick gauche ↑', 'des gaz une fois à l\'endroit']],
+      },
+      tactile: {
+        decolle: [['Pouce gauche ↑', 'monter']], decolleAir: [['Pouce droit ↑', 'avancer'], ['Lâchez', 'il freine et tient sa hauteur']],
+        avance: [['Pouce droit ↑', 'avancer'], ['Pouce droit ← →', 'glisser de côté']], virage: [['Pouce gauche ← →', 'pivoter'], ['Pouce droit ↑', 'avancer']],
+        toits: [['Les deux pouces ↑', 'monter en avançant']], plongeon: [['Gauche ↓, droit ↑', 'piquer en fonçant']], pose: [['Lâchez le pouce droit', 'il freine seul'], ['Pouce gauche ↓', 'descendre doucement']],
+        acro: [['Pouce gauche ↑', 'des gaz : montez haut'], ['Pouce droit ↓ à fond', 'basculer en arrière'], ['Pouce gauche ↑', 'des gaz à l\'endroit']],
+      },
+    },
+    loadH: 'Premier exercice : décoller',
+    fin: {
+      kicker: 'Brevet de pilote', title: 'Tarpin bien !', titleKnow: 'Le port est à vous', line: 'Le brevet est à vous. Où on va ?', lineKnow: 'Vous connaissez la musique. Où on va ?',
+      time: (t, c) => `Bouclé en ${t}${c ? ` · ${c} crash${c > 1 ? 's' : ''}` : ' · sans un crash'}`, badge: 'Brevet du Vieux-Port', badgeSmall: 'Brevet de la rue d\'Italie',
+      trail: 'Traînée dorée de la Bonne Mère', trailOn: 'portée derrière le drone (vue suivie)', trailOff: 'rangée',
+      libre: 'Voler ici', libreSub: 'Vol libre, où vous voulez', course: 'Une course', courseSub: 'La Corniche, le Grand Tour', defi: 'Défi du jour', defiSub: 'Contre l\'IA et le fantôme',
+      acro: 'Essayer l\'acro', acroSub: 'Une étape de plus : un flip', card: 'Carte postale', acroDone: 'Flip réussi ! Le mode acro reste choisi : M pour en changer.',
+    },
+    heavy: { t: 'Tout Marseille sur téléphone', p: (mo) => `Chargement lourd (≈ ${mo} Mo, puis les quartiers voisins en vol) : il peut ralentir ce téléphone, ou le faire recharger la page.`, yes: 'Charger quand même', no: 'Rester léger', stay: 'On reste rue d\'Italie, le niveau léger.' },
+    hints: {
+      vue: ['C : la vue suivie, pour voir le drone de derrière', '« Vue » en haut : la vue suivie, pour voir le drone'],
+      photo: ['O : une photo de la vue, signée du nom de la rue', '« Photo » en haut : la vue, signée du nom de la rue'],
+      reset: ['R : revenir à la dernière porte, ou au départ en vol libre', ''],
+      turbo: ['Maj : le turbo, tant que la jauge en a', 'Le bouton Turbo, à droite, tant que la jauge en a'],
+      mini: ['I : la mini-carte, le nez de l\'engin en haut', ''],
+      porte: ['X : posez une porte ici, et faites votre propre circuit', '« Porte » en haut : posez ici une porte de votre circuit'],
+    },
+  },
+  en: {
+    who: 'Fanny · Vieux-Port tower', whoSmall: 'Fanny · control tower', kicker: 'Tutorial', step: 'Step', of: 'of',
+    skip: 'Skip', know: 'I can fly', next: 'Next step', padNote: 'A gamepad is plugged in: you may know how to fly already.',
+    title: { decolle: 'Take off', avance: 'Straight on', virage: 'Turn', toits: 'Over the roofs', plongeon: 'The dive', pose: 'Land', acro: 'An acro flip' },
+    line: {
+      decolle: 'Hello! Fanny here, Vieux-Port tower. Take off and fly through the first gate.',
+      decolleSmall: 'Hello! Fanny here, control tower. Take off and fly through the first gate.',
+      avance: 'Perfect. Straight down the street: the next gate is waiting.',
+      virage: 'Good. The next gate is off to the side: time to turn.',
+      toits: 'Now, higher than the roofs. The Bonne Mère is watching you.',
+      toitsSmall: 'Now, higher than the roofs.',
+      plongeon: 'And now… dive, between the fronts!',
+      pose: 'One last thing: land on the circle, gently.',
+      acro: 'In acro, nothing levels the drone for you. Fancy a flip?',
+      crash: 'Oops! Nothing broken: back to the last gate.',
+      far: 'A little off: aim for the orange circle.',
+      stuck: 'No worries: « Next step » takes you there.',
+    },
+    goal: { gate: 'Fly through the orange gate', air: 'Climb a few metres', pad: 'Land in the circle', flip: 'Do a full turn, then catch it' },
+    rows: {
+      clavier: {
+        decolle: [['W', 'climb (Z on AZERTY)']], decolleAir: [['↑', 'go forward'], ['Let go', 'it brakes and holds its height']],
+        avance: [['↑', 'go forward'], ['← →', 'slide sideways']], virage: [['A / D', 'turn (Q / D on AZERTY)'], ['↑', 'fly to the gate']],
+        toits: [['W + ↑', 'climb as you go']], plongeon: [['S + ↑', 'dive as you go']], pose: [['Let go of ↑', 'it brakes by itself'], ['S', 'come down gently']],
+        acro: [['W', 'throttle: climb high'], ['↓ fully', 'tip over backwards'], ['W', 'throttle once upright']],
+      },
+      manette: {
+        decolle: [['Left stick ↑', 'climb']], decolleAir: [['Right stick ↑', 'go forward'], ['Let go', 'it brakes and holds its height']],
+        avance: [['Right stick ↑', 'go forward'], ['Right stick ← →', 'slide sideways']], virage: [['Left stick ← →', 'turn'], ['Right stick ↑', 'go forward']],
+        toits: [['Left ↑ + right ↑', 'climb as you go']], plongeon: [['Left ↓ + right ↑', 'dive as you go']], pose: [['Let go of the right stick', 'it brakes'], ['Left stick ↓', 'come down gently']],
+        acro: [['Left stick ↑', 'throttle: climb high'], ['Right stick ↓ fully', 'tip over backwards'], ['Left stick ↑', 'throttle once upright']],
+      },
+      tactile: {
+        decolle: [['Left thumb ↑', 'climb']], decolleAir: [['Right thumb ↑', 'go forward'], ['Let go', 'it brakes and holds its height']],
+        avance: [['Right thumb ↑', 'go forward'], ['Right thumb ← →', 'slide sideways']], virage: [['Left thumb ← →', 'turn'], ['Right thumb ↑', 'go forward']],
+        toits: [['Both thumbs ↑', 'climb as you go']], plongeon: [['Left ↓, right ↑', 'dive as you go']], pose: [['Let go of the right thumb', 'it brakes'], ['Left thumb ↓', 'come down gently']],
+        acro: [['Left thumb ↑', 'throttle: climb high'], ['Right thumb ↓ fully', 'tip over backwards'], ['Left thumb ↑', 'throttle once upright']],
+      },
+    },
+    loadH: 'First exercise: take off',
+    fin: {
+      kicker: 'Pilot\'s licence', title: 'Well flown!', titleKnow: 'The harbour is yours', line: 'The licence is yours. Where to?', lineKnow: 'You know the drill. Where to?',
+      time: (t, c) => `Done in ${t}${c ? ` · ${c} crash${c > 1 ? 'es' : ''}` : ' · not one crash'}`, badge: 'Vieux-Port licence', badgeSmall: 'Rue d\'Italie licence',
+      trail: 'Golden trail of the Bonne Mère', trailOn: 'worn behind the drone (chase view)', trailOff: 'put away',
+      libre: 'Fly here', libreSub: 'Free flight, anywhere', course: 'A course', courseSub: 'The Corniche, the Grand Tour', defi: 'Daily challenge', defiSub: 'Against the AI and the ghost',
+      acro: 'Try acro', acroSub: 'One more step: a flip', card: 'Postcard', acroDone: 'Flip done! Acro mode stays on: M to change it.',
+    },
+    heavy: { t: 'All of Marseille on a phone', p: (mo) => `A heavy load (≈ ${mo} MB, then the neighbouring districts in flight): it may slow this phone down, or make it reload the page.`, yes: 'Load it anyway', no: 'Stay light', stay: 'Staying on the rue d\'Italie, the light level.' },
+    hints: {
+      vue: ['C: chase view, to see the drone from behind', '« View » at the top: chase view, to see the drone'],
+      photo: ['O: a photo of the view, signed with the street name', '« Photo » at the top: the view, signed with the street name'],
+      reset: ['R: back to the last gate, or to the start in free flight', ''],
+      turbo: ['Shift: turbo, while the gauge lasts', 'The Turbo button, on the right, while the gauge lasts'],
+      mini: ['I: the mini-map, nose up', ''],
+      porte: ['X: drop a gate here, and make your own course', '« Gate » at the top: drop a gate of your own course here'],
+    },
+  },
+};
+const TT = TUTO_TXT[tutoLang];
+
+/* ---- the state of a run */
+const tuto = {
+  on: false, pending: false, variant: '', kind: [], gates: [], pad: null, spawn: null, step: 0, phase: 'gates',      // phase: gates, pose, acro, fin
+  prev: null, t0: 0, stepT: 0, crashes: 0, wasCrash: false, airborne: false, line: '', lineT: 0, lineShown: 0, sayT: 0, input: 'clavier', inputT: 0,
+  flipLow: false, end: '', wisp: null, ring: null, beam: null, hint: { t: 0, gap: 0, fly: 0, still: 0, free: 0 },
+};
+const tutoEl = (id) => document.getElementById(id);
+function tutoEvent(name, detail = {}) {
+  try { window.dispatchEvent(new CustomEvent('tuto:' + name, { detail })); } catch { /* old browser */ }
+  try { if (window.goatcounter && typeof window.goatcounter.count === 'function') window.goatcounter.count({ path: 'tuto/' + name + '/' + (detail.door || detail.step || detail.variant || ''), title: 'Tutoriel', event: true }); } catch { /* the counter is off or blocked */ }
+}
+
+/* ---- which level, where */
+const tutoSmall = () => LITE && !TELEPHONE_GRAND;
+/* the level a first visit opens when nothing was saved and no link asked: the whole city on a computer, the rue d'Italie on a phone */
+function tutoDefaultLevel() { return navigator.webdriver && tutoQ.get('premier') !== '1' ? '' : tutoSmall() ? 'marseille' : 'global'; }
+function tutoLevel() { return world.city && world.cityId === 'global' && !world.monde ? 'global' : tutoSmall() ? 'marseille' : 'global'; }
+const TUTO_VP = { spawn: [-84, 76], yaw: Math.PI / 2 };                  // the quai des Belges, facing the harbour (axes of Marseille global)
+/* Can the tutorial start where the craft stands? Same level, and the Vieux-Port (or the small level's start) near enough to place it
+   there without loading a district in flight. */
+function tutoHere() {
+  if (!world.city || world.monde || world.isScan || cine.on || !departOk()) return false;
+  const lvl = tutoLevel(); if (world.cityId !== lvl) return false;
+  if (lvl === 'marseille') return true;
+  if (dist.list && dist.cur !== 0) return false;
+  const s = world.spawn.pos; return Math.hypot(s.x - TUTO_VP.spawn[0], s.z - TUTO_VP.spawn[1]) < 160;
+}
+/* the gates and the landing circle of a level, built from what is there: heights from the ground and the roofs of the pack */
+function tutoBuild() {
+  const lvl = world.cityId, g = (x, z) => world.groundAt(x, z), top = (x, z, r) => { let m = -1e9; for (let dx = -r; dx <= r; dx += 0.5) for (let dz = -r; dz <= r; dz += 0.5) m = Math.max(m, citySurf(x + dx, z + dz)); return m; };
+  const freeAt = (x, z) => { const y = g(x, z); return !pointBlocked(x, y + 0.4, z) && !pointBlocked(x, y + 1.2, z); };
+  const padNear = (x, z) => { if (freeAt(x, z)) return { x, z }; for (let r = 0.75; r < 8; r += 0.75) for (let k = 0; k < 12; k++) { const a = k / 12 * 6.2832, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r; if (freeAt(px, pz)) return { x: px, z: pz }; } const s = departSpot(x, z); return s ? { x: s.x, z: s.z } : { x, z }; };
+  const yawTo = (a, b) => Math.atan2(b[0] - a[0], b[2] - a[2]);                // a gate faces along the way from the one before
+  let pts, kind, r, spawn, pad, yaw0;
+  if (lvl === 'global') {
+    const s = departSpot(TUTO_VP.spawn[0], TUTO_VP.spawn[1]) || { x: TUTO_VP.spawn[0], z: TUTO_VP.spawn[1] };
+    spawn = { x: s.x, z: s.z }; yaw0 = TUTO_VP.yaw; r = 0.9;
+    pts = [
+      [-100, g(-100, 77) + 2.0, 77],                                         // over the water, straight ahead of the quay: take off, go forward
+      [-114, g(-114, 98) + 2.4, 98],                                         // off to the left, still over the harbour: turn
+      [-114, top(-114, 126, 4) + 2.2, 126],                                  // over the roofs of the quai de Rive-Neuve: climb (the Bonne Mère ahead)
+      [-101, g(-101, 145.5) + 1.3, 145.5],                                   // down into the cours d'Estienne-d'Orves, between the fronts: the dive
+    ];
+    kind = ['decolle', 'virage', 'toits', 'plongeon'];
+    pad = padNear(-90, 141);
+  } else {
+    const air = (world.courses && world.courses.air) || [], sp = world.courseSpawns ? world.courseSpawns.air : { pos: world.spawn.pos, yaw: world.spawn.yaw };
+    spawn = { x: sp.pos.x, z: sp.pos.z }; yaw0 = sp.yaw; r = 0.62;
+    pts = air.slice(0, 5).map((a) => [a.pos[0], a.pos[1], a.pos[2]]);
+    kind = ['decolle', 'avance', 'virage', 'toits', 'plongeon'].slice(0, pts.length);
+    const after = air[5] ? air[5].pos : pts[pts.length - 1]; pad = padNear(after[0], after[2]);
+  }
+  const prev = [spawn.x, 0, spawn.z];
+  const gates = pts.map((p, i) => ({ pos: p, yaw: yawTo(i ? pts[i - 1] : prev, p), r, out: true, name: TT.title[kind[i]] }));
+  return { gates, kind, spawn, yaw0, pad: new V3(pad.x, g(pad.x, pad.z), pad.z), variant: lvl === 'global' ? 'vieux-port' : 'rue-italie' };
+}
+
+/* ---- the input in hand: keyboard, gamepad or radio, fingers (a radio gets the gamepad's words: sticks are sticks) */
+function tutoInput() {
+  if (touchAxes.active || touchAxes.lx || touchAxes.ry) return 'tactile';
+  const g = bienvGuess(); return g === 'manette' ? 'manette' : g === 'tactile' ? 'tactile' : 'clavier';
+}
+const tutoPad = () => { try { return [...(navigator.getGamepads?.() || [])].some((g) => g && g.connected); } catch { return false; } };
+
+/* ---- the will-o'-the-wisp that flies ahead to the next goal, the landing circle and its beam */
+function tutoProps() {
+  if (tuto.wisp) return;
+  const glow = (c, o) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  const grp = new THREE.Group(); grp.userData.noAO = true; grp.renderOrder = 8;
+  const orbs = []; for (let i = 0; i < 7; i++) { const m = new THREE.Mesh(new THREE.SphereGeometry(i ? 0.055 - i * 0.006 : 0.08, 10, 8), glow(i ? 0xffc27a : 0xfff1cf, i ? 0.7 - i * 0.08 : 0.95)); m.userData.noAO = true; m.renderOrder = 8; grp.add(m); orbs.push(m); }
+  grp.visible = false; scene.add(grp); tuto.wisp = { grp, orbs, t: 0 };
+  const ring = new THREE.Group(), r1 = new THREE.Mesh(new THREE.RingGeometry(1.35, 1.6, 48), glow(0xff7a1a, 0.85)), r2 = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.62, 32), glow(0xffd23a, 0.75));
+  for (const m of [r1, r2]) { m.rotation.x = -Math.PI / 2; m.userData.noAO = true; m.renderOrder = 7; ring.add(m); }
+  ring.visible = false; ring.userData.noAO = true; scene.add(ring); tuto.ring = ring;
+  const bg = new THREE.CylinderGeometry(0.25, 1.2, 14, 16, 1, true); bg.translate(0, 7, 0);
+  const beam = new THREE.Mesh(bg, glow(0xff7a1a, 0.16)); beam.material.side = THREE.DoubleSide; beam.userData.noAO = true; beam.visible = false; scene.add(beam); tuto.beam = beam;
+}
+function tutoTarget() {
+  if (tuto.phase === 'gates') { const g = world.gates[game.next]; return g ? g.pos : null; }
+  if (tuto.phase === 'pose') return tuto.pad;
+  return null;
+}
+const _tA = new V3(), _tB = new V3(), _tC = new V3();
+function tutoPropsFrame(dt, now) {
+  if (!tuto.wisp) return;
+  const W = tuto.wisp, tgt = tutoTarget(), show = tuto.on && game.state === 'play' && !!tgt && drone.state === 'fly';
+  W.grp.visible = show;
+  if (show) {
+    const d = drone.pos, far = d.distanceTo(tgt); if (far < 4.5) W.grp.visible = false;              // close by, the gate's own ring guides
+    W.t = (W.t + dt / clamp(far / 9, 0.9, 2.2)) % 1;
+    _tA.copy(tgt).sub(d).normalize(); const a0 = _tB.copy(d).addScaledVector(_tA, 2.2), mid = _tC.copy(a0).lerp(tgt, 0.5); mid.y += Math.min(3, far * 0.12);
+    W.orbs.forEach((m, i) => { const t = clamp(W.t - i * 0.035, 0, 1), u = 1 - t; m.position.set(u * u * a0.x + 2 * u * t * mid.x + t * t * tgt.x, u * u * a0.y + 2 * u * t * mid.y + t * t * tgt.y, u * u * a0.z + 2 * u * t * mid.z + t * t * tgt.z); m.visible = W.t - i * 0.035 > 0; m.scale.setScalar(1 + 0.25 * Math.sin(now * 0.012 + i)); });
+  }
+  const pad = tuto.on && tuto.phase === 'pose' && game.state !== 'menu';
+  tuto.ring.visible = tuto.beam.visible = pad;
+  if (pad) {
+    const p = tuto.pad, k = 1 + 0.08 * Math.sin(now * 0.006); tuto.ring.position.set(p.x, p.y + 0.04, p.z); tuto.ring.children[0].scale.setScalar(k); tuto.ring.children[1].scale.setScalar(2 - k);
+    tuto.beam.position.set(p.x, p.y, p.z); tuto.beam.material.opacity = 0.12 + 0.06 * Math.sin(now * 0.004);
+  }
+}
+
+/* ---- the box: who speaks, the step, its goal, the controls for the hands in use */
+function tutoRows(kind) {
+  const R = TT.rows[tuto.input] || TT.rows.clavier;
+  if (kind === 'decolle') return tuto.airborne ? R.decolleAir : R.decolle;
+  return R[kind] || [];
+}
+function tutoFill() {
+  const kind = tuto.phase === 'gates' ? tuto.kind[game.next] || 'pose' : tuto.phase === 'acro' ? 'acro' : 'pose', n = tuto.phase === 'gates' ? game.next : tuto.kind.length;
+  const total = tuto.kind.length + 1;
+  tutoEl('tuto-step').textContent = tuto.phase === 'acro' ? TT.title.acro : `${TT.step} ${Math.min(n + 1, total)} ${TT.of} ${total} · ${TT.title[kind]}`;
+  tutoEl('tuto-goal').textContent = tuto.phase === 'acro' ? TT.goal.flip : tuto.phase === 'pose' ? TT.goal.pad : kind === 'decolle' && !tuto.airborne ? TT.goal.air : TT.goal.gate;
+  const k = tutoEl('tuto-keys'); k.textContent = '';
+  for (const [a, b] of tutoRows(kind)) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = a; dd.textContent = b; k.append(dt, dd); }
+  const prog = tutoEl('tuto-prog'); if (prog.childElementCount !== total) { prog.textContent = ''; for (let i = 0; i < total; i++) prog.append(document.createElement('i')); }
+  [...prog.children].forEach((c, i) => { c.className = tuto.phase === 'acro' || i < n ? 'done' : i === n ? 'now' : ''; });
+  const early = tuto.phase === 'gates' && game.next < 2, pad = tutoPad();
+  tutoEl('tuto-know').hidden = !early; tutoEl('tuto-know').classList.toggle('primary', pad); tutoEl('tuto-padnote').hidden = !(early && pad);
+}
+function tutoSay(text, hold = 0) {
+  tuto.line = text; tuto.lineShown = 0; tuto.lineT = 0; tuto.sayT = hold; tutoEl('tuto-line').textContent = '';
+}
+function tutoLineFor(kind) { const small = tuto.variant === 'rue-italie'; return (small && TT.line[kind + 'Small']) || TT.line[kind] || ''; }
+
+/* ---- start, steps, end */
+/* The way in from a button (home screen, the card of the controls, the end of a run): the right level, the Vieux-Port, then a flight. */
+async function tutoStart(from = 'menu') {
+  if (tuto.on) return;
+  if (game.state === 'play' || game.state === 'paused' || game.state === 'finished') { if (tutoHere() && game.state === 'play') { tutoBegin(from); return; } goHome(); }
+  if (game.state === 'replay') stopReplay();
+  tuto.pending = from;
+  try {
+    const lvl = tutoLevel();
+    if (world.cityId !== lvl || !world.city || world.monde) await setLevel(lvl);
+    if (world.cityId !== lvl) { tuto.pending = false; return; }
+    if (isCar()) setCraft('quad');
+    if (lvl === 'global' && (!dist.list || dist.cur !== 0 || !tutoHere())) await departApply({ x: TUTO_VP.spawn[0], z: TUTO_VP.spawn[1] });
+    if (settings.weather && !AMB_ORDER.includes(settings.ambChoice)) amb.once = 'doree';     // a calm golden sky for a random one: no mistral in the first minute
+    startGame();                                                       // → bienvFlight → tutoFirstFlight, which sees tuto.pending
+  } finally { if (!tuto.on) tuto.pending = false; }
+}
+/* From bienvFlight (47-accueil.js), at every first take-off: true when the tutorial takes the place of the card. */
+function tutoFirstFlight() {
+  if (tuto.pending) { const from = tuto.pending; tuto.pending = false; if (tutoHere()) { tutoBegin(from); return true; } return false; }
+  if (!tutoAuto || store.get(TUTO_KEY) || isCar() || !tutoHere() || game.state !== 'play') return false;
+  tutoBegin('premier'); return true;
+}
+function tutoBegin(from) {
+  tutoProps();
+  const B = tutoBuild(); if (!B.gates.length) return;
+  if (circIsOn()) circOff();
+  if (settings.delivery) setDelivery(false);
+  if (typeof viral !== 'undefined') { viral.daily.active = false; viral.daily.stress = 0; if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false; }
+  tuto.prev = { play: settings.play, mode: settings.mode, ia: ia.n, spawn: world.spawn.pos.clone(), yaw: world.spawn.yaw };
+  ia.n = 0;                                                            // no rivals on the tutorial's gates (not saved: given back at the end)
+  tuto.input = tutoInput();
+  if (settings.weather && !AMB_ORDER.includes(settings.ambChoice) && amb.id !== 'doree' && amb.id !== 'jour') setAmbiance('doree');      // a random sky turns golden for the first minute: no fog, no night, no mistral (a chosen sky is kept)
+  if (settings.mode !== 'assist' && !pro.radio) setMode('assist');     // a radio keeps its mode; everyone else learns on the assisted drone
+  Object.assign(tuto, { on: true, variant: B.variant, kind: B.kind, gates: B.gates, pad: B.pad, spawn: B.spawn, phase: 'gates', t0: performance.now(), stepT: 0, crashes: 0, wasCrash: false, airborne: false, flipLow: false, end: '' });
+  setPlay('course', true); setGates(B.gates);
+  world.spawn.pos.set(B.spawn.x, world.groundAt(B.spawn.x, B.spawn.z), B.spawn.z); world.spawn.yaw = B.yaw0;
+  resetRun(); game.running = false;
+  store.set('tarpin-bienvenue', '1'); bienvHide(false);                // one flow: the card of the controls is this first step
+  tutoEl('tuto').hidden = false; tutoEl('tuto-box').hidden = false; tutoEl('tuto-fin').hidden = true; document.body.classList.add('tuto-on');
+  tutoEl('tuto-who').textContent = B.variant === 'vieux-port' ? TT.who : TT.whoSmall;
+  tutoFill(); tutoSay(tutoLineFor('decolle'));
+  showBanner(TT.kicker, B.variant === 'vieux-port' ? 'Vieux-Port · 1 min' : 'Rue d\'Italie · 1 min', 2.2);
+  tutoEvent('start', { variant: B.variant, input: tuto.input, from });
+}
+/* a gate passed (checkGate, 04-game.js): the next step, or the landing after the last */
+function tutoGate() {
+  const kind = tuto.kind[game.next - 1];
+  tutoEvent('step', { step: kind, n: game.next, t: +((performance.now() - tuto.t0) / 1000).toFixed(1) });
+  tuto.stepT = 0; const nx = tuto.kind[game.next];
+  showBanner(`${game.next}/${world.gates.length} · ${TT.title[kind]}`, '→ ' + TT.title[nx || 'pose'], 1.4, 'good');
+  if (game.next >= world.gates.length) { tuto.phase = 'pose'; tutoSay(tutoLineFor('pose')); }
+  else tutoSay(tutoLineFor(tuto.kind[game.next]));
+  tutoFill();
+}
+/* « Étape suivante »: the craft is put through the gate it could not find (or over the circle) */
+function tutoNextStep() {
+  if (!tuto.on) return;
+  tutoEvent('skip', { step: tuto.phase === 'gates' ? tuto.kind[game.next] : tuto.phase, whole: false });
+  if (tuto.phase === 'gates') {
+    const g = world.gates[game.next], nx = world.gates[game.next + 1], to = nx ? nx.pos : tuto.pad;
+    placeDrone(g.pos, Math.atan2(-(to.x - g.pos.x), -(to.z - g.pos.z)), false); game.prev.copy(drone.pos);
+    g.flash = 1; triggerGateBurst(g); game.splits.push(game.time); game.next++; paintGates(game.next); updatePips(); sfx.gate(); tutoGate();
+  } else if (tuto.phase === 'pose') { placeDrone(_tA.set(tuto.pad.x, tuto.pad.y, tuto.pad.z), drone.yaw, true); game.prev.copy(drone.pos); tutoLanded(); }
+  else if (tuto.phase === 'acro') tutoFin(tuto.end || 'ok');
+}
+function tutoLanded() {
+  const t = (performance.now() - tuto.t0) / 1000;
+  store.set(TUTO_KEY, 'fait'); store.set(TUTO_BADGE, JSON.stringify({ date: new Date().toISOString().slice(0, 10), t: +t.toFixed(1), crashes: tuto.crashes, where: tuto.variant }));
+  if (!store.get(TUTO_TRAIL)) store.set(TUTO_TRAIL, 'or');            // the reward: a golden trail, worn at once (it can be put away)
+  tutoEvent('finish', { t: +t.toFixed(1), crashes: tuto.crashes, variant: tuto.variant });
+  sfx.finish(); fanfare(); osd.bannerT = Math.min(osd.bannerT, 0.01);      // the card says it: no banner behind it
+  tutoFin('ok', t);
+}
+/* the end card: the badge (or not, for « Je sais voler »), and the doors */
+function tutoFin(how, t = 0) {
+  tuto.phase = 'fin'; tuto.end = how; tutoProps();
+  const know = how === 'savoir', F = TT.fin, b = (() => { try { return JSON.parse(store.get(TUTO_BADGE) || 'null'); } catch { return null; } })();
+  tutoEl('tuto-box').hidden = true; tutoEl('tuto-fin').hidden = false;
+  tutoEl('tf-kicker').textContent = know ? TT.kicker : F.kicker;
+  tutoEl('tf-t').textContent = know ? F.titleKnow : F.title;
+  tutoEl('tf-line').textContent = know ? F.lineKnow : how === 'acro' ? F.acroDone : F.line;
+  const badge = tutoEl('tf-badge'); badge.hidden = !b;
+  if (b) { tutoEl('tf-badge-n').textContent = b.where === 'rue-italie' ? F.badgeSmall : F.badge; tutoEl('tf-badge-t').textContent = t ? F.time(tutoClock(t), tuto.crashes) : F.time(tutoClock(b.t), b.crashes); }
+  tutoTrailUi();
+  tutoEl('tf-acro').hidden = how === 'acro' || isCar();
+  tutoEl('tf-defi').hidden = !document.getElementById('root'); tutoEl('tf-course').hidden = !world.city;      // the daily challenge lives in the page's shell (play.html)
+  tutoEl('tf-card').hidden = !world.city;
+  tutoEl('tf-libre').focus?.({ preventScroll: true });
+}
+const tutoClock = (t) => { const m = Math.floor(t / 60), s = Math.round(t - m * 60); return m ? `${m} min ${String(s).padStart(2, '0')} s` : `${s} s`; };
+function tutoTrailUi() {
+  const on = store.get(TUTO_TRAIL) === 'or', ok = !!store.get(TUTO_BADGE), b = tutoEl('tf-trail');
+  b.hidden = !ok; b.setAttribute('aria-pressed', String(on)); b.querySelector('span').textContent = on ? TT.fin.trailOn : TT.fin.trailOff;
+}
+/* give the level back what the tutorial took: its gates, the way of playing, the rivals, the mode */
+function tutoRestore() {
+  if (!tuto.prev) return; const P = tuto.prev; tuto.prev = null;
+  if (world.courses) setGates(isCar() ? world.courses.ground : world.courses.air); else setGates([]);
+  ia.n = P.ia; setPlay(P.play, true); iaUi();
+  if (P.mode !== settings.mode && tuto.end !== 'acro') setMode(P.mode);
+  if (P.play === 'course' && world.courseSpawns) { const sp = world.courseSpawns.air; world.spawn.pos.copy(sp.pos); world.spawn.yaw = sp.yaw; }
+  else { world.spawn.pos.copy(P.spawn); world.spawn.yaw = P.yaw; }
+}
+function tutoClose() {
+  tuto.on = false; tuto.phase = 'gates'; tutoEl('tuto').hidden = true; document.body.classList.remove('tuto-on');
+  if (tuto.wisp) { tuto.wisp.grp.visible = false; tuto.ring.visible = tuto.beam.visible = false; }
+  tutoEl('tuto-arrow').hidden = true;
+}
+/* a door of the end card, or « Passer »: where the player goes next */
+function tutoExit(door) {
+  if (!tuto.on) return;
+  tutoEvent('exit', { door, step: tuto.phase === 'gates' ? tuto.kind[game.next] : tuto.phase });
+  if (!store.get(TUTO_KEY)) store.set(TUTO_KEY, door === 'passer' ? 'passe' : 'vu');
+  tutoRestore(); tutoClose();
+  if (door === 'libre' || door === 'passer') { if (game.state === 'play') { game.running = false; game.next = 0; paintGates(0); updatePips(); } return; }
+  goHome();
+  if (door === 'course' || door === 'defi') {
+    if (document.getElementById('root')) window.dispatchEvent(new CustomEvent('tarpin:ouvrir', { detail: door === 'defi' ? 'daily' : 'grand-tour' }));
+    else if (door === 'course') setPlay('course');
+  }
+}
+/* the optional step for acro pilots: high over the harbour, in acro, one flip */
+function tutoAcro() {
+  tutoEvent('step', { step: 'acro-offert' });
+  if (settings.mode !== 'acro') setMode('acro');
+  setGates([]); tuto.phase = 'acro'; tuto.stepT = 0; tuto.flipLow = false; tuto.end = '';
+  const g = world.groundAt(drone.pos.x, drone.pos.z); placeDrone(_tA.set(drone.pos.x, g + 9, drone.pos.z), drone.yaw, false); game.prev.copy(drone.pos);
+  tutoEl('tuto-fin').hidden = true; tutoEl('tuto-box').hidden = false; tutoFill(); tutoSay(TT.line.acro);
+}
+/* the player left the run some other way (home screen, another level, a launcher): the tutorial ends there */
+function tutoAbort() {
+  tutoEvent('skip', { step: tuto.phase === 'gates' ? tuto.kind[game.next] : tuto.phase, whole: true, how: 'quitte' });
+  tutoRestore(); tutoClose();
+}
+
+/* ---- each frame (from the HUD stage of frame(), 04-game.js) */
+function tutoTick(dt) {
+  const now = performance.now(); tutoPropsFrame(dt, now);
+  if (!tuto.on) { tutoHints(dt); return; }
+  if (game.state === 'menu' || game.state === 'finished' || game.state === 'replay' || !world.city) { tutoAbort(); return; }
+  const live = game.state === 'play'; tutoEl('tuto').classList.toggle('tuto-paused', !live);
+  if (!live || tuto.phase === 'fin') { tutoEl('tuto-arrow').hidden = true; return; }
+  // the line types itself out
+  if (tuto.lineShown < tuto.line.length) { tuto.lineT += dt; const n = Math.min(tuto.line.length, Math.ceil(tuto.lineT * 70)); if (n !== tuto.lineShown) { tuto.lineShown = n; tutoEl('tuto-line').textContent = tuto.line.slice(0, n); } }
+  if (tuto.sayT > 0 && (tuto.sayT -= dt) <= 0) tutoSay(tutoLineFor(tuto.phase === 'gates' ? tuto.kind[game.next] : tuto.phase === 'acro' ? 'acro' : 'pose'));
+  // the hands in use can change under way (a finger on the screen, a gamepad picked up)
+  if ((tuto.inputT -= dt) <= 0) { tuto.inputT = 0.5; const i = tutoInput(); if (i !== tuto.input) { tuto.input = i; tutoFill(); } }
+  const d = drone, S = city.col.S, alt = (d.pos.y - craftR() - groundUnder(d.pos)) * S;
+  if (!tuto.airborne && d.state === 'fly' && alt > 1.5) { tuto.airborne = true; tutoFill(); }
+  // a crash: a word, and back to the last gate (the game's own respawn)
+  const crash = d.state === 'crash'; if (crash && !tuto.wasCrash) { tuto.crashes++; tutoSay(TT.line.crash, 2.8); } tuto.wasCrash = crash;
+  tuto.stepT += dt; const nb = tutoEl('tuto-next'); if (nb.hidden !== tuto.stepT < 24) { nb.hidden = tuto.stepT < 24; if (!nb.hidden && tuto.sayT <= 0) tutoSay(TT.line.stuck, 4); }
+  if (tuto.phase === 'pose') {
+    const p = tuto.pad, h = Math.hypot(d.pos.x - p.x, d.pos.z - p.z);
+    pointAt(tutoEl('tuto-arrow'), _tA.set(p.x, p.y + 0.6, p.z), `${(h * S).toFixed(0)} m`, 3);
+    if (d.state === 'fly' && d.landed && d.vel.length() < 1) { if (h < 2.1) tutoLanded(); else if (tuto.sayT <= 0 && h < 30) tutoSay(TT.line.far, 3); }
+  } else tutoEl('tuto-arrow').hidden = true;
+  if (tuto.phase === 'acro') {
+    const up = _tB.set(0, 1, 0).applyQuaternion(d.quat).y;
+    if (d.state !== 'fly') tuto.flipLow = false; else if (up < -0.5) tuto.flipLow = true; else if (tuto.flipLow && up > 0.8) { tuto.flipLow = false; tutoEvent('step', { step: 'acro', t: +tuto.stepT.toFixed(1) }); sfx.finish(); showBanner('Flip !', '', 1.6, 'good'); tutoFin('acro'); }
+  }
+}
+
+/* ---- the hints after the tutorial: the first time a key would help, once per device */
+const tutoHintsOn = !navigator.webdriver || tutoQ.get('astuces') === '1';
+function tutoHintSeen() { try { return JSON.parse(store.get(TUTO_HINTS) || '[]'); } catch { return []; } }
+function tutoHint(id) {
+  const seen = tutoHintSeen(); if (seen.includes(id)) return false;
+  const [k, t] = TT.hints[id] || [], touch = touchAxes.active, text = touch ? t : k; if (!text) return false;
+  seen.push(id); store.set(TUTO_HINTS, JSON.stringify(seen)); toast(text); tuto.hint.gap = 45; tutoEvent('astuce', { step: id });
+  return true;
+}
+function tutoHints(dt) {
+  const H = tuto.hint; if (!tutoHintsOn || game.state !== 'play' || cine.on || bienv.open) return;
+  if ((H.gap -= dt) > 0) return;
+  const d = drone, fly = d.state === 'fly' && !d.landed;
+  if (d.state === 'crash' && !H.crashed) { H.crashed = true; if (!isCar() && tutoHint('reset')) return; }
+  if (d.state !== 'crash') H.crashed = false;
+  if (isCar()) { if (d.vel.length() > 1 && tutoHint('turbo')) return; return; }
+  if (fly) H.fly += dt;
+  if (H.fly > 40 && viewOf() === 'fpv' && tutoHint('vue')) return;
+  if (world.city) {
+    const S = city.col.S, alt = (d.pos.y - craftR() - groundUnder(d.pos)) * S;
+    H.still = fly && alt > 35 && d.vel.length() < 1.2 ? H.still + dt : 0; if (H.still > 2 && tutoHint('photo')) return;
+    if (H.fly > 90 && !settings.mini && tutoHint('mini')) return;
+    if (freeRoam() && circOk() && H.fly > 70 && tutoHint('porte')) return;
+  }
+}
+
+/* ---- the colour of the trail behind the drone (41-viral.js): the golden one once earned and worn */
+function tutoTrailHex() { return store.get(TUTO_TRAIL) === 'or' ? 0xffd98a : 0x52c7ff; }
+
+/* ---- the loading screen teaches the first step while the city comes (25-lien.js, loadBegin) */
+function tutoLoading() {
+  if (!tuto.pending && !(tutoAuto && !store.get(TUTO_KEY))) return;
+  const i = tutoInput(), R = (TT.rows[i] || TT.rows.clavier), k = tutoEl('ld-keys'); k.textContent = '';
+  for (const [a, b] of [...R.decolle, ...R.decolleAir]) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = a; dd.textContent = b; k.append(dt, dd); }
+  tutoEl('ld-h').textContent = TT.loadH; tutoEl('ld-keys').hidden = tutoEl('ld-h').hidden = false;
+}
+
+/* ---- a phone before the whole of Marseille: warn, do not block, and remember a « yes » */
+function tutoLourdOk(level) {
+  if (!tutoSmall() || (level !== 'global' && level !== 'bb') || (world.city && world.cityId === level) || store.get(TUTO_HEAVY) === 'oui') return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const L = tutoEl('tuto-lourd'); tutoEl('tl-t').textContent = TT.heavy.t; tutoEl('tl-p').textContent = TT.heavy.p(level === 'bb' ? 40 : 50);
+    tutoEl('tl-yes').textContent = TT.heavy.yes; tutoEl('tl-no').textContent = TT.heavy.no; L.hidden = false;
+    const done = (ok) => { L.hidden = true; tutoEl('tl-yes').onclick = tutoEl('tl-no').onclick = null; if (ok) store.set(TUTO_HEAVY, 'oui'); else toast(TT.heavy.stay); tutoEvent('lourd', { step: ok ? 'oui' : 'non' }); resolve(ok); };
+    tutoEl('tl-yes').onclick = () => done(true); tutoEl('tl-no').onclick = () => done(false);
+  });
+}
+
+/* ---- wiring */
+tutoEl('tuto-skip').textContent = TT.skip; tutoEl('tuto-know').textContent = TT.know; tutoEl('tuto-next').textContent = TT.next; tutoEl('tuto-padnote').textContent = TT.padNote;
+tutoEl('tuto-kicker').textContent = TT.kicker;
+for (const [id, a, b] of [['tf-libre', 'libre', 'libreSub'], ['tf-course', 'course', 'courseSub'], ['tf-defi', 'defi', 'defiSub'], ['tf-acro', 'acro', 'acroSub']]) { const e = tutoEl(id); e.querySelector('b').textContent = TT.fin[a]; e.querySelector('span').textContent = TT.fin[b]; }
+tutoEl('tf-card').textContent = TT.fin.card; tutoEl('tf-trail').querySelector('b').textContent = TT.fin.trail;
+tutoEl('tuto').addEventListener('click', (e) => e.target.closest?.('button')?.blur?.());          // keep Space and the arrows for the drone
+tutoEl('tuto-skip').addEventListener('click', () => tutoExit('passer'));
+tutoEl('tuto-know').addEventListener('click', () => { tutoEvent('skip', { step: tuto.kind[game.next], whole: true, how: 'sait-voler' }); tutoFin('savoir'); });
+tutoEl('tuto-next').addEventListener('click', tutoNextStep);
+tutoEl('tf-libre').addEventListener('click', () => tutoExit('libre'));
+tutoEl('tf-course').addEventListener('click', () => tutoExit('course'));
+tutoEl('tf-defi').addEventListener('click', () => tutoExit('defi'));
+tutoEl('tf-acro').addEventListener('click', tutoAcro);
+tutoEl('tf-card').addEventListener('click', () => exportMarseillePostcard({ title: (tuto.variant === 'vieux-port' ? TT.fin.badge : TT.fin.badgeSmall).toUpperCase(), scoreText: tutoEl('tf-badge-t').textContent.toUpperCase() }));
+tutoEl('tf-trail').addEventListener('click', () => { store.set(TUTO_TRAIL, store.get(TUTO_TRAIL) === 'or' ? 'non' : 'or'); tutoTrailUi(); });
+tutoEl('bv-tuto').addEventListener('click', (e) => { e.currentTarget.blur?.(); bienvHide(true); tutoStart('carte'); });
+tutoEl('bv-tuto').textContent = tutoLang === 'en' ? 'Tutorial · 1 min' : 'Tutoriel · 1 min';
+window.addEventListener('keydown', (e) => {
+  if (!tuto.on || tuto.phase !== 'fin' || game.state !== 'play') return;
+  if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); tutoExit('libre'); }
+}, true);
+if (window.__tarpin) window.__tarpin.startTutorial = () => tutoStart('accueil');
+if (navigator.webdriver) window.__tuto = { tuto, tutoStart, tutoNextStep, tutoExit, tutoBuild, tutoHint, tutoLourdOk, tutoDefaultLevel, tutoVeteran, tutoAuto };
 
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
@@ -10629,7 +11609,7 @@ function leaveScan() {
   $('scanbar').hidden = true; scanStatus('');
 }
 const LEDE = {
-  global: "Marseille en sept quartiers d'un seul tenant : le Vieux-Port, le Panier et le MUCEM, la Bonne Mère, la Corniche et le vallon des Auffes, les plages du Prado, la Cité radieuse et le Vélodrome. 51\u00a0000 immeubles et autant d'arbres à l'échelle 1:4, d'après les données ouvertes de l'IGN, d'OpenStreetMap et de Panoramax. Les tramways T1, T2 et T3 roulent sur leurs vraies voies, un paquebot est à quai au J4. En vol libre, cherchez votre rue sur la carte et décollez devant chez vous ; O prend une photo, « Partager ce lieu » donne le lien de l'endroit.",
+  global: "Marseille en douze quartiers d'un seul tenant, d'Arenc et de la tour CMA CGM à la Pointe Rouge : le Vieux-Port, le Panier et le MUCEM, la Bonne Mère, la Corniche et le vallon des Auffes, les plages du Prado, la Cité radieuse, le Vélodrome et le château Borély. Des dizaines de milliers d'immeubles et d'arbres à l'échelle 1:4, d'après les données ouvertes de l'IGN, d'OpenStreetMap et de Panoramax. Les tramways T1, T2 et T3 roulent sur leurs vraies voies, un paquebot est à quai au J4. En vol libre, cherchez votre rue sur la carte et décollez devant chez vous ; O prend une photo, « Partager ce lieu » donne le lien de l'endroit.",
   bureau: "Sept portes à passer dans l'ordre, le plus vite possible. Le chien dort près du canapé et se réveille de temps en temps : au-dessus de 1,5\u00a0m, vous êtes hors de portée.",
   monde: "Le bureau scanné, posé à sa vraie place au deuxième étage du 18 rue d'Italie. Un tour du Carton, puis sortie par la fenêtre à barreaux du couloir, côté cour (les barreaux ont été sciés), par-dessus le toit jusqu'à la rue, et retour par la même fenêtre. En voiture, on reste dedans : l'appui est à un mètre du sol.",
   bb: "Marseille en grand : 2,4\u00a0km de côté, du Vieux-Port à la gare Saint-Charles, des Réformés à la Major, de la Plaine à Castellane et jusqu'à Notre-Dame de la Garde, 24\u00a0000 immeubles, toujours à l'échelle 1:4. Le grand tour part du bureau, remonte la Canebière jusqu'aux Réformés, grimpe l'escalier de Saint-Charles, passe la Porte d'Aix, le Panier et la Major, survole le port, monte à la Bonne Mère et revient par Castellane et la Plaine. Relief et toits d'après le LiDAR de l'IGN, voirie et arbres d'après OpenStreetMap, façades photographiées (Panoramax) là où elles existent ; le nom de la rue et le numéro s'affichent en bas à gauche (Base Adresse Nationale).",
@@ -10675,7 +11655,7 @@ function syncLevelUi() {
   sel.value = lvl || (shipped >= 0 ? 'lvl:' + shipped : cur >= 0 ? 'scan:' + cur : 'scan');
   departUi(); $('btn-dog').hidden = world.city && !world.monde; $('credits').hidden = !world.city; $('btn-street').hidden = !(world.city && streetView.ix); $('btn-liv').hidden = !(world.city && !world.monde && streetView.ix); $('amb-row').hidden = !world.city; ambLabel();
   if (!levelRestore.busy) store.set('drone-bureau-niveau', lvl || (shipped >= 0 ? 'lvl:' + bundled.list[shipped].file : cur >= 0 ? 'scan:' + scan.name : ''));
-  if (lvl) { $('kicker').textContent = { bureau: 'Niveau « Bureau test »', marseille: "Niveau « Marseille, rue d'Italie »", bb: 'Niveau « Marseille BB » · 5,8 km²', global: 'Niveau « Marseille global » · 7 quartiers, 20 km²', monde: 'Niveau « Le Carton → Marseille »' }[lvl]; $('lede').textContent = LEDE[lvl]; }
+  if (lvl) { $('kicker').textContent = { bureau: 'Niveau « Bureau test »', marseille: "Niveau « Marseille, rue d'Italie »", bb: 'Niveau « Marseille BB » · 5,8 km²', global: 'Niveau « Marseille global » · 12 quartiers', monde: 'Niveau « Le Carton → Marseille »' }[lvl]; $('lede').textContent = LEDE[lvl]; }
 }
 function backToOffice() {
   recClear(); buildRoom(LEVEL_BUREAU); syncFx(); syncLevelUi();
@@ -10685,7 +11665,7 @@ function exitScan() { leaveScan(); backToOffice(); }
 /* Come back to the level played last. A level that failed to open is not tried again automatically. */
 const levelRestore = { busy: true };
 async function restoreLevel() {
-  lienBoot(); const want = store.get('drone-bureau-niveau') || '', failed = store.get('drone-bureau-niveau-essai') === want;
+  lienBoot(); const want = store.get('drone-bureau-niveau') || tutoDefaultLevel(), failed = store.get('drone-bureau-niveau-essai') === want;
   levelRestore.busy = false;
   if (!want || want === 'bureau' || failed || game.state === 'play') return;
   store.set('drone-bureau-niveau-essai', want);
@@ -10731,7 +11711,7 @@ function activeMedals() {
 function medalFor(t) { const m = activeMedals(); if (!m) return null; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
 
 function resetRun() {
-  Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0 });
+  Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0, lastDelta: null });
   if (typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race') {
     const D = viral.daily;
     D.timeLeft = D.targetSec; D.elapsed = 0; D.paceDelta = 0; D.stress = 0;
@@ -10753,9 +11733,10 @@ function startGame() {
   if (depart.busy) return;                                   // the district of the chosen start is still on its way
   if (world.city && settings.weather && amb.played) { const id = rollAmbiance(); if (id !== amb.id || settings.ambChoice === 'alea') setAmbiance(id); } amb.played = true;      // a new flight, another sky
   showCraft(); resetRun(); recStart(); game.state = 'play';
-  $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks();
+  $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
   initAudio(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);
+  bienvFlight();                                             // the very first flight of this device: the controls and what to do first (47-accueil.js)
 }
 const usesMouse = () => !isCar() && settings.mode === 'mouse';
 function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudio(); if (usesMouse()) lockMouse(); }
@@ -10767,24 +11748,40 @@ function openMenu(kind) {
   $('scanbar').hidden = !world.isScan || world.monde || kind === 'pause'; $('add-label').hidden = !world.isScan || world.monde || kind === 'pause';
   $('btn-play').textContent = kind === 'pause' ? 'Reprendre' : kind === 'finished' ? 'Rejouer' : 'Décoller';
   $('btn-restart').hidden = kind !== 'pause'; departUi();
+  const M = $('menu'), screen = kind === 'pause' ? 'm-pause' : kind === 'finished' ? 'm-done' : 'm-home';           // one sheet, three screens: the home menu, the pause, the result
+  for (const c of ['m-home', 'm-pause', 'm-done']) M.classList.toggle(c, c === screen);
+  const ms = $('menu-state'); ms.hidden = kind !== 'pause' && kind !== 'finished'; ms.textContent = kind === 'pause' ? 'En pause' : 'Arrivée';
+  $('btn-help').hidden = kind !== 'pause'; $('btn-home').hidden = kind === 'menu'; $('btn-share-res').hidden = kind !== 'finished' || freeRoam();
+  if (kind !== 'menu') $('menu-more').open = false;
+  M.scrollTop = 0;
   const res = $('result'), best = freeRoam() ? null : loadBest(), medal = $('res-medal');
-  res.className = ''; medal.textContent = '';
+  res.className = ''; medal.textContent = ''; $('res-delta').textContent = ''; $('res-delta').className = '';
   if (kind === 'finished') {
-    const m = medalFor(game.time);
-    res.hidden = false; $('res-time').textContent = fmt(game.time); if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
-    $('res-detail').textContent = `${game.record ? 'Nouveau record' : `Record ${fmt(best ? best.time : game.time)}`} · attrapé ${game.caught} fois · ${game.crashes} crash${game.crashes > 1 ? 's' : ''}`;
+    const m = medalFor(game.time), mm = activeMedals(), d = game.lastDelta ?? null;
+    res.hidden = false; $('res-time').textContent = fmt(game.time); if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; } else medal.textContent = 'Parcours bouclé';
+    if (game.record) { $('res-delta').textContent = d === null ? 'Premier temps sur ce parcours' : `Nouveau record · ${fmtDelta(d)}`; $('res-delta').className = 'good'; }
+    else if (d !== null && best) { $('res-delta').textContent = `${fmtDelta(d)} sur votre record (${fmt(best.time)})`; $('res-delta').className = 'bad'; }
+    const next = mm && m !== 'or' ? (m === 'argent' ? ['or', mm.or] : m === 'bronze' ? ['argent', mm.argent] : ['bronze', mm.bronze]) : null;
+    const parts = []; if (next) parts.push(`${MEDAL_NAME[next[0]]} à ${(game.time - next[1]).toFixed(1).replace('.', ',')} s`);
+    if (!world.city || world.monde) parts.push(`attrapé ${game.caught} fois`);
+    parts.push(game.crashes ? `${game.crashes} crash${game.crashes > 1 ? 's' : ''}` : 'sans un crash');
+    $('res-detail').textContent = parts.join(' · ');
   } else if (best && kind !== 'pause') {
-    const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Meilleur temps sur ce niveau';
+    const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Votre meilleur temps sur ce parcours';
     if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
   } else res.hidden = true;
   const md = $('medals'), mm = freeRoam() ? null : activeMedals(); md.hidden = !mm; if (mm) { md.innerHTML = `<span class="m-or">Or ${fmt(mm.or)}</span><span class="m-argent">Argent ${fmt(mm.argent)}</span><span class="m-bronze">Bronze ${fmt(mm.bronze)}</span>`; }
   circUi(); quartierUi(); proUi();
 }
+const fmtDelta = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
 function finishRun() {
-  const best = loadBest(); game.record = !best || game.time < best.time;
+  const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
   if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
-  sfx.finish(); recPush(); rec.on = false; openMenu('finished'); iaResult();
+  sfx.finish(); if (game.record && best) fanfare(); recPush(); rec.on = false; openMenu('finished');
+  const medal = $('res-medal').textContent; iaResult(); if (medal && $('res-medal').textContent !== medal) $('res-medal').textContent = medal + ' · ' + $('res-medal').textContent;      // the rivals' verdict after the medal, not instead of it
 }
+/* a new record: three rising notes over the finish */
+function fanfare() { if (!audio.ctx) return; blip(523.25, 0.14, 'triangle', 0.18, 659.25, 0, 0.5); setTimeout(() => blip(783.99, 0.16, 'triangle', 0.18, 1046.5, 0, 0.55), 120); setTimeout(() => blip(1046.5, 0.32, 'triangle', 0.2, 1318.5, 0, 0.6), 250); }
 function checkGate() {
   const g = world.gates[game.next]; if (!g || drone.state !== 'fly' || livOn()) { game.prev.copy(drone.pos); return; }      // on delivery the course is closed
   const s0 = _v.copy(game.prev).sub(g.pos).dot(g.n), s1 = _v.copy(drone.pos).sub(g.pos).dot(g.n);
@@ -10793,10 +11790,11 @@ function checkGate() {
     if ((isCar() ? Math.hypot(_v.x - g.pos.x, _v.z - g.pos.z) : _v.distanceTo(g.pos)) < g.r * 0.95) {
       g.flash = 1; game.fovPunch = 6.5; triggerGateBurst(g); game.splits.push(game.time); game.next++; paintGates(game.next); sfx.gate(); updatePips(); if (isCar()) trottGate();
       window.dispatchEvent(new CustomEvent('tarpin:tick'));
+      if (tuto.on) { tutoGate(); game.prev.copy(drone.pos); return; }          // the tutorial's own gates: its next step, never a finish (48-tuto.js)
       const isDailyRace = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
       if (game.next >= world.gates.length) {
         if (isDailyRace) {
-          const best = loadBest(); game.record = !best || game.time < best.time;
+          const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
           if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
           sfx.finish(); recPush(); rec.on = false;
           finishDailyRace(true);
@@ -10823,12 +11821,13 @@ function checkGate() {
         const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
         const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
         showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+        if (dlt !== null && audio.ctx) { if (dlt <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }      // ahead of the record: up; behind: down
       }
     }
   }
   game.prev.copy(drone.pos);
 }
-const MODE_LABEL = { assist: 'Assisté', mouse: 'Souris', manual: 'Manuel', ...(pro.on ? { acro: 'Acro' } : {}) };
+const MODE_LABEL = { assist: 'Assisté', mouse: 'Souris', manual: 'Manuel', acro: 'Acro' };          // acro is free since 2 December 2026 (38-pro.js, PRO_PASS)
 function setMode(m) {
   settings.mode = MODE_LABEL[m] ? m : 'assist';
   for (const k of Object.keys(MODE_LABEL)) $('mode-' + k).setAttribute('aria-pressed', String(k === settings.mode));
@@ -10952,6 +11951,7 @@ function updateCamera(dt) {
   }
   const assisted = !proRaw(), lp = assisted ? aim.pitch : 0;
   if (view === 'fpv' && d.state !== 'held') {
+    if (settings.mode === 'acro' && acroCam()) return;                                          // acro: a fixed lens (45-acro.js)
     fpvFov = damp(fpvFov, 96 + Math.min(14, sp * 1.75) + punch, 5, dt); setFov(fpvFov);
     if (assisted) camera.quaternion.setFromEuler(_e.set(lp, d.yaw, d.roll * 0.44));          // stabilised camera: it looks where you look, with crisp bank feel
     else camera.quaternion.copy(d.quat).multiply(settings.mode === 'acro' ? pro.tiltQ : _tilt);
@@ -11063,11 +12063,17 @@ const STEP = 1 / 120; let last = performance.now(), acc = 0;
 function tick(h) {
   if (cine.puppet) return;                     // filming: the craft is posed by hand
   updateDrone(h); checkGate(); updateCannon(h); if (game.state !== 'play') return;
+  if (drone.state === 'crash' && drone.t > 0.6 && crashSkip()) respawnDrone();          // a key, a stick or a finger after the crash: off again, without waiting the whole 1.7 s
   iaTick(h);
   if (!world.city || world.monde) updateDog(h); recTick(h); updateDelivery(h);
   if (!game.running && !drone.landed && world.gates.length) game.running = true;
   if (drone.state === 'fly' && (game.safeT -= h) <= 0 && (isCar() ? drone.grounded : true) && !pointBlocked(drone.pos.x, drone.pos.y, drone.pos.z)) { game.safeT = 1.5; game.safe.copy(drone.pos); game.safeYaw = drone.yaw; game.hasSafe = true; }
   if (game.running) game.time += h;
+}
+function crashSkip() {
+  if (keys.size || touchAxes.lx || touchAxes.ly || touchAxes.rx || touchAxes.ry || touchBtn.hop || touchBtn.boost) return true;
+  try { for (const gp of navigator.getGamepads?.() || []) if (gp && gp.buttons.some((b) => b.pressed)) return true; } catch { /* no gamepads here */ }
+  return false;
 }
 /* ?prof=1 : where the time of a frame goes (window.__prof.t, milliseconds summed by stage; n frames), and a handle on the scene to try things live */
 const PROF = /[?&]prof=1/.test(location.search) ? (window.__prof = { n: 0, t: {}, calls: 0, tris: 0, renderer, scene, city, camera, world, fx, dist, amb }) : null;
@@ -11114,7 +12120,7 @@ function frame(now) {
   pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
-  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); });
+  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV
@@ -11136,7 +12142,9 @@ $('btn-cam').addEventListener('click', toggleCam);
 $('btn-mode').addEventListener('click', nextMode);
 $('mode-mouse').addEventListener('click', () => setMode('mouse'));
 $('btn-snd').addEventListener('click', toggleSound);
-$('btn-quality').addEventListener('click', cycleQuality);
+for (const q of ['auto', 'high', 'medium', 'low']) $('q-' + q).addEventListener('click', () => setQualityChoice(q));
+$('btn-home').addEventListener('click', goHome); $('btn-help').addEventListener('click', () => bienvOpen(null)); $('btn-share-res').addEventListener('click', shareResult);
+$('menu-more').addEventListener('toggle', () => { if (game.state === 'menu') store.set('tarpin-reglages-ouverts', $('menu-more').open ? '1' : ''); });
 $('craft-quad').addEventListener('click', () => setCraft('quad'));
 $('craft-car').addEventListener('click', () => setCraft('car'));
 $('btn-dog').addEventListener('click', () => setDogAsleep(!settings.dogAsleep));
@@ -11161,6 +12169,22 @@ $('level-select').addEventListener('change', (e) => { const v = e.target.value; 
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f && game.state !== 'play') loadScanFile(f); });
 
+/* Accueil: leave the flight (a race, a pause, a result) for the home menu, where the places, the circuits and the challenge are */
+function goHome() {
+  if (clip.on) clipStop(); if (typeof viral !== 'undefined') { viral.daily.active = false; viral.daily.stress = 0; if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false; }
+  resetRun(); openMenu('menu'); if (store.get('tarpin-reglages-ouverts') === '1') $('menu-more').open = true;
+}
+/* the time just made, as a message and a link: a circuit of one's own carries its gates, an official course its start */
+async function shareResult() {
+  if (circIsOn()) { circShare(circ.cur); return; }
+  const official = world.city && world.cityId === 'global' && !world.isScan && !isCar(), c = official ? activeOfficialCourse() : null, u = new URL(location.href); u.search = ''; u.hash = '';
+  if (c) u.searchParams.set('lieu', c.id === CORNICHE_TOUR.id ? 'velodrome' : 'vieux-port'); else if (world.city) u.searchParams.set('niveau', world.cityId);
+  const name = c ? c.title : world.city ? $('kicker').textContent.replace(/^Niveau\s*/, '') : 'le bureau', m = medalFor(game.time), url = u.toString();
+  const text = `${fmt(game.time)} sur ${name} en ${isCar() ? 'trottinette' : 'drone'}${m ? ' (' + MEDAL_NAME[m].toLowerCase() + ')' : ''} : à toi de faire mieux sur Tarpin Haut.`;
+  if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) { try { await navigator.share({ title: MARQUE, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(text + ' ' + url); toast('Temps et lien copiés : collez-les à qui vous voulez'); }
+  catch { scanStatus(text + ' ' + url); }
+}
 function start(saved) {
   if (saved && saved.mode) settings.mode = saved.mode;
   if (saved && saved.cam) settings.cam = saved.cam;
@@ -11168,6 +12192,7 @@ function start(saved) {
   initFx(); buildDrone(); buildDog(); buildRoom(LEVEL_BUREAU);
   const q = store.get('drone-bureau-qualite');
   if (q === 'high' || q === 'medium' || q === 'low') setQuality(q, true); else setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false);
+  if (store.get('tarpin-reglages-ouverts') === '1') $('menu-more').open = true;
   setPlay(settings.play, true); setMode(settings.mode); setDogAsleep(settings.dogAsleep); setCombat(settings.combat); setDelivery(settings.delivery); setCraft(settings.craft); setStreetNames(settings.streetNames); setMini(settings.mini); setAtterr(settings.atterr);
   Promise.all([recentsLoad(), bundledLoad()]).then(restoreLevel);
   requestAnimationFrame(frame);

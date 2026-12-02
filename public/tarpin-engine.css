@@ -216,6 +216,12 @@ body.rp-filming #replay,body.rp-filming #osd .osd-btns,body.rp-filming #toast{di
 .pro-row{display:grid;grid-template-columns:minmax(110px,1.1fr) 1.4fr auto;gap:10px;align-items:center}
 .pro-row select{grid-column:2 / 4;min-width:0}
 .pro-row output{font-family:var(--font-osd);font-size:12.5px;min-width:44px;text-align:right}
+.pro-chks{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:13px}
+.pro-chk{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.pro-chk input[type=checkbox]{accent-color:var(--gate);width:15px;height:15px;margin:0}
+.pro-chk input[type=number]{width:70px}
+#acro-dvr{position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(to bottom,rgba(0,0,0,.16) 0,rgba(0,0,0,.16) 1px,transparent 1px,transparent 3px);mix-blend-mode:multiply}
+#acro-dvr[hidden]{display:none}
 .pro-live,.pro-step{font-family:var(--font-osd);font-size:12px;line-height:1.5;word-break:break-word}
 .pro-step{color:var(--gate);font-size:14px}
 .pro-curve{width:100%;max-width:300px;height:auto;align-self:center}
@@ -429,3 +435,165 @@ a.link{text-decoration:none}
 #osd.fpv #liv{top:calc(max(17vh,104px) + 76px)}
 #quartier-row,#quartier-tally{display:none!important}
 
+
+/* ---------- the menu as three screens (04-game.js openMenu): home (m-home), pause (m-pause), result (m-done) ---------- */
+#menu-quick:empty{display:none}
+#menu.m-home>#credits,#menu.m-home>.note{order:3}
+#menu:is(.m-pause,.m-done) .actions .btn:not(.primary){font-size:17px;padding:7px 12px}
+#menu.m-done #btn-share{display:none}
+.menu-state{margin:-2px 0 0;font-family:var(--font-display);font-weight:800;font-size:30px;line-height:1;text-transform:uppercase;letter-spacing:.03em;color:var(--gate)}
+.menu-state[hidden]{display:none}
+#menu.m-pause>*,#menu.m-done>*{order:2}
+#menu.m-pause>#kicker,#menu.m-pause>h1,#menu.m-pause>#menu-state,#menu.m-done>#kicker,#menu.m-done>h1,#menu.m-done>#menu-state,#menu.m-done>#result{order:0}
+#menu.m-pause>.actions,#menu.m-done>.actions{order:1}
+#menu.m-pause>:is(.lede,#medals,label.level,#play-seg,#btn-start,#circ,.seg[aria-label="Engin"],#menu-quick,#credits,.note,#lnk-soutien,#keys,#result),
+#menu.m-done>:is(.lede,label.level,#play-seg,#btn-start,#circ,.seg[aria-label="Engin"],#mode-seg,#menu-quick,#credits,.note,#lnk-soutien,#keys){display:none!important}
+#menu:is(.m-pause,.m-done) .actions label[for="scan-file"]{display:none}
+#menu:is(.m-pause,.m-done) h1{font-size:clamp(30px,6vw,40px)}
+#menu:is(.m-pause,.m-done) .actions .btn.primary{flex:1 1 100%;font-size:26px;padding:11px 18px;text-align:center}
+#menu.m-done #result{padding:14px 16px}
+#menu.m-done #result strong{font-size:50px;line-height:1.05}
+#res-delta{display:block;font-weight:400;font-size:14px;letter-spacing:.04em;margin:2px 0}
+#res-delta:empty{display:none}
+#res-delta.good{color:var(--ok)}#res-delta.bad{color:var(--bad)}
+#result span{display:block}
+.actions .btn[hidden]{display:none}
+/* the settings, folded under one title */
+.more{border:1px solid var(--line);border-radius:4px;background:rgba(20,39,54,.35)}
+.more>summary{cursor:pointer;list-style:none;padding:9px 12px;display:flex;align-items:baseline;gap:9px;font-family:var(--font-display);font-weight:800;font-size:20px;text-transform:uppercase;letter-spacing:.03em}
+.more>summary::-webkit-details-marker{display:none}
+.more>summary::before{content:"";align-self:center;width:0;height:0;border-left:7px solid var(--gate);border-top:5px solid transparent;border-bottom:5px solid transparent;transition:transform .15s}
+.more[open]>summary::before{transform:rotate(90deg)}
+.more>summary small{font-family:var(--font-body);font-weight:400;font-size:12.5px;color:var(--muted);text-transform:none;letter-spacing:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.more>summary:hover{color:var(--gate)}
+.more>summary:focus-visible{outline:2px solid var(--gate);outline-offset:2px}
+.more-in{display:flex;flex-direction:column;gap:8px;padding:2px 10px 12px}
+
+/* ---------- the first flight (47-accueil.js): how to fly, what to do first ---------- */
+#bienvenue{position:fixed;left:50%;bottom:max(76px,calc(env(safe-area-inset-bottom) + 64px));transform:translateX(-50%);z-index:55;width:min(620px,calc(100% - 24px));pointer-events:none}
+#bienvenue[hidden]{display:none}
+#bienvenue.bv-menu{top:50%;bottom:auto;transform:translate(-50%,-50%);z-index:65}
+.bv-box{pointer-events:auto;background:rgba(9,17,24,.92);border:1px solid rgba(255,122,26,.65);border-radius:6px;box-shadow:0 10px 40px rgba(0,0,0,.55);padding:14px 16px 16px;display:grid;gap:10px;max-height:calc(100vh - 110px);overflow-y:auto}
+#bienvenue h2{margin:-4px 0 0;font-family:var(--font-display);font-weight:800;font-size:30px;line-height:1;text-transform:uppercase;letter-spacing:.02em}
+.bv-keys{font-size:13.5px}
+.bv-steps{margin:0;padding:0;list-style:none;counter-reset:bv;font-size:14px;line-height:1.35;display:grid;gap:6px;align-content:start}
+.bv-steps li{counter-increment:bv;position:relative;padding-left:26px}
+.bv-steps li::before{content:counter(bv);position:absolute;left:0;top:1px;width:18px;height:18px;border-radius:50%;background:var(--gate);color:#140a01;font-family:var(--font-osd);font-size:12px;line-height:18px;text-align:center}
+.bv-tabs button span{display:none}
+@media (min-width:760px){
+  #bienvenue{width:min(860px,calc(100% - 40px))}
+  .bv-box{grid-template-columns:1.1fr 1fr;column-gap:22px}
+  .bv-box>.kicker,.bv-box>h2,.bv-box>.bv-tabs,.bv-box>.bv-btns{grid-column:1/-1}
+  .bv-steps{border-left:1px solid var(--line);padding-left:18px}
+  #bienvenue.bv-menu{left:calc(204px + 50%)}
+  #bienvenue.bv-menu{width:min(820px,calc(100% - 448px))}
+  #bienvenue.bv-menu .bv-box{grid-template-columns:1fr}
+  #bienvenue.bv-menu .bv-steps{border-left:0;padding-left:0}
+}
+.bv-btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.bv-btns .btn[hidden],.bv-tabs button[hidden]{display:none}
+@media (pointer:coarse){
+  #bienvenue:not(.bv-menu){top:max(60px,calc(env(safe-area-inset-top) + 52px));bottom:auto}
+  #bienvenue:not(.bv-menu) .bv-box{max-height:calc(100vh - 250px)}
+}
+@media (max-height:500px){#bienvenue:not(.bv-menu) :is(.bv-tabs,.kicker,.bv-steps li:nth-child(3)){display:none}#bienvenue:not(.bv-menu) .bv-box{max-height:calc(100vh - 120px);padding:10px 14px;gap:6px;font-size:13px}#bienvenue:not(.bv-menu) h2{font-size:22px;margin:0}#bienvenue:not(.bv-menu) .bv-keys,#bienvenue:not(.bv-menu) .bv-steps{font-size:13px;gap:3px 10px}#bienvenue:not(.bv-menu) .bv-btns .btn{font-size:17px;padding:6px 14px}}
+
+/* ---------- in flight: the banner clear of the mini-map, the buttons of a phone on one row ---------- */
+#banner{white-space:normal;width:max-content;max-width:min(72vw,960px);text-align:center;font-size:clamp(26px,4.6vw,50px)}
+@media (max-width:520px){
+  .osd-btns{flex-wrap:nowrap;gap:4px}
+  .osd-btns button{font-size:11px;padding:5px 6px;letter-spacing:.03em}
+  #btn-clip,#btn-mode{display:none}
+  .corner.tl{padding-top:calc(max(10px,env(safe-area-inset-top)) + 38px)}
+  #style{top:calc(max(14px,env(safe-area-inset-top)) + 40px)}
+  #banner{max-width:92vw}
+}
+@media (max-height:500px) and (pointer:coarse){
+  .osd-btns button{font-size:11px;padding:5px 7px;letter-spacing:.03em}
+  #btn-clip,#btn-mode{display:none}
+}
+
+/* ---------- loading: a tip while the city comes ---------- */
+.ld-tip{margin:6px 0 0;font-size:14.5px;line-height:1.4;color:var(--paper);min-height:2.8em;transition:opacity .35s}
+.ld-tip b{font-family:var(--font-osd);font-weight:400;color:var(--gate);letter-spacing:.06em;text-transform:uppercase;font-size:12px;margin-right:6px}
+#ld-keys[hidden],.ld-h[hidden]{display:none}
+
+/* tuto */
+/* ---------- the tutorial (48-tuto.js): the control tower's box, the end card with its doors, a phone's warning before the whole city ---------- */
+#tuto{position:fixed;inset:0;z-index:52;pointer-events:none}
+#tuto[hidden],#tuto.tuto-paused{display:none}
+.tuto-ptr i{border-bottom-color:#ffd23a}
+.tuto-ptr span{color:#ffd23a}
+.tuto-box{position:absolute;left:max(16px,env(safe-area-inset-left));bottom:max(42px,calc(env(safe-area-inset-bottom) + 34px));width:min(470px,calc(100% - 24px));pointer-events:auto;
+  background:rgba(9,17,24,.9);border:1px solid rgba(255,122,26,.6);border-radius:6px;box-shadow:0 10px 40px rgba(0,0,0,.5);padding:11px 14px 12px;display:grid;gap:7px;animation:tuto-in .35s ease-out}
+.tuto-box[hidden],.tuto-fin[hidden]{display:none}
+@keyframes tuto-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.tuto-head{display:flex;align-items:center;gap:10px}
+.tuto-av{flex:none;width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffb46b,#ff6f0f 70%);color:#140a01;font-family:var(--font-display);font-weight:900;font-size:21px;line-height:34px;text-align:center;box-shadow:0 0 0 2px rgba(255,210,58,.35),0 0 14px rgba(255,122,26,.45)}
+.tuto-id{display:grid;line-height:1.15;min-width:0}
+.tuto-id b{font-size:14px;font-weight:600;color:var(--paper);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tuto-prog{margin-left:auto;display:flex;gap:4px}
+.tuto-prog i{width:16px;height:5px;border-radius:3px;background:var(--line)}
+.tuto-prog i.done{background:var(--ok)}
+.tuto-prog i.now{background:var(--gate);box-shadow:0 0 8px rgba(255,122,26,.8)}
+.tuto-line{margin:0;font-size:15.5px;line-height:1.38;color:var(--paper);min-height:2.76em}
+.tuto-step{margin:0;font-family:var(--font-osd);font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);display:flex;flex-wrap:wrap;gap:2px 10px}
+.tuto-step b{color:var(--gate);font-weight:400}
+.tuto-keys{font-size:14px;gap:4px 12px}
+.tuto-keys dt{color:#ffd23a}
+.tuto-padnote{margin:0;font-size:13px;color:#35d4ff}
+.tuto-btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+.tuto-btns .btn[hidden]{display:none}
+.tuto-btns #tuto-skip{order:3}
+.tuto-fin{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;pointer-events:auto;
+  background:rgba(9,17,24,.94);border:1px solid rgba(255,210,58,.7);border-radius:6px;box-shadow:0 14px 60px rgba(0,0,0,.6),0 0 40px rgba(255,122,26,.18);padding:16px 18px 18px;display:grid;gap:10px;animation:tuto-pop .45s cubic-bezier(.2,1.4,.4,1)}
+@keyframes tuto-pop{from{opacity:0;transform:translate(-50%,-50%) scale(.9)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+.tuto-fin h2{margin:-4px 0 0;font-family:var(--font-display);font-weight:900;font-size:40px;line-height:1;text-transform:uppercase;letter-spacing:.02em}
+.tf-line{margin:0;font-size:15px;color:var(--muted)}
+.tf-badge{display:flex;align-items:center;gap:12px;border:1px solid rgba(255,210,58,.45);border-radius:5px;background:rgba(255,210,58,.07);padding:8px 12px}
+.tf-badge[hidden],.tf-door[hidden],#tf-card[hidden]{display:none}
+.tf-badge svg{flex:none;width:34px;height:41px;filter:drop-shadow(0 0 8px rgba(255,210,58,.5))}
+.tf-badge b{display:block;font-family:var(--font-display);font-weight:800;font-size:21px;text-transform:uppercase;letter-spacing:.02em;color:#ffd23a}
+.tf-badge span{font-family:var(--font-osd);font-size:12.5px;color:var(--muted)}
+.tf-trail b{font-weight:600}
+.tf-trail span{color:var(--muted)}
+.tf-doors{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tf-door{display:grid;gap:2px;text-align:left;border:1px solid var(--line);border-radius:4px;background:var(--ink-2);padding:9px 12px;transition:border-color .12s,filter .12s}
+.tf-door b{font-family:var(--font-display);font-weight:800;font-size:20px;text-transform:uppercase;letter-spacing:.03em;line-height:1}
+.tf-door span{font-size:12.5px;color:var(--muted)}
+.tf-door:hover{border-color:var(--gate)}
+.tf-door.primary{background:linear-gradient(180deg,#ff8b2e 0%,#ff6f0f 100%);border-color:#ff9447;color:#140a01}
+.tf-door.primary span{color:#3a1a02}
+#tf-card{justify-self:start}
+#tuto-lourd{position:fixed;inset:0;z-index:68;display:grid;place-items:center;background:rgba(0,0,0,.6);padding:16px}
+#tuto-lourd[hidden]{display:none}
+.tl-box{width:min(440px,100%);background:var(--ink);border:1px solid rgba(255,122,26,.65);border-radius:6px;padding:16px;display:grid;gap:10px;box-shadow:0 10px 40px rgba(0,0,0,.55)}
+.tl-box h2{margin:-4px 0 0;font-family:var(--font-display);font-weight:800;font-size:28px;line-height:1;text-transform:uppercase}
+.tl-box p{margin:0}
+@media (pointer:coarse),(max-width:620px){
+  .tuto-box{left:50%;transform:translateX(-50%);top:calc(max(10px,env(safe-area-inset-top)) + 44px);bottom:auto;padding:8px 11px 9px;gap:5px;animation:none}
+  .tuto-line{font-size:14px;min-height:0}
+  .tuto-keys{font-size:13px}
+  .tuto-av{width:28px;height:28px;line-height:28px;font-size:17px}
+  .tuto-btns .btn.btn-sm{font-size:14px;padding:5px 9px}
+}
+@media (max-height:500px){
+  .tuto-box{width:min(520px,calc(100% - 300px));top:calc(max(6px,env(safe-area-inset-top)) + 38px)}
+  .tuto-head .kicker,.tuto-padnote{display:none}
+  .tuto-fin h2{font-size:30px}
+  .tf-doors{grid-template-columns:repeat(4,1fr)}
+  .tf-door span{display:none}
+}
+@media (max-width:420px){ .tuto-fin h2{font-size:32px} .tf-door b{font-size:17px} }
+/* a phone held sideways: Fanny's line, the step and the keys on the left, the buttons in a column on the right; no head, so the gate in the middle of the screen stays clear */
+@media (max-height:500px) and (pointer:coarse){
+  .tuto-box{display:grid;grid-template-columns:1fr auto;column-gap:10px;row-gap:3px;width:min(600px,calc(100% - 330px));padding:6px 9px 7px}
+  .tuto-box>*{grid-column:1}
+  .tuto-head{display:none}
+  .tuto-line{font-size:13px;line-height:1.3}
+  .tuto-step{font-size:11px}
+  .tuto-keys{display:flex;flex-wrap:wrap;gap:0 6px;font-size:12px}
+  .tuto-keys dd{margin:0 8px 0 0}
+  .tuto-btns{grid-column:2;grid-row:1 / span 4;flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:center;gap:5px}
+  .tuto-btns .btn.btn-sm{font-size:13px;padding:4px 8px}
+}

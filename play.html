@@ -119,12 +119,56 @@
         <p class="ld-t" id="ld-title">Marseille arrive</p>
         <div class="ld-bar" id="ld-bar"><i id="ld-fill"></i></div>
         <p class="ld-s" id="ld-sub"></p>
-        <p class="ld-h">En attendant, les commandes :</p>
+        <p class="ld-tip" id="ld-tip" aria-live="off"></p>
+        <p class="ld-h" id="ld-h">En attendant, les commandes :</p>
         <dl class="keys" id="ld-keys"></dl>
       </div>
     </section>
-    <section id="proset" hidden aria-label="Pilote Pro : réglages de vol" role="dialog" aria-modal="true">
-      <header><p class="kicker">Pilote Pro</p><h2>Réglages de vol</h2><p class="pro-note">Pour voler à la radio comme sur un vrai quad. Le mode « Acro » ne remet rien à plat : les manches règlent des vitesses de rotation, les gaz la poussée.</p></header>
+    <section id="bienvenue" hidden role="dialog" aria-modal="true" aria-labelledby="bv-t">
+      <div class="bv-box">
+        <p class="kicker" id="bv-kicker">Premier vol</p>
+        <h2 id="bv-t">Avant de décoller</h2>
+        <div class="seg seg-compact bv-tabs" role="group" aria-label="Avec quoi vous pilotez" id="bv-tabs">
+          <button type="button" data-k="clavier" aria-pressed="true"><b>Clavier</b><span>Touches</span></button>
+          <button type="button" data-k="souris" aria-pressed="false"><b>Souris</b><span>Elle dirige</span></button>
+          <button type="button" data-k="manette" aria-pressed="false"><b>Manette</b><span>Ou radio</span></button>
+          <button type="button" data-k="tactile" aria-pressed="false"><b>Tactile</b><span>Deux sticks</span></button>
+        </div>
+        <dl class="keys bv-keys" id="bv-keys"></dl>
+        <ol class="bv-steps" id="bv-steps"></ol>
+        <div class="bv-btns"><button type="button" class="btn primary" id="bv-go">C'est parti</button><button type="button" class="btn btn-sm" id="bv-tuto" title="Une minute au-dessus du Vieux-Port : décoller, tourner, monter, plonger, se poser">Tutoriel · 1 min</button><button type="button" class="btn btn-sm" id="bv-close">Retour au menu</button></div>
+      </div>
+    </section>
+    <section id="tuto" hidden aria-label="Tutoriel">
+      <div id="tuto-arrow" class="ptr tuto-ptr" hidden><i></i><span></span></div>
+      <div class="tuto-box" id="tuto-box" aria-live="polite">
+        <div class="tuto-head"><span class="tuto-av" aria-hidden="true">F</span><div class="tuto-id"><p class="kicker" id="tuto-kicker">Tutoriel</p><b id="tuto-who">Fanny</b></div><div class="tuto-prog" id="tuto-prog" aria-hidden="true"></div></div>
+        <p class="tuto-line" id="tuto-line"></p>
+        <p class="tuto-step"><b id="tuto-step"></b><span id="tuto-goal"></span></p>
+        <dl class="keys tuto-keys" id="tuto-keys"></dl>
+        <p class="tuto-padnote" id="tuto-padnote" hidden></p>
+        <div class="tuto-btns"><button type="button" class="btn btn-sm primary" id="tuto-next" hidden>Étape suivante</button><button type="button" class="btn btn-sm" id="tuto-know">Je sais voler</button><button type="button" class="btn btn-sm" id="tuto-skip">Passer</button></div>
+      </div>
+      <div class="tuto-fin" id="tuto-fin" hidden role="dialog" aria-labelledby="tf-t">
+        <p class="kicker" id="tf-kicker">Brevet de pilote</p>
+        <h2 id="tf-t">Tarpin bien !</h2>
+        <p class="tf-line" id="tf-line"></p>
+        <div class="tf-badge" id="tf-badge" hidden><svg viewBox="0 0 40 48" aria-hidden="true"><path d="M12 2h16l-4 14h-8z" fill="#ff7a1a"/><circle cx="20" cy="30" r="14" fill="#ffd23a" stroke="#140a01" stroke-width="2"/><path d="M20 21l2.6 5.6 6 .6-4.5 4 1.3 6-5.4-3.1-5.4 3.1 1.3-6-4.5-4 6-.6z" fill="#140a01"/></svg><div><b id="tf-badge-n"></b><span id="tf-badge-t"></span></div></div>
+        <button type="button" class="toggle tf-trail" id="tf-trail" aria-pressed="true" hidden><b>Traînée dorée</b> <span></span></button>
+        <div class="tf-doors">
+          <button type="button" class="tf-door primary" id="tf-libre"><b>Voler ici</b><span></span></button>
+          <button type="button" class="tf-door" id="tf-course"><b>Une course</b><span></span></button>
+          <button type="button" class="tf-door" id="tf-defi"><b>Défi du jour</b><span></span></button>
+          <button type="button" class="tf-door" id="tf-acro"><b>Essayer l'acro</b><span></span></button>
+        </div>
+        <button type="button" class="btn btn-sm" id="tf-card">Carte postale</button>
+      </div>
+    </section>
+    <section id="tuto-lourd" hidden role="dialog" aria-modal="true" aria-labelledby="tl-t">
+      <div class="tl-box"><p class="kicker">Téléphone</p><h2 id="tl-t">Tout Marseille sur téléphone</h2><p id="tl-p"></p><div class="tuto-btns"><button type="button" class="btn primary" id="tl-yes">Charger quand même</button><button type="button" class="btn" id="tl-no">Rester léger</button></div></div>
+    </section>
+    <section id="proset" hidden aria-label="Réglages de vol : radio et mode acro" role="dialog" aria-modal="true">
+      <header><p class="kicker">Radio et mode acro</p><h2>Réglages de vol</h2><p class="pro-note">Pour voler à la radio comme sur un vrai quad. Le mode « Acro » ne remet rien à plat : les manches règlent des vitesses de rotation, les gaz la poussée.</p></header>
       <div id="pro-body"></div>
       <div id="pro-foot" class="circ-btns"></div>
     </section>
@@ -145,9 +189,11 @@
     <section id="menu" aria-label="Menu">
       <p class="kicker" id="kicker">Niveau « Bureau test »</p>
       <h1><svg class="mark" viewBox="0 0 64 28" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4"><ellipse cx="12" cy="9" rx="10" ry="3.2"/><ellipse cx="52" cy="9" rx="10" ry="3.2"/><path d="M12 12v5h40v-5M24 17l4 7h8l4-7"/></g></svg>Tarpin <em>Haut</em></h1>
+      <p class="menu-state" id="menu-state" hidden></p>
       <p class="lede" id="lede">Sept portes à passer dans l'ordre, le plus vite possible. Le chien dort près du canapé et se réveille de temps en temps : au-dessus de 1,5&nbsp;m, vous êtes hors de portée.</p>
 
-      <div id="result" hidden><em id="res-medal"></em><strong id="res-time"></strong><span id="res-detail"></span></div>
+      <div id="menu-quick"></div>
+      <div id="result" hidden><em id="res-medal"></em><strong id="res-time"></strong><b id="res-delta"></b><span id="res-detail"></span></div>
       <p id="medals" class="medals"></p>
 
       <label class="level" for="level-select"><span>Niveau</span>
@@ -186,6 +232,9 @@
         <button type="button" class="btn" id="btn-restart" hidden>Recommencer</button>
         <button type="button" class="btn" id="btn-replay" hidden>Revoir le vol</button>
         <button type="button" class="btn" id="btn-share" hidden title="Un lien qui ouvre le jeu à cet endroit précis">Partager ce lieu</button>
+        <button type="button" class="btn" id="btn-share-res" hidden title="Votre temps et un lien vers le même parcours">Partager mon temps</button>
+        <button type="button" class="btn btn-sm" id="btn-help" hidden title="Les commandes, au clavier, à la souris, à la manette ou au doigt">Commandes</button>
+        <button type="button" class="btn btn-sm" id="btn-home" hidden title="Quitter ce vol et revenir à l'accueil : lieux, circuits, défi du jour">Accueil</button>
         <label class="btn" for="scan-file">Charger un scan<input type="file" id="scan-file" accept=".spz,.ply,.splat,.ksplat,.sog"></label>
         <label class="btn" for="add-file" id="add-label" hidden>Ajouter un scan au niveau<input type="file" id="add-file" accept=".spz,.ply,.splat,.ksplat,.sog"></label>
       </div>
@@ -202,6 +251,9 @@
         <button type="button" id="sc-exit" title="Revient à la pièce de test">Bureau test</button>
       </div>
 
+      <details id="menu-more" class="more">
+      <summary>Réglages <small>son, image, aides au vol, options</small></summary>
+      <div class="more-in">
       <button type="button" class="toggle" id="btn-dog" aria-pressed="false">Chien : il se réveille et vous chasse</button>
       <button type="button" class="toggle" id="btn-combat" aria-pressed="false">Combat : désactivé</button>
       <button type="button" class="toggle" id="btn-liv" aria-pressed="false" hidden title="Expérimental : un service de cinq minutes, des commandes à prendre devant de vrais restaurants et à livrer à de vraies adresses, en drone ou en trottinette">Livraison (expérimental) : désactivée</button>
@@ -212,15 +264,22 @@
         <select id="quartier-select" aria-label="Votre quartier"></select>
       </label>
       <div id="quartier-tally" hidden><p id="quartier-txt"></p><div class="circ-btns"><button type="button" id="quartier-share" title="Vos chiffres et un lien vers votre quartier">Partager</button></div></div>
-      <button type="button" class="link" id="btn-pro" hidden title="Radio USB, rates, PID, courbe des gaz, réglages du drone">Pilote Pro · radio, rates, PID, gaz…</button>
+      <button type="button" class="link" id="btn-pro" hidden title="Radio USB, mode acro, quad, rates, PID, courbe des gaz, caméra FPV">Réglages de vol · radio, acro, rates, PID…</button>
       <button type="button" class="toggle" id="btn-street" aria-pressed="true" hidden>Adresse : rue et numéro affichés</button>
       <button type="button" class="toggle" id="btn-mini" aria-pressed="false" title="Une carte ronde en vol, le nez de l'engin en haut (touche I)">Mini-carte : masquée</button>
       <button type="button" class="toggle" id="btn-atterr" aria-pressed="false" title="Une vue vers le bas qui paraît seule quand le drone descend près du sol (touche U)">Caméra d'atterrissage : coupée</button>
+      <div class="seg seg-compact" role="group" aria-label="Qualité d'image" id="qual-seg">
+        <button type="button" id="q-auto" aria-pressed="true"><b>Auto</b><span>S'adapte à l'appareil</span></button>
+        <button type="button" id="q-high" aria-pressed="false"><b>Haute</b><span>Ombres fines, effets</span></button>
+        <button type="button" id="q-medium" aria-pressed="false"><b>Moyenne</b><span>Plus fluide</span></button>
+        <button type="button" id="q-low" aria-pressed="false"><b>Basse</b><span>Petits appareils</span></button>
+      </div>
       <label class="vol" for="vol"><span>Volume</span><input type="range" id="vol" min="0" max="100" step="5" value="80"><output id="vol-out" for="vol">80 %</output></label>
+      </div>
+      </details>
 
       <dl class="keys" id="keys"></dl>
 
-      <button type="button" class="link" id="btn-quality" title="Change la qualité d'image">Qualité : auto</button>
       <a class="link" id="lnk-soutien" href="./#soutenir" hidden>Un café pour le prochain quartier</a>
 
       <p class="note"><b>Scan expérimental.</b> Fichier .spz ou .ply exporté de Scaniverse ou d'un autre outil de Gaussian Splatting. Il reste sur votre appareil. Les collisions, le sol et les portes sont calculés automatiquement.</p>
