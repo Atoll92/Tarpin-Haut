@@ -7,6 +7,7 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     base: './',
+    build: { rollupOptions: { input: { play: path.resolve(__dirname, 'play.html') } } },      // the game; the landing page is public/index.html, copied as it is
     plugins: [
       react(),
       tailwindcss(),

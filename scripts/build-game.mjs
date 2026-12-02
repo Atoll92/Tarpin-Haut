@@ -36,9 +36,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'tarpin-engine.js'), assembleEngineJs(), 'utf8');
   fs.writeFileSync(path.join(outDir, 'tarpin-engine.css'), assembleEngineCss(), 'utf8');
-  // the game's markup lives in game-src/body.html (also used by build.py for play.html and the tests): copied into index.html so the two never drift
-  const idx = path.join(root, 'index.html'), html = fs.readFileSync(idx, 'utf8'), open = html.indexOf('<body>'), rootDiv = html.indexOf('<div id="root"></div>');
-  if (open < 0 || rootDiv < 0) throw new Error('index.html: <body> or <div id="root"></div> not found');
+  // the game's markup lives in game-src/body.html (also used by build.py for play.html and the tests): copied into play.html (the React page of the game; index.html is the landing page, in public/) so the two never drift
+  const idx = path.join(root, 'play.html'), html = fs.readFileSync(idx, 'utf8'), open = html.indexOf('<body>'), rootDiv = html.indexOf('<div id="root"></div>');
+  if (open < 0 || rootDiv < 0) throw new Error('play.html: <body> or <div id="root"></div> not found');
   const body = fs.readFileSync(path.join(srcDir, 'body.html'), 'utf8').replace(/\s+$/, '').split('\n').map((l) => (l ? '    ' + l : l)).join('\n');
   fs.writeFileSync(idx, html.slice(0, open + 6) + '\n' + body + '\n    ' + html.slice(rootDiv), 'utf8');
   console.log('Built public/tarpin-engine.js and public/tarpin-engine.css');

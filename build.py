@@ -50,6 +50,6 @@ html = f"""<!DOCTYPE html>
 """
 import sys, re
 if '--release' in sys.argv: html = re.sub(r'\nwindow\.__game = .*?;\n', '\n', html)
-out = pathlib.Path(__file__).parent / (sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else 'index.html')      # in the repository: --out play.html (index.html is the landing page there)
+out = pathlib.Path(__file__).parent / (sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else 'jeu-seul.html')      # in the repository: --out play.html (index.html is the landing page there)
 out.write_text(html)
 print('built', out, len(html), 'bytes')

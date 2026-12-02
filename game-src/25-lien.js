@@ -2,7 +2,7 @@
    What makes a flight worth passing on: an address that opens the game in a given street (?niveau=global&d=x,z, or ?lieu=vieux-port),
    a search of the street names on the start map, and a photo of the view signed with the name of the street. */
 const MARQUE = 'Tarpin Haut';                                         // the name of the game: « tarpin », Marseille for « very »
-const SITE = 'atoll92.github.io/drone-au-bureau';                    // printed on the photos
+const SITE = 'atoll92.github.io/Tarpin-Haut';                    // printed on the photos
 const LIEUX = [                                                      // slug, name, x, z (level axes of « Marseille global », game units)
   ['vieux-port', 'Vieux-Port', -83, 75.8], ['mucem', 'MUCEM · fort Saint-Jean', -331.6, 45.8], ['arenc', 'Arenc · tour CMA CGM', -262, -462], ['pointe-rouge', 'Pointe Rouge', -175, 1490], ['bonne-mere', 'Notre-Dame de la Garde', -140.6, 389], ['velodrome', 'Stade Vélodrome', 337.5, 747.1],
   ['vallon-des-auffes', 'Vallon des Auffes', -560, 357], ['plages-du-prado', 'Plages du Prado · David', -59.3, 1052], ['cite-radieuse', 'Cité radieuse', 373.8, 1004.6], ['longchamp', 'Palais Longchamp', 299.2, -180.4],

@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<script>/* a link to a place, a level, a circuit or a sky goes straight to the game (links shared before the landing page came back pointed here) */
+if (/[?&](lieu|niveau|circuit|ciel|d|pro)=/.test(location.search)) location.replace('play.html' + location.search + location.hash);</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tarpin Haut · Apprenez à piloter un drone au-dessus de Marseille</title>
+<meta name="description" content="Un jeu gratuit dans le navigateur pour apprendre à piloter un drone, du vol assisté au vol manuel, au-dessus d'un Marseille reconstruit rue par rue : Vieux-Port, MUCEM, Corniche, plages, Vélodrome.">
+<meta name="theme-color" content="#0b1a2a">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Tarpin Haut : apprenez à piloter un drone au-dessus de Marseille">
+<meta property="og:description" content="Gratuit, dans le navigateur, sans installation. 20 km² de Marseille, 50 000 immeubles, du vol assisté au vol manuel.">
+<meta property="og:image" content="https://atoll92.github.io/Tarpin-Haut/landing/partage.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b0e12'/%3E%3Cg fill='none' stroke='%23ff7a1a' stroke-width='4'%3E%3Cellipse cx='16' cy='25' rx='11' ry='4'/%3E%3Cellipse cx='48' cy='25' rx='11' ry='4'/%3E%3Cpath d='M16 29v7h32v-7M27 36l4 9h2l4-9'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="preload" as="image" href="landing/hero.webp">
+<style>
+/* the three families of the game, served from here (SIL Open Font License) */
+@font-face{font-family:"Big Shoulders Display";font-weight:700;font-style:normal;font-display:swap;src:url(landing/fonts/big-shoulders-display-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Big Shoulders Display";font-weight:900;font-style:normal;font-display:swap;src:url(landing/fonts/big-shoulders-display-latin-900-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow";font-weight:400;font-style:normal;font-display:swap;src:url(landing/fonts/barlow-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow";font-weight:500;font-style:normal;font-display:swap;src:url(landing/fonts/barlow-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Barlow";font-weight:600;font-style:normal;font-display:swap;src:url(landing/fonts/barlow-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Share Tech Mono";font-weight:400;font-style:normal;font-display:swap;src:url(landing/fonts/share-tech-mono-latin-400-normal.woff2) format("woff2")}
+:root{
+  /* Marseille seen from the goggles: the open sea at dusk for the ground, limestone for the text,
+     the enamel blue of the street plates for place names, the orange of the game's gates for the one action. */
+  --large:#0b1a2a; --encre:#102a40; --plaque:#17408b; --calcaire:#ece6d8; --ecume:#9fc4d6; --porte:#ff7a1a;
+  --display:"Big Shoulders Display","Arial Narrow",Impact,sans-serif; --texte:Barlow,system-ui,sans-serif; --osd:"Share Tech Mono",ui-monospace,monospace;
+  --page:min(1160px,100% - 40px);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--large);color:var(--calcaire);font:400 18px/1.55 var(--texte);-webkit-font-smoothing:antialiased}
+img{display:block;max-width:100%;height:auto}
+a{color:inherit}
+h1,h2,h3{font-family:var(--display);font-weight:900;text-transform:uppercase;line-height:.95;margin:0;letter-spacing:.005em}
+h2{font-size:clamp(40px,6vw,72px)}
+h3{font-size:30px;font-weight:700;line-height:1}
+p{margin:0}
+.wrap{width:var(--page);margin-inline:auto}
+:focus-visible{outline:3px solid var(--porte);outline-offset:3px}
+
+/* the two actions of the page */
+.jouer,.soutenir{display:inline-block;font-family:var(--display);font-weight:900;text-transform:uppercase;text-decoration:none;letter-spacing:.03em;border-radius:4px;line-height:1}
+.jouer{background:var(--porte);color:#1b0e02;font-size:28px;padding:16px 28px 14px}
+.jouer:hover{filter:brightness(1.08)}
+/* the street search: the field is a street plate waiting for its name */
+.rue{margin-top:22px;max-width:25em} .rue[hidden]{display:none}
+.rue label{display:block;font-size:15px;color:var(--ecume);margin-bottom:8px}
+.rue-champ{position:relative}
+#rue-q{width:100%;height:54px;padding:2px 18px 0;border:0;border-radius:4px;background:var(--plaque);color:#fff;font:700 22px/1 var(--display);text-transform:uppercase;letter-spacing:.05em;box-shadow:inset 0 0 0 2px var(--plaque),inset 0 0 0 3.5px rgba(255,255,255,.9);-webkit-appearance:none;appearance:none}
+#rue-q::placeholder{color:rgba(255,255,255,.72)}
+#rue-q:focus-visible{outline:3px solid var(--porte);outline-offset:2px}
+#rue-res{list-style:none;margin:6px 0 0;padding:0;position:absolute;left:0;right:0;top:100%;z-index:5;background:#0d2134;border-radius:4px;box-shadow:0 14px 34px rgba(0,0,0,.45);max-height:300px;overflow:auto}
+#rue-res:empty{display:none}
+#rue-res a{display:flex;justify-content:space-between;gap:12px;align-items:baseline;padding:11px 16px;color:var(--calcaire);text-decoration:none;border-bottom:1px solid rgba(159,196,214,.16);font-size:16px}
+#rue-res li:last-child a{border-bottom:0}
+#rue-res a small{font-family:var(--osd);font-size:12px;color:var(--ecume);white-space:nowrap}
+#rue-res a:hover,#rue-res a:focus-visible{background:rgba(255,122,26,.18);outline:0}
+#rue-res .vide{padding:11px 16px;color:var(--ecume);font-size:15px}
+.voler{position:absolute;right:12px;top:12px;font:700 15px/1 var(--display);text-transform:uppercase;letter-spacing:.06em;text-decoration:none;color:#1b0e02;background:var(--porte);padding:9px 12px 7px;border-radius:3px;opacity:.94}
+.voler:hover,.voler:focus-visible{opacity:1;filter:brightness(1.08)}
+.lieux figure:has(.voler:focus-visible){outline:3px solid var(--porte);outline-offset:2px}
+.soutenir{font-size:22px;padding:14px 20px 12px;border:2px solid var(--calcaire);color:var(--calcaire)}
+.soutenir:hover{border-color:var(--porte);color:var(--porte)}
+[data-soutien][hidden]{display:none}
+
+/* ---- hero: the live feed of the goggles, the OSD pinned to its corners */
+.feed{position:relative;min-height:min(100svh,900px);display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;isolation:isolate}
+.feed>img,.feed>video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:70% 50%;z-index:-2}
+.feed>video{object-position:50% 50%;opacity:0;transition:opacity .8s}
+.feed>video.on{opacity:1}
+.feed::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,rgba(11,26,42,.9) 0,rgba(11,26,42,.62) 34%,rgba(11,26,42,0) 60%),linear-gradient(0deg,rgba(11,26,42,.85) 0,rgba(11,26,42,0) 30%)}
+.osd{position:absolute;font-family:var(--osd);font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.8);line-height:1.5}
+.osd.tl{left:max(20px,env(safe-area-inset-left));top:max(18px,env(safe-area-inset-top));display:flex;align-items:center;gap:10px;font-size:15px}
+.osd.tl svg{width:44px;height:20px;color:var(--porte)}
+.osd.tr{right:max(20px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));display:flex;gap:10px;align-items:center}
+.osd.tr a{font-family:var(--osd);text-decoration:none;border:1px solid rgba(255,255,255,.55);border-radius:3px;padding:7px 12px;background:rgba(11,26,42,.55)}
+.osd.tr a:hover{border-color:var(--porte);color:var(--porte)}
+.osd.br{right:max(20px,env(safe-area-inset-right));bottom:22px;text-align:right}
+.feed .wrap{padding:120px 0 64px}
+.feed h1{font-size:clamp(46px,6.6vw,96px);max-width:7.6em}
+.feed .lede{max-width:27em;margin-top:22px;font-size:clamp(18px,1.6vw,21px);color:var(--calcaire)}
+.feed .actes{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:30px}
+.feed .note{margin-top:14px;font-size:15px;color:var(--ecume)}
+@media (prefers-reduced-motion:no-preference){
+  /* one moment only: the feed locks on, then the OSD comes up */
+  .feed>img{animation:accroche 1.1s cubic-bezier(.2,.7,.2,1) both}
+  .osd{animation:osd .5s 1s both}
+  @keyframes accroche{0%{filter:grayscale(1) contrast(1.6) brightness(1.5) blur(6px);transform:scale(1.04)}40%{filter:grayscale(.6) contrast(1.3) brightness(1.15) blur(2px)}100%{filter:none;transform:none}}
+  @keyframes osd{from{opacity:0}to{opacity:1}}
+}
+
+/* ---- sections */
+section{padding:clamp(64px,9vw,120px) 0}
+.chapo{max-width:34em;margin-top:18px;color:var(--ecume);font-size:20px}
+
+/* piloter: three modes in the order one learns them, and the sticks to try */
+.piloter{background:var(--encre)}
+.piloter .cols{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:clamp(32px,6vw,84px);align-items:start;margin-top:48px}
+.etapes{list-style:none;margin:0;padding:0;counter-reset:etape;position:relative}
+.etapes::before{content:"";position:absolute;left:21px;top:22px;bottom:40px;border-left:2px dashed rgba(159,196,214,.45)}
+.etapes li{counter-increment:etape;position:relative;padding:0 0 34px 68px}
+.etapes li::before{content:counter(etape);position:absolute;left:0;top:-2px;width:44px;height:44px;border-radius:50%;background:var(--large);border:2px solid var(--porte);color:var(--porte);font:900 26px/40px var(--display);text-align:center}
+.etapes h3{margin-bottom:6px}
+.etapes p{color:var(--calcaire);max-width:30em}
+.regle{margin-top:6px;padding-left:68px;font-size:16px;color:var(--ecume);max-width:36em}
+
+.manches{background:var(--large);border:1px solid rgba(159,196,214,.25);border-radius:6px;padding:22px}
+.manches h3{font-size:24px}
+.manches .axes{display:grid;grid-template-columns:repeat(4,1fr);margin-top:14px;border:1px solid rgba(159,196,214,.35);border-radius:4px;overflow:hidden}
+.manches .axes button{font:700 20px/1 var(--display);text-transform:uppercase;letter-spacing:.03em;color:var(--calcaire);background:transparent;border:0;border-left:1px solid rgba(159,196,214,.35);padding:13px 4px 11px;cursor:pointer}
+.manches .axes button:first-child{border-left:0}
+.manches .axes button[aria-pressed="true"]{background:var(--encre);box-shadow:inset 0 -3px 0 var(--porte)}
+.banc{display:grid;grid-template-columns:1fr auto 1fr;gap:14px;align-items:center;margin-top:20px}
+.manche{aspect-ratio:1;border-radius:6px;background:rgba(236,230,216,.1);border:1px solid rgba(236,230,216,.3);position:relative}
+.manche::before,.manche::after{content:"";position:absolute;background:rgba(236,230,216,.22)}
+.manche::before{left:50%;top:8%;bottom:8%;width:1px} .manche::after{top:50%;left:8%;right:8%;height:1px}
+.manche i{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px;border-radius:50%;background:var(--porte);box-shadow:0 0 0 3px rgba(11,26,42,.9);z-index:1}
+.manche span{position:absolute;left:-20px;right:-20px;bottom:-26px;text-align:center;white-space:nowrap;font:400 12px var(--osd);letter-spacing:.06em;text-transform:uppercase;color:var(--ecume)}
+.engin{width:110px;perspective:300px}
+.engin svg{width:100%;color:var(--calcaire);transform-style:preserve-3d}
+.effet{margin-top:44px;min-height:3.2em;font-size:17px}
+.effet b{color:var(--porte);font-weight:600}
+@media (prefers-reduced-motion:no-preference){
+  .manches[data-axe="gaz"] .gauche i{animation:vertical 2.4s ease-in-out infinite} .manches[data-axe="gaz"] .engin svg{animation:monte 2.4s ease-in-out infinite}
+  .manches[data-axe="lacet"] .gauche i{animation:horizontal 2.4s ease-in-out infinite} .manches[data-axe="lacet"] .engin svg{animation:pivote 2.4s ease-in-out infinite}
+  .manches[data-axe="tangage"] .droite i{animation:vertical 2.4s ease-in-out infinite} .manches[data-axe="tangage"] .engin svg{animation:pique 2.4s ease-in-out infinite}
+  .manches[data-axe="roulis"] .droite i{animation:horizontal 2.4s ease-in-out infinite} .manches[data-axe="roulis"] .engin svg{animation:penche 2.4s ease-in-out infinite}
+  @keyframes vertical{0%,100%{transform:translateY(0)}25%{transform:translateY(-170%)}75%{transform:translateY(170%)}}
+  @keyframes horizontal{0%,100%{transform:translateX(0)}25%{transform:translateX(-170%)}75%{transform:translateX(170%)}}
+  @keyframes monte{0%,100%{transform:translateY(0)}25%{transform:translateY(-22px)}75%{transform:translateY(22px)}}
+  @keyframes pivote{0%,100%{transform:rotateY(0)}25%{transform:rotateY(-62deg)}75%{transform:rotateY(62deg)}}
+  @keyframes pique{0%,100%{transform:rotateX(0)}25%{transform:rotateX(52deg) scale(.9)}75%{transform:rotateX(-52deg) scale(1.08)}}
+  @keyframes penche{0%,100%{transform:none}25%{transform:rotate(-24deg) translateX(-14px)}75%{transform:rotate(24deg) translateX(14px)}}
+}
+
+/* marseille: captures named as the city names its streets, on blue enamel plates */
+.chiffres{margin-top:18px;max-width:38em;font-size:20px;color:var(--ecume)}
+.chiffres b{color:var(--calcaire);font-weight:600}
+.lieux{display:grid;grid-template-columns:repeat(6,1fr);gap:14px;margin-top:48px}
+.lieux figure{margin:0;position:relative;grid-column:span 2;border-radius:4px;overflow:hidden;background:var(--encre)}
+.lieux figure.grand{grid-column:span 3}
+.lieux img{width:100%;aspect-ratio:16/9;object-fit:cover}
+.lieux figcaption{padding:14px 16px 18px;font-size:16px;color:var(--ecume)}
+.plaque{position:absolute;left:14px;top:14px;background:var(--plaque);color:#fff;font:700 19px/1.05 var(--display);text-transform:uppercase;letter-spacing:.05em;padding:8px 13px 7px;border-radius:3px;box-shadow:inset 0 0 0 2px var(--plaque),inset 0 0 0 3.5px rgba(255,255,255,.92),0 2px 6px rgba(0,0,0,.35);text-align:center}
+.plaque small{display:block;font:500 11px/1.2 var(--texte);letter-spacing:.08em;opacity:.9;margin-bottom:2px}
+
+/* jouer: what one does there */
+.jeu{background:var(--encre)}
+.jeu .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,340px);gap:clamp(32px,6vw,84px);align-items:center;margin-top:40px}
+.modes{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:30px 36px}
+.modes h3{margin-bottom:6px}
+.modes p{font-size:17px}
+.jeu figure{margin:0}
+.jeu figure img{border-radius:4px;border:1px solid rgba(159,196,214,.3)}
+.jeu figcaption{margin-top:10px;font-size:15px;color:var(--ecume)}
+
+.sources p{max-width:40em;margin-top:18px}
+.sources p+p{color:var(--ecume);font-size:16px}
+
+.soutien{background:var(--plaque)}
+.soutien p{max-width:34em;margin-top:18px;font-size:20px}
+.soutien .soutenir{margin-top:28px;background:#fff;border-color:#fff;color:var(--plaque)}
+.soutien .soutenir:hover{background:var(--porte);border-color:var(--porte);color:#1b0e02}
+
+.fin{padding:72px 0 40px;text-align:left}
+.fin h2{font-size:clamp(40px,7vw,88px);max-width:10em}
+.fin .jouer{margin-top:28px}
+footer{border-top:1px solid rgba(159,196,214,.2);padding:26px 0 40px;font-size:14px;color:var(--ecume)}
+footer p{max-width:60em}
+footer p+p{margin-top:8px}
+
+@media (max-width:860px){
+  body{font-size:17px}
+  /* on a phone the feed sits above the words instead of behind them, so the drone stays in sight */
+  .feed{min-height:0;display:block}
+  .feed>img{position:relative;z-index:0;height:min(54svh,460px);object-position:86% 50%}
+  .feed>video{display:none}
+  .feed::before{inset:auto 0 auto 0;top:0;height:min(54svh,460px);z-index:1;background:linear-gradient(0deg,var(--large) 0,rgba(11,26,42,0) 34%),linear-gradient(180deg,rgba(11,26,42,.5) 0,rgba(11,26,42,0) 22%)}
+  .feed .wrap{padding:0 0 56px;display:flex;flex-direction:column;position:relative;z-index:2;margin-top:-28px}
+  .feed .osd.tr a[data-soutien]{display:none}
+  .feed .actes{order:1;margin-top:22px} .feed .rue{order:1;max-width:none} .feed .lede{order:2} .feed .note{order:3}
+  .osd{z-index:2}
+  .osd.br{display:none}
+  .piloter .cols,.jeu .cols{grid-template-columns:1fr}
+  .lieux{grid-template-columns:1fr 1fr}
+  .lieux figure,.lieux figure.grand{grid-column:span 2}
+  .modes{grid-template-columns:1fr}
+  .jeu figure{max-width:320px}
+}
+</style>
+</head>
+<body>
+
+<header class="feed">
+  <img src="landing/hero.webp" width="1600" height="880" alt="Vue du jeu : un drone survole la mer devant le MUCEM et le fort Saint-Jean, la cathédrale de la Major au fond, sous un ciel de mistral.">
+  <p class="osd tl"><svg viewBox="0 0 64 28" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6"><ellipse cx="12" cy="9" rx="10" ry="3.2"/><ellipse cx="52" cy="9" rx="10" ry="3.2"/><path d="M12 12v5h40v-5M24 17l4 7h8l4-7"/></g></svg>Tarpin Haut</p>
+  <p class="osd tr"><a href="#soutenir" data-soutien hidden>Soutenir</a><a href="play.html?lieu=vieux-port&amp;nouveau=1">Jouer</a></p>
+  <video id="film" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"></video>
+  <p class="osd br" aria-hidden="true"><span id="film-lieu">Au large du J4</span><br>Mistral</p>
+  <div class="wrap">
+    <h1>Apprenez à piloter un drone au‑dessus de Marseille</h1>
+    <p class="lede">Un jeu de pilotage dans le navigateur. Vous décollez en vol assisté, vous finissez en manuel, et entre les deux vous aurez survolé le Vieux-Port, la Corniche et le Vélodrome, reconstruits rue par rue.</p>
+    <p class="actes"><a class="jouer" href="play.html?lieu=vieux-port&amp;nouveau=1">Jouer maintenant</a><a class="soutenir" href="#soutenir" data-soutien hidden>Soutenir le jeu</a></p>
+    <form class="rue" id="rue" role="search" autocomplete="off" action="play.html">
+      <label for="rue-q">Ou décollez de chez vous</label>
+      <div class="rue-champ">
+        <input id="rue-q" type="search" placeholder="Votre rue à Marseille" spellcheck="false" enterkeyhint="go" aria-controls="rue-res">
+        <ul id="rue-res" aria-label="Rues trouvées"></ul>
+      </div>
+    </form>
+    <p class="note">Gratuit, sans installation ni compte. Mieux sur ordinateur, au clavier, à la souris ou à la manette.</p>
+  </div>
+</header>
+
+<main>
+<section class="piloter" id="piloter">
+  <div class="wrap">
+    <h2>Trois façons de tenir les manches</h2>
+    <p class="chapo">On change de mode d'une touche, en plein vol. Un crash ne coûte rien : l'engin repart de là où il volait encore.</p>
+    <div class="cols">
+      <div>
+        <ol class="etapes">
+          <li><h3>Assisté</h3><p>Le drone tient son altitude et freine seul dès que vous lâchez les touches. Vous apprenez les quatre axes sans vous battre avec la gravité.</p></li>
+          <li><h3>Souris</h3><p>Il va où vous regardez. Vous apprenez à tracer une trajectoire, à enchaîner les virages et à passer dans les rues étroites.</p></li>
+          <li><h3>Manuel</h3><p>Gaz directs et inclinaison libre, comme sur une radiocommande de FPV. Les deux manches s'affichent à l'écran pour voir ce que font vos mains.</p></li>
+        </ol>
+        <p class="regle">Le jeu donne des réflexes, pas une autorisation de vol. Avant de faire voler un vrai drone dehors, consultez les règles de la DGAC.</p>
+      </div>
+      <div class="manches" data-axe="gaz">
+        <h3>Les quatre axes, à essayer ici</h3>
+        <div class="axes" role="group" aria-label="Axe à montrer">
+          <button type="button" data-axe="gaz" aria-pressed="true">Gaz</button><button type="button" data-axe="lacet" aria-pressed="false">Lacet</button><button type="button" data-axe="tangage" aria-pressed="false">Tangage</button><button type="button" data-axe="roulis" aria-pressed="false">Roulis</button>
+        </div>
+        <div class="banc" aria-hidden="true">
+          <div class="manche gauche"><i></i><span>Manche gauche</span></div>
+          <div class="engin"><svg viewBox="0 0 64 34"><g fill="none" stroke="currentColor" stroke-width="2.4"><ellipse cx="12" cy="10" rx="10" ry="3.4"/><ellipse cx="52" cy="10" rx="10" ry="3.4"/><path d="M12 13.5v6h40v-6M24 19.5l4 8h8l4-8"/></g></svg></div>
+          <div class="manche droite"><i></i><span>Manche droit</span></div>
+        </div>
+        <p class="effet" id="effet" aria-live="polite"><b>Gaz, manche gauche, haut et bas.</b> Le drone monte ou descend. En manuel, c'est lui qui vous tient en l'air.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="marseille">
+  <div class="wrap">
+    <h2>Marseille, à sa vraie place</h2>
+    <p class="chiffres"><b>20 km²</b> de ville en sept quartiers d'un seul tenant, <b>50 000 immeubles</b> à leur vraie hauteur et <b>51 000 arbres</b>, relevés au laser par l'IGN. Chaque rue porte son nom, l'adresse survolée s'affiche à l'écran : on apprend la ville en la traversant.</p>
+    <div class="lieux">
+      <figure class="grand"><img src="landing/vieux-port.webp" width="1200" height="675" loading="lazy" alt="Le Vieux-Port et ses bateaux vus du ciel, Notre-Dame de la Garde sur sa colline au fond."><span class="plaque">Vieux-Port</span><figcaption>Vingt-six siècles de port, et la Bonne Mère qui surveille le tout.</figcaption><a class="voler" href="play.html?lieu=vieux-port">Y voler</a></figure>
+      <figure class="grand"><img src="landing/bonne-mere.webp" width="1200" height="675" loading="lazy" alt="Notre-Dame de la Garde au sommet de sa colline, la ville et la mer derrière."><span class="plaque"><small>6e arrondissement</small>Notre-Dame de la Garde</span><figcaption>La colline monte à 149 mètres : en drone, une longue montée au-dessus des toits.</figcaption><a class="voler" href="play.html?lieu=bonne-mere">Y voler</a></figure>
+      <figure><img src="landing/vallon.webp" width="960" height="540" loading="lazy" alt="Le petit port du Vallon des Auffes et le viaduc de la Corniche."><span class="plaque"><small>7e arrondissement</small>Vallon des Auffes</span><figcaption>Un port de pêche de poche sous le viaduc de la Corniche.</figcaption><a class="voler" href="play.html?lieu=vallon-des-auffes">Y voler</a></figure>
+      <figure><img src="landing/prophete.webp" width="960" height="540" loading="lazy" alt="La plage du Prophète et les murs de la Corniche."><span class="plaque"><small>7e arrondissement</small>Plage du Prophète</span><figcaption>La Corniche se suit d'un trait, des Catalans aux plages du Prado.</figcaption><a class="voler" href="play.html?lieu=prophete">Y voler</a></figure>
+      <figure><img src="landing/velodrome.webp" width="960" height="540" loading="lazy" alt="Le stade Vélodrome éclairé, la nuit."><span class="plaque"><small>8e arrondissement</small>Stade Vélodrome</span><figcaption>La nuit, c'est soir de match : pelouse éclairée, tribunes pleines.</figcaption><a class="voler" href="play.html?lieu=velodrome&amp;ciel=nuit">Y voler</a></figure>
+      <figure class="grand"><img src="landing/refuge.webp" width="960" height="540" loading="lazy" alt="Une scène de concert de nuit sur une place, des rappeurs au micro et le public devant."><span class="plaque"><small>2e arrondissement</small>Place du Refuge</span><figcaption>Au Panier, un concert de rap sur la place : la scène, les enceintes, le public.</figcaption><a class="voler" href="play.html?lieu=refuge&amp;ciel=nuit">Y voler</a></figure>
+      <figure class="grand"><img src="landing/plaine.webp" width="960" height="540" loading="lazy" alt="Un grand feu de nuit sur une place, entouré d'une foule qui danse."><span class="plaque">La Plaine</span><figcaption>Place Jean-Jaurès, un feu haut comme un immeuble et la foule qui tourne autour.</figcaption><a class="voler" href="play.html?lieu=la-plaine&amp;ciel=nuit">Y voler</a></figure>
+    </div>
+  </div>
+</section>
+
+<section class="jeu" id="jouer">
+  <div class="wrap">
+    <h2>Ce qu'on y fait</h2>
+    <div class="cols">
+      <ul class="modes">
+        <li><h3>Vol libre</h3><p>Pas de portes, pas de chrono. Vous choisissez votre point de départ sur la carte et vous allez où vous voulez.</p></li>
+        <li><h3>Course</h3><p>Des portes à passer dans l'ordre, un chrono, un record à battre. Le grand tour va de la Canebière à la Bonne Mère.</p></li>
+        <li><h3>Livraison</h3><p>Un service de cinq minutes : des commandes à prendre devant de vrais restaurants, à déposer à de vraies adresses.</p></li>
+        <li><h3>Deux engins</h3><p>Le drone, et une trottinette électrique pour voir la ville d'en bas.</p></li>
+        <li><h3>Le temps qu'il fait</h3><p>Mistral, heure dorée, orage ou nuit : la lumière change à chaque vol, et la ville avec elle.</p></li>
+        <li><h3>Votre bureau</h3><p>Le premier niveau est une pièce, avec un chien qui n'aime pas les drones. Vous pouvez aussi charger le scan 3D de la vôtre.</p></li>
+      </ul>
+      <figure><img src="landing/carte.webp" width="425" height="580" loading="lazy" alt="La carte de départ du jeu : la photo aérienne de Marseille découpée en sept quartiers nommés."><figcaption>La carte de départ : sept quartiers, du Vieux-Port au Prado.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="sources" id="donnees">
+  <div class="wrap">
+    <h2>Fait de données ouvertes</h2>
+    <p>Le relief et les toits viennent du LiDAR HD de l'IGN, le sol de sa photo aérienne, les rues et les arbres d'OpenStreetMap, les adresses de la Base Adresse Nationale. Là où Panoramax a des vues de rue, les façades sont les vraies. Les monuments que ces données ne savent pas décrire, le MUCEM, le Vélodrome ou le David, sont modélisés à la main.</p>
+    <p>Tout tourne dans une seule page web, sans compte ni serveur de jeu : vos records et vos scans restent sur votre appareil.</p>
+  </div>
+</section>
+
+<section class="soutien" id="soutenir" data-soutien hidden>
+  <div class="wrap">
+    <h2>Un café pour le prochain quartier</h2>
+    <p>Le jeu est gratuit et sans publicité. Si vous y avez passé un bon moment, un café aide à payer le temps qu'il faut pour ajouter un quartier, un monument ou un engin.</p>
+    <a class="soutenir" data-lien-soutien href="#" rel="noopener">Offrir un café</a>
+  </div>
+</section>
+
+<section class="fin">
+  <div class="wrap">
+    <h2>Le ciel de Marseille est libre</h2>
+    <a class="jouer" href="play.html?lieu=vieux-port&amp;nouveau=1">Jouer maintenant</a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Données cartographiques : © IGN, LiDAR HD, BD ORTHO et BD TOPO (Licence Ouverte 2.0). Voirie et arbres : © les contributeurs d'OpenStreetMap (ODbL). Adresses : Base Adresse Nationale. Façades : photos Panoramax (Région Sud, Immergis, Ville de Marseille et contributeurs).</p>
+    <p>Tarpin Haut est un projet indépendant, sans lien avec les lieux, clubs et institutions représentés.</p>
+  </div>
+</footer>
+
+<script>
+/* The support link: paste the address here (Buy Me a Coffee or another). While it is empty, nothing about support is shown. */
+const LIEN_SOUTIEN = 'https://buymeacoffee.com/bored_dev_and_his_robots';
+if (/^https:\/\//.test(LIEN_SOUTIEN)) { document.querySelectorAll('[data-lien-soutien]').forEach((a) => { a.href = LIEN_SOUTIEN; a.target = '_blank'; }); document.querySelectorAll('[data-soutien]').forEach((e) => { e.hidden = false; }); }
+
+/* Visits: a count without cookies, off until COMPTEUR holds the address of a GoatCounter site (https://<name>.goatcounter.com/count). */
+const COMPTEUR = '';
+if (/^https:\/\/[a-z0-9-]+\.goatcounter\.com\/count$/.test(COMPTEUR)) { const s = document.createElement('script'); s.async = true; s.src = 'https://gc.zgo.at/count.js'; s.dataset.goatcounter = COMPTEUR; document.head.append(s); }
+
+/* The film behind the title: a flight from the J4 into the Vieux-Port and up to the Bonne Mère. Only on a wide screen, when motion is welcome
+   and data is not being saved; the still picture stays underneath until the film plays, and for everyone else. */
+{
+  const v = document.getElementById('film'), lieu = document.getElementById('film-lieu'), OU = [[0, 'Esplanade du J4'], [7, 'Entrée du Vieux-Port'], [14, 'Notre-Dame de la Garde']];
+  const ok = window.matchMedia('(min-width: 761px)').matches && !window.matchMedia('(prefers-reduced-motion: reduce)').matches && !(navigator.connection && navigator.connection.saveData);
+  if (ok) {
+    v.addEventListener('playing', () => v.classList.add('on'), { once: true });
+    v.addEventListener('timeupdate', () => { let t = OU[0][1]; for (const [a, n] of OU) if (v.currentTime >= a) t = n; if (lieu.textContent !== t) lieu.textContent = t; });
+    v.src = 'landing/vol.mp4'; v.play().catch(() => { /* autoplay refused: the still picture stays */ });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) v.pause(); else v.play().catch(() => {}); });
+  } else v.remove();
+}
+
+/* Street search: the names of the 1 146 streets of the map, fetched when the field is first used; a result opens the game in that street. */
+{
+  const q = document.getElementById('rue-q'), box = document.getElementById('rue-res'), form = document.getElementById('rue'); let rues = null, asked = false, failed = false;
+  const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const load = () => { if (asked) return; asked = true; fetch('levels/maps/global-rues.json').then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((j) => { rues = j.n.map((n, i) => ({ n, k: plain(n), x: j.p[2 * i], z: j.p[2 * i + 1], d: j.d[j.q[i]] || '' })); find(); }).catch(() => { failed = true; find(); }); };
+  const note = (t) => { const li = document.createElement('li'); li.className = 'vide'; li.textContent = t; box.append(li); };
+  function find() {
+    const v = plain(q.value); box.textContent = ''; if (!v) return;
+    if (!rues) { note(failed ? 'La liste des rues est indisponible. Lancez le jeu : la carte de départ permet de choisir un point.' : 'Chargement des rues…'); return; }
+    const words = v.split(' '), out = [];
+    for (const r of rues) { let s = 0, ok = true; for (const w of words) { const i = (' ' + r.k).indexOf(' ' + w); if (i < 0) { if (!r.k.includes(w)) { ok = false; break; } s += 3; } else s += i ? 1 : 0; } if (ok) out.push([s + r.k.length * 0.001, r]); }
+    out.sort((a, b) => a[0] - b[0]);
+    if (!out.length) { note('Pas de rue de ce nom sur la carte, qui va de Saint-Charles au Prado. Essayez une rue voisine.'); return; }
+    for (const [, r] of out.slice(0, 7)) { const li = document.createElement('li'), a = document.createElement('a'), n = document.createElement('span'), d = document.createElement('small'); a.href = 'play.html?niveau=global&d=' + r.x + ',' + r.z; n.textContent = r.n; d.textContent = r.d; a.append(n, d); li.append(a); box.append(li); }
+  }
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) form.hidden = true;      // a phone gets the small level for now: no promise of one's own street there
+  q.addEventListener('focus', load); q.addEventListener('input', () => { load(); find(); });
+  form.addEventListener('submit', (e) => { e.preventDefault(); const a = box.querySelector('a'); if (a) location.href = a.href; });
+  q.addEventListener('keydown', (e) => { if (e.key === 'Escape') { q.value = ''; find(); } else if (e.key === 'ArrowDown') { const a = box.querySelector('a'); if (a) { e.preventDefault(); a.focus(); } } });
+  box.addEventListener('keydown', (e) => { if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return; const L = [...box.querySelectorAll('a')], i = L.indexOf(document.activeElement); e.preventDefault(); (e.key === 'ArrowDown' ? L[i + 1] : i > 0 ? L[i - 1] : q)?.focus(); });
+}
+
+/* The four axes: what each stick does, in the order the page teaches them */
+const AXES = {
+  gaz: '<b>Gaz, manche gauche, haut et bas.</b> Le drone monte ou descend. En manuel, c\'est lui qui vous tient en l\'air.',
+  lacet: '<b>Lacet, manche gauche, gauche et droite.</b> Le drone pivote sur place, comme on tourne la tête.',
+  tangage: '<b>Tangage, manche droit, haut et bas.</b> Le nez plonge et le drone avance ; il se cabre et le drone recule.',
+  roulis: '<b>Roulis, manche droit, gauche et droite.</b> Le drone penche et glisse de côté, sans changer de cap.',
+};
+const banc = document.querySelector('.manches');
+banc.querySelectorAll('.axes button').forEach((b) => b.addEventListener('click', () => {
+  banc.dataset.axe = b.dataset.axe; document.getElementById('effet').innerHTML = AXES[b.dataset.axe];
+  banc.querySelectorAll('.axes button').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+}));
+</script>
+</body>
+</html>

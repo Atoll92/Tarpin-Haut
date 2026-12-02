@@ -1,4 +1,5 @@
 import json
+await page.goto('http://game.test/play.html')                 # the game; index.html is the landing page
 # The React shell (dist/ after `npm run build`, with levels, vendor, data, landing linked into it), served as GitHub Pages would (no /api):
 # the engine boots, the plane is gone, the Grand Tour starts by drone with two rivals, Marseille global comes in its four parts, a picture
 # (shell-race.png), then each level of rival flies the whole tour with its base settings (expect 24 gates, no crash). About 8 minutes.
