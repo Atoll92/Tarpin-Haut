@@ -22,7 +22,7 @@ const AMBIANCES = {
 const AMB_ORDER = ['doree', 'jour', 'mistral', 'aube', 'orage', 'nuit'], AMB_ODDS = { doree: 3, jour: 2, mistral: 2, aube: 1.5, orage: 1.5, nuit: 1.5 };
 const amb = { id: 'doree', uni: { uTime: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 }, uWind: { value: 0.3 }, uWindDir: { value: new THREE.Vector2(0.55, 0.83) }, uFlash: { value: 0 } },
   sky: null, pass: null, rain: null, dust: null, gulls: null, flock: null, flash: 0, nextFlash: 8, thunder: 0, audio: null, gullT: 4, on: false, night: [] };
-settings.ambChoice = (() => { const v = store.get('drone-bureau-ambiance'); return v === 'off' || AMB_ORDER.includes(v) ? v : v === 'alea' ? 'alea' : store.get('drone-bureau-meteo') === 'non' ? 'off' : 'alea'; })();      // 'alea': another sky at each flight; an ambiance by name; 'off': no weather at all, the lighter rendering
+settings.ambChoice = (() => { const v = store.get('drone-bureau-ambiance'); return v === 'off' || v === 'reel' || AMB_ORDER.includes(v) ? v : v === 'alea' ? 'alea' : store.get('drone-bureau-meteo') === 'non' ? 'off' : 'alea'; })();      // 'alea': another sky at each flight; an ambiance by name; 'off': no weather at all, the lighter rendering
 settings.weather = settings.ambChoice !== 'off'; if (!settings.weather) amb.id = 'base';
 
 /* ---- sky: gradient, sun and its glow, clouds that drift, stars and a moon */
@@ -243,8 +243,8 @@ function ambianceOff() {
   syncFx();
 }
 function ambLabel() { const sel = $('amb-select'); if (!sel) return;
-  if (!sel.options.length) { const opt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); }; opt('alea', 'Aléatoire'); for (const id of AMB_ORDER) opt(id, AMBIANCES[id].name); opt('off', 'Désactivée · rendu plus léger'); }
-  sel.options[0].textContent = settings.ambChoice === 'alea' && world.city ? `Aléatoire · ${AMBIANCES[amb.id].name} cette fois` : 'Aléatoire · change à chaque vol'; sel.value = settings.ambChoice; }
+  if (!sel.options.length) { const opt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); }; opt('alea', 'Aléatoire'); opt('reel', 'Météo réelle'); for (const id of AMB_ORDER) opt(id, AMBIANCES[id].name); opt('off', 'Désactivée · rendu plus léger'); }
+  sel.options[0].textContent = settings.ambChoice === 'alea' && world.city ? `Aléatoire · ${AMBIANCES[amb.id].name} cette fois` : 'Aléatoire · change à chaque vol'; sel.options[1].textContent = meteoLabel(); sel.value = settings.ambChoice; }      // the real weather: 44-meteo.js
 function setAmbiance(id, announce) {
   if (!AMBIANCES[id]) return; amb.id = id; amb.played = false;
   if (world.city) { applyAmbiance(); if (announce && game.state === 'play') toast(`Ambiance : ${AMBIANCES[id].name}`); } else ambLabel();
@@ -253,12 +253,13 @@ function nextAmbiance(announce) { if (!settings.weather) { if (announce) toast('
 /* With the weather option on, the hour and the weather are drawn at random: on entering a level, and again for each new flight. */
 function rollAmbiance() {
   if (!settings.weather) return 'base'; if (amb.once) { const k = amb.once; amb.once = null; return k; }                    // the sky asked by a link, for the first flight only
+  if (settings.ambChoice === 'reel') return meteoAmbiance(); meteoReset();                                              // the weather of Marseille now (44-meteo.js)
   if (AMB_ORDER.includes(settings.ambChoice)) return settings.ambChoice;
   let tot = 0; for (const k of AMB_ORDER) if (k !== amb.id) tot += AMB_ODDS[k]; let r = Math.random() * tot;
   for (const k of AMB_ORDER) if (k !== amb.id && (r -= AMB_ODDS[k]) <= 0) return k; return 'doree';
 }
 function setAmbChoice(v) {
-  const was = settings.weather; settings.ambChoice = v === 'off' || AMB_ORDER.includes(v) ? v : 'alea'; settings.weather = settings.ambChoice !== 'off'; store.set('drone-bureau-ambiance', settings.ambChoice); store.set('drone-bureau-meteo', settings.weather ? 'oui' : 'non');
+  const was = settings.weather; settings.ambChoice = v === 'off' || v === 'reel' || AMB_ORDER.includes(v) ? v : 'alea'; settings.weather = settings.ambChoice !== 'off'; store.set('drone-bureau-ambiance', settings.ambChoice); store.set('drone-bureau-meteo', settings.weather ? 'oui' : 'non');
   amb.id = rollAmbiance(); amb.played = false; if (was !== settings.weather) setQuality(fx.quality); if (world.city) applyAmbiance(); else ambLabel();      // with or without weather the frame is not kept the same way (the haze needs its depth)
 }
 

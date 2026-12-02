@@ -3166,7 +3166,7 @@ function buildCity(D, opt = {}) {
     for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const a = r * m + c, x0 = pos[a * 3], z0b = pos[a * 3 + 2]; if (Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0b), Math.abs(z0b + cc)) <= hg || c < wet.box[0] || r < wet.box[1] || c + 1 >= wet.box[2] || r + 1 >= wet.box[3]) continue; idx.push(a, a + m, a + 1, a + 1, a + m, a + m + 1); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
     const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); far.position.y = -0.12; G.add(far);
-    city.far = { mesh: far, m, cc, hg, box: wet.box }; }
+    city.far = { mesh: far, m, cc, hg, box: wet.box }; ilesAttach(D, far, S); }          // the Frioul and If beyond it (42-iles.js)
 
   // ---- sky
   { const a = Hd.sun.az * DEG, e = Hd.sun.el * DEG; city.toSun.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
@@ -4702,6 +4702,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
    spreading at the foot like a skirt, thin uprights that follow the curve; grey-blue glass by day, floors lit a cold white at night. */
 const FAR_TOWERS = { global: [{ x: -1100, z: -1878, h: 147, yaw: 0.3 }] };
 function farTower(D, G, S) {
+  ilesSink(D);                                                                                                            // the islands' sea (42-iles.js)
   const list = FAR_TOWERS[D.head.id], C = D.head.ctx; if (!list || !C) return;
   for (const T of list) {
     const m = C.n, col = Math.floor((T.x + C.half) / C.cs), row = Math.floor((T.z + C.half) / C.cs), ring = []; if (col < 4 || row < 4 || col > m - 5 || row > m - 5) continue;
@@ -5044,7 +5045,7 @@ const AMBIANCES = {
 const AMB_ORDER = ['doree', 'jour', 'mistral', 'aube', 'orage', 'nuit'], AMB_ODDS = { doree: 3, jour: 2, mistral: 2, aube: 1.5, orage: 1.5, nuit: 1.5 };
 const amb = { id: 'doree', uni: { uTime: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 }, uWind: { value: 0.3 }, uWindDir: { value: new THREE.Vector2(0.55, 0.83) }, uFlash: { value: 0 } },
   sky: null, pass: null, rain: null, dust: null, gulls: null, flock: null, flash: 0, nextFlash: 8, thunder: 0, audio: null, gullT: 4, on: false, night: [] };
-settings.ambChoice = (() => { const v = store.get('drone-bureau-ambiance'); return v === 'off' || AMB_ORDER.includes(v) ? v : v === 'alea' ? 'alea' : store.get('drone-bureau-meteo') === 'non' ? 'off' : 'alea'; })();      // 'alea': another sky at each flight; an ambiance by name; 'off': no weather at all, the lighter rendering
+settings.ambChoice = (() => { const v = store.get('drone-bureau-ambiance'); return v === 'off' || v === 'reel' || AMB_ORDER.includes(v) ? v : v === 'alea' ? 'alea' : store.get('drone-bureau-meteo') === 'non' ? 'off' : 'alea'; })();      // 'alea': another sky at each flight; an ambiance by name; 'off': no weather at all, the lighter rendering
 settings.weather = settings.ambChoice !== 'off'; if (!settings.weather) amb.id = 'base';
 
 /* ---- sky: gradient, sun and its glow, clouds that drift, stars and a moon */
@@ -5265,8 +5266,8 @@ function ambianceOff() {
   syncFx();
 }
 function ambLabel() { const sel = $('amb-select'); if (!sel) return;
-  if (!sel.options.length) { const opt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); }; opt('alea', 'Aléatoire'); for (const id of AMB_ORDER) opt(id, AMBIANCES[id].name); opt('off', 'Désactivée · rendu plus léger'); }
-  sel.options[0].textContent = settings.ambChoice === 'alea' && world.city ? `Aléatoire · ${AMBIANCES[amb.id].name} cette fois` : 'Aléatoire · change à chaque vol'; sel.value = settings.ambChoice; }
+  if (!sel.options.length) { const opt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); }; opt('alea', 'Aléatoire'); opt('reel', 'Météo réelle'); for (const id of AMB_ORDER) opt(id, AMBIANCES[id].name); opt('off', 'Désactivée · rendu plus léger'); }
+  sel.options[0].textContent = settings.ambChoice === 'alea' && world.city ? `Aléatoire · ${AMBIANCES[amb.id].name} cette fois` : 'Aléatoire · change à chaque vol'; sel.options[1].textContent = meteoLabel(); sel.value = settings.ambChoice; }      // the real weather: 44-meteo.js
 function setAmbiance(id, announce) {
   if (!AMBIANCES[id]) return; amb.id = id; amb.played = false;
   if (world.city) { applyAmbiance(); if (announce && game.state === 'play') toast(`Ambiance : ${AMBIANCES[id].name}`); } else ambLabel();
@@ -5275,12 +5276,13 @@ function nextAmbiance(announce) { if (!settings.weather) { if (announce) toast('
 /* With the weather option on, the hour and the weather are drawn at random: on entering a level, and again for each new flight. */
 function rollAmbiance() {
   if (!settings.weather) return 'base'; if (amb.once) { const k = amb.once; amb.once = null; return k; }                    // the sky asked by a link, for the first flight only
+  if (settings.ambChoice === 'reel') return meteoAmbiance(); meteoReset();                                              // the weather of Marseille now (44-meteo.js)
   if (AMB_ORDER.includes(settings.ambChoice)) return settings.ambChoice;
   let tot = 0; for (const k of AMB_ORDER) if (k !== amb.id) tot += AMB_ODDS[k]; let r = Math.random() * tot;
   for (const k of AMB_ORDER) if (k !== amb.id && (r -= AMB_ODDS[k]) <= 0) return k; return 'doree';
 }
 function setAmbChoice(v) {
-  const was = settings.weather; settings.ambChoice = v === 'off' || AMB_ORDER.includes(v) ? v : 'alea'; settings.weather = settings.ambChoice !== 'off'; store.set('drone-bureau-ambiance', settings.ambChoice); store.set('drone-bureau-meteo', settings.weather ? 'oui' : 'non');
+  const was = settings.weather; settings.ambChoice = v === 'off' || v === 'reel' || AMB_ORDER.includes(v) ? v : 'alea'; settings.weather = settings.ambChoice !== 'off'; store.set('drone-bureau-ambiance', settings.ambChoice); store.set('drone-bureau-meteo', settings.weather ? 'oui' : 'non');
   amb.id = rollAmbiance(); amb.played = false; if (was !== settings.weather) setQuality(fx.quality); if (world.city) applyAmbiance(); else ambLabel();      // with or without weather the frame is not kept the same way (the haze needs its depth)
 }
 
@@ -7198,6 +7200,7 @@ function traficBuild() {
 function traficPut(i, m) { const T = trafic; if (T.mod) T.mod[i % T.mod.length].setMatrixAt(i, m); else { T.body.setMatrixAt(i, m); T.cabin.setMatrixAt(i, m); T.wheel.setMatrixAt(i, m); } }
 function traficLeave() { const T = trafic; if (T.g) { disposeTree(T.g); scene.remove(T.g); } dropColliders(T.boxes); T.g = null; T.col = null; T.cars = []; T.roads = []; }
 function updateTrafic(dt) {
+  vieUpdate(dt); voilesUpdate(dt);                                            // the walkers and the sails (43-vie.js)
   const T = trafic, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
   if (key !== T.key) { T.key = key; traficLeave(); } if (!key) return;
   if (!T.g) traficBuild();
@@ -8506,7 +8509,7 @@ function ecranFrame(dt) { fosdFrame(dt); miniFrame(dt); }
      roof were read on a satellite view (looked at, not copied): from the north end, the stage wall, the gymnasium some 45 m in, the lifts and
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
-const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] } };
+const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673, hoteldieu: 24714, prefecture: 24689 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
   for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
@@ -8528,6 +8531,8 @@ function colinExtras(D, G, S, Bs, segs) {
   if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); }
   if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); }
   if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); }
+  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) colinHotelDieu(G, S, b, segs); }
+  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) colinPrefecture(G, S, b, segs); }
   if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
@@ -9179,6 +9184,93 @@ function colinSilo(G, S, b, segs) {
   slab(-50, -38, 14, 24, 0, 15, rust);
   const sc = newCanvas(256, 256), s2 = sc.getContext('2d'); s2.fillStyle = '#f4f2ee'; s2.fillRect(0, 0, 256, 256); s2.fillStyle = '#c8202f'; s2.fillRect(28, 60, 60, 60); s2.fillStyle = '#c8202f'; s2.font = 'bold 92px sans-serif'; s2.fillText('silo', 96, 150); s2.fillStyle = '#555'; s2.font = '22px sans-serif'; s2.fillText('VILLE DE MARSEILLE', 30, 210);
   K.plane(6, 6, -44, 7.5, 24.08, 0, new THREE.MeshStandardMaterial({ map: toTex(sc, true, false), roughness: 0.6 }));
+}
+
+/* ------------------------------------------------------------------ the Hôtel-Dieu and the Préfecture, 2 December 2026 (evening)
+   Two great stone buildings of the centre that the pack drew as plain extrusions, both seen from the whole Vieux-Port.
+   - The Hôtel-Dieu (an InterContinental hotel since 2013; building 24714, 24 m), the U above the quai du Port, open to the south: on the
+     walls round its court (HD_COURT, metres of the centre, x east, z south) three tiers of round arches and an attic of smaller ones cut
+     out of a cream limestone skin 2.6 m before the wall, gallery floors between, one OBB per wall; the outer fronts in dressed stone, five
+     floors, string courses, arched windows on the lowest and the top floor, quoins. After two pictures of Wikimedia Commons (Benoît
+     Prieur, CC0, November 2022; Fred Romero, CC BY 2.0, December 2014), looked at, nothing copied.
+   - The Préfecture des Bouches-du-Rhône (building 24689, 26 m; front on place Félix-Baret, to the north-north-west): on its four fronts
+     the rusticated base, the arched windows of the ground floor, the tall windows of the main floor under pediments (triangular and
+     curved in turn) between pilasters, the entablature, the top floor, the cornice (in relief) and the balustrade; in the middle of the
+     front the avant-corps with its arched door, its balcony and its windows, and over the roof the green copper dome with its clock
+     lantern (both collide). The pack's outline is jagged (244 points): the fronts are set on its turned box. After a picture of
+     Wikimedia Commons (Mike is Michi, CC BY-SA 4.0, March 2026), looked at, nothing copied. */
+const HD_COURT = [[-759.5, -63], [-701, -64], [-699, -12], [-758, -12]];
+function colinHotelDieu(G, S, b, segs) {
+  const u = 1 / S, R = b.rings[0], n = R.length, hW = b.eave - b.base, H = hW * S, D = 2.6, CR = HD_COURT.map((p) => [p[0] * u, p[1] * u]);
+  const L1 = H * 0.3, L2 = H * 0.54, L3 = H * 0.78, L4 = H * 0.95, stone = new THREE.MeshStandardMaterial({ color: 0xe9dfc8, roughness: 0.85 });
+  const court = (a, c) => { const dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz); let nx = dz / len, nz = -dx / len; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
+    return colinInside(CR, (a[0] + c[0]) / 2 + nx * 1.5 * u, (a[1] + c[1]) / 2 + nz * 1.5 * u) ? [nx, nz, len] : null; };
+  for (let i = 0; i < n; i++) {                                                     // the galleries round the court
+    const a = R[i], c = R[(i + 1) % n], w = court(a, c); if (!w) continue; const [nx, nz, len] = w, lenM = len * S; if (lenM < 6) continue;
+    const yaw = Math.atan2(nx, nz), g = new THREE.Group(); g.scale.setScalar(u); g.position.set((a[0] + c[0]) / 2, b.base, (a[1] + c[1]) / 2); g.rotation.y = yaw; G.add(g);
+    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), Hp = Math.min(1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.2)), bw = Wp / bays, Y = (m) => Hp - m * k;
+    const tiers = [[0, L1, 0.74], [L1, L2, 0.7], [L2, L3, 0.7], [L3, L4, 0.42]];
+    const [bc, bx] = colinAshlar(Wp, Hp, k, '#9d927d', 0.45, 1.1);                     // the back wall of the loggias, in their shade: a tall window in each bay, the darker shade under the vaults
+    for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1, f] of tiers) { bx.fillStyle = 'rgba(80,65,45,0.4)'; bx.fillRect(q * bw, Y(y1), bw, 1.2 * k);
+      if (f > 0.5) { bx.fillStyle = '#efe6d3'; bx.fillRect(cx - 0.8 * k, Y(y0 + 3.4), 1.6 * k, 3.2 * k); bx.fillStyle = '#39424a'; bx.fillRect(cx - 0.65 * k, Y(y0 + 3.3), 1.3 * k, 3.1 * k); } } }
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(lenM, H), new THREE.MeshStandardMaterial({ map: toTex(bc, true, false), roughness: 0.9 })); back.position.set(0, H / 2, 0.06); back.receiveShadow = true; g.add(back);
+    const fc = newCanvas(Wp, Hp), f = fc.getContext('2d'); f.drawImage(colinAshlar(Wp, Hp, k, '#ece3cd', 0.5, 1.2)[0], 0, 0);
+    f.fillStyle = '#f3ecdc'; for (const y of [L1, L2, L3, L4]) f.fillRect(0, Y(y + 0.35), Wp, 0.7 * k); f.fillRect(0, 0, Wp, Y(L4) + 2);            // string courses, the cornice above the attic
+    f.fillStyle = 'rgba(120,100,70,0.3)'; for (let q = 0; q <= bays; q++) f.fillRect(q * bw - 0.25 * k, Y(L4), 0.5 * k, L4 * k);                   // the piers
+    f.globalCompositeOperation = 'destination-out'; f.fillStyle = '#000';
+    for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1, fr] of tiers) { const w2 = bw * fr, r = w2 / 2, top = Y(y1 - 0.6), bot = Y(y0 + (y0 ? 1.1 : 0));
+      f.beginPath(); f.moveTo(cx - r, bot); f.lineTo(cx - r, top + r); f.arc(cx, top + r, r, Math.PI, 0); f.lineTo(cx + r, bot); f.fill(); } }
+    const fr = new THREE.Mesh(new THREE.PlaneGeometry(lenM, H), new THREE.MeshStandardMaterial({ map: toTex(fc, true, false), roughness: 0.85, alphaTest: 0.5, side: THREE.DoubleSide })); fr.position.set(0, H / 2, D); fr.castShadow = fr.receiveShadow = true; g.add(fr);
+    for (const y of [L1, L2, L3, L4]) { const s = new THREE.Mesh(new THREE.BoxGeometry(lenM, 0.35, D), stone); s.position.set(0, y - 0.17, D / 2); s.castShadow = s.receiveShadow = true; g.add(s); }
+    const top = new THREE.Mesh(new THREE.BoxGeometry(lenM, H - L4 + 0.1, D + 0.3), stone); top.position.set(0, L4 + (H - L4) / 2, D / 2 + 0.15); top.castShadow = true; g.add(top);
+    segs.push(['obb', (a[0] + c[0]) / 2 + nx * D / 2 * u, (a[1] + c[1]) / 2 + nz * D / 2 * u, b.base, b.eave, len / 2, D / 2 * u, Math.cos(yaw), -Math.sin(yaw)]);
+  }
+  colinSkinEdges(G, S, b, (a, c) => !!court(a, c), (W, Hh, ppm, lenM, hM) => {   // the outer fronts: five floors of dressed stone
+    const [cv, x] = colinAshlar(W, Hh, ppm, '#e3d8bf', 0.5, 1.2), fl = hM / 5.3, n = Math.max(1, Math.round(lenM / 4.4)), bw = W / n;
+    x.fillStyle = 'rgba(110,95,70,0.3)'; for (let y = Hh; y > Hh - fl * ppm; y -= 0.5 * ppm) x.fillRect(0, y - 2, W, 2);                       // the rusticated base
+    x.fillStyle = '#f1e9d6'; for (let f = 1; f <= 5; f++) x.fillRect(0, Hh - f * fl * ppm - 0.2 * ppm, W, 0.4 * ppm); x.fillRect(0, 0, W, Hh - 5 * fl * ppm);
+    for (let k = 0; k < n; k++) { const cx = (k + 0.5) * bw; for (let f = 0; f < 5; f++) { const yb = Hh - (f * fl + 0.9) * ppm, h = (fl - 1.6) * ppm;
+      if (f === 0 || f === 4) colinArchWin(x, cx, 1.5 * ppm, yb, h, '#3b4246', '#f2ebda'); else { x.fillStyle = '#f2ebda'; x.fillRect(cx - 0.95 * ppm, yb - h - 3, 1.9 * ppm, h + 3); x.fillStyle = '#3b4246'; x.fillRect(cx - 0.75 * ppm, yb - h, 1.5 * ppm, h); }
+      if (f === 1) { x.fillStyle = '#d9cfba'; x.fillRect(cx - 1.1 * ppm, yb - 0.2 * ppm, 2.2 * ppm, 0.5 * ppm); } } }
+    x.fillStyle = '#efe6d1'; x.fillRect(0, 0, 0.9 * ppm, Hh); x.fillRect(W - 0.9 * ppm, 0, 0.9 * ppm, Hh);                                       // quoins at the ends
+    return cv; }, 10);
+}
+function colinPrefecture(G, S, b, segs) {
+  const F = colinBox(b.rings[0], S, 204.5), H = (b.eave - b.base) * S, K = colinKit(G, S, F, b.base, segs), W2 = F.hu * 2, D2 = F.hv * 2, CW = 13;
+  const stone = new THREE.MeshStandardMaterial({ color: 0xd2c6ae, roughness: 0.85 }), copper = new THREE.MeshStandardMaterial({ color: 0x5f8f7c, roughness: 0.55, metalness: 0.35 }), dark = new THREE.MeshStandardMaterial({ color: 0x3a3631, roughness: 0.7 });
+  const B0 = 1.6, G1 = 7.6, M1 = 15.4, E1 = 17.2, T1 = 22.4, C1 = 23.6;          // base, ground floor, main floor, entablature, top floor, cornice; the balustrade above, to the roof line
+  const front = (lenM, centre) => {
+    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), k = Wp / lenM, Hp = Math.round(H * k), [cv, x] = colinAshlar(Wp, Hp, k, '#cfc2a8', 0.55, 1.4), Y = (m) => Hp - m * k;
+    x.fillStyle = '#a99d88'; x.fillRect(0, Y(B0), Wp, B0 * k); x.fillStyle = 'rgba(90,75,55,0.3)'; for (let y = B0; y < G1; y += 0.6) x.fillRect(0, Y(y), Wp, 2);
+    x.fillStyle = '#ddd2bb'; x.fillRect(0, Y(G1 + 0.5), Wp, 0.5 * k); x.fillRect(0, Y(E1), Wp, (E1 - M1) * k); x.fillRect(0, Y(C1), Wp, (C1 - T1) * k);
+    x.fillStyle = 'rgba(90,75,55,0.35)'; x.fillRect(0, Y(E1 - 0.4), Wp, 2); x.fillRect(0, Y(C1 - 0.3), Wp, 3);
+    x.fillStyle = '#c9bca2'; x.fillRect(0, 0, Wp, Y(C1)); x.fillStyle = '#ddd3bd'; for (let t = 0; t < Wp; t += 0.42 * k) { x.beginPath(); x.ellipse(t + 0.21 * k, Y(C1 + 0.75), 0.13 * k, 0.55 * k, 0, 0, 7); x.fill(); }   // the balusters
+    x.fillRect(0, 0, Wp, Math.max(2, Y(H - 0.3)));
+    const n = Math.max(1, Math.round(lenM / 4.8)), bw = Wp / n, mid = Wp / 2;
+    for (let q = 0; q < n; q++) { const cx = (q + 0.5) * bw; if (centre && Math.abs(cx - mid) < CW / 2 * k) continue;
+      colinArchWin(x, cx, 1.7 * k, Y(B0 + 0.4), 4.3 * k, '#2f3538', '#e2d8c3');
+      x.fillStyle = '#e2d8c3'; x.fillRect(q * bw + 0.1 * k, Y(M1), 0.5 * k, (M1 - G1 - 0.5) * k); x.fillRect(cx - 1.15 * k, Y(G1 + 6.2), 2.3 * k, 5.2 * k); x.fillStyle = '#2f3538'; x.fillRect(cx - 0.9 * k, Y(G1 + 6.0), 1.8 * k, 4.8 * k);
+      x.fillStyle = '#e6dcc7'; x.beginPath(); if (q % 2) { x.moveTo(cx - 1.5 * k, Y(G1 + 6.3)); x.lineTo(cx, Y(G1 + 7.2)); x.lineTo(cx + 1.5 * k, Y(G1 + 6.3)); } else x.ellipse(cx, Y(G1 + 6.3), 1.5 * k, 0.7 * k, 0, Math.PI, 0); x.fill();
+      x.fillStyle = '#e2d8c3'; x.fillRect(cx - 0.95 * k, Y(E1 + 3.9), 1.9 * k, 3.3 * k); x.fillStyle = '#2f3538'; x.fillRect(cx - 0.75 * k, Y(E1 + 3.7), 1.5 * k, 2.9 * k); x.fillStyle = 'rgba(225,215,195,0.9)'; x.fillRect(q * bw + 0.1 * k, Y(T1), 0.4 * k, (T1 - E1) * k); }
+    return cv; };
+  for (const [s, along, centre] of [[1, true, true], [-1, true, false], [1, false, false], [-1, false, false]]) {      // the four fronts, a little before the jagged walls of the pack, and the cornice in relief
+    const lenM = along ? W2 : D2, m = new THREE.MeshStandardMaterial({ map: toTex(front(lenM, centre), true, false), roughness: 0.85 });
+    if (along) K.plane(lenM, H, 0, 0, s * (F.hv + 0.4), s > 0 ? 0 : Math.PI, m); else K.plane(lenM, H, s * (F.hu + 0.4), 0, 0, s * Math.PI / 2, m);
+    if (along) K.box(lenM + 1.4, 0.6, 1.2, 0, C1 - 0.6, s * (F.hv + 0.2), stone); else K.box(1.2, 0.6, lenM + 1.4, s * (F.hu + 0.2), C1 - 0.6, 0, stone); }
+  // the avant-corps of the front: a block out of the wall with its door, its balcony and its windows; then the dome and its lantern
+  const k = 14, HA = H + 3, ac = newCanvas(Math.round(CW * k), Math.round(HA * k)), x = ac.getContext('2d'), Y = (m) => ac.height - m * k, cx = ac.width / 2;
+  x.drawImage(colinAshlar(ac.width, ac.height, k, '#d4c7ad', 0.55, 1.4)[0], 0, 0); x.fillStyle = '#a99d88'; x.fillRect(0, Y(B0), ac.width, B0 * k);
+  for (const px of [1.2, 3.0, CW - 3.0, CW - 1.2]) { x.fillStyle = '#e3d9c4'; x.fillRect(px * k - 0.35 * k, Y(T1), 0.7 * k, (T1 - B0) * k); }
+  colinArchWin(x, cx, 3.0 * k, Y(B0), 5.8 * k, '#4a2f22', '#e3d9c4'); x.fillStyle = '#ddd2bb'; x.fillRect(cx - 3.2 * k, Y(G1 + 0.9), 6.4 * k, 0.6 * k);
+  colinArchWin(x, cx, 2.6 * k, Y(G1 + 1.2), 5.6 * k, '#2c3236', '#e3d9c4'); x.fillStyle = '#3a3631'; for (let t = -2.6; t <= 2.6; t += 0.35) x.fillRect(cx + t * k, Y(G1 + 1.9), 2, 0.8 * k); x.fillRect(cx - 2.7 * k, Y(G1 + 1.9), 5.4 * k, 3);
+  x.fillStyle = '#ddd2bb'; x.fillRect(0, Y(E1), ac.width, (E1 - M1) * k); colinArchWin(x, cx, 2.0 * k, Y(E1 + 0.6), 4.0 * k, '#2c3236', '#e3d9c4'); x.fillStyle = '#ddd2bb'; x.fillRect(0, Y(C1 + 0.2), ac.width, 1.4 * k);
+  x.fillStyle = '#e3d9c4'; x.beginPath(); x.ellipse(cx, Y(C1 + 1.4), 3.2 * k, 2.4 * k, 0, Math.PI, 0); x.fill(); x.fillStyle = 'rgba(90,75,55,0.4)'; x.beginPath(); x.ellipse(cx, Y(C1 + 1.4), 1.4 * k, 1.5 * k, 0, 0, 7); x.fill();
+  const zf = F.hv + 0.4; K.plane(CW, HA, 0, 0, zf + 1.2, 0, new THREE.MeshStandardMaterial({ map: toTex(ac, true, false), roughness: 0.85 })); K.box(CW, HA, 1.2, 0, 0, zf + 0.59, stone); K.solid(0, zf + 0.6, CW / 2, 0.8, 0, HA);
+  const zd = F.hv - 5.5; K.box(11, 3.2, 11, 0, H, zd, stone);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), copper); dome.scale.set(5.6, 5.4, 5.6); dome.position.set(0, H + 3.2, zd); dome.castShadow = true; K.g.add(dome);
+  K.box(3.2, 3.6, 3.2, 0, H + 8.0, zd, stone); for (const [dx, dz, ry] of [[0, 1.62, 0], [0, -1.62, Math.PI], [1.62, 0, Math.PI / 2], [-1.62, 0, -Math.PI / 2]]) { const c = new THREE.Mesh(new THREE.CircleGeometry(0.85, 20), dark); c.position.set(dx, H + 9.9, zd + dz); c.rotation.y = ry; K.g.add(c); }
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(1.9, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), copper); cap.scale.y = 0.8; cap.position.set(0, H + 11.6, zd); K.g.add(cap); K.col(0.08, 3.2, 0, H + 13, zd, dark);
+  K.solid(0, zd, 5.6, 5.6, H, H + 11);
 }
 
 /* === 41-ia.js === */
@@ -10482,6 +10574,273 @@ window.__tarpin = {
     else startGame();
   },
 };
+
+/* === 42-iles.js === */
+/* ------------------------------------------------------------------ the islands off Marseille, as far scenery of « Marseille global »
+   From the Vieux-Port, the Pharo, the Corniche and every height of the city one sees the Frioul (Ratonneau, Pomègues, Tiboulen, the port
+   between them behind the Digue de Berry) and the château d'If on its rock, 4 to 8 km out; the far relief of the districts stops 4 km from
+   their centres and the sea was empty there. Built from the IGN's open data by tools/pipeline/iles/mkiles.py (levels/global/iles*):
+   the LiDAR HD surface model on a grid of 6 m (the Frioul) and of 2 m (If), the aerial photograph draped on it, sea cells sunk 4 m under the
+   disc of the sea so that the coast is where the slope crosses it. The château d'If is built here, on the ground model: the square keep
+   round its court, the three round towers (the great tower Saint-Jaume to the north-west, 44 m above the sea), parapets and merlons;
+   sizes measured on the surface model at 50 cm, its look after pictures of Wikimedia Commons. Out of the level's walls: no collisions.
+   Each district of the level hangs a copy (shared geometry) under its own far relief, which a neighbour hides (districtGhost): only the
+   active district's copy shows. Where a district's far relief reaches the islands (Catalans, Corniche…), its cells there are sunk under the sea. */
+const ILES_SEA = [-8300, 400, -3900, 5050];                  // frame metres (x east, z south): all sea but the islands; the far relief is sunk there
+const ILES_TOWER_TOP = [44.2, 37.0, 35.4];                  // the tops of the towers of If (north-west, north-east, south-east), metres above the sea, from the surface model
+const iles = { load: null, grids: null, castle: null, S: 0 };
+function ilesOf(D) { const H = D && D.head; return !!H && (H.id === 'global' || (H.district && H.district.of === 'global')); }
+function ilesOff(Hd) { const o = Hd.district ? Hd.district.off : [0, 0]; return [o[0], -o[1]]; }      // the district's origin in the frame: east, south (metres)
+/* the far relief of a district of the level, before its sea is reckoned (farTower calls it): the cells over the islands' sea go under */
+function ilesSink(D) {
+  if (!ilesOf(D) || !D.ctx || !D.head.ctx) return; const C = D.head.ctx, m = C.n, [ox, oz] = ilesOff(D.head);
+  for (let r = 0; r < m; r++) { const z = oz - C.half + (r + 0.5) * C.cs; if (z < ILES_SEA[1] || z > ILES_SEA[3]) continue;
+    for (let c = 0; c < m; c++) { const x = ox - C.half + (c + 0.5) * C.cs; if (x > ILES_SEA[0] && x < ILES_SEA[2]) D.ctx[r * m + c] = 0; } }
+}
+function ilesFetch() {
+  if (!iles.load) iles.load = (async () => {
+    const pic = async (u, raw) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return createImageBitmap(await r.blob(), raw ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {}); };
+    const meta = await (await fetch('levels/global/iles.json')).json(), out = {};
+    for (const k of ['frioul', 'if']) { const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
+      const c = newCanvas(h.width, h.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(h, 0, 0); out[k] = { ...meta[k], px: g.getImageData(0, 0, h.width, h.height).data, photo: p }; h.close?.(); }
+    return { grids: out, castle: meta.castle };
+  })().catch((e) => { console.warn('îles :', e.message); return null; });
+  return iles.load;
+}
+/* one grid as a mesh, in frame metres / S, heights above the sea: cells with land at a corner only */
+function ilesMesh(Gd, S) {
+  const { nx, nz, cs, h0, q, box, px } = Gd, H = new Float32Array(nx * nz); for (let i = 0; i < nx * nz; i++) H[i] = h0 + q * px[i * 4];
+  const land = (i) => H[i] > h0 + 0.01, vid = new Int32Array(nx * nz).fill(-1), pos = [], uv = [], idx = [];
+  const v = (c, r) => { const i = r * nx + c; if (vid[i] < 0) { vid[i] = pos.length / 3; const x = box[0] + (c + 0.5) * cs, z = box[1] + (r + 0.5) * cs; let ux = x, uz = z; if (!land(i)) { let best = -1e9; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const rr = r + dr, cc = c + dc, j = rr * nx + cc; if (rr >= 0 && rr < nz && cc >= 0 && cc < nx && H[j] > best && land(j)) { best = H[j]; ux = box[0] + (cc + 0.5) * cs; uz = box[1] + (rr + 0.5) * cs; } } }      // under the water line a cliff takes the colour of the rock above it, not of the sea at its foot
+      pos.push(x / S, H[i] / S, z / S); uv.push((ux - box[0]) / (box[2] - box[0]), (uz - box[1]) / (box[3] - box[1])); } return vid[i]; };
+  for (let r = 0; r < nz - 1; r++) for (let c = 0; c < nx - 1; c++) { const a = r * nx + c; if (!(land(a) || land(a + 1) || land(a + nx) || land(a + nx + 1))) continue;
+    const A = v(c, r), B = v(c + 1, r), Cc = v(c, r + 1), Dd = v(c + 1, r + 1); idx.push(A, Cc, B, B, Cc, Dd); }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals(); geo.computeBoundingSphere();
+  const t = new THREE.Texture(Gd.photo); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true;
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: t, color: 0xd6d0c6, roughness: 1, metalness: 0 })); m.receiveShadow = false; m.castShadow = false;
+  m.userData.at = (x, z) => { const c = clamp(Math.round((x - box[0]) / cs - 0.5), 0, nx - 1), r = clamp(Math.round((z - box[1]) / cs - 0.5), 0, nz - 1); return H[r * nx + c]; };
+  return m;
+}
+/* the château d'If, in metres: keep and towers from the ground model up to the heights of the surface model */
+function ilesCastle(K, at, S) {
+  const g = new THREE.Group(), [x0, z0, x1, z1] = K.keep, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, W = x1 - x0, D = z1 - z0;
+  let gnd = 1e9; for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]]) gnd = Math.min(gnd, at(cx + dx * W * 0.4, cz + dz * D * 0.4)); gnd = Math.max(2, gnd - 1.5);
+  const [cv, x] = colinAshlar(512, 512, 12, '#dccfb3', 0.5, 1.1); x.fillStyle = 'rgba(95,80,55,0.10)'; for (let i = 0; i < 70; i++) x.fillRect(Math.random() * 512, Math.random() * 512, 20 + Math.random() * 60, 3 + Math.random() * 10);
+  const tex = toTex(cv, true), stone = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }), cap = new THREE.MeshStandardMaterial({ color: 0xd2c6ab, roughness: 0.95 }), dark = new THREE.MeshStandardMaterial({ color: 0x2e2a25, roughness: 1 });
+  const box = (w, h, d, px, py, pz, m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(px, py + h / 2, pz); g.add(o); return o; };
+  const top = 35.6, wt = 8.4, h = top - gnd;                                                               // the keep: four ranges round a court of some 12 by 13 m
+  box(W, h, wt, 0, gnd, -D / 2 + wt / 2, stone); box(W, h, wt, 0, gnd, D / 2 - wt / 2, stone); box(wt, h, D - 2 * wt, -W / 2 + wt / 2, gnd, 0, stone); box(wt, h, D - 2 * wt, W / 2 - wt / 2, gnd, 0, stone);
+  box(W - 2 * wt + 0.2, 0.4, D - 2 * wt + 0.2, 0, gnd + 2, 0, dark);
+  for (const [len, ax, px, pz] of [[W, 1, 0, -D / 2], [W, 1, 0, D / 2], [D, 0, -W / 2, 0], [D, 0, W / 2, 0]]) {          // parapet and merlons, the string course under them, the windows of the two floors
+    box(ax ? len + 0.6 : 0.8, 0.5, ax ? 0.8 : len + 0.6, px, top - 0.5, pz, cap);
+    const n = Math.round(len / 2.2); for (let i = 0; i < n; i++) { const t = -len / 2 + (i + 0.5) * len / n; if (i % 2) continue; box(ax ? 1.1 : 0.6, 1.1, ax ? 0.6 : 1.1, ax ? t : px, top, ax ? pz : t, cap); }
+    for (const fy of [top - 7, top - 13]) for (const t of [-len * 0.28, 0, len * 0.28]) box(ax ? 1.1 : 0.12, 1.7, ax ? 0.12 : 1.1, ax ? t : px + Math.sign(px) * 0.05, fy, ax ? pz + Math.sign(pz) * 0.05 : t, dark); }
+  K.towers.forEach(([tx, tz, r], k) => { const tt = ILES_TOWER_TOP[k], lx = tx - cx, lz = tz - cz;      // the towers: a slight batter, a corbelled parapet and its merlons
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.07, tt - gnd, 28), stone); body.position.set(lx, (tt + gnd) / 2, lz); g.add(body);
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.45, r + 0.2, 0.7, 28), cap); ring.position.set(lx, tt - 0.6, lz); g.add(ring);
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(r - 0.4, r - 0.4, 0.3, 28), cap); roof.position.set(lx, tt - 0.1, lz); g.add(roof);
+    const nm = Math.round(2 * Math.PI * r / 2.3); for (let i = 0; i < nm; i += 2) { const a = i / nm * Math.PI * 2, o = box(1.1, 1.1, 0.6, lx + Math.cos(a) * (r + 0.1), tt - 0.25, lz + Math.sin(a) * (r + 0.1), cap); o.rotation.y = -a + Math.PI / 2; }
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + 0.4, o = box(0.25, 1.6, 0.9, lx + Math.cos(a) * r * 1.02, tt - 9 - (i % 2) * 6, lz + Math.sin(a) * r * 1.02, dark); o.rotation.y = -a; } });
+  compactGroup(g); g.scale.setScalar(1 / S); g.position.set(cx / S, 0, cz / S); return g;
+}
+/* the islands under the far relief of district D, once its far relief is built (07-city.js) */
+function ilesAttach(D, far, S) {
+  if (!ilesOf(D)) return; const Hd = D.head;
+  ilesFetch().then((I) => {
+    if (!I || !far.parent) return;
+    if (!iles.grids || iles.S !== S) { iles.S = S; iles.grids = new THREE.Group(); const mf = ilesMesh(I.grids.frioul, S), mi = ilesMesh(I.grids['if'], S); iles.grids.add(mf, mi); iles.grids.add(ilesCastle(I.castle, mi.userData.at, S)); }
+    const [ox, oz] = ilesOff(Hd), g = iles.grids.clone(); g.position.set(-ox / S, -Hd.alt0 / S - far.position.y, -oz / S); g.name = 'iles'; far.add(g);
+  });
+}
+
+/* === 43-vie.js === */
+/* ------------------------------------------------------------------ people on the pavements, boats under sail in the bay (2 December 2026)
+   Marseille global had cars, trams, buses and ferries, and not a soul on foot; the open sea was empty but for the ferries.
+   - Walkers (`vie`): a pool round the camera on the streets of the active district (the same BD TOPO sections as the traffic): along
+     both kerbs of a street (half its width and 1.3 m out), in the middle of a lane too narrow for cars (the Panier, the steps), each at its
+     own pace, taking another street at a junction. More of them where Marseille walks (VIE_HOT: the Vieux-Port, the Canebière, Noailles,
+     the Cours Julien and la Plaine, the Panier, Castellane, the Prado beaches, the Vallon des Auffes, the Pointe Rouge), fewer elsewhere,
+     half as many at night. Three instanced meshes (legs, body, head: three draw calls), drawn only within 260 m of the camera and while
+     it is lower than 220 m over the ground, where a person is more than a pixel. No collisions: the drone flies through them.
+   - Sails (`voiles`): sailing yachts and a few motor boats out in the rade, between the coast and the islands and off the Prado beaches,
+     within some 2.6 km of the camera, on a reach to the wind of the sky (the mistral heels them more), tacking away from the coast (SEA_COAST, kept 250 m off) and from the
+     islands (42-iles.js); the motor boats leave a wake. Two to four draw calls for the whole bay. */
+const VIE = { n: LITE ? 140 : 460, near: 260, far: 320, top: 220 };
+// where people walk most: level axes of Marseille global (game units, as LIEUX), radius (game units), weight
+const VIE_HOT = [[-83, 76, 95, 1], [-20, 40, 70, 1], [10, 23, 60, 1], [40, 60, 40, 0.8], [97, 123, 40, 1], [151, 91, 45, 0.9], [-231, -49, 55, 0.8], [111, 326, 45, 0.8],
+  [-59, 1052, 140, 1], [-330, 50, 50, 0.7], [-560, 357, 35, 0.8], [-175, 1490, 90, 0.8], [-283, -32, 35, 0.6], [28.9, -122, 35, 0.7]];
+const vie = { key: '', col: null, g: null, legs: null, body: null, head: null, roads: [], nodes: null, ppl: [], shown: 0 };
+const _vm = new THREE.Matrix4(), _vq = new THREE.Quaternion(), _ve = new THREE.Euler(), _vp = new V3(), _vs = new V3(), _vc = new THREE.Color(), _vOpt = [], _v0 = new THREE.Matrix4().makeScale(0, 0, 0);
+const VIE_TOPS = [0xc23b31, 0x1f3f77, 0xf1efe8, 0x2b2b2b, 0x6d8f3a, 0xe0a526, 0x3a7ca5, 0x8a3b6b, 0xd9d4c5, 0x9b2226, 0x4f6d7a, 0xe76f51, 0x264653, 0xf4a261, 0xffffff, 0x5c4d7d];
+const VIE_LEGS = [0x2c3e57, 0x1d1f24, 0x3c4a63, 0x6b5a45, 0xd8cfbd, 0x2f2f33, 0x47506b, 0x8c7b62];
+const VIE_SKIN = [0xf1c8a5, 0xe0ac86, 0xc68a62, 0x9c6644, 0x6e4630, 0xf3d2b8, 0xb47b55];
+function vieHot(x, z) { let w = 0.16; for (const [hx, hz, r, k] of VIE_HOT) { const d = Math.hypot(x - hx, z - hz); if (d < r) w = Math.max(w, k * (1 - 0.5 * d / r)); } return w; }
+function vieNet() {                                                            // the streets of the active district, as the traffic has them, all widths
+  const V = vie, S = city.col.S, snap = 3 / S, key = (p) => Math.round(p[0] / snap) + ':' + Math.round(p[1] / snap), o = city.off; V.roads = []; V.nodes = new Map();
+  for (const r of city.data.head.roads || []) { if (r.pts.length < 2) continue; const cum = [0]; for (let k = 1; k < r.pts.length; k++) cum.push(cum[k - 1] + Math.hypot(r.pts[k][0] - r.pts[k - 1][0], r.pts[k][1] - r.pts[k - 1][1]));
+    const len = cum[cum.length - 1]; if (len < 6 / S) continue; const w = r.w || 5, mid = r.pts[r.pts.length >> 1];
+    const R = { p: r.pts, cum, len, w, a: key(r.pts[0]), b: key(r.pts[r.pts.length - 1]), mid, hot: vieHot(mid[0] + o.x, mid[1] + o.z) }, i = V.roads.push(R) - 1;
+    for (const [k, end] of [[R.a, 0], [R.b, 1]]) { let l = V.nodes.get(k); if (!l) V.nodes.set(k, l = []); l.push(i, end); } }
+}
+function viePlace(p, first) {                                                  // a walker on a street round the camera, out of the foreground once the game runs
+  const V = vie, S = city.col.S, o = city.off, cx = camera.position.x - o.x, cz = camera.position.z - o.z, lo = first ? 0 : 150 / S, hi = VIE.near / S;
+  for (let t = 0; t < 24; t++) { const i = (Math.random() * V.roads.length) | 0, R = V.roads[i], d = Math.hypot(R.mid[0] - cx, R.mid[1] - cz); if (d < lo || d > hi || Math.random() > R.hot) continue;
+    p.r = i; p.dir = Math.random() < 0.5 ? 1 : -1; p.s = Math.random() * R.len; p.on = true;
+    p.off = R.w >= 5.5 ? (Math.random() < 0.5 ? -1 : 1) * (R.w / 2 + 0.9 + Math.random() * 0.9) : (Math.random() - 0.5) * Math.max(0.4, R.w - 1.6); return; }
+  p.on = false;
+}
+function vieBuild() {
+  const V = vie, S = city.col.S, u = 1 / S, n = VIE.n; V.g = new THREE.Group(); scene.add(V.g);
+  const legs = mergeGeometries([new THREE.BoxGeometry(0.15, 0.86, 0.18).translate(-0.09, 0.43, 0), new THREE.BoxGeometry(0.15, 0.86, 0.18).translate(0.09, 0.43, 0)]).scale(u, u, u);
+  const body = mergeGeometries([new THREE.BoxGeometry(0.4, 0.6, 0.23).translate(0, 1.16, 0), new THREE.BoxGeometry(0.1, 0.58, 0.12).translate(-0.26, 1.15, 0), new THREE.BoxGeometry(0.1, 0.58, 0.12).translate(0.26, 1.15, 0)]).scale(u, u, u);
+  const head = new THREE.SphereGeometry(0.12, 8, 6).translate(0, 1.6, 0).scale(u, u, u), mat = () => new THREE.MeshStandardMaterial({ roughness: 0.85 });
+  V.legs = new THREE.InstancedMesh(legs, mat(), n); V.body = new THREE.InstancedMesh(body, mat(), n); V.head = new THREE.InstancedMesh(head, mat(), n);
+  V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ r: 0, dir: 1, s: 0, off: 0, on: false, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
+    V.legs.setColorAt(i, _vc.set(VIE_LEGS[(Math.random() * VIE_LEGS.length) | 0])); V.body.setColorAt(i, _vc.set(VIE_TOPS[(Math.random() * VIE_TOPS.length) | 0])); V.head.setColorAt(i, _vc.set(VIE_SKIN[(Math.random() * VIE_SKIN.length) | 0])); }
+  for (const m of [V.legs, V.body, V.head]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.instanceColor.needsUpdate = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); m.userData.noAO = true; V.g.add(m); }
+}
+function vieLeave() { const V = vie; if (V.g) { disposeTree(V.g); scene.remove(V.g); } V.g = null; V.col = null; V.ppl = []; V.roads = []; }
+function vieUpdate(dt) {
+  const V = vie, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
+  if (key !== V.key) { V.key = key; vieLeave(); } if (!key) return;
+  if (!V.g) vieBuild();
+  if (V.col !== city.col) { V.col = city.col; vieNet(); for (const p of V.ppl) viePlace(p, true); }
+  const S = city.col.S, u = 1 / S, o = city.off, cam = camera.position, high = (cam.y - city.col.groundAt(cam.x - o.x, cam.z - o.z) - o.y) * S > VIE.top;
+  V.g.visible = !high && V.roads.length > 0; if (!V.g.visible) return;
+  const step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', far2 = (VIE.far * u) ** 2, night = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].night > 0.5, t = performance.now() * 0.001;
+  for (let i = 0; i < V.ppl.length; i++) {
+    const p = V.ppl[i]; if (night && p.night) { V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    if (!p.on) { if (moving && Math.random() < step * 2) viePlace(p, false); if (!p.on) { V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; } }
+    let R = V.roads[p.r];
+    if (moving) { p.s += p.dir * p.v * u * step;
+      if (p.s <= 0 || p.s >= R.len) { const l = V.nodes.get(p.dir > 0 ? R.b : R.a); _vOpt.length = 0; if (l) for (let k = 0; k < l.length; k += 2) if (l[k] !== p.r) _vOpt.push(k);
+        if (_vOpt.length && Math.random() < 0.85) { const k = _vOpt[(Math.random() * _vOpt.length) | 0], R2 = V.roads[l[k]]; p.r = l[k]; p.dir = l[k + 1] ? -1 : 1; p.s = p.dir > 0 ? 0 : R2.len; if ((R2.w >= 5.5) !== (R.w >= 5.5)) p.off = R2.w >= 5.5 ? Math.sign(p.off || 1) * (R2.w / 2 + 1.3) : 0; R = R2; }
+        else { p.dir = -p.dir; p.s = clamp(p.s, 0, R.len); } } }
+    let k = 1; while (k < R.cum.length - 1 && R.cum[k] < p.s) k++; const a = R.p[k - 1], b = R.p[k], sl = R.cum[k] - R.cum[k - 1] || 1e-6, f = clamp((p.s - R.cum[k - 1]) / sl, 0, 1), tx = (b[0] - a[0]) / sl, tz = (b[1] - a[1]) / sl;
+    const lx = a[0] + (b[0] - a[0]) * f - tz * p.off * u, lz = a[1] + (b[1] - a[1]) * f + tx * p.off * u, x = lx + o.x, z = lz + o.z, dx = x - cam.x, dz = z - cam.z;
+    if (dx * dx + dz * dz > far2) { p.on = false; V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    const y = city.col.groundAt(lx, lz) + o.y, w = t * p.v * 5.2 + p.ph, bob = Math.abs(Math.sin(w)) * 0.035 * u, yaw = Math.atan2(tx * p.dir, tz * p.dir);
+    _vq.setFromEuler(_ve.set(0, yaw, Math.sin(w) * 0.035)); _vs.set(1, p.h, 1);
+    _vm.compose(_vp.set(x, y, z), _vq, _vs); V.legs.setMatrixAt(i, _vm); _vm.compose(_vp.set(x, y + bob, z), _vq, _vs); V.body.setMatrixAt(i, _vm); V.head.setMatrixAt(i, _vm);
+  }
+  for (const m of [V.legs, V.body, V.head]) m.instanceMatrix.needsUpdate = true;
+}
+
+/* ---- sails in the bay: level frame, metres */
+const VOILES = { n: LITE ? 12 : 30, motor: 0.2, box: [-9000, -3500, -1200, 9500], near: [250, 2600], far: 3600 };          // box: the frame metres they may sail in; near: where one is put round the camera
+const voiles = { key: '', g: null, hull: null, sail: null, wake: null, boats: [], t: 0 };
+function voilesSea(x, z) {                                                     // open water, 250 m off the mainland and 120 m off the islands
+  if (x < VOILES.box[0] || x > VOILES.box[2] || z < VOILES.box[1] || z > VOILES.box[3]) return false;
+  const P = SEA_COAST; let inside = false; for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) { const xi = P[i] * 100, zi = P[i + 1] * 100, xj = P[j] * 100, zj = P[j + 1] * 100;
+    if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
+    const ex = xj - xi, ez = zj - zi, L = ex * ex + ez * ez || 1, q = clamp(((x - xi) * ex + (z - zi) * ez) / L, 0, 1); if (Math.hypot(x - xi - ex * q, z - zi - ez * q) < 250) return false; }
+  if (inside) return false;
+  if (iles.grids) for (const m of iles.grids.children) { const at = m.userData.at; if (!at) continue; for (const [dx, dz] of [[0, 0], [120, 0], [-120, 0], [0, 120], [0, -120]]) if (at(x + dx, z + dz) > -1) return false; }
+  else if (x > -8300 && x < -3900 && z > 400 && z < 5050) return false;
+  return true;
+}
+function voilesBuild() {
+  const V = voiles, S = city.col.S, u = 1 / S, n = VOILES.n; V.g = new THREE.Group(); scene.add(V.g);
+  const sh = new THREE.Shape(); sh.moveTo(-0.5, -0.15); sh.lineTo(-0.5, 0.15); sh.quadraticCurveTo(0.1, 0.2, 0.5, 0); sh.quadraticCurveTo(0.1, -0.2, -0.5, -0.15);
+  const hull = new THREE.ExtrudeGeometry(sh, { depth: 0.12, bevelEnabled: false, curveSegments: 5 }); hull.rotateX(-Math.PI / 2); hull.translate(0, -0.05, 0);       // a hull 1 long, its deck 0.07 over the water: scaled by the boat's length
+  const sail = new THREE.BufferGeometry(); sail.setAttribute('position', new THREE.Float32BufferAttribute([0.06, 0.1, 0, -0.34, 0.12, 0, 0.06, 1.25, 0, 0.1, 0.1, 0, 0.48, 0.08, 0, 0.1, 1.05, 0], 3)); sail.computeVertexNormals();   // the mainsail behind the mast, the jib before it; height 1.25 boat lengths
+  V.hull = new THREE.InstancedMesh(hull, new THREE.MeshStandardMaterial({ roughness: 0.4 }), n); V.sail = new THREE.InstancedMesh(sail, new THREE.MeshStandardMaterial({ color: 0xf6f3ea, roughness: 0.7, side: THREE.DoubleSide }), n);
+  const wc = newCanvas(32, 128), w = wc.getContext('2d'), gr = w.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); w.fillStyle = gr; w.beginPath(); w.moveTo(14, 0); w.lineTo(18, 0); w.lineTo(32, 128); w.lineTo(0, 128); w.fill();
+  const wake = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5); V.wake = new THREE.InstancedMesh(wake, new THREE.MeshBasicMaterial({ map: toTex(wc, true, false), transparent: true, depthWrite: false, fog: true }), n);
+  V.boats = []; for (let i = 0; i < n; i++) { const motor = i < n * VOILES.motor; V.boats.push({ x: 0, z: 0, yaw: 0, motor, len: motor ? 8 + Math.random() * 6 : 9 + Math.random() * 7, v: motor ? 7 + Math.random() * 5 : 2.2 + Math.random() * 1.6, on: false, chk: 0, ph: Math.random() * 6.28 });
+    V.hull.setColorAt(i, _vc.set(motor ? [0xffffff, 0xf0f0f0, 0x1d2f4f][i % 3] : [0xffffff, 0xf4f1e8, 0x1d2f4f, 0xffffff, 0x8f1d1d][i % 5])); }
+  for (const m of [V.hull, V.sail, V.wake]) { m.frustumCulled = false; m.castShadow = false; m.receiveShadow = m !== V.wake; m.userData.noAO = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); V.g.add(m); } V.hull.instanceColor.needsUpdate = true; V.wake.renderOrder = 2;
+}
+function voilesUpdate(dt) {
+  const V = voiles, key = world.cityId === 'global' && city.data ? 'global' : '';
+  if (key !== V.key) { V.key = key; if (V.g) { disposeTree(V.g); scene.remove(V.g); V.g = null; } } if (!key) return;
+  if (!V.g) voilesBuild();
+  const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), sea = (-0.45 - city.data.head.alt0) / S + city.off.y, W = amb.uni.uWindDir.value, P = amb.on ? AMBIANCES[amb.id] : null, wind = P ? P.wind : 0.3, t = (V.t += step);
+  const night = P && P.night > 0.5, storm = P && P.storm, cx = camera.position.x * S, cz = camera.position.z * S;
+  for (let i = 0; i < V.boats.length; i++) {
+    const b = V.boats[i];
+    if (b.on && Math.hypot(b.x - cx, b.z - cz) > VOILES.far) b.on = false;                       // left far behind: it sails again somewhere round the camera
+    if (!b.on) { for (let k = 0; k < 12; k++) { const r = VOILES.near[0] + Math.random() * (VOILES.near[1] - VOILES.near[0]), a = Math.random() * 6.28, x = cx + r * Math.cos(a), z = cz + r * Math.sin(a); if (!voilesSea(x, z)) continue;
+        const wa = Math.atan2(W.x, W.y); b.x = x; b.z = z; b.yaw = b.motor ? Math.random() * 6.28 : wa + (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.8); b.on = true; b.chk = 0; break; } }
+    if (!b.on || storm || (night && !b.motor)) { V.hull.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _v0); V.wake.setMatrixAt(i, _v0); continue; }       // nobody sails in a storm, nor at night
+    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), v = b.motor ? b.v : b.v * (0.6 + 0.6 * Math.min(1.5, wind));
+    b.x += fx * v * step; b.z += fz * v * step;
+    if ((b.chk -= step) <= 0) { b.chk = 1; if (!voilesSea(b.x + fx * 120, b.z + fz * 120)) { b.yaw += Math.PI + (Math.random() - 0.5) * 0.8; if (!voilesSea(b.x, b.z)) b.on = false; } }       // about, away from the coast
+    const heel = b.motor ? 0 : clamp(wind, 0.2, 1.4) * 0.22 * Math.sign(Math.sin(b.yaw - Math.atan2(W.x, W.y)) || 1), roll = Math.sin(t * 1.3 + b.ph) * 0.03, pitch = Math.sin(t * 0.9 + b.ph * 2) * 0.02;
+    _vq.setFromEuler(_ve.set(pitch, b.yaw - Math.PI / 2, heel + roll, 'YXZ')); const L = b.len * u;
+    _vm.compose(_vp.set(b.x * u, sea, b.z * u), _vq, _vs.set(L, L, L)); V.hull.setMatrixAt(i, _vm);
+    if (b.motor) { V.sail.setMatrixAt(i, _v0); _vq.setFromEuler(_ve.set(0, b.yaw + Math.PI, 0)); _vm.compose(_vp.set((b.x - fx * b.len * 0.45) * u, sea + 0.06 * u, (b.z - fz * b.len * 0.45) * u), _vq, _vs.set(b.len * 0.7 * u, 1, b.len * 4 * u)); V.wake.setMatrixAt(i, _vm); }
+    else { V.wake.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _vm); }
+  }
+  for (const m of [V.hull, V.sail, V.wake]) m.instanceMatrix.needsUpdate = true;
+}
+
+/* === 44-meteo.js === */
+/* ------------------------------------------------------------------ the real weather of Marseille, now (2 December 2026)
+   A choice of the menu's « Ambiance »: « Météo réelle · Marseille maintenant ». The sky of the flight is chosen from the weather
+   that Open-Meteo gives for the Vieux-Port at this moment (open data of the national weather services, CC BY 4.0, no key, read
+   straight from the browser): night after sunset, the storm with thunder or real rain, the mistral when the wind comes from the north-west
+   quarter at 30 km/h and more, dawn just after sunrise, the golden hour before sunset, plain day otherwise. The wind's real direction
+   turns the trees, the rain, the dust and the sails; under the mistral its real speed is what pushes the drone and what the display reads;
+   on a clear day the clouds follow the real cover. The answer is kept 15 minutes on the device; without network the last one is used,
+   and with none at all the sky is the plain day until it comes. The presets of 15-ambiance.js are changed in place and put back
+   when another choice is made. */
+const METEO = { LAT: 43.2965, LON: 5.3698, TTL: 15 * 60e3, KEY: 'drone-bureau-meteo-reelle',
+  URL: 'https://api.open-meteo.com/v1/forecast?latitude=43.2965&longitude=5.3698&current=temperature_2m,weather_code,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,is_day&daily=sunrise,sunset&timezone=Europe%2FParis&forecast_days=1&wind_speed_unit=kmh' };
+const meteo = { data: null, busy: null, base: null, id: null };
+
+/* the answer, from the device if it is fresh, else from Open-Meteo; when it arrives late and the real weather is still chosen, the sky changes */
+function meteoLoad() {
+  try { const s = JSON.parse(store.get(METEO.KEY) || 'null'); meteo.data = s && s.current ? s : null; } catch { meteo.data = null; }     // the device's copy is the one that counts
+  if (meteo.busy || (meteo.data && Date.now() - meteo.data.at < METEO.TTL)) return meteo.busy || Promise.resolve(meteo.data);
+  meteo.busy = fetch(METEO.URL, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+    meteo.busy = null; if (!j || !j.current) return meteo.data;
+    j.at = Date.now(); meteo.data = j; store.set(METEO.KEY, JSON.stringify(j));
+    if (settings.ambChoice === 'reel' && settings.weather) setAmbiance(meteoAmbiance());
+    return j;
+  }).catch(() => { meteo.busy = null; return meteo.data; });
+  return meteo.busy;
+}
+
+/* which preset; and the presets set to the real wind and clouds */
+function meteoPick(c, d, off) {
+  const t = Date.now(), at = (s) => (s ? Date.parse(s + 'Z') - (off || 0) * 1e3 : NaN), rise = at(d && d.sunrise && d.sunrise[0]), set = at(d && d.sunset && d.sunset[0]);
+  const code = c.weather_code | 0, rain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82), from = c.wind_direction_10m, kmh = c.wind_speed_10m || 0, gust = c.wind_gusts_10m || 0;
+  if (code >= 95) return 'orage';                                                    // thunder, day or night
+  if (!c.is_day) return 'nuit';
+  if (rain && (c.precipitation || 0) >= 1) return 'orage';
+  if ((from >= 270 || from <= 20) && (kmh >= 30 || gust >= 55)) return 'mistral';
+  if (t - rise >= 0 && t - rise < 75 * 60e3) return 'aube';
+  if (set - t >= 0 && set - t < 100 * 60e3) return 'doree';
+  return 'jour';
+}
+function meteoAmbiance() {
+  meteoLoad(); const j = meteo.data; meteoReset(); if (!j) return 'jour';
+  const c = j.current, U = amb.uni.uWindDir.value, b = (c.wind_direction_10m || 0) * DEG, id = meteoPick(c, j.daily, j.utc_offset_seconds);
+  meteo.base = { dir: U.clone(), mistral: AMBIANCES.mistral.wind, sun: AMBIANCES.jour.sun, cloud: ['aube', 'jour', 'doree'].map((k) => AMBIANCES[k].cloud[0]) };
+  AMBIANCES.jour.sun = meteoSun(new Date());                                             // plain day: the sun where it stands now
+  U.set(-Math.sin(b), Math.cos(b));                                                     // the direction the wind blows to: x east, z south
+  AMBIANCES.mistral.wind = clamp(Math.max(c.wind_speed_10m || 0, (c.wind_gusts_10m || 0) * 0.7) / VENT.KMH, 0.5, 1.8);
+  const cov = clamp((c.cloud_cover || 0) / 100, 0, 1); for (const k of ['aube', 'jour', 'doree']) AMBIANCES[k].cloud[0] = 0.04 + 0.62 * cov;
+  meteo.id = id; return id;
+}
+function meteoReset() {
+  const B = meteo.base; if (!B) return; meteo.base = null;
+  amb.uni.uWindDir.value.copy(B.dir); AMBIANCES.mistral.wind = B.mistral; AMBIANCES.jour.sun = B.sun; ['aube', 'jour', 'doree'].forEach((k, i) => (AMBIANCES[k].cloud[0] = B.cloud[i]));
+}
+/* where the sun stands over Marseille at a given time: [azimuth from the north, clockwise; elevation], degrees, to a degree or so */
+function meteoSun(t) {
+  const n = (t - Date.UTC(t.getUTCFullYear(), 0, 0)) / 864e5, dec = -23.44 * Math.cos(2 * Math.PI / 365 * (n + 10)) * DEG, phi = METEO.LAT * DEG;
+  const H = (15 * (t.getUTCHours() + t.getUTCMinutes() / 60 + METEO.LON / 15 - 12)) * DEG;
+  const el = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H)), az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(dec) * Math.cos(phi)) / DEG + 180;
+  return [az, Math.max(12, el / DEG)];
+}
+/* the line of the menu */
+function meteoLabel() {
+  const j = meteo.data; if (!j) return 'Météo réelle · Marseille maintenant';
+  const c = j.current, v = Math.round(c.wind_speed_10m || 0), from = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(((c.wind_direction_10m || 0) % 360) / 45) % 8];
+  return `Météo réelle · ${Math.round(c.temperature_2m)} °C, vent ${from} ${v} km/h`;
+}
 
 /* === 45-acro.js === */
 /* ------------------------------------------------------------------ the acro mode, built as a quad is built (free; settings in 38-pro.js)

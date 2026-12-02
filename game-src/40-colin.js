@@ -9,7 +9,7 @@
      roof were read on a satellite view (looked at, not copied): from the north end, the stage wall, the gymnasium some 45 m in, the lifts and
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
-const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] } };
+const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673, hoteldieu: 24714, prefecture: 24689 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
   for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
@@ -31,6 +31,8 @@ function colinExtras(D, G, S, Bs, segs) {
   if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); }
   if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); }
   if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); }
+  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) colinHotelDieu(G, S, b, segs); }
+  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) colinPrefecture(G, S, b, segs); }
   if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
@@ -682,4 +684,91 @@ function colinSilo(G, S, b, segs) {
   slab(-50, -38, 14, 24, 0, 15, rust);
   const sc = newCanvas(256, 256), s2 = sc.getContext('2d'); s2.fillStyle = '#f4f2ee'; s2.fillRect(0, 0, 256, 256); s2.fillStyle = '#c8202f'; s2.fillRect(28, 60, 60, 60); s2.fillStyle = '#c8202f'; s2.font = 'bold 92px sans-serif'; s2.fillText('silo', 96, 150); s2.fillStyle = '#555'; s2.font = '22px sans-serif'; s2.fillText('VILLE DE MARSEILLE', 30, 210);
   K.plane(6, 6, -44, 7.5, 24.08, 0, new THREE.MeshStandardMaterial({ map: toTex(sc, true, false), roughness: 0.6 }));
+}
+
+/* ------------------------------------------------------------------ the Hôtel-Dieu and the Préfecture, 2 December 2026 (evening)
+   Two great stone buildings of the centre that the pack drew as plain extrusions, both seen from the whole Vieux-Port.
+   - The Hôtel-Dieu (an InterContinental hotel since 2013; building 24714, 24 m), the U above the quai du Port, open to the south: on the
+     walls round its court (HD_COURT, metres of the centre, x east, z south) three tiers of round arches and an attic of smaller ones cut
+     out of a cream limestone skin 2.6 m before the wall, gallery floors between, one OBB per wall; the outer fronts in dressed stone, five
+     floors, string courses, arched windows on the lowest and the top floor, quoins. After two pictures of Wikimedia Commons (Benoît
+     Prieur, CC0, November 2022; Fred Romero, CC BY 2.0, December 2014), looked at, nothing copied.
+   - The Préfecture des Bouches-du-Rhône (building 24689, 26 m; front on place Félix-Baret, to the north-north-west): on its four fronts
+     the rusticated base, the arched windows of the ground floor, the tall windows of the main floor under pediments (triangular and
+     curved in turn) between pilasters, the entablature, the top floor, the cornice (in relief) and the balustrade; in the middle of the
+     front the avant-corps with its arched door, its balcony and its windows, and over the roof the green copper dome with its clock
+     lantern (both collide). The pack's outline is jagged (244 points): the fronts are set on its turned box. After a picture of
+     Wikimedia Commons (Mike is Michi, CC BY-SA 4.0, March 2026), looked at, nothing copied. */
+const HD_COURT = [[-759.5, -63], [-701, -64], [-699, -12], [-758, -12]];
+function colinHotelDieu(G, S, b, segs) {
+  const u = 1 / S, R = b.rings[0], n = R.length, hW = b.eave - b.base, H = hW * S, D = 2.6, CR = HD_COURT.map((p) => [p[0] * u, p[1] * u]);
+  const L1 = H * 0.3, L2 = H * 0.54, L3 = H * 0.78, L4 = H * 0.95, stone = new THREE.MeshStandardMaterial({ color: 0xe9dfc8, roughness: 0.85 });
+  const court = (a, c) => { const dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz); let nx = dz / len, nz = -dx / len; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
+    return colinInside(CR, (a[0] + c[0]) / 2 + nx * 1.5 * u, (a[1] + c[1]) / 2 + nz * 1.5 * u) ? [nx, nz, len] : null; };
+  for (let i = 0; i < n; i++) {                                                     // the galleries round the court
+    const a = R[i], c = R[(i + 1) % n], w = court(a, c); if (!w) continue; const [nx, nz, len] = w, lenM = len * S; if (lenM < 6) continue;
+    const yaw = Math.atan2(nx, nz), g = new THREE.Group(); g.scale.setScalar(u); g.position.set((a[0] + c[0]) / 2, b.base, (a[1] + c[1]) / 2); g.rotation.y = yaw; G.add(g);
+    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), Hp = Math.min(1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.2)), bw = Wp / bays, Y = (m) => Hp - m * k;
+    const tiers = [[0, L1, 0.74], [L1, L2, 0.7], [L2, L3, 0.7], [L3, L4, 0.42]];
+    const [bc, bx] = colinAshlar(Wp, Hp, k, '#9d927d', 0.45, 1.1);                     // the back wall of the loggias, in their shade: a tall window in each bay, the darker shade under the vaults
+    for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1, f] of tiers) { bx.fillStyle = 'rgba(80,65,45,0.4)'; bx.fillRect(q * bw, Y(y1), bw, 1.2 * k);
+      if (f > 0.5) { bx.fillStyle = '#efe6d3'; bx.fillRect(cx - 0.8 * k, Y(y0 + 3.4), 1.6 * k, 3.2 * k); bx.fillStyle = '#39424a'; bx.fillRect(cx - 0.65 * k, Y(y0 + 3.3), 1.3 * k, 3.1 * k); } } }
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(lenM, H), new THREE.MeshStandardMaterial({ map: toTex(bc, true, false), roughness: 0.9 })); back.position.set(0, H / 2, 0.06); back.receiveShadow = true; g.add(back);
+    const fc = newCanvas(Wp, Hp), f = fc.getContext('2d'); f.drawImage(colinAshlar(Wp, Hp, k, '#ece3cd', 0.5, 1.2)[0], 0, 0);
+    f.fillStyle = '#f3ecdc'; for (const y of [L1, L2, L3, L4]) f.fillRect(0, Y(y + 0.35), Wp, 0.7 * k); f.fillRect(0, 0, Wp, Y(L4) + 2);            // string courses, the cornice above the attic
+    f.fillStyle = 'rgba(120,100,70,0.3)'; for (let q = 0; q <= bays; q++) f.fillRect(q * bw - 0.25 * k, Y(L4), 0.5 * k, L4 * k);                   // the piers
+    f.globalCompositeOperation = 'destination-out'; f.fillStyle = '#000';
+    for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1, fr] of tiers) { const w2 = bw * fr, r = w2 / 2, top = Y(y1 - 0.6), bot = Y(y0 + (y0 ? 1.1 : 0));
+      f.beginPath(); f.moveTo(cx - r, bot); f.lineTo(cx - r, top + r); f.arc(cx, top + r, r, Math.PI, 0); f.lineTo(cx + r, bot); f.fill(); } }
+    const fr = new THREE.Mesh(new THREE.PlaneGeometry(lenM, H), new THREE.MeshStandardMaterial({ map: toTex(fc, true, false), roughness: 0.85, alphaTest: 0.5, side: THREE.DoubleSide })); fr.position.set(0, H / 2, D); fr.castShadow = fr.receiveShadow = true; g.add(fr);
+    for (const y of [L1, L2, L3, L4]) { const s = new THREE.Mesh(new THREE.BoxGeometry(lenM, 0.35, D), stone); s.position.set(0, y - 0.17, D / 2); s.castShadow = s.receiveShadow = true; g.add(s); }
+    const top = new THREE.Mesh(new THREE.BoxGeometry(lenM, H - L4 + 0.1, D + 0.3), stone); top.position.set(0, L4 + (H - L4) / 2, D / 2 + 0.15); top.castShadow = true; g.add(top);
+    segs.push(['obb', (a[0] + c[0]) / 2 + nx * D / 2 * u, (a[1] + c[1]) / 2 + nz * D / 2 * u, b.base, b.eave, len / 2, D / 2 * u, Math.cos(yaw), -Math.sin(yaw)]);
+  }
+  colinSkinEdges(G, S, b, (a, c) => !!court(a, c), (W, Hh, ppm, lenM, hM) => {   // the outer fronts: five floors of dressed stone
+    const [cv, x] = colinAshlar(W, Hh, ppm, '#e3d8bf', 0.5, 1.2), fl = hM / 5.3, n = Math.max(1, Math.round(lenM / 4.4)), bw = W / n;
+    x.fillStyle = 'rgba(110,95,70,0.3)'; for (let y = Hh; y > Hh - fl * ppm; y -= 0.5 * ppm) x.fillRect(0, y - 2, W, 2);                       // the rusticated base
+    x.fillStyle = '#f1e9d6'; for (let f = 1; f <= 5; f++) x.fillRect(0, Hh - f * fl * ppm - 0.2 * ppm, W, 0.4 * ppm); x.fillRect(0, 0, W, Hh - 5 * fl * ppm);
+    for (let k = 0; k < n; k++) { const cx = (k + 0.5) * bw; for (let f = 0; f < 5; f++) { const yb = Hh - (f * fl + 0.9) * ppm, h = (fl - 1.6) * ppm;
+      if (f === 0 || f === 4) colinArchWin(x, cx, 1.5 * ppm, yb, h, '#3b4246', '#f2ebda'); else { x.fillStyle = '#f2ebda'; x.fillRect(cx - 0.95 * ppm, yb - h - 3, 1.9 * ppm, h + 3); x.fillStyle = '#3b4246'; x.fillRect(cx - 0.75 * ppm, yb - h, 1.5 * ppm, h); }
+      if (f === 1) { x.fillStyle = '#d9cfba'; x.fillRect(cx - 1.1 * ppm, yb - 0.2 * ppm, 2.2 * ppm, 0.5 * ppm); } } }
+    x.fillStyle = '#efe6d1'; x.fillRect(0, 0, 0.9 * ppm, Hh); x.fillRect(W - 0.9 * ppm, 0, 0.9 * ppm, Hh);                                       // quoins at the ends
+    return cv; }, 10);
+}
+function colinPrefecture(G, S, b, segs) {
+  const F = colinBox(b.rings[0], S, 204.5), H = (b.eave - b.base) * S, K = colinKit(G, S, F, b.base, segs), W2 = F.hu * 2, D2 = F.hv * 2, CW = 13;
+  const stone = new THREE.MeshStandardMaterial({ color: 0xd2c6ae, roughness: 0.85 }), copper = new THREE.MeshStandardMaterial({ color: 0x5f8f7c, roughness: 0.55, metalness: 0.35 }), dark = new THREE.MeshStandardMaterial({ color: 0x3a3631, roughness: 0.7 });
+  const B0 = 1.6, G1 = 7.6, M1 = 15.4, E1 = 17.2, T1 = 22.4, C1 = 23.6;          // base, ground floor, main floor, entablature, top floor, cornice; the balustrade above, to the roof line
+  const front = (lenM, centre) => {
+    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), k = Wp / lenM, Hp = Math.round(H * k), [cv, x] = colinAshlar(Wp, Hp, k, '#cfc2a8', 0.55, 1.4), Y = (m) => Hp - m * k;
+    x.fillStyle = '#a99d88'; x.fillRect(0, Y(B0), Wp, B0 * k); x.fillStyle = 'rgba(90,75,55,0.3)'; for (let y = B0; y < G1; y += 0.6) x.fillRect(0, Y(y), Wp, 2);
+    x.fillStyle = '#ddd2bb'; x.fillRect(0, Y(G1 + 0.5), Wp, 0.5 * k); x.fillRect(0, Y(E1), Wp, (E1 - M1) * k); x.fillRect(0, Y(C1), Wp, (C1 - T1) * k);
+    x.fillStyle = 'rgba(90,75,55,0.35)'; x.fillRect(0, Y(E1 - 0.4), Wp, 2); x.fillRect(0, Y(C1 - 0.3), Wp, 3);
+    x.fillStyle = '#c9bca2'; x.fillRect(0, 0, Wp, Y(C1)); x.fillStyle = '#ddd3bd'; for (let t = 0; t < Wp; t += 0.42 * k) { x.beginPath(); x.ellipse(t + 0.21 * k, Y(C1 + 0.75), 0.13 * k, 0.55 * k, 0, 0, 7); x.fill(); }   // the balusters
+    x.fillRect(0, 0, Wp, Math.max(2, Y(H - 0.3)));
+    const n = Math.max(1, Math.round(lenM / 4.8)), bw = Wp / n, mid = Wp / 2;
+    for (let q = 0; q < n; q++) { const cx = (q + 0.5) * bw; if (centre && Math.abs(cx - mid) < CW / 2 * k) continue;
+      colinArchWin(x, cx, 1.7 * k, Y(B0 + 0.4), 4.3 * k, '#2f3538', '#e2d8c3');
+      x.fillStyle = '#e2d8c3'; x.fillRect(q * bw + 0.1 * k, Y(M1), 0.5 * k, (M1 - G1 - 0.5) * k); x.fillRect(cx - 1.15 * k, Y(G1 + 6.2), 2.3 * k, 5.2 * k); x.fillStyle = '#2f3538'; x.fillRect(cx - 0.9 * k, Y(G1 + 6.0), 1.8 * k, 4.8 * k);
+      x.fillStyle = '#e6dcc7'; x.beginPath(); if (q % 2) { x.moveTo(cx - 1.5 * k, Y(G1 + 6.3)); x.lineTo(cx, Y(G1 + 7.2)); x.lineTo(cx + 1.5 * k, Y(G1 + 6.3)); } else x.ellipse(cx, Y(G1 + 6.3), 1.5 * k, 0.7 * k, 0, Math.PI, 0); x.fill();
+      x.fillStyle = '#e2d8c3'; x.fillRect(cx - 0.95 * k, Y(E1 + 3.9), 1.9 * k, 3.3 * k); x.fillStyle = '#2f3538'; x.fillRect(cx - 0.75 * k, Y(E1 + 3.7), 1.5 * k, 2.9 * k); x.fillStyle = 'rgba(225,215,195,0.9)'; x.fillRect(q * bw + 0.1 * k, Y(T1), 0.4 * k, (T1 - E1) * k); }
+    return cv; };
+  for (const [s, along, centre] of [[1, true, true], [-1, true, false], [1, false, false], [-1, false, false]]) {      // the four fronts, a little before the jagged walls of the pack, and the cornice in relief
+    const lenM = along ? W2 : D2, m = new THREE.MeshStandardMaterial({ map: toTex(front(lenM, centre), true, false), roughness: 0.85 });
+    if (along) K.plane(lenM, H, 0, 0, s * (F.hv + 0.4), s > 0 ? 0 : Math.PI, m); else K.plane(lenM, H, s * (F.hu + 0.4), 0, 0, s * Math.PI / 2, m);
+    if (along) K.box(lenM + 1.4, 0.6, 1.2, 0, C1 - 0.6, s * (F.hv + 0.2), stone); else K.box(1.2, 0.6, lenM + 1.4, s * (F.hu + 0.2), C1 - 0.6, 0, stone); }
+  // the avant-corps of the front: a block out of the wall with its door, its balcony and its windows; then the dome and its lantern
+  const k = 14, HA = H + 3, ac = newCanvas(Math.round(CW * k), Math.round(HA * k)), x = ac.getContext('2d'), Y = (m) => ac.height - m * k, cx = ac.width / 2;
+  x.drawImage(colinAshlar(ac.width, ac.height, k, '#d4c7ad', 0.55, 1.4)[0], 0, 0); x.fillStyle = '#a99d88'; x.fillRect(0, Y(B0), ac.width, B0 * k);
+  for (const px of [1.2, 3.0, CW - 3.0, CW - 1.2]) { x.fillStyle = '#e3d9c4'; x.fillRect(px * k - 0.35 * k, Y(T1), 0.7 * k, (T1 - B0) * k); }
+  colinArchWin(x, cx, 3.0 * k, Y(B0), 5.8 * k, '#4a2f22', '#e3d9c4'); x.fillStyle = '#ddd2bb'; x.fillRect(cx - 3.2 * k, Y(G1 + 0.9), 6.4 * k, 0.6 * k);
+  colinArchWin(x, cx, 2.6 * k, Y(G1 + 1.2), 5.6 * k, '#2c3236', '#e3d9c4'); x.fillStyle = '#3a3631'; for (let t = -2.6; t <= 2.6; t += 0.35) x.fillRect(cx + t * k, Y(G1 + 1.9), 2, 0.8 * k); x.fillRect(cx - 2.7 * k, Y(G1 + 1.9), 5.4 * k, 3);
+  x.fillStyle = '#ddd2bb'; x.fillRect(0, Y(E1), ac.width, (E1 - M1) * k); colinArchWin(x, cx, 2.0 * k, Y(E1 + 0.6), 4.0 * k, '#2c3236', '#e3d9c4'); x.fillStyle = '#ddd2bb'; x.fillRect(0, Y(C1 + 0.2), ac.width, 1.4 * k);
+  x.fillStyle = '#e3d9c4'; x.beginPath(); x.ellipse(cx, Y(C1 + 1.4), 3.2 * k, 2.4 * k, 0, Math.PI, 0); x.fill(); x.fillStyle = 'rgba(90,75,55,0.4)'; x.beginPath(); x.ellipse(cx, Y(C1 + 1.4), 1.4 * k, 1.5 * k, 0, 0, 7); x.fill();
+  const zf = F.hv + 0.4; K.plane(CW, HA, 0, 0, zf + 1.2, 0, new THREE.MeshStandardMaterial({ map: toTex(ac, true, false), roughness: 0.85 })); K.box(CW, HA, 1.2, 0, 0, zf + 0.59, stone); K.solid(0, zf + 0.6, CW / 2, 0.8, 0, HA);
+  const zd = F.hv - 5.5; K.box(11, 3.2, 11, 0, H, zd, stone);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), copper); dome.scale.set(5.6, 5.4, 5.6); dome.position.set(0, H + 3.2, zd); dome.castShadow = true; K.g.add(dome);
+  K.box(3.2, 3.6, 3.2, 0, H + 8.0, zd, stone); for (const [dx, dz, ry] of [[0, 1.62, 0], [0, -1.62, Math.PI], [1.62, 0, Math.PI / 2], [-1.62, 0, -Math.PI / 2]]) { const c = new THREE.Mesh(new THREE.CircleGeometry(0.85, 20), dark); c.position.set(dx, H + 9.9, zd + dz); c.rotation.y = ry; K.g.add(c); }
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(1.9, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), copper); cap.scale.y = 0.8; cap.position.set(0, H + 11.6, zd); K.g.add(cap); K.col(0.08, 3.2, 0, H + 13, zd, dark);
+  K.solid(0, zd, 5.6, 5.6, H, H + 11);
 }

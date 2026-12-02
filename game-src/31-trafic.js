@@ -35,6 +35,7 @@ function traficBuild() {
 function traficPut(i, m) { const T = trafic; if (T.mod) T.mod[i % T.mod.length].setMatrixAt(i, m); else { T.body.setMatrixAt(i, m); T.cabin.setMatrixAt(i, m); T.wheel.setMatrixAt(i, m); } }
 function traficLeave() { const T = trafic; if (T.g) { disposeTree(T.g); scene.remove(T.g); } dropColliders(T.boxes); T.g = null; T.col = null; T.cars = []; T.roads = []; }
 function updateTrafic(dt) {
+  vieUpdate(dt); voilesUpdate(dt);                                            // the walkers and the sails (43-vie.js)
   const T = trafic, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
   if (key !== T.key) { T.key = key; traficLeave(); } if (!key) return;
   if (!T.g) traficBuild();
