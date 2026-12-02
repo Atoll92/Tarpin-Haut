@@ -216,6 +216,12 @@ body.rp-filming #replay,body.rp-filming #osd .osd-btns,body.rp-filming #toast{di
 .pro-row{display:grid;grid-template-columns:minmax(110px,1.1fr) 1.4fr auto;gap:10px;align-items:center}
 .pro-row select{grid-column:2 / 4;min-width:0}
 .pro-row output{font-family:var(--font-osd);font-size:12.5px;min-width:44px;text-align:right}
+.pro-chks{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:13px}
+.pro-chk{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.pro-chk input[type=checkbox]{accent-color:var(--gate);width:15px;height:15px;margin:0}
+.pro-chk input[type=number]{width:70px}
+#acro-dvr{position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(to bottom,rgba(0,0,0,.16) 0,rgba(0,0,0,.16) 1px,transparent 1px,transparent 3px);mix-blend-mode:multiply}
+#acro-dvr[hidden]{display:none}
 .pro-live,.pro-step{font-family:var(--font-osd);font-size:12px;line-height:1.5;word-break:break-word}
 .pro-step{color:var(--gate);font-size:14px}
 .pro-curve{width:100%;max-width:300px;height:auto;align-self:center}

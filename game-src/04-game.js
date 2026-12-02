@@ -456,7 +456,7 @@ function checkGate() {
   }
   game.prev.copy(drone.pos);
 }
-const MODE_LABEL = { assist: 'Assisté', mouse: 'Souris', manual: 'Manuel', ...(pro.on ? { acro: 'Acro' } : {}) };
+const MODE_LABEL = { assist: 'Assisté', mouse: 'Souris', manual: 'Manuel', acro: 'Acro' };          // acro is free since 2 December 2026 (38-pro.js, PRO_PASS)
 function setMode(m) {
   settings.mode = MODE_LABEL[m] ? m : 'assist';
   for (const k of Object.keys(MODE_LABEL)) $('mode-' + k).setAttribute('aria-pressed', String(k === settings.mode));
@@ -580,6 +580,7 @@ function updateCamera(dt) {
   }
   const assisted = !proRaw(), lp = assisted ? aim.pitch : 0;
   if (view === 'fpv' && d.state !== 'held') {
+    if (settings.mode === 'acro' && acroCam()) return;                                          // acro: a fixed lens (45-acro.js)
     fpvFov = damp(fpvFov, 96 + Math.min(14, sp * 1.75) + punch, 5, dt); setFov(fpvFov);
     if (assisted) camera.quaternion.setFromEuler(_e.set(lp, d.yaw, d.roll * 0.44));          // stabilised camera: it looks where you look, with crisp bank feel
     else camera.quaternion.copy(d.quat).multiply(settings.mode === 'acro' ? pro.tiltQ : _tilt);

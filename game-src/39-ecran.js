@@ -40,17 +40,21 @@ function fosdFrame(dt) {
   if (fosd.w !== Math.round(W * dpr) || fosd.h !== Math.round(H * dpr)) { fosd.w = cv.width = Math.round(W * dpr); fosd.h = cv.height = Math.round(H * dpr); fosd.g = cv.getContext('2d'); }
   const g = fosd.g, u = clamp(Math.min(H / 720, W / 900), 0.62, 1.7), cx = W / 2, cy = H / 2, unit = ecranUnit();
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  // the battery of the flight: four cells that sag with the gas and empty over some six minutes; a pack costs nothing here, it is only read
-  const thr = clamp(d.thrust / (G * pro.cfg.twr), 0, 1); if (d.landed && d.thrust < 0.5) { if (fosd.air > 20) { fosd.used = 0; fosd.air = 0; } } else { fosd.air += dt; fosd.used = Math.min(1, fosd.used + dt * (0.12 + 0.88 * thr * thr) / 150); }
-  fosd.volt = damp(fosd.volt, 16.8 - 2.4 * fosd.used - 1.1 * thr, 3, dt);
+  // the battery: the pack of the acro model (45-acro.js) when it is on, its voltage under load, what has been drawn; otherwise a gauge only read
+  const thr = clamp(d.thrust / (G * pro.cfg.twr), 0, 1), batt = pro.cfg.batt && game.state !== 'replay', Q = acroQuad(); if (d.landed && d.thrust < 0.5) { if (fosd.air > 20) { fosd.used = 0; fosd.air = 0; } } else fosd.air += dt;
+  if (batt) { fosd.used = 1 - acro.soc; fosd.volt = damp(fosd.volt, acro.volt, 12, dt); } else { fosd.used = Math.min(1, fosd.used + (d.landed && d.thrust < 0.5 ? 0 : dt * (0.12 + 0.88 * thr * thr) / 150)); fosd.volt = damp(fosd.volt, Q.cells * (4.2 - 0.6 * fosd.used) - Q.cells * 0.27 * thr, 3, dt); }
   // top left: the mode in its box, the battery
   { const x = 22 * u, y = 34 * u, bw = 78 * u, bh = 30 * u; g.lineWidth = 2 * u; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeRect(x - 1, y - bh / 2 - 1, bw + 2, bh + 2); g.strokeStyle = '#fff'; g.beginPath(); g.roundRect(x, y - bh / 2, bw, bh, 9 * u); g.stroke();
-    fosdText(g, 'ACRO', x + bw / 2, y + u, 20 * u, 'center'); const low = fosd.volt < 14.2; fosdText(g, `${fosd.volt.toFixed(1)}V`, x + bw + 18 * u, y + u, 17 * u, 'left', low ? '#ff5a4a' : '#fff');
+    fosdText(g, 'ACRO', x + bw / 2, y + u, 20 * u, 'center'); const low = fosd.volt < Q.cells * 3.5; fosdText(g, `${fosd.volt.toFixed(1)}V`, x + bw + 18 * u, y + u, 17 * u, 'left', low ? '#ff5a4a' : '#fff');
+    if (batt) fosdText(g, `${Math.round(acro.mah)} mAh  ${acro.amp.toFixed(1)} A`, x, y + 30 * u, 14 * u, 'left');
     const bx = x + bw + 76 * u; g.strokeStyle = '#fff'; g.lineWidth = 1.5 * u; g.strokeRect(bx, y - 7 * u, 26 * u, 14 * u); g.fillStyle = low ? '#ff5a4a' : '#fff'; g.fillRect(bx + 26 * u, y - 3 * u, 2.5 * u, 6 * u); g.fillRect(bx + 2 * u, y - 5 * u, 22 * u * clamp(1 - fosd.used, 0.04, 1), 10 * u); }
   // top centre: the clock of the course (or of the flight), the gate and the time since the last one
   { const gates = world.gates.length, lv = livOn(), t = lv ? liv.clock : gates ? game.time : fosd.air, lap = gates ? game.time - (game.splits[game.splits.length - 1] || 0) : 0;
     fosdText(g, fosdClock(Math.max(0, t)), cx, 34 * u, 26 * u, 'center');
     fosdText(g, lv ? `SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}` : gates ? `PORTE ${Math.min(game.next + 1, gates)}/${gates}   ${fosdClock(lap)}` : 'VOL LIBRE', cx, 62 * u, 15 * u, 'center'); }
+  // what Betaflight's OSD says in the middle: disarmed, the arming refused for the gas, turtle, a pack at its end
+  { const warn = game.state === 'replay' ? '' : acro.turtle ? 'TURTLE' : acro.block ? 'ARMEMENT : GAZ EN BAS' : !acro.armed ? 'DÉSARMÉ' : batt && fosd.volt < Q.cells * 3.3 ? 'BATTERIE FAIBLE' : '';
+    if (warn) fosdText(g, warn, cx, H * 0.33, 24 * u, 'center', acro.armed ? '#ffd23a' : '#fff'); }
   // the compass tape: the heading at its middle, a mark every 15 degrees, the four winds named
   { const hd = ((-d.yaw / DEG) % 360 + 360) % 360, y = Math.max(104 * u, H * 0.17), half = 150 * u, pxDeg = half / 67.5, N = { 0: 'N', 90: 'E', 180: 'S', 270: 'O' };
     for (let a = Math.ceil((hd - 67.5) / 15) * 15; a <= hd + 67.5; a += 15) { const x = cx + (a - hd) * pxDeg, n = ((a % 360) + 360) % 360, big = n % 90 === 0;
@@ -67,7 +71,7 @@ function fosdFrame(dt) {
     const L = inRp ? [rp.sticks.yaw, rp.sticks.thr] : [input.yaw, radio ? pro.thr * 2 - 1 : input.throttle], R = inRp ? [rp.sticks.roll, rp.sticks.pitch] : [input.roll, input.pitch];
     for (const [k, P] of [[0, L], [1, R]]) { const x = cx + (k ? gap / 2 : -gap / 2 - s); g.fillStyle = 'rgba(10,14,18,.28)'; g.fillRect(x, y, s, s); g.setLineDash([5 * u, 4 * u]); g.lineWidth = 1.5 * u; g.strokeStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.moveTo(x + s / 2, y); g.lineTo(x + s / 2, y + s); g.moveTo(x, y + s / 2); g.lineTo(x + s, y + s / 2); g.stroke(); g.setLineDash([]);
       const px = x + s / 2 + clamp(P[0], -1, 1) * (s / 2 - 5 * u), py = y + s / 2 - clamp(P[1], -1, 1) * (s / 2 - 5 * u); g.lineWidth = 4 * u; g.strokeStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); g.lineWidth = 2 * u; g.strokeStyle = '#fff'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); }
-    fosdText(g, `GAZ ${Math.round(thr * 100)} %`, cx, y + s + 15 * u, 13 * u, 'center');
+    fosdText(g, `GAZ ${Math.round((game.state === 'replay' ? thr : acro.thr) * 100)} %`, cx, y + s + 15 * u, 13 * u, 'center');
     if (rec.on) { const ry = H * 0.8; g.fillStyle = '#ff3b30'; g.beginPath(); g.arc(30 * u, ry, 6 * u, 0, 6.2832); g.fill(); fosdText(g, 'Rec.', 42 * u, ry + u, 16 * u, 'left', '#ff5a4a'); } }
 }
 

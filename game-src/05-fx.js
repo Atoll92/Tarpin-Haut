@@ -162,5 +162,6 @@ function renderFrame(dt, now) {
   u.uCA.value = reduceMotion ? 0.0005 : 0.0009 + fx.speed * 0.0022;
   u.uLetter.value = fx.letter; u.uDanger.value = fx.danger; u.uFade.value = fx.fade; u.uTime.value = now * 0.001;
   u.uGrain.value = fpv ? 0.034 : 0.024; u.uVig.value = (fpv ? 0.34 : 0.24) + fx.speed * 0.12;
+  if (typeof acroLens === 'function') acroLens(u, fpv);                                          // acro: its own lens and picture (45-acro.js)
   if (fx.composer) fx.composer.render(dt); else renderer.render(scene, camera);
 }

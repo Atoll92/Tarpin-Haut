@@ -17,7 +17,7 @@ export const GAME_MODULES = [
   '27-tram.js', '28-bateaux.js', '29-lampes.js', '30-bus.js',
   '31-trafic.js', '32-circuit.js', '33-freestyle.js', '34-vent.js',
   '35-quartier.js', '36-arche.js', '37-voitures.js', '38-pro.js',
-  '39-ecran.js', '40-colin.js', '41-ia.js', '41-viral.js', '04-game.js',
+  '39-ecran.js', '40-colin.js', '41-ia.js', '41-viral.js', '45-acro.js', '46-radio.js', '04-game.js',
 ];
 
 export function assembleEngineJs() {
