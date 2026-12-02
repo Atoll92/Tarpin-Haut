@@ -19,7 +19,7 @@ function colinExtras(D, G, S, Bs, segs) {
       const ca = Math.cos(th), sa = Math.sin(th); for (const p of R) { const u = p[0] * ca + p[1] * sa, v = -p[0] * sa + p[1] * ca; x0 = Math.min(x0, u); x1 = Math.max(x1, u); z0 = Math.min(z0, v); z1 = Math.max(z1, v); }
       const um = (x0 + x1) / 2, vm = (z0 + z1) / 2, hl = (x1 - x0) / 2 * S, hw = (z1 - z0) / 2 * S, g = towerModel((best.eave - best.base) * S + 1.5, 0.985);      // the model: 36 m over its two bodies (X, set along the long side, as seen from the sea), 30 m deep (Z)
       g.scale.set(Math.max(1, hl * 2.2 / 36) / S, 1 / S, Math.max(1, hw * 2.2 / 30) / S); g.position.set(um * ca - vm * sa, best.base, um * sa + vm * ca); g.rotation.y = -th; G.add(g); farTower.real = true; if (farTower.g) farTower.g.visible = false; } }
-  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) colinRadieuse(G, S, b, segs); }
+  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); if ((D.head.landmarks.open || []).includes(C.radieuse)) colinUnite(G, S, b, segs); } }
   if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinNDMont(G, S, b, segs); }
   if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); }
   if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); }
@@ -356,4 +356,59 @@ function colinVictor(G, S, b, segs) {
     segs.push(['obb', cx, cz, g0, top + 1.3 * u, hs * u, hs * u, ca, -sa]);
   }
   const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), stone, M.length); M.forEach((m, k) => im.setMatrixAt(k, m)); im.castShadow = true; im.receiveShadow = true; G.add(im);
+}
+
+/* ------------------------------------------------------------------ the Unité d'habitation (Le Corbusier, boulevard Michelet), 2 December 2026
+   The pack held it as a block of 55 m down to the ground; it is opened there (landmarks.open of global-s3) and stands again here: the
+   building raised on its pilotis (the tapered pairs of béton brut under each long side, some 8.4 m apart), the thick slab of the « sol
+   artificiel » they carry, then seventeen levels. On the long fronts and the south end the grid of loggias: a deep concrete frame a bay
+   wide and a storey high, a parapet, the glazing at the back and the side walls of each loggia painted (red, yellow, green, blue, white,
+   as Le Corbusier's polychromy has them); across levels 7 and 8 the « rue commerçante » behind a screen of tall thin fins. The north end
+   is blind board-marked concrete. Two skins on each front, the frame a metre and a half before the glazing; the roof is colinRadieuse's.
+   One can fly between the pilotis: the body and each pair collide. */
+function colinUnite(G, S, b, segs) {
+  const R = b.rings[0]; let best = 0, th = 0; for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length], d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d > best) { best = d; th = Math.atan2(q[1] - p[1], q[0] - p[0]); } }
+  if (Math.sin(th) > 0) th += Math.PI;                                                                                  // +X along the building, towards the north (as colinRadieuse)
+  const ca = Math.cos(th), sa = Math.sin(th); let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9; for (const p of R) { const uu = p[0] * ca + p[1] * sa, vv = -p[0] * sa + p[1] * ca; u0 = Math.min(u0, uu); u1 = Math.max(u1, uu); v0 = Math.min(v0, vv); v1 = Math.max(v1, vv); }
+  const um = (u0 + u1) / 2, vm = (v0 + v1) / 2, cx = um * ca - vm * sa, cz = um * sa + vm * ca, L = (u1 - u0) / 2 * S, W = (v1 - v0) / 2 * S, HT = (b.eave - b.base) * S;
+  const g = new THREE.Group(), rnd = (k) => { const v = Math.sin(k * 91.7 + 3.1) * 43758.5453; return v - Math.floor(v); };
+  const bc = newCanvas(512, 512), bx = bc.getContext('2d'); bx.fillStyle = '#9c968b'; bx.fillRect(0, 0, 512, 512);         // béton brut: boards 15 cm high, each its own grey
+  for (let r = 0; r < 512; r += 8) { const v = rnd(r) * 22; bx.fillStyle = `rgba(${130 + v | 0},${125 + v | 0},${116 + v | 0},0.6)`; bx.fillRect(0, r, 512, 7); }
+  for (let i = 0; i < 4000; i++) { const v = 90 + Math.random() * 70 | 0; bx.fillStyle = `rgba(${v},${v},${v - 6},0.3)`; bx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2); }
+  const brut = (w, h) => { const t = toTex(bc, true, true); t.repeat.set(w / 8, h / 8); t.anisotropy = ANISO; return new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 }); };
+  const PIL = 7.6, SLAB = 1.9, Y0 = PIL + SLAB, FL = 17, fh = (HT - Y0) / FL, BAY = 3.66;
+  const box = (w, h, d, x, y, z, m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y + h / 2, z); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
+  const solid = (x, z, hx, hz, y0, y1) => { const wx = cx + (x * ca - z * sa) / S, wz = cz + (x * sa + z * ca) / S; segs.push(['obb', wx, wz, b.base + y0 / S, b.base + y1 / S, hx / S, hz / S, ca, sa]); };
+  // the pilotis: a pair under each frame, tapered, wider at the top
+  const pg = new THREE.CylinderGeometry(1, 1, 1, 4, 1); pg.rotateY(Math.PI / 4); { const p = pg.attributes.position; for (let i = 0; i < p.count; i++) { const top = p.getY(i) > 0; p.setX(i, p.getX(i) * (top ? 1.45 : 0.85) * Math.SQRT2 / 2); p.setZ(i, p.getZ(i) * (top ? 2.6 : 1.2) * Math.SQRT2 / 2); } pg.computeVertexNormals(); }
+  const pm = brut(3, 8), np = Math.round(L * 2 / 8.4);
+  for (let i = 0; i <= np; i++) { const x = -L + 2.5 + (L * 2 - 5) * i / np; for (const z of [-W + 3.2, W - 3.2]) { const o = new THREE.Mesh(pg, pm); o.scale.set(1, PIL, 1); o.position.set(x, PIL / 2, z); o.castShadow = o.receiveShadow = true; g.add(o); solid(x, z, 1.0, 1.6, 0, PIL); } }
+  box(L * 2 - 1, SLAB, W * 2 - 2.5, 0, PIL, 0, brut(L * 2, 2));                                                         // the sol artificiel
+  box(L * 2 - 2.9, HT - Y0, W * 2 - 2.9, 0, Y0, 0, new THREE.MeshStandardMaterial({ color: 0x2b2f33, roughness: 0.6 }));   // the core behind the loggias
+  solid(0, 0, L, W, PIL, HT);
+  // the fronts: x along the front (m), facing out; 'end' is the north gable
+  const COL = ['#b8322a', '#e2b21e', '#3f8a4a', '#2f68ad', '#ece8df', '#d8661f', '#ece8df', '#7a2f2a'];
+  const finMat = brut(1.5, HT - Y0);
+  const front = (len, ox, oz, yaw, kind) => {
+    const ppm = 8, Wp = Math.round(len * ppm), Hp = Math.round((HT - Y0) * ppm), cols = Math.max(1, Math.round(len / BAY)), bw = Wp / cols, rh = Hp / FL;
+    if (kind === 'end') { const m = new THREE.Mesh(new THREE.PlaneGeometry(len, HT - Y0), brut(len, HT - Y0)); m.position.set(ox, Y0 + (HT - Y0) / 2, oz); m.rotation.y = yaw; m.receiveShadow = true; g.add(m); return; }
+    const ba = newCanvas(Wp, Hp), q = ba.getContext('2d'), em = newCanvas(Wp, Hp), y = em.getContext('2d'), fa = newCanvas(Wp, Hp), f = fa.getContext('2d');
+    q.fillStyle = '#25292c'; q.fillRect(0, 0, Wp, Hp); y.fillStyle = '#000'; y.fillRect(0, 0, Wp, Hp); f.fillStyle = '#a8a397'; f.fillRect(0, 0, Wp, Hp); f.globalCompositeOperation = 'destination-out';
+    for (let r = 0; r < FL; r++) { const y0 = Hp - (r + 1) * rh, rue = r === 6 || r === 7;
+      for (let k = 0; k < cols; k++) { const x0 = k * bw, id = r * 131 + k * 7 + ox * 3, c = COL[Math.floor(rnd(id) * COL.length)];
+        q.fillStyle = c; q.fillRect(x0, y0, bw * 0.16, rh); q.fillRect(x0 + bw * 0.84, y0, bw * 0.16, rh);                  // the painted side walls of the loggia
+        q.fillStyle = '#3d4b55'; q.fillRect(x0 + bw * 0.2, y0 + rh * 0.08, bw * 0.6, rh * 0.84); q.fillStyle = '#d9d4c8'; q.fillRect(x0 + bw * 0.5 - 1, y0, 2, rh); q.fillRect(x0 + bw * 0.2, y0 + rh * 0.45, bw * 0.6, 2);
+        if (rnd(id + 0.4) < 0.4) { y.fillStyle = `rgba(255,${220 + rnd(id + 0.7) * 30 | 0},${170 + rnd(id + 0.9) * 60 | 0},${0.5 + rnd(id + 0.2) * 0.5})`; y.fillRect(x0 + bw * 0.2, y0 + rh * 0.1, bw * 0.6, rh * 0.8); }
+        if (rue) { for (let s = 0; s < 7; s++) f.fillRect(x0 + bw * (0.06 + s * 0.135), y0 + rh * 0.04, bw * 0.09, rh * 0.96); continue; }          // the shopping street: tall thin fins
+        f.fillRect(x0 + bw * 0.07, y0 + rh * 0.09, bw * 0.86, rh * 0.5);                                                    // the opening of the loggia above its parapet
+        f.fillRect(x0 + bw * 0.2, y0 + rh * 0.66, bw * 0.6, rh * 0.07); }                                                   // a slot in the parapet
+    }
+    const glass = new THREE.MeshStandardMaterial({ map: toTex(ba, true, false), roughness: 0.4, metalness: 0.2, emissive: 0xffffff, emissiveMap: toTex(em, true, false), emissiveIntensity: 0 }); amb.night.push({ mat: glass, key: 'emissiveIntensity', day: 0, night: 0.9 });
+    const frame = new THREE.MeshStandardMaterial({ map: toTex(fa, true, false), roughness: 0.92, alphaTest: 0.5, side: THREE.DoubleSide });
+    const nx = Math.sin(yaw), nz = Math.cos(yaw);
+    for (const [mat, off] of [[glass, -1.2], [frame, 0.3]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(len, HT - Y0), mat); m.position.set(ox + nx * off, Y0 + (HT - Y0) / 2, oz + nz * off); m.rotation.y = yaw; m.castShadow = mat === frame; m.receiveShadow = true; g.add(m); }
+    for (let k = 0; k <= cols; k++) { const t = -len / 2 + len * k / cols; box(0.28, HT - Y0, 1.5, ox + Math.cos(yaw) * t - nx * 0.45, Y0, oz - Math.sin(yaw) * t - nz * 0.45, finMat).rotation.y = yaw; }     // the fins between bays, in depth
+  };
+  front(L * 2, 0, W, 0, 'long'); front(L * 2, 0, -W, Math.PI, 'long'); front(W * 2, -L, 0, -Math.PI / 2, 'long'); front(W * 2, L, 0, Math.PI / 2, 'end');
+  g.scale.setScalar(1 / S); g.position.set(cx, b.base, cz); g.rotation.y = -th; G.add(g);
 }
