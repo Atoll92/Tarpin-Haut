@@ -3,6 +3,7 @@ export interface TarpinState {
   city: boolean;
   cityId: string;
   craft: 'quad' | 'plane' | 'car';
+  play?: 'libre' | 'course';
   mode: string;
   pilotId: string;
   pilotName: string;
@@ -22,6 +23,11 @@ export interface TarpinState {
   dailyTitle: string;
   hasGhost: boolean;
   ghostPilot: string;
+  gateNext?: number;
+  gateTotal?: number;
+  nextGateName?: string;
+  grandTourBest?: number;
+  iaRivals?: number;
 }
 
 export interface PlayerRanked {
@@ -92,6 +98,12 @@ export interface TarpinBridge {
     x?: number | null;
     z?: number | null;
     craft?: string;
+    ambiance?: string;
+    startNow?: boolean;
+  }): Promise<void>;
+  startDefaultRace(opts?: {
+    craft?: 'quad' | 'plane' | 'car';
+    withRivals?: number | null;
     ambiance?: string;
     startNow?: boolean;
   }): Promise<void>;

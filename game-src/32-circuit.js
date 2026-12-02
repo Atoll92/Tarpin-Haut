@@ -4,6 +4,61 @@
    (?niveau=global&circuit=a-5600.152.3570.270_…&t=83.42) that opens the game on it, with the sender's time to beat. No server: the gates are
    the link. A gate is x.y.z.heading, in tenths of a game unit and whole degrees; the first letter says air (a) or ground (s, the scooter). */
 const CIRC = { MIN: 2, MAX: 12, MAXPRO: 64, R_AIR: 0.5, R_SOL: 0.45, BACK: 5, LEVELS: ['marseille', 'bb', 'global'] };
+/* Curated 24-gate Grand Tour de Marseille (11.1 km real scale, 100% inside District 0 & annexes):
+   Quai de la Fraternité -> under L'Ombrière -> Vieux-Port -> Fort Saint-Jean & MUCEM -> Villa Méditerranée -> Cap du Pharo
+   -> Saint-Victor -> Notre-Dame de la Garde -> Vauban dive -> Castellane -> Le Kiosque -> Cours Julien -> La Plaine
+   -> Les Réformés -> Palais Longchamp -> Friche Belle de Mai -> Gare Saint-Charles -> through Porte d'Aix arch
+   -> Le Panier -> Cathédrale de la Major -> final water sprint into Vieux-Port. */
+const GRAND_TOUR = {
+  id: 'grand-tour-marseille',
+  title: 'Grand Tour de Marseille',
+  km: 11.1,
+  spawn: [-81.5, 93.6],
+  medals: {
+    quad: { or: 360, argent: 435, bronze: 540 },
+    plane: { or: 390, argent: 465, bronze: 570 },
+  },
+  gates: [
+    [-90.04, -2.65, 91.33, -1.831, "L'Ombrière"],
+    [-158, 1.8, 84, -1.678, 'Bassin du Vieux-Port'],
+    [-282, 3.4, 77, -1.627, 'Passe des Forts'],
+    [-344, 3.2, 58, -1.868, 'Fort Saint-Jean & MUCEM'],
+    [-338, 2.8, 32, 2.915, 'Villa Méditerranée'],
+    [-376, 4.5, 122, -0.4, 'Cap du Pharo'],
+    [-255, 12, 225, 0.866, 'Abbaye Saint-Victor'],
+    [-168, 23, 368, 0.547, 'Flanc Ouest Bonne Mère'],
+    [-138, 32, 360, 1.831, 'Basilique Notre-Dame'],
+    [-95, 25.5, 368, 1.387, 'Crête Est de la Garde'],
+    [-4, 17, 342, 1.849, 'Plongeon sur Vauban'],
+    [106, 7.5, 315, 1.811, 'Fontaine de Castellane'],
+    [20.5, 2.8, 173.5, -2.598, 'Le Kiosque (Félix-Baret)'],
+    [96.5, 11.8, 118, 2.202, 'Cours Julien'],
+    [154, 12.6, 76, 2.202, 'Feu de La Plaine'],
+    [129, 8, -32, -2.914, 'Flèches des Réformés'],
+    [304, 13.2, -176, 2.259, 'Palais Longchamp'],
+    [227, 16.5, -342, -2.707, 'Toit de La Friche'],
+    [29, 12, -124, -0.737, 'Escalier Saint-Charles'],
+    [-95, 5.6, -134.5, -1.655, 'Place Jules Guesde'],
+    [-83.5, 3.75, -109.1, 0.427, "Arche de la Porte d'Aix"],
+    [-232.8, 8, -17.4, -1.02, 'Le Panier (Refuge)'],
+    [-314, 4.8, -22, -1.627, 'Cathédrale de la Major'],
+    [-124, 0.9, 89, 1.042, 'Arrivée Vieux-Port'],
+  ],
+};
+function cityCoursesFor(which, H, C, ox = 0, oz = 0, useGrandTour = true) {
+  const gate = (g, r, lift) => ({ pos: [g[0] + ox, lift === undefined ? g[1] : C.groundAt(g[0], g[2]) + lift, g[2] + oz], yaw: g[3], r, name: g[4] || '' });
+  const isGT = useGrandTour && which === 'global';
+  const air = (isGT ? GRAND_TOUR.gates : H.air).map((g) => gate(g, 0.5));
+  const ground = H.car.map((g) => gate(g, 0.45, 0.45));
+  const spAir = isGT ? GRAND_TOUR.spawn : H.spawn;
+  const spGround = H.spawn;
+  const mkSpawn = (sp, list) => {
+    const pos = new V3(sp[0] + ox, C.groundAt(sp[0], sp[1]), sp[1] + oz);
+    const yaw = list[0] ? Math.atan2(-(list[0].pos[0] - pos.x), -(list[0].pos[2] - pos.z)) : 0;
+    return { pos, yaw };
+  };
+  return { courses: { air, ground }, spawns: { air: mkSpawn(spAir, air), ground: mkSpawn(spGround, ground) } };
+}
 const circ = { mine: { sol: false, gates: [] }, recu: null, cur: null, course: null, keep: null, group: new THREE.Group() };
 scene.add(circ.group); GAME_KEYS.add('KeyX'); GAME_KEYS.add('Backspace'); GAME_KEYS.add('KeyV');
 const circMax = () => (pro.on ? CIRC.MAXPRO : CIRC.MAX);                            // Pilote Pro lays long circuits; anyone can race one that came by a link

@@ -22,7 +22,18 @@ import type {
   TarpinState,
 } from './types/tarpin';
 
-type ActiveModal = 'none' | 'spots' | 'players' | 'daily' | 'daily-result';
+type ActiveModal = 'none' | 'spots' | 'players' | 'daily' | 'daily-result' | 'grand-tour';
+
+const GRAND_TOUR_STAGES = [
+  "01 · Sous L'Ombrière",
+  '02–05 · Vieux-Port, Fort Saint-Jean & MUCEM',
+  '06–10 · Cap du Pharo → Basilique Bonne Mère',
+  '11–13 · Plongeon Vauban, Castellane & Le Kiosque',
+  '14–16 · Cours Julien, La Plaine & Les Réformés',
+  '17–19 · Palais Longchamp, La Friche & Saint-Charles',
+  "20–21 · Passage dans l'arche de la Porte d'Aix",
+  '22–24 · Le Panier, La Major & Sprint Vieux-Port',
+];
 
 interface SpotCard {
   id: string;
@@ -285,10 +296,16 @@ async function fetchJsonSafe<T>(url: string, init?: RequestInit): Promise<T | nu
 let engineBootPromise: Promise<unknown> | null = null;
 function bootGameEngine(): Promise<unknown> {
   if (!engineBootPromise) {
-    const engineUrl: string = './tarpin-engine.js';
+    const engineUrl = new URL('tarpin-engine.js', document.baseURI).href;
     engineBootPromise = import(/* @vite-ignore */ engineUrl);
   }
   return engineBootPromise;
+}
+
+function formatRaceTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`;
 }
 
 function normalizeSearch(s: string): string {
@@ -316,6 +333,9 @@ export default function App() {
   const [streets, setStreets] = useState<StreetEntry[] | null>(null);
   const [streetQuery, setStreetQuery] = useState('');
   const [spotCraft, setSpotCraft] = useState<'quad' | 'plane' | 'car'>('quad');
+  const [raceCraft, setRaceCraft] = useState<'quad' | 'plane'>('quad');
+  const [raceRivals, setRaceRivals] = useState<number>(2);
+  const [raceAmbiance, setRaceAmbiance] = useState<string>('doree');
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [spotlightDismissed, setSpotlightDismissed] = useState(false);
 
@@ -546,6 +566,26 @@ export default function App() {
     }
   };
 
+  const handleLaunchGrandTour = async (opts?: {
+    craft?: 'quad' | 'plane';
+    withRivals?: number;
+    ambiance?: string;
+  }) => {
+    if (!window.__tarpin || launchingId) return;
+    setLaunchingId('grand-tour');
+    setModal('none');
+    try {
+      await window.__tarpin.startDefaultRace({
+        craft: opts?.craft ?? raceCraft,
+        withRivals: opts?.withRivals ?? raceRivals,
+        ambiance: opts?.ambiance ?? raceAmbiance,
+        startNow: true,
+      });
+    } finally {
+      setLaunchingId(null);
+    }
+  };
+
   const handleSavePilotName = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = pilotName.trim().slice(0, 24) || 'Minot de Marseille';
@@ -701,9 +741,44 @@ export default function App() {
         </div>
       )}
 
+      {/* Live Grand Tour Checkpoint Strip during active race flight */}
+      {inFlight && !gameState?.dailyActive && gameState?.play === 'course' && gameState?.nextGateName && (
+        <div className="pointer-events-none fixed top-3 left-1/2 z-30 -translate-x-1/2">
+          <div className="flex items-center gap-3 rounded border border-[#86dba8]/60 bg-[#091118]/90 px-4 py-1.5 text-[#f3efe4] shadow-lg">
+            <Flag className="h-4 w-4 text-[#86dba8]" />
+            <div className="font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
+              Cap sur
+            </div>
+            <div className="font-display text-lg font-bold tracking-wide uppercase text-[#ffd23a]">
+              {gameState.nextGateName}
+            </div>
+            <div className="h-4 w-px bg-[#2b4558]" />
+            <div className="font-osd text-sm text-[#86dba8] tabular-nums">
+              {(gameState.gateNext ?? 0) + 1}/{gameState.gateTotal ?? 24}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Desktop Top-Right Viral Action Bar (clear of left #menu sheet) */}
       {showMenuWidgets && (
         <div className="pointer-events-none fixed top-4 right-4 z-30 hidden md:flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModal('grand-tour')}
+            className="pointer-events-auto flex items-center gap-2 rounded border border-[#86dba8]/80 bg-[#091118]/95 px-3.5 py-2 text-left transition hover:border-[#ffd23a] hover:bg-[#142736]"
+          >
+            <Flag className="h-4 w-4 shrink-0 text-[#86dba8]" />
+            <div>
+              <div className="font-osd text-[11px] uppercase tracking-wider text-[#86dba8]">
+                Circuit Officiel · 24 Portes
+              </div>
+              <div className="font-display text-base font-bold leading-none text-[#f3efe4] uppercase">
+                Grand Tour{gameState?.grandTourBest ? ` · ${formatRaceTime(gameState.grandTourBest)}` : ' · 11 km'}
+              </div>
+            </div>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -780,6 +855,14 @@ export default function App() {
         <div className="fixed right-3 bottom-3 z-30 flex items-center gap-2 md:hidden">
           <button
             type="button"
+            onClick={() => setModal('grand-tour')}
+            className="flex items-center gap-1.5 rounded border border-[#86dba8] bg-[#091118]/95 px-3 py-2 font-osd text-xs uppercase tracking-wider text-[#86dba8] shadow-lg"
+          >
+            <Flag className="h-3.5 w-3.5" />
+            <span>Circuit</span>
+          </button>
+          <button
+            type="button"
             onClick={() => {
               refreshLeaderboard();
               setModal('players');
@@ -806,7 +889,7 @@ export default function App() {
             className="flex items-center gap-1.5 rounded border border-[#2b4558] bg-[#091118]/95 px-3 py-2 font-osd text-xs uppercase tracking-wider text-[#f3efe4] shadow-lg"
           >
             <MapPin className="h-3.5 w-3.5 text-[#86dba8]" />
-            <span>Marseille</span>
+            <span>Rues</span>
           </button>
         </div>
       )}
@@ -905,7 +988,7 @@ export default function App() {
             ))}
           </div>
 
-          <div className="mt-3 flex items-center justify-between gap-2">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={() =>
@@ -915,10 +998,19 @@ export default function App() {
                   ambiance: 'doree',
                 })
               }
-              className="flex items-center gap-1.5 rounded border border-[#2b4558] bg-[#142736] px-2.5 py-1.5 font-osd text-xs uppercase text-[#86dba8] hover:border-[#86dba8]"
+              className="flex items-center gap-1.5 rounded border border-[#2b4558] bg-[#142736] px-2.5 py-1.5 font-osd text-xs uppercase text-[#9fb2bf] hover:border-[#86dba8] hover:text-[#86dba8]"
             >
               <Zap className="h-3.5 w-3.5" />
-              <span>Accès Rapide 9 Mo</span>
+              <span>9 Mo</span>
+            </button>
+            <button
+              type="button"
+              disabled={!!launchingId}
+              onClick={() => handleLaunchGrandTour({ craft: 'quad', withRivals: 2, ambiance: 'doree' })}
+              className="flex items-center gap-1.5 rounded border border-[#86dba8] bg-[#142736] px-3 py-1.5 font-osd text-xs font-bold uppercase tracking-wider text-[#86dba8] hover:bg-[#86dba8] hover:text-[#091118]"
+            >
+              <Flag className="h-3.5 w-3.5" />
+              <span>Grand Tour (24 portes)</span>
             </button>
             <button
               type="button"
@@ -926,7 +1018,7 @@ export default function App() {
               className="flex items-center gap-1.5 rounded bg-[#ff7a1a] px-3 py-1.5 font-osd text-xs font-bold uppercase tracking-wider text-[#091118] hover:bg-[#ff9447]"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
-              <span>Lancer le Défi du Jour</span>
+              <span>Défi du Jour</span>
             </button>
           </div>
         </div>
@@ -1424,6 +1516,177 @@ export default function App() {
                 <Play className="h-3.5 w-3.5" />
                 <span>Rejouer</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL 5: GRAND TOUR DE MARSEILLE (CIRCUIT PAR DÉFAUT 24 PORTES) */}
+      {modal === 'grand-tour' && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Escape') setModal('none');
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded border border-[#86dba8]/70 bg-[#091118] text-[#f3efe4] shadow-2xl">
+            <div className="flex items-start justify-between border-b border-[#2b4558] bg-[#142736] px-5 py-4">
+              <div>
+                <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#86dba8]">
+                  Circuit Officiel par Défaut · 24 Portes · 11,1 km
+                </div>
+                <h2 className="font-display text-3xl font-black uppercase">
+                  Grand Tour de Marseille
+                </h2>
+                <p className="mt-1 text-sm text-[#9fb2bf]">
+                  Départ sous l’Ombrière, rase-mottes sur le Vieux-Port, ascension de la Bonne Mère, Palais Longchamp, La Friche et passage dans l’arche de la Porte d’Aix.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal('none')}
+                className="rounded border border-[#2b4558] p-2 text-[#9fb2bf] hover:border-[#86dba8] hover:text-[#f3efe4]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-4">
+              <div className="grid grid-cols-3 gap-2.5 text-center font-osd tabular-nums">
+                <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
+                  <div className="text-[11px] uppercase text-[#ffd23a]">Médaille d’Or</div>
+                  <div className="mt-0.5 text-xl text-[#ffd23a]">
+                    {raceCraft === 'plane' ? '06:30' : '06:00'}
+                  </div>
+                </div>
+                <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
+                  <div className="text-[11px] uppercase text-[#cfd6da]">Argent</div>
+                  <div className="mt-0.5 text-xl text-[#cfd6da]">
+                    {raceCraft === 'plane' ? '07:45' : '07:15'}
+                  </div>
+                </div>
+                <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
+                  <div className="text-[11px] uppercase text-[#9fb2bf]">Votre Record</div>
+                  <div className="mt-0.5 text-xl text-[#86dba8]">
+                    {gameState?.grandTourBest ? formatRaceTime(gameState.grandTourBest) : '—'}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-2 font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
+                  Tracé des 24 portes · sans coupure
+                </div>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {GRAND_TOUR_STAGES.map((stage) => (
+                    <div
+                      key={stage}
+                      className="rounded border border-[#2b4558] bg-[#0c1822] px-3 py-1.5 font-osd text-xs text-[#f3efe4]"
+                    >
+                      {stage}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <div className="mb-1.5 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
+                    Engin
+                  </div>
+                  <div className="flex overflow-hidden rounded border border-[#2b4558] bg-[#142736]">
+                    {(
+                      [
+                        ['quad', 'Drone'],
+                        ['plane', 'Avion'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setRaceCraft(id)}
+                        className={`flex-1 py-2 font-osd text-xs uppercase transition ${
+                          raceCraft === id
+                            ? 'bg-[#86dba8] font-bold text-[#091118]'
+                            : 'text-[#9fb2bf] hover:text-[#f3efe4]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
+                    Rivaux IA (Drone)
+                  </div>
+                  <div className="flex overflow-hidden rounded border border-[#2b4558] bg-[#142736]">
+                    {[0, 1, 2, 3].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        disabled={raceCraft !== 'quad'}
+                        onClick={() => setRaceRivals(n)}
+                        className={`flex-1 py-2 font-osd text-xs uppercase transition disabled:opacity-40 ${
+                          raceRivals === n && raceCraft === 'quad'
+                            ? 'bg-[#ff7a1a] font-bold text-[#091118]'
+                            : 'text-[#9fb2bf] hover:text-[#f3efe4]'
+                        }`}
+                      >
+                        {n === 0 ? 'Solo' : `${n} IA`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
+                    Ciel
+                  </div>
+                  <div className="flex overflow-hidden rounded border border-[#2b4558] bg-[#142736]">
+                    {(
+                      [
+                        ['doree', 'Doré'],
+                        ['mistral', 'Mistral'],
+                        ['crepuscule', 'Soir'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setRaceAmbiance(id)}
+                        className={`flex-1 py-2 font-osd text-xs uppercase transition ${
+                          raceAmbiance === id
+                            ? 'bg-[#ffd23a] font-bold text-[#091118]'
+                            : 'text-[#9fb2bf] hover:text-[#f3efe4]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModal('none')}
+                  className="rounded border border-[#2b4558] px-4 py-2.5 font-osd text-xs uppercase tracking-wider text-[#9fb2bf] hover:text-[#f3efe4]"
+                >
+                  Fermer
+                </button>
+                <button
+                  type="button"
+                  disabled={!!launchingId}
+                  onClick={() => handleLaunchGrandTour()}
+                  className="flex items-center gap-2 rounded bg-[#86dba8] px-5 py-2.5 font-osd text-sm font-bold uppercase tracking-wider text-[#091118] hover:bg-[#9fe8bd]"
+                >
+                  <Flag className="h-4 w-4" />
+                  <span>Lancer le Grand Tour (24 portes)</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

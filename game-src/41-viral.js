@@ -429,11 +429,18 @@ window.__tarpin = {
     const S = world.city && city.col ? city.col.S : 1;
     const spdKmh = Math.round(drone.vel.length() * S * 3.6);
     const street = world.city ? placeName(drone.pos.x, drone.pos.z) : world.name;
+    let grandTourBest = 0;
+    try {
+      const rec = JSON.parse(store.get('drone-bureau-record-ville-global-quad') || 'null');
+      if (rec && rec.time > 0) grandTourBest = rec.time;
+    } catch { /* ignore */ }
+    const nextGate = world.gates && world.gates[game.next] ? world.gates[game.next] : null;
     return {
       state: game.state,
       city: !!world.city,
       cityId: world.cityId || (world.isScan ? 'scan' : 'bureau'),
       craft: settings.craft,
+      play: settings.play,
       mode: settings.mode,
       pilotId: viral.sync.pilotId,
       pilotName: viral.sync.pilotName,
@@ -453,6 +460,11 @@ window.__tarpin = {
       dailyTitle: viral.daily.challenge?.title || '',
       hasGhost: !!(viral.daily.ghostFrames && viral.daily.ghostFrames.length > 1),
       ghostPilot: viral.daily.ghostPilot || '',
+      gateNext: game.next,
+      gateTotal: world.gates ? world.gates.length : 0,
+      nextGateName: nextGate && nextGate.name ? nextGate.name : '',
+      grandTourBest,
+      iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
     };
   },
   setPilotName(name) {
@@ -493,6 +505,45 @@ window.__tarpin = {
     viral.runStyle = 0;
     if (startNow) {
       startGame();
+    }
+  },
+  async startDefaultRace({ craft = 'quad', withRivals = null, ambiance = 'doree', startNow = true } = {}) {
+    viral.daily.active = false;
+    if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false;
+    const chosenCraft = craft === 'plane' || craft === 'car' ? craft : 'quad';
+    setCraft(chosenCraft);
+    await setLevel('global');
+    if (typeof circOff === 'function') circOff();
+    if (settings.delivery && typeof setDelivery === 'function') setDelivery(false);
+    if (typeof withRivals === 'number' && typeof ia !== 'undefined') {
+      ia.n = clamp(Math.round(withRivals), 0, 3);
+      store.set('drone-bureau-ia-n', String(ia.n));
+      if (typeof iaUi === 'function') iaUi();
+    }
+    if (ambiance && typeof setAmbChoice === 'function') {
+      setAmbChoice(ambiance);
+    }
+    setPlay('course', true);
+    if (world.courses) setGates(isCar() ? world.courses.ground : world.courses.air);
+    if (world.courseSpawns) {
+      const sp0 = isCar() ? world.courseSpawns.ground : world.courseSpawns.air;
+      depart.home.copy(sp0.pos);
+      depart.homeYaw = sp0.yaw;
+      world.bed.copy(depart.home);
+    }
+    if (typeof departApply === 'function') {
+      await departApply(null);
+    }
+    viral.bestCombo = 1;
+    viral.maxKmh = 0;
+    viral.runStyle = 0;
+    if (startNow) {
+      startGame();
+      showBanner(
+        `${GRAND_TOUR.title} · ${world.gates.length} portes`,
+        isCar() ? 'Course urbaine Marseille · au chrono' : `${GRAND_TOUR.km} km · Passez sous L'Ombrière !`,
+        2.8
+      );
     }
   },
   async startDailyChallenge(dailyData) {

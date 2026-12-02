@@ -161,7 +161,7 @@ function setGates(list) {
       const len = Math.max(0.02, up - g.r); add(new THREE.CylinderGeometry(0.012, 0.012, len, 8), body, 0, -g.r - len / 2, 0);
       add(new THREE.CylinderGeometry(0.17, 0.19, 0.016, 24), body, 0, -up + 0.008, 0);
     }
-    world.gateList.push({ pos: new V3().fromArray(g.pos), n: new V3(Math.sin(g.yaw), 0, Math.cos(g.yaw)), r: g.r, yaw: g.yaw, led, flash: 0, base: 0.5 });
+    world.gateList.push({ pos: new V3().fromArray(g.pos), n: new V3(Math.sin(g.yaw), 0, Math.cos(g.yaw)), r: g.r, yaw: g.yaw, name: g.name || '', led, flash: 0, base: 0.5 });
   }
 }
 function paintGates(next) {

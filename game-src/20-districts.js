@@ -62,11 +62,11 @@ function districtFirst(id) {
 /* A level opened on another district than its first does not know its own start nor its course: both are in the first district's pack,
    and are taken from it the day that one is built. */
 function districtAdopt(d) {
-  if (!dist.pending || !d.state) return; dist.pending = false; const H = d.state.data.head, C = d.state.col, sp = H.spawn, o = d.off;
-  const gate = (g, r, lift) => ({ pos: [g[0] + o[0], lift === undefined ? g[1] : C.groundAt(g[0], g[2]) + lift, g[2] + o[1]], yaw: g[3], r });
-  const courses = { air: H.air.map((g) => gate(g, 0.5)), ground: H.car.map((g) => gate(g, 0.45, 0.45)) }, list = isCar() ? courses.ground : courses.air;
+  if (!dist.pending || !d.state) return; dist.pending = false; const H = d.state.data.head, C = d.state.col, o = d.off;
+  const builtC = cityCoursesFor(world.cityId, H, C, o[0], o[1], true), courses = builtC.courses, list = isCar() ? courses.ground : courses.air, sp0 = isCar() ? builtC.spawns.ground : builtC.spawns.air;
+  world.courseSpawns = builtC.spawns;
   if (circIsOn()) circ.keep = courses; else { world.courses = courses; setGates(list); }
-  depart.home.set(sp[0] + o[0], C.groundAt(sp[0], sp[1]), sp[1] + o[1]); depart.homeYaw = list[0] ? Math.atan2(-(list[0].pos[0] - depart.home.x), -(list[0].pos[2] - depart.home.z)) : 0; world.bed.copy(depart.home);
+  depart.home.copy(sp0.pos); depart.homeYaw = sp0.yaw; world.bed.copy(depart.home);
 }
 function districtsLeave() {
   const L = dist.list; if (!L) return;

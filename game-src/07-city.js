@@ -766,11 +766,11 @@ async function enterCity(which = 'marseille', first = 0) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping; camera.far = 12000; camera.updateProjectionMatrix();
   lights.windows.forEach((p) => { p.intensity = 0; }); lights.bounce.forEach((p) => { p.intensity = 0; }); lightsOn();
   setShadowBox({ left: -15, right: 15, top: 15, bottom: -15, near: 20, far: 130, bias: -0.0005, normalBias: 0.035 });
-  const sp = D.head.spawn; world.spawn.pos.set(sp[0] + city.off.x, C.groundAt(sp[0], sp[1]), sp[1] + city.off.z); world.bed.copy(world.spawn.pos);
-  const gate = (g, r, lift) => ({ pos: [g[0], lift === undefined ? g[1] : C.groundAt(g[0], g[2]) + lift, g[2]], yaw: g[3], r });
-  world.courses = { air: D.head.air.map((g) => gate(g, 0.5)), ground: D.head.car.map((g) => gate(g, 0.45, 0.45)) };
-  const list = isCar() ? world.courses.ground : world.courses.air; setGates(list);
-  world.spawn.yaw = list[0] ? Math.atan2(-(list[0].pos[0] - sp[0]), -(list[0].pos[2] - sp[1])) : 0;
+  const builtC = cityCoursesFor(which, D.head, C, city.off.x, city.off.z, !d1);
+  world.courses = builtC.courses; world.courseSpawns = builtC.spawns;
+  const list = isCar() ? world.courses.ground : world.courses.air, sp0 = isCar() ? builtC.spawns.ground : builtC.spawns.air;
+  world.spawn.pos.copy(sp0.pos); world.spawn.yaw = sp0.yaw; world.bed.copy(world.spawn.pos);
+  setGates(list);
   amb.envAt = null; amb.id = rollAmbiance(); amb.played = false; applyAmbiance();                                       // the hour and the weather: sun, sky, haze, reflections
   districtsEnter(which, d1 ? first : 0); departHome();
 }

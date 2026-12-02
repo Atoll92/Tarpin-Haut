@@ -351,7 +351,12 @@ const fmt = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return `${Str
 const bestKey = () => (circIsOn() ? circRecKey(circ.cur) : `drone-bureau-record-${world.isScan ? 'scan-' + scan.name : world.city ? (world.cityId === 'marseille' ? 'marseille-italie' : 'ville-' + world.cityId) : LEVEL_BUREAU.id}-${settings.craft}`);      // one record per level and craft (the first city level keeps the key it always had)
 function loadBest() { try { const b = JSON.parse(store.get(bestKey()) || 'null'); return b && b.time > 0 && Array.isArray(b.splits) ? b : null; } catch { return null; } }
 const MEDAL_NAME = { or: 'Médaille d\'or', argent: 'Médaille d\'argent', bronze: 'Médaille de bronze' };
-function medalFor(t) { if (world.isScan || world.city) return null; const m = LEVEL_BUREAU.medals[settings.craft]; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
+function activeMedals() {
+  if (world.isScan || circIsOn()) return null;
+  if (world.city) return world.cityId === 'global' && !isCar() ? GRAND_TOUR.medals[settings.craft] || null : null;
+  return LEVEL_BUREAU.medals[settings.craft] || null;
+}
+function medalFor(t) { const m = activeMedals(); if (!m) return null; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
 
 function resetRun() {
   Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0 });
@@ -360,6 +365,7 @@ function resetRun() {
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
+  if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${GRAND_TOUR.title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
   const t = freeRoam() ? (isCar() ? 'Balade libre' : 'Vol libre') : isCar() ? 'Zou !' : 'Gaz !';
   if (isCar()) return [t, touchAxes.active ? 'Stick gauche pour rouler, boutons Saut et Turbo à droite' : 'Flèches pour rouler, Espace pour sauter et déraper, Maj pour le turbo'];
   if (isPlane()) return [t, touchAxes.active ? 'Stick gauche vers le haut pour lancer' : settings.planeMode === 'mouse' ? 'Maintenez Z (W) pour lancer, visez à la souris' : 'Maintenez Z (W) pour lancer, flèches pour piloter'];
@@ -395,7 +401,7 @@ function openMenu(kind) {
     const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Meilleur temps sur ce niveau';
     if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
   } else res.hidden = true;
-  const md = $('medals'); md.hidden = world.isScan || world.city || freeRoam(); if (!md.hidden) { const m = LEVEL_BUREAU.medals[settings.craft]; md.innerHTML = `<span class="m-or">Or ${fmt(m.or)}</span><span class="m-argent">Argent ${fmt(m.argent)}</span><span class="m-bronze">Bronze ${fmt(m.bronze)}</span>`; }
+  const md = $('medals'), mm = freeRoam() ? null : activeMedals(); md.hidden = !mm; if (mm) { md.innerHTML = `<span class="m-or">Or ${fmt(mm.or)}</span><span class="m-argent">Argent ${fmt(mm.argent)}</span><span class="m-bronze">Bronze ${fmt(mm.bronze)}</span>`; }
   circUi(); quartierUi(); proUi();
 }
 function finishRun() {
@@ -412,7 +418,9 @@ function checkGate() {
       g.flash = 1; game.splits.push(game.time); game.next++; paintGates(game.next); sfx.gate(); updatePips(); if (isCar()) trottGate();
       if (game.next >= world.gates.length) { finishRun(); return; }
       const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
-      showBanner(`Porte ${game.next}/${world.gates.length}`, dlt === null ? '' : `${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`, 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+      const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
+      const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
+      showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
     }
   }
   game.prev.copy(drone.pos);
@@ -434,7 +442,11 @@ function setCraft(c) {
   for (const k of ['quad', 'plane', 'car']) $('craft-' + k).setAttribute('aria-pressed', String(k === c));
   $('mode-seg').hidden = c !== 'quad'; $('btn-mode').hidden = c !== 'quad'; $('plane-seg').hidden = c !== 'plane'; setPlaneMode(settings.planeMode, true);
   if (world.courses) setGates(c === 'car' ? world.courses.ground : world.courses.air);       // the car has its own course on the floor
-  if (world.city && world.gates[0]) world.spawn.yaw = Math.atan2(-(world.gates[0].pos.x - world.spawn.pos.x), -(world.gates[0].pos.z - world.spawn.pos.z));
+  if (world.city && world.courseSpawns && !circIsOn()) {
+    const sp0 = c === 'car' ? world.courseSpawns.ground : world.courseSpawns.air;
+    depart.home.copy(sp0.pos); depart.homeYaw = sp0.yaw; world.bed.copy(depart.home);
+    if (!freeRoam()) { world.spawn.pos.copy(sp0.pos); world.spawn.yaw = sp0.yaw; }
+  } else if (world.city && world.gates[0]) world.spawn.yaw = Math.atan2(-(world.gates[0].pos.x - world.spawn.pos.x), -(world.gates[0].pos.z - world.spawn.pos.z));
   showCraft(); labelView(); labelSticks(); renderKeys();
   if (game.state !== 'play') { resetRun(); openMenu('menu'); }
 }

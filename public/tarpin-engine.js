@@ -798,7 +798,7 @@ function setGates(list) {
       const len = Math.max(0.02, up - g.r); add(new THREE.CylinderGeometry(0.012, 0.012, len, 8), body, 0, -g.r - len / 2, 0);
       add(new THREE.CylinderGeometry(0.17, 0.19, 0.016, 24), body, 0, -up + 0.008, 0);
     }
-    world.gateList.push({ pos: new V3().fromArray(g.pos), n: new V3(Math.sin(g.yaw), 0, Math.cos(g.yaw)), r: g.r, yaw: g.yaw, led, flash: 0, base: 0.5 });
+    world.gateList.push({ pos: new V3().fromArray(g.pos), n: new V3(Math.sin(g.yaw), 0, Math.cos(g.yaw)), r: g.r, yaw: g.yaw, name: g.name || '', led, flash: 0, base: 0.5 });
   }
 }
 function paintGates(next) {
@@ -2815,11 +2815,11 @@ async function enterCity(which = 'marseille', first = 0) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping; camera.far = 12000; camera.updateProjectionMatrix();
   lights.windows.forEach((p) => { p.intensity = 0; }); lights.bounce.forEach((p) => { p.intensity = 0; }); lightsOn();
   setShadowBox({ left: -15, right: 15, top: 15, bottom: -15, near: 20, far: 130, bias: -0.0005, normalBias: 0.035 });
-  const sp = D.head.spawn; world.spawn.pos.set(sp[0] + city.off.x, C.groundAt(sp[0], sp[1]), sp[1] + city.off.z); world.bed.copy(world.spawn.pos);
-  const gate = (g, r, lift) => ({ pos: [g[0], lift === undefined ? g[1] : C.groundAt(g[0], g[2]) + lift, g[2]], yaw: g[3], r });
-  world.courses = { air: D.head.air.map((g) => gate(g, 0.5)), ground: D.head.car.map((g) => gate(g, 0.45, 0.45)) };
-  const list = isCar() ? world.courses.ground : world.courses.air; setGates(list);
-  world.spawn.yaw = list[0] ? Math.atan2(-(list[0].pos[0] - sp[0]), -(list[0].pos[2] - sp[1])) : 0;
+  const builtC = cityCoursesFor(which, D.head, C, city.off.x, city.off.z, !d1);
+  world.courses = builtC.courses; world.courseSpawns = builtC.spawns;
+  const list = isCar() ? world.courses.ground : world.courses.air, sp0 = isCar() ? builtC.spawns.ground : builtC.spawns.air;
+  world.spawn.pos.copy(sp0.pos); world.spawn.yaw = sp0.yaw; world.bed.copy(world.spawn.pos);
+  setGates(list);
   amb.envAt = null; amb.id = rollAmbiance(); amb.played = false; applyAmbiance();                                       // the hour and the weather: sun, sky, haze, reflections
   districtsEnter(which, d1 ? first : 0); departHome();
 }
@@ -5175,11 +5175,11 @@ function districtFirst(id) {
 /* A level opened on another district than its first does not know its own start nor its course: both are in the first district's pack,
    and are taken from it the day that one is built. */
 function districtAdopt(d) {
-  if (!dist.pending || !d.state) return; dist.pending = false; const H = d.state.data.head, C = d.state.col, sp = H.spawn, o = d.off;
-  const gate = (g, r, lift) => ({ pos: [g[0] + o[0], lift === undefined ? g[1] : C.groundAt(g[0], g[2]) + lift, g[2] + o[1]], yaw: g[3], r });
-  const courses = { air: H.air.map((g) => gate(g, 0.5)), ground: H.car.map((g) => gate(g, 0.45, 0.45)) }, list = isCar() ? courses.ground : courses.air;
+  if (!dist.pending || !d.state) return; dist.pending = false; const H = d.state.data.head, C = d.state.col, o = d.off;
+  const builtC = cityCoursesFor(world.cityId, H, C, o[0], o[1], true), courses = builtC.courses, list = isCar() ? courses.ground : courses.air, sp0 = isCar() ? builtC.spawns.ground : builtC.spawns.air;
+  world.courseSpawns = builtC.spawns;
   if (circIsOn()) circ.keep = courses; else { world.courses = courses; setGates(list); }
-  depart.home.set(sp[0] + o[0], C.groundAt(sp[0], sp[1]), sp[1] + o[1]); depart.homeYaw = list[0] ? Math.atan2(-(list[0].pos[0] - depart.home.x), -(list[0].pos[2] - depart.home.z)) : 0; world.bed.copy(depart.home);
+  depart.home.copy(sp0.pos); depart.homeYaw = sp0.yaw; world.bed.copy(depart.home);
 }
 function districtsLeave() {
   const L = dist.list; if (!L) return;
@@ -6256,6 +6256,61 @@ function updateTrafic(dt) {
    (?niveau=global&circuit=a-5600.152.3570.270_…&t=83.42) that opens the game on it, with the sender's time to beat. No server: the gates are
    the link. A gate is x.y.z.heading, in tenths of a game unit and whole degrees; the first letter says air (a) or ground (s, the scooter). */
 const CIRC = { MIN: 2, MAX: 12, MAXPRO: 64, R_AIR: 0.5, R_SOL: 0.45, BACK: 5, LEVELS: ['marseille', 'bb', 'global'] };
+/* Curated 24-gate Grand Tour de Marseille (11.1 km real scale, 100% inside District 0 & annexes):
+   Quai de la Fraternité -> under L'Ombrière -> Vieux-Port -> Fort Saint-Jean & MUCEM -> Villa Méditerranée -> Cap du Pharo
+   -> Saint-Victor -> Notre-Dame de la Garde -> Vauban dive -> Castellane -> Le Kiosque -> Cours Julien -> La Plaine
+   -> Les Réformés -> Palais Longchamp -> Friche Belle de Mai -> Gare Saint-Charles -> through Porte d'Aix arch
+   -> Le Panier -> Cathédrale de la Major -> final water sprint into Vieux-Port. */
+const GRAND_TOUR = {
+  id: 'grand-tour-marseille',
+  title: 'Grand Tour de Marseille',
+  km: 11.1,
+  spawn: [-81.5, 93.6],
+  medals: {
+    quad: { or: 360, argent: 435, bronze: 540 },
+    plane: { or: 390, argent: 465, bronze: 570 },
+  },
+  gates: [
+    [-90.04, -2.65, 91.33, -1.831, "L'Ombrière"],
+    [-158, 1.8, 84, -1.678, 'Bassin du Vieux-Port'],
+    [-282, 3.4, 77, -1.627, 'Passe des Forts'],
+    [-344, 3.2, 58, -1.868, 'Fort Saint-Jean & MUCEM'],
+    [-338, 2.8, 32, 2.915, 'Villa Méditerranée'],
+    [-376, 4.5, 122, -0.4, 'Cap du Pharo'],
+    [-255, 12, 225, 0.866, 'Abbaye Saint-Victor'],
+    [-168, 23, 368, 0.547, 'Flanc Ouest Bonne Mère'],
+    [-138, 32, 360, 1.831, 'Basilique Notre-Dame'],
+    [-95, 25.5, 368, 1.387, 'Crête Est de la Garde'],
+    [-4, 17, 342, 1.849, 'Plongeon sur Vauban'],
+    [106, 7.5, 315, 1.811, 'Fontaine de Castellane'],
+    [20.5, 2.8, 173.5, -2.598, 'Le Kiosque (Félix-Baret)'],
+    [96.5, 11.8, 118, 2.202, 'Cours Julien'],
+    [154, 12.6, 76, 2.202, 'Feu de La Plaine'],
+    [129, 8, -32, -2.914, 'Flèches des Réformés'],
+    [304, 13.2, -176, 2.259, 'Palais Longchamp'],
+    [227, 16.5, -342, -2.707, 'Toit de La Friche'],
+    [29, 12, -124, -0.737, 'Escalier Saint-Charles'],
+    [-95, 5.6, -134.5, -1.655, 'Place Jules Guesde'],
+    [-83.5, 3.75, -109.1, 0.427, "Arche de la Porte d'Aix"],
+    [-232.8, 8, -17.4, -1.02, 'Le Panier (Refuge)'],
+    [-314, 4.8, -22, -1.627, 'Cathédrale de la Major'],
+    [-124, 0.9, 89, 1.042, 'Arrivée Vieux-Port'],
+  ],
+};
+function cityCoursesFor(which, H, C, ox = 0, oz = 0, useGrandTour = true) {
+  const gate = (g, r, lift) => ({ pos: [g[0] + ox, lift === undefined ? g[1] : C.groundAt(g[0], g[2]) + lift, g[2] + oz], yaw: g[3], r, name: g[4] || '' });
+  const isGT = useGrandTour && which === 'global';
+  const air = (isGT ? GRAND_TOUR.gates : H.air).map((g) => gate(g, 0.5));
+  const ground = H.car.map((g) => gate(g, 0.45, 0.45));
+  const spAir = isGT ? GRAND_TOUR.spawn : H.spawn;
+  const spGround = H.spawn;
+  const mkSpawn = (sp, list) => {
+    const pos = new V3(sp[0] + ox, C.groundAt(sp[0], sp[1]), sp[1] + oz);
+    const yaw = list[0] ? Math.atan2(-(list[0].pos[0] - pos.x), -(list[0].pos[2] - pos.z)) : 0;
+    return { pos, yaw };
+  };
+  return { courses: { air, ground }, spawns: { air: mkSpawn(spAir, air), ground: mkSpawn(spGround, ground) } };
+}
 const circ = { mine: { sol: false, gates: [] }, recu: null, cur: null, course: null, keep: null, group: new THREE.Group() };
 scene.add(circ.group); GAME_KEYS.add('KeyX'); GAME_KEYS.add('Backspace'); GAME_KEYS.add('KeyV');
 const circMax = () => (pro.on ? CIRC.MAXPRO : CIRC.MAX);                            // Pilote Pro lays long circuits; anyone can race one that came by a link
@@ -6860,7 +6915,7 @@ async function proExport(opt = {}) {
   if (!cfg) { toast('Aucun encodeur vidéo utilisable dans ce navigateur'); return null; }
   const W = cfg.width, H = cfg.height, name = `tarpin-haut-replay-${W}x${H}.mp4`; let handle = null;
   if (window.showSaveFilePicker && !opt.memory) { try { handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Film MP4', accept: { 'video/mp4': ['.mp4'] } }] }); } catch (e) { if (e && e.name === 'AbortError') return null; handle = null; } }
-  let MX; try { MX = await import('./vendor/mp4-muxer/mp4-muxer.mjs'); } catch (e) { console.error(e); toast('Le module d\'écriture du film n\'a pas pu être chargé'); return null; }
+  let MX; try { MX = await import(new URL('vendor/mp4-muxer/mp4-muxer.mjs', document.baseURI).href); } catch (e) { console.error(e); toast('Le module d\'écriture du film n\'a pas pu être chargé'); return null; }
   if (game.state !== 'replay' || pro.exp) return null;
   const stream = handle ? await handle.createWritable() : null, target = stream ? new MX.FileSystemWritableFileStreamTarget(stream) : new MX.ArrayBufferTarget();
   const muxer = new MX.Muxer({ target, video: { codec: cfg.codec.startsWith('avc') ? 'avc' : 'vp9', width: W, height: H, frameRate: fps }, fastStart: stream ? false : 'in-memory' });
@@ -8062,11 +8117,18 @@ window.__tarpin = {
     const S = world.city && city.col ? city.col.S : 1;
     const spdKmh = Math.round(drone.vel.length() * S * 3.6);
     const street = world.city ? placeName(drone.pos.x, drone.pos.z) : world.name;
+    let grandTourBest = 0;
+    try {
+      const rec = JSON.parse(store.get('drone-bureau-record-ville-global-quad') || 'null');
+      if (rec && rec.time > 0) grandTourBest = rec.time;
+    } catch { /* ignore */ }
+    const nextGate = world.gates && world.gates[game.next] ? world.gates[game.next] : null;
     return {
       state: game.state,
       city: !!world.city,
       cityId: world.cityId || (world.isScan ? 'scan' : 'bureau'),
       craft: settings.craft,
+      play: settings.play,
       mode: settings.mode,
       pilotId: viral.sync.pilotId,
       pilotName: viral.sync.pilotName,
@@ -8086,6 +8148,11 @@ window.__tarpin = {
       dailyTitle: viral.daily.challenge?.title || '',
       hasGhost: !!(viral.daily.ghostFrames && viral.daily.ghostFrames.length > 1),
       ghostPilot: viral.daily.ghostPilot || '',
+      gateNext: game.next,
+      gateTotal: world.gates ? world.gates.length : 0,
+      nextGateName: nextGate && nextGate.name ? nextGate.name : '',
+      grandTourBest,
+      iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
     };
   },
   setPilotName(name) {
@@ -8126,6 +8193,45 @@ window.__tarpin = {
     viral.runStyle = 0;
     if (startNow) {
       startGame();
+    }
+  },
+  async startDefaultRace({ craft = 'quad', withRivals = null, ambiance = 'doree', startNow = true } = {}) {
+    viral.daily.active = false;
+    if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false;
+    const chosenCraft = craft === 'plane' || craft === 'car' ? craft : 'quad';
+    setCraft(chosenCraft);
+    await setLevel('global');
+    if (typeof circOff === 'function') circOff();
+    if (settings.delivery && typeof setDelivery === 'function') setDelivery(false);
+    if (typeof withRivals === 'number' && typeof ia !== 'undefined') {
+      ia.n = clamp(Math.round(withRivals), 0, 3);
+      store.set('drone-bureau-ia-n', String(ia.n));
+      if (typeof iaUi === 'function') iaUi();
+    }
+    if (ambiance && typeof setAmbChoice === 'function') {
+      setAmbChoice(ambiance);
+    }
+    setPlay('course', true);
+    if (world.courses) setGates(isCar() ? world.courses.ground : world.courses.air);
+    if (world.courseSpawns) {
+      const sp0 = isCar() ? world.courseSpawns.ground : world.courseSpawns.air;
+      depart.home.copy(sp0.pos);
+      depart.homeYaw = sp0.yaw;
+      world.bed.copy(depart.home);
+    }
+    if (typeof departApply === 'function') {
+      await departApply(null);
+    }
+    viral.bestCombo = 1;
+    viral.maxKmh = 0;
+    viral.runStyle = 0;
+    if (startNow) {
+      startGame();
+      showBanner(
+        `${GRAND_TOUR.title} · ${world.gates.length} portes`,
+        isCar() ? 'Course urbaine Marseille · au chrono' : `${GRAND_TOUR.km} km · Passez sous L'Ombrière !`,
+        2.8
+      );
     }
   },
   async startDailyChallenge(dailyData) {
@@ -8526,7 +8632,12 @@ const fmt = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return `${Str
 const bestKey = () => (circIsOn() ? circRecKey(circ.cur) : `drone-bureau-record-${world.isScan ? 'scan-' + scan.name : world.city ? (world.cityId === 'marseille' ? 'marseille-italie' : 'ville-' + world.cityId) : LEVEL_BUREAU.id}-${settings.craft}`);      // one record per level and craft (the first city level keeps the key it always had)
 function loadBest() { try { const b = JSON.parse(store.get(bestKey()) || 'null'); return b && b.time > 0 && Array.isArray(b.splits) ? b : null; } catch { return null; } }
 const MEDAL_NAME = { or: 'Médaille d\'or', argent: 'Médaille d\'argent', bronze: 'Médaille de bronze' };
-function medalFor(t) { if (world.isScan || world.city) return null; const m = LEVEL_BUREAU.medals[settings.craft]; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
+function activeMedals() {
+  if (world.isScan || circIsOn()) return null;
+  if (world.city) return world.cityId === 'global' && !isCar() ? GRAND_TOUR.medals[settings.craft] || null : null;
+  return LEVEL_BUREAU.medals[settings.craft] || null;
+}
+function medalFor(t) { const m = activeMedals(); if (!m) return null; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
 
 function resetRun() {
   Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0 });
@@ -8535,6 +8646,7 @@ function resetRun() {
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
+  if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${GRAND_TOUR.title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
   const t = freeRoam() ? (isCar() ? 'Balade libre' : 'Vol libre') : isCar() ? 'Zou !' : 'Gaz !';
   if (isCar()) return [t, touchAxes.active ? 'Stick gauche pour rouler, boutons Saut et Turbo à droite' : 'Flèches pour rouler, Espace pour sauter et déraper, Maj pour le turbo'];
   if (isPlane()) return [t, touchAxes.active ? 'Stick gauche vers le haut pour lancer' : settings.planeMode === 'mouse' ? 'Maintenez Z (W) pour lancer, visez à la souris' : 'Maintenez Z (W) pour lancer, flèches pour piloter'];
@@ -8570,7 +8682,7 @@ function openMenu(kind) {
     const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Meilleur temps sur ce niveau';
     if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
   } else res.hidden = true;
-  const md = $('medals'); md.hidden = world.isScan || world.city || freeRoam(); if (!md.hidden) { const m = LEVEL_BUREAU.medals[settings.craft]; md.innerHTML = `<span class="m-or">Or ${fmt(m.or)}</span><span class="m-argent">Argent ${fmt(m.argent)}</span><span class="m-bronze">Bronze ${fmt(m.bronze)}</span>`; }
+  const md = $('medals'), mm = freeRoam() ? null : activeMedals(); md.hidden = !mm; if (mm) { md.innerHTML = `<span class="m-or">Or ${fmt(mm.or)}</span><span class="m-argent">Argent ${fmt(mm.argent)}</span><span class="m-bronze">Bronze ${fmt(mm.bronze)}</span>`; }
   circUi(); quartierUi(); proUi();
 }
 function finishRun() {
@@ -8587,7 +8699,9 @@ function checkGate() {
       g.flash = 1; game.splits.push(game.time); game.next++; paintGates(game.next); sfx.gate(); updatePips(); if (isCar()) trottGate();
       if (game.next >= world.gates.length) { finishRun(); return; }
       const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
-      showBanner(`Porte ${game.next}/${world.gates.length}`, dlt === null ? '' : `${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`, 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+      const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
+      const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
+      showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
     }
   }
   game.prev.copy(drone.pos);
@@ -8609,7 +8723,11 @@ function setCraft(c) {
   for (const k of ['quad', 'plane', 'car']) $('craft-' + k).setAttribute('aria-pressed', String(k === c));
   $('mode-seg').hidden = c !== 'quad'; $('btn-mode').hidden = c !== 'quad'; $('plane-seg').hidden = c !== 'plane'; setPlaneMode(settings.planeMode, true);
   if (world.courses) setGates(c === 'car' ? world.courses.ground : world.courses.air);       // the car has its own course on the floor
-  if (world.city && world.gates[0]) world.spawn.yaw = Math.atan2(-(world.gates[0].pos.x - world.spawn.pos.x), -(world.gates[0].pos.z - world.spawn.pos.z));
+  if (world.city && world.courseSpawns && !circIsOn()) {
+    const sp0 = c === 'car' ? world.courseSpawns.ground : world.courseSpawns.air;
+    depart.home.copy(sp0.pos); depart.homeYaw = sp0.yaw; world.bed.copy(depart.home);
+    if (!freeRoam()) { world.spawn.pos.copy(sp0.pos); world.spawn.yaw = sp0.yaw; }
+  } else if (world.city && world.gates[0]) world.spawn.yaw = Math.atan2(-(world.gates[0].pos.x - world.spawn.pos.x), -(world.gates[0].pos.z - world.spawn.pos.z));
   showCraft(); labelView(); labelSticks(); renderKeys();
   if (game.state !== 'play') { resetRun(); openMenu('menu'); }
 }
