@@ -9,7 +9,7 @@
      roof were read on a satellite view (looked at, not copied): from the north end, the stage wall, the gymnasium some 45 m in, the lifts and
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
-const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815] }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140] }, 'global-c2': { orient: [1716, 1717] } };
+const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815] }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
   for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
@@ -24,6 +24,7 @@ function colinExtras(D, G, S, Bs, segs) {
   if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); }
   if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); }
   if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); }
+  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
 function colinFrac(G, S, b) {
@@ -265,4 +266,52 @@ function colinOrient(G, S, bA, bB, segs) {
   // ---- the steps rising through the arch from the terrace
   const NS = 12, top = 1.8; for (let k = 0; k < NS; k++) { const a0 = s0 + (sa + 1 - s0) * k / NS; box(sa + 1 - a0, gap, top / NS, (a0 + sa + 1) / 2, gm, top * k / NS, pale); }
   solid(s0, s1, gm - gap / 2, gm + gap / 2, 0, top * 0.5);
+}
+
+/* ------------------------------------------------------------------ La Porte Bleue (PietriArchitectes, quais d'Arenc), 2 December 2026
+   Finished in September 2023, after the LiDAR: the pack has only the bare car park where it stands, at the foot of La Marseillaise. Its
+   outline is the building of OpenStreetMap (way 722707045, « Tour La Porte Bleue », read through Nominatim), in metres of global-n1 (x east,
+   y north). After Street View (October 2024, looked at, nothing copied) and the press of its delivery: 17 storeys, some 53 m to the roof,
+   behind 414 white precast concrete vaults, one a bay and a storey, round-headed, deep; on the narrow fronts a great arch over three bays and
+   two storeys (the « porte ») two thirds of the way up; above the roof one more row of open vaults against the sky. Here: on each wall
+   a skin of glass and white slabs, and in front of it two skins of white concrete cut out by their alpha (the vault's face, and half a metre
+   behind it its reveal, a shade darker, its opening a little wider), the row of the crown with nothing behind, a flat roof. It collides as one box. */
+const PB_RING = [[-279.9, -657.0], [-271.9, -671.2], [-276.1, -673.8], [-268.6, -686.1], [-264.3, -683.7], [-255.6, -697.7], [-239.5, -690.5], [-259.6, -645.3]];
+function colinPorteBleue(G, S, y0, segs) {
+  const u = 1 / S, R = PB_RING.map(([x, y]) => [x * u, -y * u]), n = R.length, FL = 17, fh = 3.1, hM = FL * fh, hW = hM * u, CROWN = fh, ppm = 10;
+  const rnd = (k) => { const v = Math.sin(k * 12.9898 + 7.233) * 43758.5453; return v - Math.floor(v); };
+  const arch = (g, x0, y1, w, h) => { const r = w / 2; g.beginPath(); g.moveTo(x0, y1); g.lineTo(x0, y1 - h + r); g.arc(x0 + r, y1 - h + r, r, Math.PI, 0); g.lineTo(x0 + w, y1); g.closePath(); g.fill(); };      // a round-headed opening, its foot at y1
+  const face = new THREE.MeshStandardMaterial({ color: 0xf4f2ec, roughness: 0.75, alphaTest: 0.5, side: THREE.DoubleSide }), reveal = new THREE.MeshStandardMaterial({ color: 0xd9d5cc, roughness: 0.85, alphaTest: 0.5, side: THREE.DoubleSide });
+  let len0 = 0, th = 0;
+  for (let i = 0; i < n; i++) {
+    const a = R[i], c = R[(i + 1) % n], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz), lenM = len * S; if (lenM > len0) { len0 = lenM; th = Math.atan2(dz, dx); }
+    const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
+    const yaw = Math.atan2(nx, nz), mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2, cols = Math.max(1, Math.round(lenM / 3.4)), narrow = lenM > 14 && lenM < 26;
+    // ---- the glass behind: dark panes in light frames, a white slab at each floor, rooms lit at night
+    const W = Math.round(lenM * ppm), H = Math.round(hM * ppm), bw = W / cols, rh = H / FL, ga = newCanvas(W, H), g = ga.getContext('2d'), em = newCanvas(W, H), y = em.getContext('2d');
+    const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#6f8597'); gr.addColorStop(1, '#2e3a44'); g.fillStyle = gr; g.fillRect(0, 0, W, H); y.fillStyle = '#000'; y.fillRect(0, 0, W, H);
+    for (let f = 0; f < FL; f++) { const yy = H - (f + 1) * rh;
+      for (let k = 0; k < cols; k++) { const id = i * 7717 + f * 97 + k, x0 = k * bw; g.fillStyle = '#cfd3d4'; g.fillRect(x0 + bw * 0.5 - 1, yy, 2, rh);
+        if (rnd(id) < 0.3) { g.fillStyle = 'rgba(232,230,222,0.6)'; g.fillRect(x0 + bw * 0.15, yy + rh * 0.1, bw * 0.7, rh * (0.2 + rnd(id + 0.5) * 0.4)); }                // a curtain half drawn
+        if (rnd(id + 0.71) < 0.45) { y.fillStyle = `rgba(255,${222 + Math.floor(rnd(id + 0.2) * 28)},${176 + Math.floor(rnd(id + 0.9) * 60)},${0.45 + rnd(id + 0.3) * 0.55})`; y.fillRect(x0 + bw * 0.15, yy + rh * 0.15, bw * 0.7, rh * 0.75); } }
+      g.fillStyle = '#ecebe6'; g.fillRect(0, yy + rh - rh * 0.1, W, rh * 0.1); }
+    const glass = new THREE.MeshStandardMaterial({ map: toTex(ga, true, false), roughness: 0.25, metalness: 0.4, envMapIntensity: 1.1, emissive: 0xffffff, emissiveMap: toTex(em, true, false), emissiveIntensity: 0 }); amb.night.push({ mat: glass, key: 'emissiveIntensity', day: 0, night: 0.85 });
+    { const m = new THREE.Mesh(new THREE.PlaneGeometry(len, hW), glass); m.position.set(mx + nx * 0.15 * u, y0 + hW / 2, mz + nz * 0.15 * u); m.rotation.y = yaw; m.receiveShadow = true; G.add(m); }
+    // ---- the vaults: two skins cut out by their alpha, the crown row above the roof
+    const HV = Math.round((hM + CROWN) * ppm), rows = FL + 1;
+    for (const [mat, off, t] of [[face, 1.6, 0.13], [reveal, 0.9, 0.07]]) {
+      const ca = newCanvas(W, HV), q = ca.getContext('2d'); q.fillStyle = '#fff'; q.fillRect(0, 0, W, HV); q.globalCompositeOperation = 'destination-out'; q.fillStyle = '#000';
+      const big = narrow && cols >= 4, bk0 = Math.floor(cols / 2) - 1, bf0 = 11;                                                                    // the great arch: three bays, storeys 11 and 12
+      for (let f = 0; f < rows; f++) { const foot = HV - f * rh - rh * 0.07;
+        for (let k = 0; k < cols; k++) { if (big && f >= bf0 && f <= bf0 + 1 && k >= bk0 && k <= bk0 + 2) continue; arch(q, k * bw + bw * t, foot, bw * (1 - 2 * t), rh * (0.93 - t * 0.6)); } }
+      if (big) arch(q, bk0 * bw + bw * t, HV - bf0 * rh - rh * 0.07, bw * (3 - 2 * t), rh * (1.93 - t * 0.6));
+      const tex = toTex(ca, true, false); tex.anisotropy = ANISO; const lm = new THREE.MeshStandardMaterial({ color: mat.color, roughness: mat.roughness, alphaMap: tex, alphaTest: 0.5, side: THREE.DoubleSide });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(len + 2 * off * u, (hM + CROWN) * u), lm); m.position.set(mx + nx * off * u, y0 + (hM + CROWN) * u / 2, mz + nz * off * u); m.rotation.y = yaw; m.castShadow = true; m.receiveShadow = true; G.add(m);
+    }
+  }
+  // ---- the roof, its parapet hidden behind the crown; the tower collides as one box round its outline
+  const sh = new THREE.Shape(R.map(([x, z]) => new THREE.Vector2(x, -z))), rg = new THREE.ShapeGeometry(sh); rg.rotateX(-Math.PI / 2);
+  const roof = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ color: 0xbdb8ae, roughness: 0.9 })); roof.position.y = y0 + hW; roof.receiveShadow = true; G.add(roof);
+  const ca = Math.cos(th), sa = Math.sin(th); let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9; for (const [x, z] of R) { const p = x * ca + z * sa, w = -x * sa + z * ca; a0 = Math.min(a0, p); a1 = Math.max(a1, p); b0 = Math.min(b0, w); b1 = Math.max(b1, w); }
+  const pm = (a0 + a1) / 2, wm = (b0 + b1) / 2; segs.push(['obb', pm * ca - wm * sa, pm * sa + wm * ca, y0, y0 + hW + CROWN * u, (a1 - a0) / 2 + 1.6 * u, (b1 - b0) / 2 + 1.6 * u, ca, sa]);
 }
