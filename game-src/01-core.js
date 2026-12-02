@@ -95,7 +95,7 @@ const LEVEL_BUREAU = {
     { pos: [-2.6, 0.4, 2.4], yaw: 90 * DEG, r: 0.4 }, { pos: [-1.3, 0.4, 0.5], yaw: 0, r: 0.4 }, { pos: [0.6, 0.4, -3.0], yaw: 90 * DEG, r: 0.4 },
     { pos: [3.2, 0.4, -2.6], yaw: 90 * DEG, r: 0.4 }, { pos: [4.0, 0.36, 1.6], yaw: 0, r: 0.36 }, { pos: [1.5, 0.4, 2.3], yaw: 90 * DEG, r: 0.4 }, { pos: [-3.3, 0.4, 1.3], yaw: 90 * DEG, r: 0.4 },
   ],
-  medals: { quad: { or: 18, argent: 26, bronze: 40 }, plane: { or: 28, argent: 40, bronze: 60 }, car: { or: 17, argent: 24, bronze: 38 } },
+  medals: { quad: { or: 18, argent: 26, bronze: 40 }, car: { or: 17, argent: 24, bronze: 38 } },
 };
 
 /* ------------------------------------------------------------------ world state */

@@ -8,7 +8,7 @@ GAME_KEYS.add('KeyK');
 const liv = { ready: false, key: '', restos: [], segs: null, state: 'off', order: null, clock: LIV.SHIFT, started: false, last: false, over: false, earned: 0, n: 0, streak: 0, hold: 0, t: 0, dmg: 0, dmgCd: 0,
   safe: new V3(), safeYaw: 0, safeT: 0, hasSafe: false, zone: null, zoneAt: new V3(), pkg: null, best: 0, sig: '', shot: null, fly: null, arc: null, arcOn: false, fireWas: false, pop: 0, longest: 0, a: new V3(), b: new V3() };
 const eur = (v) => v.toFixed(2).replace('.', ',') + ' €', mmss = (t) => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
-const livOn = () => settings.delivery && world.city && !world.monde && liv.ready && !isPlane();
+const livOn = () => settings.delivery && world.city && !world.monde && liv.ready;
 const livRecKey = () => `${world.cityId || 'ville'}:${settings.craft}`;
 function livRecords() { try { return JSON.parse(store.get('drone-bureau-livraison') || '{}') || {}; } catch { return {}; } }
 

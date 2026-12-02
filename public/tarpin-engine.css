@@ -67,10 +67,6 @@ button:focus-visible,label:focus-within{outline:2px solid var(--gate);outline-of
 #toast.on{opacity:1}
 .aimmark{position:absolute;left:50%;top:50%;width:0;height:0;transition:opacity .15s}
 .aimmark[hidden]{display:none}
-#aimring i{position:absolute;left:-17px;top:-17px;width:34px;height:34px;border:2px solid var(--paper);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.7),inset 0 0 0 1px rgba(0,0,0,.7)}
-#nosemark i{position:absolute;left:-9px;top:-9px;width:18px;height:18px;background:linear-gradient(var(--gate),var(--gate)) center/2px 100% no-repeat,linear-gradient(var(--gate),var(--gate)) center/100% 2px no-repeat;filter:drop-shadow(0 0 1px #000)}
-#stall{position:absolute;left:50%;top:62%;transform:translateX(-50%);font-size:clamp(15px,2.2vw,20px);color:var(--bad);animation:blink .5s steps(2) infinite}
-#stall[hidden]{display:none}
 @keyframes blink{50%{opacity:.25}}
 #banner{position:absolute;left:50%;top:22%;transform:translateX(-50%);font-family:var(--font-display);font-weight:800;
   font-size:clamp(30px,6.5vw,64px);letter-spacing:.02em;line-height:1;white-space:nowrap;opacity:0;transition:opacity .25s}
@@ -236,7 +232,7 @@ label.btn{position:relative;cursor:pointer}
   #menu{padding:20px 16px;border-right:0;background:rgba(12,24,34,.93)}
   .corner{padding:10px 12px}
 }
-@media (prefers-reduced-motion:reduce){#banner{transition:none}#stall{animation:none}.rp-tag b::before{animation:none}}
+@media (prefers-reduced-motion:reduce){#banner{transition:none}.rp-tag b::before{animation:none}}
 
 .level{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:12px;border:1px solid var(--line);border-radius:4px;padding:8px 11px}
 .level span{font-family:var(--font-display);font-weight:800;font-size:22px;text-transform:uppercase;letter-spacing:.02em}
@@ -262,7 +258,7 @@ label.btn{position:relative;cursor:pointer}
 #reticle{position:fixed;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;pointer-events:none;z-index:4;border-radius:50%;border:2px solid rgba(255,255,255,.75);box-shadow:0 0 0 1px rgba(0,0,0,.35)}
 #reticle::before,#reticle::after{content:"";position:absolute;background:rgba(255,255,255,.85)}
 #reticle::before{left:50%;top:-9px;width:2px;height:52px;margin-left:-1px;clip-path:polygon(0 0,100% 0,100% 30%,0 30%,0 70%,100% 70%,100% 100%,0 100%)}
-#reticle::after{top:50%;left:-9px;height:2px;width:52px;margin-top:-1px;clip-path:polygon(0 0,30% 0,30% 100%,0 100%,0 0,70% 0,100% 0,100% 100%,70% 100%)}
+#reticle::after{top:50%;left:-9px;height:2px;width:52px;margin-top:-1px;clip-path:polygon(0 0,0 100%,30% 100%,30% 0,70% 0,70% 100%,100% 100%,100% 0)}
 #reticle.locked{border-color:#ff4a2a;box-shadow:0 0 12px rgba(255,74,42,.8)}
 #reticle[hidden],#lockbox[hidden]{display:none}
 #lockbox{position:fixed;left:0;top:0;pointer-events:none;z-index:4;transform-origin:0 0;border:2px solid #ff4a2a;margin:0;translate:-50% -50%;box-shadow:0 0 10px rgba(255,74,42,.7);animation:lockpulse .5s ease-in-out infinite alternate}
@@ -324,8 +320,8 @@ label.btn{position:relative;cursor:pointer}
 #liv[data-state="pick"] .liv-bar,#liv[data-state="over"] .liv-bar,#liv[data-state="none"] .liv-bar{visibility:hidden}
 .ptr.on i{left:-8px;top:-34px;border-left-width:8px;border-right-width:8px;border-bottom-width:16px}
 .ptr.on span{top:-56px}
-.ptr.liv i{border-bottom-color:#35d07f}.ptr.liv span{color:#35d07f}
-.ptr.pick i{border-bottom-color:var(--gate)}.ptr.pick span{color:var(--gate)}
+.ptr.to-drop i{border-bottom-color:#35d07f}.ptr.to-drop span{color:#35d07f}
+.ptr.to-pick i{border-bottom-color:var(--gate)}.ptr.to-pick span{color:var(--gate)}
 
 /* the wheelie's balance: ground on the left, the fall on the right, the band to stay in */
 #wh{position:absolute;left:50%;bottom:max(118px,calc(env(safe-area-inset-bottom) + 108px));transform:translateX(-50%);display:flex;align-items:center;gap:10px;font-family:var(--font-osd);font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#fff;text-shadow:0 1px 0 #000,0 0 6px rgba(0,0,0,.6)}

@@ -41,7 +41,7 @@ interface SpotCard {
   subtitle: string;
   level: 'global' | 'marseille' | 'monde' | 'bureau';
   lieu?: string;
-  craft?: 'quad' | 'plane' | 'car';
+  craft?: 'quad' | 'car';
   ambiance?: string;
   image: string;
   badge: string;
@@ -332,8 +332,8 @@ export default function App() {
   const [dailyFinish, setDailyFinish] = useState<DailyFinishPayload | null>(null);
   const [streets, setStreets] = useState<StreetEntry[] | null>(null);
   const [streetQuery, setStreetQuery] = useState('');
-  const [spotCraft, setSpotCraft] = useState<'quad' | 'plane' | 'car'>('quad');
-  const [raceCraft, setRaceCraft] = useState<'quad' | 'plane'>('quad');
+  const [spotCraft, setSpotCraft] = useState<'quad' | 'car'>('quad');
+  const raceCraft = 'quad' as const;                                        // the race is flown by drone (the plane was taken out on 2 December 2026)
   const [raceRivals, setRaceRivals] = useState<number>(2);
   const [raceAmbiance, setRaceAmbiance] = useState<string>('doree');
   const [launchingId, setLaunchingId] = useState<string | null>(null);
@@ -589,7 +589,7 @@ export default function App() {
   };
 
   const handleLaunchGrandTour = async (opts?: {
-    craft?: 'quad' | 'plane';
+    craft?: 'quad';
     withRivals?: number;
     ambiance?: string;
   }) => {
@@ -1125,7 +1125,6 @@ export default function App() {
                   {(
                     [
                       ['quad', 'Drone'],
-                      ['plane', 'Avion'],
                       ['car', "Trott'"],
                     ] as const
                   ).map(([id, label]) => (
@@ -1578,13 +1577,13 @@ export default function App() {
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
                   <div className="text-[11px] uppercase text-[#ffd23a]">Médaille d’Or</div>
                   <div className="mt-0.5 text-xl text-[#ffd23a]">
-                    {raceCraft === 'plane' ? '06:30' : '06:00'}
+                    06:00
                   </div>
                 </div>
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
                   <div className="text-[11px] uppercase text-[#cfd6da]">Argent</div>
                   <div className="mt-0.5 text-xl text-[#cfd6da]">
-                    {raceCraft === 'plane' ? '07:45' : '07:15'}
+                    07:15
                   </div>
                 </div>
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
@@ -1611,34 +1610,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <div className="mb-1.5 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
-                    Engin
-                  </div>
-                  <div className="flex overflow-hidden rounded border border-[#2b4558] bg-[#142736]">
-                    {(
-                      [
-                        ['quad', 'Drone'],
-                        ['plane', 'Avion'],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setRaceCraft(id)}
-                        className={`flex-1 py-2 font-osd text-xs uppercase transition ${
-                          raceCraft === id
-                            ? 'bg-[#86dba8] font-bold text-[#091118]'
-                            : 'text-[#9fb2bf] hover:text-[#f3efe4]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <div className="mb-1.5 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
                     Rivaux IA (Drone)
@@ -1648,10 +1620,10 @@ export default function App() {
                       <button
                         key={n}
                         type="button"
-                        disabled={raceCraft !== 'quad'}
+                        disabled={false}
                         onClick={() => setRaceRivals(n)}
                         className={`flex-1 py-2 font-osd text-xs uppercase transition disabled:opacity-40 ${
-                          raceRivals === n && raceCraft === 'quad'
+                          raceRivals === n
                             ? 'bg-[#ff7a1a] font-bold text-[#091118]'
                             : 'text-[#9fb2bf] hover:text-[#f3efe4]'
                         }`}

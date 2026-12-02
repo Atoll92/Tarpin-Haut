@@ -36,9 +36,6 @@
   <div id="fpvmark"><div id="horizon"></div><div class="dot"></div></div>
   <div id="arrow" class="ptr" hidden><i></i><span id="arrow-d"></span></div>
   <div id="dogarrow" class="ptr dog" hidden><i></i><span></span></div>
-  <div id="aimring" class="aimmark" hidden><i></i></div>
-  <div id="nosemark" class="aimmark" hidden><i></i></div>
-  <div id="stall" hidden>Décrochage</div>
   <canvas id="fosd" hidden aria-hidden="true"></canvas>
   <canvas id="minimap" hidden width="200" height="200" aria-label="Mini-carte : le nez de l'engin en haut"></canvas>
   <div id="atterr" hidden aria-label="Caméra d'atterrissage : vue vers le bas"><b>Atterrissage</b><i></i><span id="atterr-h"></span><span id="atterr-v"></span></div>
@@ -138,7 +135,6 @@
 
   <div class="seg" role="group" aria-label="Engin">
     <button type="button" id="craft-quad" aria-pressed="true"><b>Drone</b><span>Cinewhoop</span></button>
-    <button type="button" id="craft-plane" aria-pressed="false"><b>Avion</b><span>13 cm, vol lent</span></button>
     <button type="button" id="craft-car" aria-pressed="false"><b>Trott'</b><span>Trottinette électrique : dérapages et turbo</span></button>
   </div>
 
@@ -149,11 +145,6 @@
     <button type="button" id="mode-acro" aria-pressed="false" hidden><b>Acro</b><span>Rates, sans remise à plat</span></button>
   </div>
 
-  <div class="seg" role="group" aria-label="Pilotage de l'avion" id="plane-seg" hidden>
-    <button type="button" id="plane-keys" aria-pressed="true"><b>Clavier</b><span>Flèches, Z/S, Q/D : il se stabilise seul</span></button>
-    <button type="button" id="plane-mouse" aria-pressed="false"><b>Souris</b><span>Viser, l'avion suit</span></button>
-  </div>
-  <button type="button" class="toggle" id="btn-inv" aria-pressed="false" hidden>Flèche haut : l'avion pique (comme un manche)</button>
 
   <div class="actions">
     <button type="button" class="btn primary" id="btn-play">Décoller</button>
@@ -189,7 +180,7 @@
   <button type="button" class="link" id="btn-pro" hidden title="Radio USB, rates, PID, courbe des gaz, réglages du drone">Pilote Pro · radio, rates, PID, gaz…</button>
   <button type="button" class="toggle" id="btn-street" aria-pressed="true" hidden>Adresse : rue et numéro affichés</button>
   <button type="button" class="toggle" id="btn-mini" aria-pressed="false" title="Une carte ronde en vol, le nez de l'engin en haut (touche I)">Mini-carte : masquée</button>
-  <button type="button" class="toggle" id="btn-atterr" aria-pressed="false" title="Une vue vers le bas qui paraît seule quand le drone ou l'avion descend près du sol (touche U)">Caméra d'atterrissage : coupée</button>
+  <button type="button" class="toggle" id="btn-atterr" aria-pressed="false" title="Une vue vers le bas qui paraît seule quand le drone descend près du sol (touche U)">Caméra d'atterrissage : coupée</button>
   <label class="vol" for="vol"><span>Volume</span><input type="range" id="vol" min="0" max="100" step="5" value="80"><output id="vol-out" for="vol">80 %</output></label>
 
   <dl class="keys" id="keys"></dl>

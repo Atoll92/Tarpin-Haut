@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Tarpin Haut — Drone Marseille 3D</title>
-    <meta name="description" content="Simulateur FPV de drone, micro-avion et trottinette dans un Marseille 3D de 20 km² reconstruit rue par rue : Défi du Jour avec drone fantôme, classement des pilotes, livraison express et freestyle." />
+    <meta name="description" content="Simulateur FPV de drone et de trottinette dans un Marseille 3D de 20 km² reconstruit rue par rue : Défi du Jour avec drone fantôme, classement des pilotes, livraison express et freestyle." />
     <meta property="og:title" content="Tarpin Haut — Drone Marseille 3D" />
-    <meta property="og:description" content="Pilotez un drone FPV, un micro-avion ou une trottinette dans Marseille en 3D : Défi du Jour avec drone fantôme et classement des pilotes." />
+    <meta property="og:description" content="Pilotez un drone FPV ou une trottinette dans Marseille en 3D : Défi du Jour avec drone fantôme et classement des pilotes." />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="./landing/partage.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -69,9 +69,6 @@
       <div id="fpvmark"><div id="horizon"></div><div class="dot"></div></div>
       <div id="arrow" class="ptr" hidden><i></i><span id="arrow-d"></span></div>
       <div id="dogarrow" class="ptr dog" hidden><i></i><span></span></div>
-      <div id="aimring" class="aimmark" hidden><i></i></div>
-      <div id="nosemark" class="aimmark" hidden><i></i></div>
-      <div id="stall" hidden>Décrochage</div>
       <canvas id="fosd" hidden aria-hidden="true"></canvas>
       <canvas id="minimap" hidden width="200" height="200" aria-label="Mini-carte : le nez de l'engin en haut"></canvas>
       <div id="atterr" hidden aria-label="Caméra d'atterrissage : vue vers le bas"><b>Atterrissage</b><i></i><span id="atterr-h"></span><span id="atterr-v"></span></div>
@@ -105,6 +102,8 @@
       <div class="tbtn fire" id="tb-fire" role="button" aria-label="Lancer" hidden>Lancer</div>
     </div>
 
+
+
     <section id="place" hidden aria-label="Placement d'un scan">
       <canvas id="place-map"></canvas>
       <div class="place-bar">
@@ -113,7 +112,6 @@
         <div class="place-btns"><button type="button" id="pl-l90">Tourner −90°</button><button type="button" id="pl-r90">Tourner +90°</button><button type="button" id="pl-cancel">Annuler</button><button type="button" id="pl-ok" class="primary">Valider</button></div>
       </div>
     </section>
-
     <section id="loading" hidden role="status" aria-live="polite">
       <div class="ld-box">
         <p class="ld-t" id="ld-title">Marseille arrive</p>
@@ -123,7 +121,6 @@
         <dl class="keys" id="ld-keys"></dl>
       </div>
     </section>
-
     <section id="proset" hidden aria-label="Pilote Pro : réglages de vol" role="dialog" aria-modal="true">
       <header><p class="kicker">Pilote Pro</p><h2>Réglages de vol</h2><p class="pro-note">Pour voler à la radio comme sur un vrai quad. Le mode « Acro » ne remet rien à plat : les manches règlent des vitesses de rotation, les gaz la poussée.</p></header>
       <div id="pro-body"></div>
@@ -143,7 +140,6 @@
         <div class="place-btns"><button type="button" id="sm-cancel">Annuler</button><button type="button" id="sm-home">Départ d'origine</button><button type="button" id="sm-ok" class="primary" disabled>Partir d'ici</button></div>
       </div>
     </section>
-
     <section id="menu" aria-label="Menu">
       <p class="kicker" id="kicker">Niveau « Bureau test »</p>
       <h1><svg class="mark" viewBox="0 0 64 28" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4"><ellipse cx="12" cy="9" rx="10" ry="3.2"/><ellipse cx="52" cy="9" rx="10" ry="3.2"/><path d="M12 12v5h40v-5M24 17l4 7h8l4-7"/></g></svg>Tarpin <em>Haut</em></h1>
@@ -172,7 +168,6 @@
 
       <div class="seg" role="group" aria-label="Engin">
         <button type="button" id="craft-quad" aria-pressed="true"><b>Drone</b><span>Cinewhoop</span></button>
-        <button type="button" id="craft-plane" aria-pressed="false"><b>Avion</b><span>13 cm, vol lent</span></button>
         <button type="button" id="craft-car" aria-pressed="false"><b>Trott'</b><span>Trottinette électrique : dérapages et turbo</span></button>
       </div>
 
@@ -183,11 +178,6 @@
         <button type="button" id="mode-acro" aria-pressed="false" hidden><b>Acro</b><span>Rates, sans remise à plat</span></button>
       </div>
 
-      <div class="seg" role="group" aria-label="Pilotage de l'avion" id="plane-seg" hidden>
-        <button type="button" id="plane-keys" aria-pressed="true"><b>Clavier</b><span>Flèches, Z/S, Q/D : il se stabilise seul</span></button>
-        <button type="button" id="plane-mouse" aria-pressed="false"><b>Souris</b><span>Viser, l'avion suit</span></button>
-      </div>
-      <button type="button" class="toggle" id="btn-inv" aria-pressed="false" hidden>Flèche haut : l'avion pique (comme un manche)</button>
 
       <div class="actions">
         <button type="button" class="btn primary" id="btn-play">Décoller</button>
@@ -223,7 +213,7 @@
       <button type="button" class="link" id="btn-pro" hidden title="Radio USB, rates, PID, courbe des gaz, réglages du drone">Pilote Pro · radio, rates, PID, gaz…</button>
       <button type="button" class="toggle" id="btn-street" aria-pressed="true" hidden>Adresse : rue et numéro affichés</button>
       <button type="button" class="toggle" id="btn-mini" aria-pressed="false" title="Une carte ronde en vol, le nez de l'engin en haut (touche I)">Mini-carte : masquée</button>
-      <button type="button" class="toggle" id="btn-atterr" aria-pressed="false" title="Une vue vers le bas qui paraît seule quand le drone ou l'avion descend près du sol (touche U)">Caméra d'atterrissage : coupée</button>
+      <button type="button" class="toggle" id="btn-atterr" aria-pressed="false" title="Une vue vers le bas qui paraît seule quand le drone descend près du sol (touche U)">Caméra d'atterrissage : coupée</button>
       <label class="vol" for="vol"><span>Volume</span><input type="range" id="vol" min="0" max="100" step="5" value="80"><output id="vol-out" for="vol">80 %</output></label>
 
       <dl class="keys" id="keys"></dl>
@@ -233,7 +223,6 @@
 
       <p class="note"><b>Scan expérimental.</b> Fichier .spz ou .ply exporté de Scaniverse ou d'un autre outil de Gaussian Splatting. Il reste sur votre appareil. Les collisions, le sol et les portes sont calculés automatiquement.</p>
     </section>
-
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -368,7 +368,6 @@ function startHint() {
   if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${GRAND_TOUR.title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
   const t = freeRoam() ? (isCar() ? 'Balade libre' : 'Vol libre') : isCar() ? 'Zou !' : 'Gaz !';
   if (isCar()) return [t, touchAxes.active ? 'Stick gauche pour rouler, boutons Saut et Turbo à droite' : 'Flèches pour rouler, Espace pour sauter et déraper, Maj pour le turbo'];
-  if (isPlane()) return [t, touchAxes.active ? 'Stick gauche vers le haut pour lancer' : settings.planeMode === 'mouse' ? 'Maintenez Z (W) pour lancer, visez à la souris' : 'Maintenez Z (W) pour lancer, flèches pour piloter'];
   if (settings.mode === 'mouse') return [t, 'Espace pour monter, Z (W) pour avancer'];
   if (settings.mode === 'assist' && !touchAxes.active) return [t, 'Z (W) pour monter, flèches pour avancer'];
   return [t, freeRoam() ? 'Allez où vous voulez' : 'Passez la porte orange'];
@@ -381,7 +380,7 @@ function startGame() {
   initAudio(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);
 }
-const usesMouse = () => (isPlane() ? settings.planeMode === 'mouse' : !isCar() && settings.mode === 'mouse');
+const usesMouse = () => !isCar() && settings.mode === 'mouse';
 function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudio(); if (usesMouse()) lockMouse(); }
 function openMenu(kind) {
   game.state = kind === 'pause' ? 'paused' : kind === 'finished' ? 'finished' : 'menu'; game.menuKind = kind;
@@ -434,14 +433,14 @@ function setMode(m) {
   if (game.state === 'play') { if (usesMouse()) lockMouse(); else unlockMouse(); }
 }
 function nextMode() { const ks = Object.keys(MODE_LABEL); setMode(ks[(ks.indexOf(settings.mode) + 1) % ks.length]); }
-const VIEW_LABEL = { quad: { fpv: 'Vue FPV', chase: 'Vue suivie' }, plane: { fpv: 'Vue cockpit', chase: 'Vue poursuite' }, car: { fpv: 'Vue guidon', chase: 'Vue poursuite' } };
+const VIEW_LABEL = { quad: { fpv: 'Vue FPV', chase: 'Vue suivie' }, car: { fpv: 'Vue guidon', chase: 'Vue poursuite' } };
 function labelView() { $('btn-cam').textContent = VIEW_LABEL[settings.craft][viewOf()]; }
-function toggleCam() { const k = isPlane() ? 'camPlane' : isCar() ? 'camCar' : 'cam'; settings[k] = settings[k] === 'fpv' ? 'chase' : 'fpv'; labelView(); }
+function toggleCam() { const k = isCar() ? 'camCar' : 'cam'; settings[k] = settings[k] === 'fpv' ? 'chase' : 'fpv'; labelView(); }
 function setCraft(c) {
   if (c !== settings.craft) recClear();
   settings.craft = c; store.set('drone-bureau-engin', c);
-  for (const k of ['quad', 'plane', 'car']) $('craft-' + k).setAttribute('aria-pressed', String(k === c));
-  $('mode-seg').hidden = c !== 'quad'; $('btn-mode').hidden = c !== 'quad'; $('plane-seg').hidden = c !== 'plane'; setPlaneMode(settings.planeMode, true);
+  for (const k of ['quad', 'car']) $('craft-' + k).setAttribute('aria-pressed', String(k === c));
+  $('mode-seg').hidden = c !== 'quad'; $('btn-mode').hidden = c !== 'quad';
   if (world.courses) setGates(c === 'car' ? world.courses.ground : world.courses.air);       // the car has its own course on the floor
   if (world.city && world.courseSpawns && !circIsOn()) {
     const sp0 = c === 'car' ? world.courseSpawns.ground : world.courseSpawns.air;
@@ -450,13 +449,6 @@ function setCraft(c) {
   } else if (world.city && world.gates[0]) world.spawn.yaw = Math.atan2(-(world.gates[0].pos.x - world.spawn.pos.x), -(world.gates[0].pos.z - world.spawn.pos.z));
   showCraft(); labelView(); labelSticks(); renderKeys();
   if (game.state !== 'play') { resetRun(); openMenu('menu'); }
-}
-function setPlaneMode(m, quiet) {
-  settings.planeMode = m; store.set('drone-bureau-avion', m);
-  $('plane-keys').setAttribute('aria-pressed', String(m === 'keys')); $('plane-mouse').setAttribute('aria-pressed', String(m === 'mouse'));
-  $('btn-inv').hidden = !isPlane() || m !== 'keys'; $('btn-inv').setAttribute('aria-pressed', String(settings.planeUpClimbs));
-  $('btn-inv').textContent = settings.planeUpClimbs ? 'Flèche haut : l\'avion monte' : 'Flèche haut : l\'avion pique (comme un manche)';
-  if (!quiet) { labelSticks(); renderKeys(); }
 }
 function setPlay(p, quiet) {
   if (p !== 'course') circOff();                                     // free roam gives the level its own course back
@@ -484,12 +476,6 @@ const backWord = () => (freeRoam() ? 'revenir au départ' : 'revenir à la derni
 function renderKeys() {
   const rows = isCar() ? [
     ['Flèches', 'Accélérer, freiner (puis reculer), tourner. Jusqu\'à 90 km/h en ville'], ['Z Q S D', 'Font la même chose (W A S D)'], ['Espace', 'Saut ; maintenu, il monte plus haut : de quoi passer une voiture'], ['Espace + virage', 'Dérapage. Guidon dans le virage : plus d\'angle, ça charge plus vite (bleu, jaune, rose). Trop : tête-à-queue. Relâchez : mini-turbo'], ['Frein + virage', 'À vive allure, l\'arrière décroche : dérapage au frein'], ['Espace en l\'air', 'Figure : tailwhip, 360 avec une flèche, backflip avec le frein. À finir avant de retomber'], ['A / E', 'Wheelie (Q / E) : A penché en arrière avec les gaz lève la roue avant ; on le tient aux gaz, on le rattrape au frein ou avec E. E penché en avant avec le frein lève la roue arrière. Dans la bande verte, les points doublent ; la chute les efface'], ['Maj', 'Turbo, tant que la jauge en a'], ['B', 'Sonnette'], ['C · R', 'Vue, ' + backWord()],
-  ] : isPlane() && settings.planeMode === 'mouse' ? [
-    ['Souris', 'Vise : l\'avion s\'incline et tire pour suivre le cercle'], ['Z / S', 'Moteur plus, moteur moins (W / S)'], ['Q / D', 'Dérive (A / D)'],
-    ['Flèches', 'Déplacent la visée sans souris'], ['C · R', 'Vue poursuite ou cockpit, ' + backWord()],
-  ] : isPlane() ? [
-    ['Flèches ← →', 'Incliner pour tourner ; relâchez, il se remet à plat'], ['Flèches ↑ ↓', settings.planeUpClimbs ? 'Monter, descendre' : 'Piquer, cabrer'], ['Z / S', 'Moteur plus, moteur moins (W / S)'], ['Q / D', 'Dérive : virage à plat (A / D)'],
-    ['C · R', 'Vue poursuite ou cockpit, ' + backWord()],
   ] : settings.mode === 'assist' ? [
     ['Z / S', 'Monter, descendre (W / S)'], ['Q / D', 'Pivoter à gauche, à droite (A / D)'], ['Flèches', 'Avancer, reculer, glisser : il freine seul au relâché'], ['C · M · R', 'Vue, mode, ' + backWord()],
   ] : settings.mode === 'mouse' ? [
@@ -498,8 +484,8 @@ function renderKeys() {
   ] : [
     ['Z / S', 'Gaz : monter, descendre (W / S)'], ['Q / D', 'Pivoter à gauche, à droite (A / D)'], ['Flèches', 'Incliner : avancer, reculer, glisser'], ['C · M · R', 'Vue, mode, ' + backWord()],
   ];
-  const pad = (isCar() ? [['R2 · L2', 'Accélérer · freiner, reculer'], ['Stick gauche', 'Tourner'], ['Croix', 'Saut (maintenue : plus haut), dérapage (maintenue en virage), figure en l\'air'], ['Stick droit haut · bas', 'Se pencher : en arrière pour le wheelie, en avant pour la roue avant'], ['L1', 'Turbo']] : isPlane() ? [['Stick gauche', 'Moteur et dérive'], ['Stick droit', settings.planeMode === 'mouse' ? 'Déplace la visée' : 'Manche : incliner, piquer, cabrer']] : [['Stick gauche', 'Gaz (haut, bas) et rotation (gauche, droite)'], ['Stick droit', 'Tangage et roulis : avancer, reculer, glisser']]).concat([['Croix · Options', 'Décoller, reprendre · pause'], ['Carré · Triangle', 'Revenir à la dernière porte · changer de vue']], settings.combat ? [[isCar() ? 'R1' : 'R2', 'Tirer (verrouillage auto près du viseur)'], ['Croix directionnelle ↑ ↓', 'Incliner le canon']] : []);
-  if (world.city) rows.push(['Vent', 'Par mistral ou par orage, le vent pousse le drone et l\'avion, par rafales : calme à l\'abri des immeubles, fort sur les quais, les toits et les crêtes, plus fort en altitude']);
+  const pad = (isCar() ? [['R2 · L2', 'Accélérer · freiner, reculer'], ['Stick gauche', 'Tourner'], ['Croix', 'Saut (maintenue : plus haut), dérapage (maintenue en virage), figure en l\'air'], ['Stick droit haut · bas', 'Se pencher : en arrière pour le wheelie, en avant pour la roue avant'], ['L1', 'Turbo']] : [['Stick gauche', 'Gaz (haut, bas) et rotation (gauche, droite)'], ['Stick droit', 'Tangage et roulis : avancer, reculer, glisser']]).concat([['Croix · Options', 'Décoller, reprendre · pause'], ['Carré · Triangle', 'Revenir à la dernière porte · changer de vue']], settings.combat ? [[isCar() ? 'R1' : 'R2', 'Tirer (verrouillage auto près du viseur)'], ['Croix directionnelle ↑ ↓', 'Incliner le canon']] : []);
+  if (world.city) rows.push(['Vent', 'Par mistral ou par orage, le vent pousse le drone, par rafales : calme à l\'abri des immeubles, fort sur les quais, les toits et les crêtes, plus fort en altitude']);
   if (world.city) rows.push(['L', 'Ambiances activées : passer à la suivante (heure dorée, plein jour, mistral, aube, orage, nuit)']);
   if (settings.craft === 'quad' && settings.mode === 'acro') rows.push(['Acro', 'Les manches règlent des vitesses de rotation, les gaz la poussée ; rien ne remet le drone à plat. Radio, rates, PID et gaz : « Pilote Pro » dans le menu']);
   if (world.city && settings.craft === 'quad') rows.push(['Style', 'En ville le drone marque des points de style : rase-mottes (sol, eau, toits), mur frôlé, passage étroit, plongeon redressé, figure à l\'envers, l\'Ombrière par-dessous. Ils s\'enchaînent tant qu\'on ne casse rien']);
@@ -541,23 +527,7 @@ function updateCamera(dt) {
     camPos.copy(camera.position); return;
   }
   const punch = reduceMotion ? 0 : (game.fovPunch = damp(game.fovPunch || 0, 0, 5.5, dt));
-  const view = viewOf(), plane = isPlane(), sp = d.vel.length();
-  if (plane && d.state !== 'held') {
-    if (view === 'fpv') {                                          // cockpit: rigid to the airframe, slightly smoothed
-      fpvFov = damp(fpvFov, 86 + Math.min(11, sp * 5) + punch, 5, dt); setFov(fpvFov);
-      camera.quaternion.slerp(d.quat, 1 - Math.exp(-14 * dt));
-      camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.012); camPos.copy(camera.position); return;
-    }
-    // pursuit view, as in arcade flight games: the camera looks where you aim, the plane chases that point
-    fpvFov = damp(fpvFov, 66 + Math.min(11, sp * 5) + punch, 4, dt); setFov(fpvFov);
-    aimDir(_look); let ok = 0;
-    const PD = 0.27, PH = 0.055;                                    // close behind a 13 cm plane: the room reads as huge
-    for (let s = 1; s <= 8; s++) { const f = s / 8; if (pointBlocked(d.pos.x - _look.x * PD * f, d.pos.y - _look.y * PD * f + PH * f, d.pos.z - _look.z * PD * f)) break; ok = f; }
-    _v.set(d.pos.x - _look.x * PD * ok, d.pos.y - _look.y * PD * ok + PH * ok + 0.015, d.pos.z - _look.z * PD * ok);
-    camPos.x = damp(camPos.x, _v.x, 14, dt); camPos.y = damp(camPos.y, _v.y, 14, dt); camPos.z = damp(camPos.z, _v.z, 14, dt);
-    camPos.x = clamp(camPos.x, b.min.x + 0.05, b.max.x - 0.05); camPos.y = clamp(camPos.y, b.min.y + 0.04, b.max.y - 0.04); camPos.z = clamp(camPos.z, b.min.z + 0.05, b.max.z - 0.05);
-    camera.position.copy(camPos); camera.lookAt(_v.copy(camPos).add(_look)); return;
-  }
+  const view = viewOf(), sp = d.vel.length();
   if (isCar()) {
     if (view === 'fpv' && d.state !== 'held') {                    // hood camera
       fpvFov = damp(fpvFov, 84 + 20 * Math.pow(clamp(sp / (CAR.VMAX * carK() * 1.2), 0, 1), 0.8) + (d.turbo ? 10 : d.miniT > 0 ? 6 : 0) + punch, 4, dt); setFov(fpvFov);                  // the rider's eyes, over the bars
@@ -577,7 +547,7 @@ function updateCamera(dt) {
     if (d.state === 'held') _look.copy(dog.pos).setY(dog.pos.y + 0.4); else _look.set(d.pos.x - cx * 0.6, d.pos.y + 0.2, d.pos.z - cz * 0.6);
     camera.lookAt(_look); const rumble = Math.max(d.shake, sk > 0.72 && d.state === 'fly' ? (sk - 0.72) * 0.5 : 0); if (rumble > 0) camera.quaternion.multiply(_q.setFromEuler(_e.set(rand(-1, 1) * rumble * 0.02, 0, rand(-1, 1) * rumble * 0.035))); return;
   }
-  const assisted = !plane && !proRaw(), lp = assisted ? aim.pitch : 0;
+  const assisted = !proRaw(), lp = assisted ? aim.pitch : 0;
   if (view === 'fpv' && d.state !== 'held') {
     fpvFov = damp(fpvFov, 96 + Math.min(13, sp * 1.65) + punch, 5, dt); setFov(fpvFov);
     if (assisted) camera.quaternion.setFromEuler(_e.set(lp, d.yaw, d.roll * 0.4));          // stabilised camera: it looks where you look, with a hint of bank
@@ -641,24 +611,15 @@ function updateHud(dt) {
       $('sb-thr').textContent = `${Math.round(clamp(drone.thrust / (G * 2.2), 0, 1) * 100)} %`; } }
   if (game.state !== 'play') return;
   touchSync();
-  const d = drone, plane = isPlane(), fpv = viewOf() === 'fpv' && d.state !== 'held', h = window.innerHeight, w = window.innerWidth;
+  const d = drone, fpv = viewOf() === 'fpv' && d.state !== 'held', h = window.innerHeight, w = window.innerWidth;
   const car = isCar();
-  $('reticle').style.display = $('fpvmark').style.display = fpv && !plane && !car ? '' : 'none';      // the cannon's cross, and the dot and horizon of the FPV view (they shared an id, and the second sat in the corner of the screen)
-  if (fpv && !plane && !car) {                                            // artificial horizon, read from the camera itself
+  $('reticle').style.display = $('fpvmark').style.display = fpv && !car ? '' : 'none';      // the cannon's cross, and the dot and horizon of the FPV view (they shared an id, and the second sat in the corner of the screen)
+  if (fpv && !car) {                                            // artificial horizon, read from the camera itself
     camera.matrixWorld.extractBasis(_cr, _cu, _cf);
     $('horizon').style.transform = `rotate(${Math.atan2(_cr.y, _cu.y).toFixed(3)}rad) translateY(${(Math.asin(clamp(-_cf.y, -1, 1)) * h / (camera.fov * DEG)).toFixed(1)}px)`;
   }
-  // plane: aim circle (where the mouse points) and nose cross (where the plane points)
-  const ring = $('aimring'), nose = $('nosemark'), flying = plane && d.state === 'fly';
-  nose.hidden = !flying; ring.hidden = !flying || settings.planeMode !== 'mouse';
-  if (flying) {
-    const place = (el, p) => { p.project(camera); const on = p.z < 1 && Math.abs(p.x) < 1.2 && Math.abs(p.y) < 1.2; el.style.opacity = on ? '1' : '0'; if (on) el.style.transform = `translate(${(p.x * w / 2).toFixed(1)}px,${(-p.y * h / 2).toFixed(1)}px)`; };
-    if (settings.planeMode === 'mouse') place(ring, aimDir(_v).multiplyScalar(30).add(camera.position)); place(nose, _t.set(0, 0, -30).applyQuaternion(d.quat).add(d.pos));
-    $('osd-spd').textContent = `Vit ${d.vel.length().toFixed(1)} m/s`;
-  }
-  $('stall').hidden = !(flying && d.stall && d.t > 1);
   const g = world.gates[game.next], unit = world.city ? city.col.S : 1, arrow = $('arrow'), lv = livOn() && liv.zone && liv.order;
-  arrow.classList.toggle('liv', !!lv && liv.state === 'drop'); arrow.classList.toggle('pick', !!lv && liv.state === 'pick');
+  arrow.classList.toggle('to-drop', !!lv && liv.state === 'drop'); arrow.classList.toggle('to-pick', !!lv && liv.state === 'pick');      // names of their own: `pick` is the menu's start button, and the pointer wore its dark box and pin
   if (lv) pointAt(arrow, liv.zoneAt, `${(liv.zoneAt.distanceTo(d.pos) * unit).toFixed(0)} m`, 3);
   else if (g && !livOn()) { const dist = g.pos.distanceTo(d.pos) * unit; pointAt(arrow, g.pos, dist < 100 ? `${dist.toFixed(1)} m` : `${dist.toFixed(0)} m`, world.city ? 12 : 2.5); } else arrow.hidden = true;
   const hunting = dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump';
@@ -666,7 +627,7 @@ function updateHud(dt) {
   if ((osd.t -= dt) > 0) return; osd.t = 0.08;
   const total = world.gates.length, lvOn = livOn(); $('osd-time').textContent = lvOn ? mmss(liv.clock) : total ? fmt(game.time) : ''; $('pips').style.visibility = lvOn ? 'hidden' : '';
   $('osd-gates').innerHTML = lvOn ? `Service · <b>${liv.n}</b> livré${liv.n > 1 ? 's' : ''}` : total ? `Porte <b>${Math.min(game.next + 1, total)}</b>/${total}` : car ? 'Balade libre' : 'Vol libre';
-  $('osd-mode').textContent = car ? 'Trottinette' : plane ? `Avion · moteur ${Math.round(d.throttle * 100)} %` : MODE_LABEL[settings.mode];
+  $('osd-mode').textContent = car ? 'Trottinette' : MODE_LABEL[settings.mode];
   $('osd-alt').textContent = car ? (d.drift ? 'Dérapage' : d.turbo ? 'Turbo' : '') : (world.city ? `Alt ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * city.col.S).toFixed(0)} m` : `Alt ${Math.max(0, d.pos.y - craftR()).toFixed(1)} m`);
   $('osd-spd').textContent = car ? `${Math.round(Math.abs(d.vF || 0) * (world.city ? city.col.S : 1) * 3.6)} km/h` : `Vit ${d.vel.length().toFixed(1)} m/s`;
   const dd = Math.hypot(d.pos.x - dog.pos.x, d.pos.z - dog.pos.z), el = $('osd-dog'); el.hidden = world.city && !world.monde;
@@ -719,14 +680,12 @@ function frame(now) {
     updateFreestyle(dt); quartierTick(dt);
     const loud = viewOf() === 'fpv' ? 1 : clamp(1.6 / (0.6 + camPos.distanceTo(drone.pos)), 0.25, 1), fly = drone.state === 'fly';
     if (isCar()) setMotorSound(fly ? 0.1 + 0.2 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) + 0.1 * Math.abs(input.throttle) + (drone.turbo ? 0.25 : drone.miniT > 0 ? 0.12 : 0) : 0, fly ? loud * 0.55 : 0, true);
-    else if (isPlane()) setMotorSound(fly ? 0.12 + 0.6 * drone.throttle + 0.04 * drone.vel.length() : 0, fly ? loud * 0.8 : 0, true);
     else setMotorSound(fly ? clamp(drone.thrust / (G * 2.2), 0, 1) : 0, fly ? loud : 0);
   }
   if (game.state === 'replay') {
     updateReplay(dt);
     const fly = drone.state === 'fly' && !rp.paused, dist = camera.position.distanceTo(drone.pos), loud = rp.onboard ? 1 : clamp(1.3 / (0.4 + dist / rigScale()), 0.12, 1), rate = 0.55 + 0.45 * rp.slow * rp.speed;
     if (isCar()) setMotorSound(fly ? 0.08 + 0.3 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) : 0, fly ? loud * 0.7 : 0, true, rate);
-    else if (isPlane()) setMotorSound(fly ? 0.12 + 0.6 * drone.throttle + 0.04 * drone.vel.length() : 0, fly ? loud * 0.8 : 0, true, rate);
     else setMotorSound(fly ? clamp(drone.thrust / (G * 2.2), 0, 1) : 0, fly ? loud : 0, false, rate);
   }
   pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); }); pf('ia', () => iaFrame(dt));
@@ -756,11 +715,7 @@ $('mode-mouse').addEventListener('click', () => setMode('mouse'));
 $('btn-snd').addEventListener('click', toggleSound);
 $('btn-quality').addEventListener('click', cycleQuality);
 $('craft-quad').addEventListener('click', () => setCraft('quad'));
-$('craft-plane').addEventListener('click', () => setCraft('plane'));
 $('craft-car').addEventListener('click', () => setCraft('car'));
-$('plane-keys').addEventListener('click', () => setPlaneMode('keys'));
-$('plane-mouse').addEventListener('click', () => setPlaneMode('mouse'));
-$('btn-inv').addEventListener('click', () => { settings.planeUpClimbs = !settings.planeUpClimbs; store.set('drone-bureau-avion-haut', settings.planeUpClimbs ? 'monte' : 'pique'); setPlaneMode(settings.planeMode); });
 $('btn-dog').addEventListener('click', () => setDogAsleep(!settings.dogAsleep));
 $('btn-combat').addEventListener('click', () => setCombat(!settings.combat)); $('btn-liv').addEventListener('click', () => setDelivery(!settings.delivery));
 $('btn-street').addEventListener('click', () => setStreetNames(!settings.streetNames));
@@ -796,4 +751,4 @@ function start(saved) {
 }
 window.claude?.hot?.snapshot?.(() => ({ mode: settings.mode, cam: settings.cam, craft: settings.craft }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-window.__game = { ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, setPlaneMode, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };
+window.__game = { farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };

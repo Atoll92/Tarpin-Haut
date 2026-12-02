@@ -118,6 +118,75 @@ function roofTiles(mat, span) {
   };
   mat.customProgramCacheKey = () => 'roof-tiles';
 }
+/* The open sea: a disc at sea level under the far relief, out to the horizon. It has the colour of the open water in the aerial
+   photograph and the matt finish of the ground that carries that photograph, so that the sea of a district goes on past its edge in
+   the same blue (it was a pale grey-blue of its own: the edge of each district stood out as a dark square on a milky sea). The disc
+   also lies under the land that the far relief does not reach: there it keeps that pale blue, a plain in the haze (`land`, seaLand).
+   Near its rim it takes the colour the sky has just under the horizon (the sky's own uniforms: `sky`): the rim is never seen as a
+   line, from any height. col: the water's colour, sRGB 0..255; R: the disc's radius. */
+function seaMaterial(col, R, sky, land) {
+  const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(col[0] / 255, col[1] / 255, col[2] / 255, THREE.SRGBColorSpace), roughness: 0.93, metalness: 0 }), U = sky.uniforms;
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uSeaR: { value: R }, uSeaLand: { value: land }, uSeaPlain: { value: new THREE.Color(0x56708a) }, uSun: U.uSun, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uDisc: U.uDisc });
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSeaW; varying vec2 vSeaL;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeaW = (modelMatrix * vec4(position, 1.0)).xyz; vSeaL = position.xy;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uSeaLand; uniform float uSeaR, uDisc; uniform vec3 uSeaPlain, uSun, uSunCol, uHorizon; varying vec3 vSeaW; varying vec2 vSeaL; float gSeaLand = 0.0;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\ngSeaLand = texture2D(uSeaLand, vSeaL / (2.0 * uSeaR) + 0.5).r; diffuseColor.rgb = mix(diffuseColor.rgb, uSeaPlain, gSeaLand);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.6, gSeaLand);')
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+      { vec3 d = normalize(vSeaW - cameraPosition); float s = max(dot(d, uSun), 0.0);                    // what the sky draws in that direction (ambSkyMaterial, under the horizon)
+        vec3 c = uHorizon + uSunCol * (pow(s, 5.0) * 0.22 + pow(s, 900.0) * 30.0 + pow(s, 40.0) * 0.5 + pow(s, 6.0) * 0.16) * uDisc;
+        c = mix(c, uHorizon * 0.92, smoothstep(0.0, -0.06, d.y)) * 1.15;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, c, smoothstep(0.6, 0.97, length(vSeaL) / uSeaR)); }`);
+  };
+  mat.customProgramCacheKey = () => 'open-sea2'; mat.addEventListener('dispose', () => land.dispose());
+  return mat;
+}
+/* Where the disc of the sea lies under land: a small picture of the disc, north at the top, white for land. Inside the square of the
+   far relief (the part of it that is drawn: `box`, from farSea) it is all sea (the relief itself is the land there, and its sea cells are under the disc). Beyond it, SEA_COAST: the
+   mainland around Marseille as one outline, in hectometres of the frame of « Marseille global » (x east, z south), traced from the sea
+   cells of the eleven districts' far reliefs put together (150 m fine) and, past them, from a coast drawn by hand: the Côte Bleue to
+   the west, the calanques as far as Cassis to the east; the islands are left out. SEA_FRAME: where the centre of a level lies in that
+   frame, metres (a district adds its own offset); a level that has no entry is taken to stand in the middle of the land. */
+const SEA_COAST = [-600,-600,-600,-30,-149,-33,-100,-42,-76,-64,-58,-67,-47,-58,-39,-57,-38,-53,-43,-49,-39,-49,-36,-44,-31,-44,-31,-41,-34,-41,-16,-14,-14,-7,-15,3,-19,4,-19,10,-26,19,-20,20,-7,34,-6,40,-1,43,-1,47,-4,48,-3,59,-11,59,-13,69,-22,76,-24,91,-31,94,-16,99,-1,99,12,95,24,94,33,99,33,96,57,94,63,106,67,96,101,103,133,90,184,114,600,114,600,-600];
+const SEA_FRAME = { global: [0, 0], bb: [0, 0], marseille: [300, 870] };
+function seaLand(Hd, id, R, box) {
+  const N = 256, c = newCanvas(N, N), g = c.getContext('2d'), S = Hd.S, F = SEA_FRAME[Hd.district ? Hd.district.of : id], k = N / (2 * R), hh = Hd.ctx.half / S, cc = Hd.ctx.cs / S;
+  g.fillStyle = F ? '#000' : '#fff'; g.fillRect(0, 0, N, N);
+  if (F) { const cx = F[0] + (Hd.district ? Hd.district.off[0] : 0), cz = F[1] - (Hd.district ? Hd.district.off[1] : 0); g.fillStyle = '#fff'; g.beginPath();
+    for (let i = 0; i < SEA_COAST.length; i += 2) g.lineTo(((SEA_COAST[i] * 100 - cx) / S + R) * k, ((SEA_COAST[i + 1] * 100 - cz) / S + R) * k); g.closePath(); g.fill(); }
+  const x0 = (R - hh + box[0] * cc) * k + 2, z0 = (R - hh + box[1] * cc) * k + 2, x1 = (R - hh + box[2] * cc) * k - 2, z1 = (R - hh + box[3] * cc) * k - 2; g.fillStyle = '#000'; g.fillRect(x0, z0, x1 - x0, z1 - z0);      // the part of the relief that is drawn, two texels short of its edge: the smoothing of the picture must not let a line of sea show along it
+  const t = toTex(c, false, false); t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; return t;
+}
+/* Which cells of the far relief are open water, and the colour of that water in the photograph. The surface model has nothing over
+   open water in most packs (those cells sit under the sea already), but here and there it carries flat triangles a few metres up,
+   strung between boats and breakwaters, and in the first packs the sea is a sheet at its own level: dressed in the photograph's dark
+   water, they floated on the sea as flat dark shapes. Sea: a cell without data, or at sea level and blue in the photograph, and from
+   those any cell that touches one, lies under FAR_SEA_TOP metres and is blue too (a quay in the shade is low and blue, but it does not
+   hang over the water). The far relief sinks those cells under the sea (FAR_SEA_DOWN).
+   box: the cells that have a photograph, [c0, r0, c1, r1]. In four packs the photograph stops short of one side of the square and a
+   band of one flat dark blue fills the rest, over hills and over stripes of made-up heights: it stood on the horizon as a dark slab.
+   The far relief leaves those cells out, and the disc of the sea shows there, as sea or as land (seaLand). */
+const FAR_SEA_TOP = 8, FAR_SEA_DOWN = -3, FAR_SEA_COL = [23, 42, 56];
+function farSea(D, C) {
+  const m = C.n, sea = new Uint8Array(m * m), el = (i) => C.zmin + D.ctx[i] / 10, todo = []; let px = null;
+  try { const c = newCanvas(m, m), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(D.ctxOrtho.image, 0, 0, m, m); px = g.getImageData(0, 0, m, m).data; } catch { /* a light build lets the picture go once the card has it: then only the cells without data count, and the colour is the usual one */ }
+  const blue = (i) => { if (!px) return false; const r = px[i * 4], gr = px[i * 4 + 1], b = px[i * 4 + 2]; return b > r + 10 && gr > r && r + gr + b < 300; };
+  for (let i = 0; i < m * m; i++) { const e = el(i); if (e <= -0.5 || (e <= 0.25 && blue(i))) { sea[i] = 1; todo.push(i); } }
+  while (todo.length) { const i = todo.pop(), c = i % m; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) if (j >= 0 && j < m * m && !sea[j] && el(j) <= FAR_SEA_TOP && blue(j)) { sea[j] = 1; todo.push(j); } }
+  const col = [0, 0, 0], box = [0, 0, m, m]; let n = 0;
+  if (px) { const flat = (i0, step) => { for (let k = 1; k < m; k++) for (let ch = 0; ch < 3; ch++) if (Math.abs(px[(i0 + k * step) * 4 + ch] - px[i0 * 4 + ch]) > 4) return false; return true; };       // a whole row or column of one colour, at an edge
+    while (box[1] < m / 2 && flat(box[1] * m, 1)) box[1]++; while (box[3] > m / 2 && flat((box[3] - 1) * m, 1)) box[3]--; while (box[0] < m / 2 && flat(box[0], m)) box[0]++; while (box[2] > m / 2 && flat(box[2] - 1, m)) box[2]--;
+    for (let k = 0; k < 4; k++) if (box[k] !== [0, 0, m, m][k]) box[k] += k < 2 ? 1 : -1;                  // and one more: the photograph's last line is smeared into the flat colour
+    for (let r = box[1]; r < box[3]; r++) for (let c = box[0]; c < box[2]; c++) { const i = r * m + c; if (sea[i] && blue(i)) { col[0] += px[i * 4]; col[1] += px[i * 4 + 1]; col[2] += px[i * 4 + 2]; n++; } }
+    // what is left standing in the water with nothing but water in its photograph is no land: a ship that was there for the surface
+    // model and gone for the photograph, or heights made up along the edge of the data (60 to 140 m of them north of the Catalans)
+    const seen = new Uint8Array(m * m);
+    for (let i0 = 0; i0 < m * m; i0++) { if (sea[i0] || seen[i0]) continue; const part = [i0]; let wet = true; seen[i0] = 1;
+      for (let k = 0; k < part.length; k++) { const i = part[k], c = i % m; if (wet && !blue(i)) wet = false; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) if (j >= 0 && j < m * m && !sea[j] && !seen[j]) { seen[j] = 1; part.push(j); } }
+      if (wet) for (const i of part) sea[i] = 1; } }
+  return { sea, col: n > 200 ? col.map((v) => v / n) : FAR_SEA_COL, box };
+}
 function groundLayers(mat, mask, span, paint) {
   groundTextures();
   mat.onBeforeCompile = (sh) => {
@@ -694,17 +763,19 @@ function buildCity(D, opt = {}) {
 
   // ---- the city beyond: 2 km of surface model at 8 m, in the haze
   farTower(D, G, S);
+  const wet = farSea(D, Hd.ctx);
   { const C = Hd.ctx, m = C.n, cc = C.cs / S, hh = C.half / S, zc = C.zmin - Hd.alt0, pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx = [];
-    for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) { const i = r * m + c, x = -hh + (c + 0.5) * cc, z = -hh + (r + 0.5) * cc; pos[i * 3] = x; pos[i * 3 + 1] = (zc + D.ctx[i] / 10) / S; pos[i * 3 + 2] = z; uv[i * 2] = (x + hh) / (2 * hh); uv[i * 2 + 1] = (z + hh) / (2 * hh); }
-    for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const a = r * m + c, x0 = pos[a * 3], z0b = pos[a * 3 + 2]; if (Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0b), Math.abs(z0b + cc)) <= hg) continue; idx.push(a, a + m, a + 1, a + 1, a + m, a + m + 1); }
+    for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) { const i = r * m + c, x = -hh + (c + 0.5) * cc, z = -hh + (r + 0.5) * cc; pos[i * 3] = x; pos[i * 3 + 1] = (wet.sea[i] ? Math.min(zc + D.ctx[i] / 10, FAR_SEA_DOWN - Hd.alt0) : zc + D.ctx[i] / 10) / S; pos[i * 3 + 2] = z; uv[i * 2] = (x + hh) / (2 * hh); uv[i * 2 + 1] = (z + hh) / (2 * hh); }
+    for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const a = r * m + c, x0 = pos[a * 3], z0b = pos[a * 3 + 2]; if (Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0b), Math.abs(z0b + cc)) <= hg || c < wet.box[0] || r < wet.box[1] || c + 1 >= wet.box[2] || r + 1 >= wet.box[3]) continue; idx.push(a, a + m, a + 1, a + 1, a + m, a + m + 1); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
     const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); far.position.y = -0.12; G.add(far);
-    const sea = new THREE.Mesh(new THREE.CircleGeometry(3900, 48), new THREE.MeshStandardMaterial({ color: 0x56708a, roughness: 0.6 })); sea.rotation.x = -Math.PI / 2; sea.position.y = (-0.5 - Hd.alt0) / S; G.add(sea); city.far = { mesh: far, m, cc, hg }; city.sea = sea; }
+    city.far = { mesh: far, m, cc, hg, box: wet.box }; }
 
   // ---- sky
   { const a = Hd.sun.az * DEG, e = Hd.sun.el * DEG; city.toSun.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
     city.sky = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 16), ambSkyMaterial()); amb.sky = city.sky.material;
-    city.sky.userData.noAO = true; city.sky.frustumCulled = false; city.sky.renderOrder = -10; G.add(city.sky); }
+    city.sky.userData.noAO = true; city.sky.frustumCulled = false; city.sky.renderOrder = -10; G.add(city.sky);
+    const sea = new THREE.Mesh(new THREE.CircleGeometry(3900, 96), seaMaterial(wet.col, 3900, city.sky.material, seaLand(Hd, D.head.id, 3900, wet.box))); sea.rotation.x = -Math.PI / 2; sea.position.y = (-0.5 - Hd.alt0) / S; G.add(sea); city.sea = sea; }      // the open sea, built after the sky whose colours its rim takes
 
   // ---- collision data
   const CELL = 4 / S, gw = Math.ceil(2 * hg / CELL);

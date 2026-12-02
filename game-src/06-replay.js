@@ -10,7 +10,7 @@ function recPush() {
   }
   const o = rec.n * RS, a = rec.data, d = drone;
   a[o] = d.pos.x; a[o + 1] = d.pos.y; a[o + 2] = d.pos.z; a[o + 3] = d.quat.x; a[o + 4] = d.quat.y; a[o + 5] = d.quat.z; a[o + 6] = d.quat.w;
-  a[o + 7] = isPlane() ? d.throttle : isCar() ? clamp(d.thrust / 8, 0, 1) : clamp(d.thrust / (G * 2.2), 0, 1); a[o + 8] = CRAFT_STATES.indexOf(d.state) + (d.landed ? 4 : 0); a[o + 9] = game.next;
+  a[o + 7] = isCar() ? clamp(d.thrust / 8, 0, 1) : clamp(d.thrust / (G * 2.2), 0, 1); a[o + 8] = CRAFT_STATES.indexOf(d.state) + (d.landed ? 4 : 0); a[o + 9] = game.next;
   a[o + 10] = dog.pos.x; a[o + 11] = dog.pos.y; a[o + 12] = dog.pos.z; a[o + 13] = dog.heading; a[o + 14] = DOG_STATES.indexOf(dog.state); a[o + 15] = dog.speed;
   rec.n++;
 }
@@ -32,8 +32,8 @@ const rp = {
 };
 const SHOT_NAME = { start: 'Ouverture', flyby: 'Trépied', crane: 'Grue', gate: 'Porte', chase: 'Poursuite', lead: 'Face', side: 'Travelling', orbit: 'Orbite', corner: 'Plongée', dog: 'Chien', onboard: 'Embarquée', impact: 'Ralenti' };
 const SPEEDS = [1, 0.5, 0.25];
-const small = () => isPlane() || isCar();
-const rigScale = () => (isPlane() ? 0.42 : isCar() ? 0.5 : 1);   // cameras sit closer to the small craft
+const small = () => isCar();
+const rigScale = () => (isCar() ? 0.5 : 1);   // cameras sit closer to the small craft
 const _ra = new V3(), _rb = new V3(), _rc = new V3(), _rd = new V3(), _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion();
 function recPos(t, out) {
   const f = clamp(t * REC_HZ, 0, rec.n - 1), i = Math.min(rec.n - 2, Math.floor(f)), k = f - i, a = rec.data, o = i * RS, p = o + RS;
@@ -86,7 +86,7 @@ function updateReplay(dt) {
   d.pos.set(lerp(a[o], a[p], k), lerp(a[o + 1], a[p + 1], k), lerp(a[o + 2], a[p + 2], k));
   d.quat.copy(_rq.set(a[o + 3], a[o + 4], a[o + 5], a[o + 6])).slerp(_rq2.set(a[p + 3], a[p + 4], a[p + 5], a[p + 6]), k);
   const code = a[k < 0.5 ? o + 8 : p + 8], pw = lerp(a[o + 7], a[p + 7], k); d.state = CRAFT_STATES[code & 3]; d.landed = code >= 4;
-  if (isPlane()) d.throttle = pw; else if (isCar()) { d.thrust = pw * 8; d.yaw = Math.atan2(2 * (d.quat.x * d.quat.z + d.quat.w * d.quat.y), 1 - 2 * (d.quat.x * d.quat.x + d.quat.y * d.quat.y)); } else d.thrust = pw * G * 2.2;
+  if (isCar()) { d.thrust = pw * 8; d.yaw = Math.atan2(2 * (d.quat.x * d.quat.z + d.quat.w * d.quat.y), 1 - 2 * (d.quat.x * d.quat.x + d.quat.y * d.quat.y)); } else d.thrust = pw * G * 2.2;
   recVel(rp.t, d.vel);
   if (d.state === 'crash' && !rp.wasCrash) rp.crashT = rp.t; rp.wasCrash = d.state === 'crash';
   const next = a[o + 9];
@@ -122,7 +122,7 @@ function makeShot(kind, pass) {
     for (let tries = 0; tries < 3; tries++) {
       const ta = Math.min(rp.dur, t + rand(0.8, 1.5)), A = recPos(ta, new V3()), dA = recVel(ta, new V3()).setY(0); if (dA.lengthSq() < 0.05) dA.copy(dir); dA.normalize();
       const pr = new V3(-dA.z, 0, dA.x);
-      for (const sd of sides) for (const dist of [1.0, 0.7, 1.4]) for (const h of kind === 'crane' ? [isPlane() ? Math.max(F + 0.12, A.y - 0.3) : F + 0.14] : isCar() ? [F + 0.12, F + 0.26, F + 0.5] : isPlane() ? [A.y + 0.1, A.y - 0.14, F + 0.2] : [F + 0.22, A.y + 0.28, F + 0.95]) {
+      for (const sd of sides) for (const dist of [1.0, 0.7, 1.4]) for (const h of kind === 'crane' ? [F + 0.14] : isCar() ? [F + 0.12, F + 0.26, F + 0.5] : [F + 0.22, A.y + 0.28, F + 0.95]) {
         s.pos.copy(A).addScaledVector(pr, sd * dist * cs); s.pos.y = clamp(h, F + 0.12, H - 0.25);
         if (!camOk(s.pos) || !clearView(s.pos, A) || !clearView(s.pos, P)) continue;
         if (kind === 'crane') { s.y0 = s.pos.y; s.y1 = clamp(A.y + 0.75 * cs, F + (small() ? 0.3 : 0.9), H - 0.3); _ra.copy(s.pos).setY(s.y1); if (!camOk(_ra) || !clearView(_ra, A)) continue; }
@@ -207,7 +207,7 @@ function replayCamera(dt) {
   const s = rp.shot; if (!s) return; const P = drone.pos, V = drone.vel, now = performance.now() * 0.001, tl = rp.t - s.t0;
   rp.onboard = s.kind === 'onboard';
   if (rp.onboard) {
-    setFov(small() ? 88 : 96); camera.position.copy(P).addScaledVector(_up.set(0, 1, 0).applyQuaternion(drone.quat), isPlane() ? 0.012 : 0.03);
+    setFov(small() ? 88 : 96); camera.position.copy(P).addScaledVector(_up.set(0, 1, 0).applyQuaternion(drone.quat), 0.03);
     camera.quaternion.slerp(small() ? drone.quat : _rq.copy(drone.quat).multiply(_tilt), 1 - Math.exp(-20 * dt)); return;
   }
   if (V.lengthSq() > 0.25) rp.dir.lerp(_rb.copy(V).setY(0).normalize(), 1 - Math.exp(-3 * dt)).normalize();
@@ -222,7 +222,7 @@ function replayCamera(dt) {
   // look: lead the craft a little so it has room in front of it
   if (s.kind === 'dog') { _ra.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z); if (dog.state !== 'hold') _ra.lerp(P, 0.5); } else _ra.copy(P).addScaledVector(V, s.kind === 'start' ? 0 : 0.12 * rigScale());
   rp.look.x = damp(rp.look.x, _ra.x, s.k, dt); rp.look.y = damp(rp.look.y, _ra.y, s.k, dt); rp.look.z = damp(rp.look.z, _ra.z, s.k, dt);
-  if (s.zoom) rp.fov = damp(rp.fov, clamp(2 * Math.atan(s.zoom / Math.max(0.5, rp.cam.distanceTo(P))) / DEG, isPlane() ? 10 : 14, 52), 3, dt);
+  if (s.zoom) rp.fov = damp(rp.fov, clamp(2 * Math.atan(s.zoom / Math.max(0.5, rp.cam.distanceTo(P))) / DEG, 14, 52), 3, dt);
   else if (s.kind === 'flyby' || s.kind === 'start') rp.fov = Math.max(s.fov - 6, rp.fov - 1.4 * dt);                      // slow zoom-in
   camera.position.copy(rp.cam); camera.lookAt(rp.look); setFov(rp.fov);
   const hh = rp.fov / 50; camera.rotateZ((Math.sin(now * 1.1) * 0.004 + Math.sin(now * 2.7) * 0.0025) * hh); camera.rotateX(Math.sin(now * 1.7) * 0.002 * hh);   // a hand on the camera

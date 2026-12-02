@@ -135,7 +135,7 @@ function updateDog(dt) {
       dog.vel.y -= G * dt; dog.pos.addScaledVector(dog.vel, dt);
       if (flying && dogMouth(_m).distanceTo(d.pos) < 0.29) {
         d.state = 'held'; d.vel.set(0, 0, 0); game.caught++; dogSet('fall'); dog.held = true;
-        sfx.caught(); showBanner('Attrapé !', isPlane() ? 'Le chien a l\'avion' : 'Le chien a le drone', 1.8);
+        sfx.caught(); showBanner('Attrapé !', 'Le chien a le drone', 1.8);
       }
       if (dog.pos.y <= 0 && dog.vel.y < 0) { dog.pos.y = 0; dog.vel.set(0, 0, 0); dog.jumpCd = 1.1; dogSet('land'); thud(0.15, 0.12, 300); }
       break;

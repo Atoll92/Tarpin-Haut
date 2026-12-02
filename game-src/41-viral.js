@@ -94,8 +94,8 @@ function updateViralTrails(dt) {
   const spdKmh = drone.vel.length() * S * 3.6;
   const intensity = clamp((spdKmh - 12) / 55, 0.08, 1);
 
-  const halfSpan = isPlane() ? 0.065 : 0.055;
-  const rear = isPlane() ? 0.045 : 0.04;
+  const halfSpan = 0.055;
+  const rear = 0.04;
 
   T.acc += dt;
   if (T.acc >= 1 / 60) {
@@ -514,7 +514,7 @@ window.__tarpin = {
   async startDefaultRace({ craft = 'quad', withRivals = null, ambiance = 'doree', startNow = true } = {}) {
     viral.daily.active = false;
     if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false;
-    const chosenCraft = craft === 'plane' || craft === 'car' ? craft : 'quad';
+    const chosenCraft = craft === 'car' ? 'car' : 'quad';
     setCraft(chosenCraft);
     await setLevel('global');
     if (typeof circOff === 'function') circOff();

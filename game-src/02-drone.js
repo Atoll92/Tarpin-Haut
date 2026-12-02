@@ -5,11 +5,11 @@ const store = {
 };
 const savedCraft = store.get('drone-bureau-engin');
 const settings = {
-  craft: savedCraft === 'plane' || savedCraft === 'car' ? savedCraft : 'quad', mode: 'assist', planeMode: store.get('drone-bureau-avion') === 'mouse' ? 'mouse' : 'keys',
-  planeUpClimbs: store.get('drone-bureau-avion-haut') === 'monte', cam: 'fpv', camPlane: 'chase', camCar: 'chase', delivery: store.get('drone-bureau-livraison-on') === 'oui', play: store.get('drone-bureau-jeu') === 'course' ? 'course' : 'libre', muted: false, volume: (() => { const v = parseFloat(store.get('drone-bureau-volume')); return v >= 0 && v <= 1 ? v : 0.8; })(), dogAsleep: store.get('drone-bureau-chien') === 'dort', combat: store.get('drone-bureau-combat') === 'oui', streetNames: store.get('drone-bureau-rues') !== 'non',
+  craft: savedCraft === 'car' ? 'car' : 'quad', mode: 'assist',                    // the plane was taken out on 2 December 2026: a craft saved as 'plane' comes back as the drone
+  cam: 'fpv', camCar: 'chase', delivery: store.get('drone-bureau-livraison-on') === 'oui', play: store.get('drone-bureau-jeu') === 'course' ? 'course' : 'libre', muted: false, volume: (() => { const v = parseFloat(store.get('drone-bureau-volume')); return v >= 0 && v <= 1 ? v : 0.8; })(), dogAsleep: store.get('drone-bureau-chien') === 'dort', combat: store.get('drone-bureau-combat') === 'oui', streetNames: store.get('drone-bureau-rues') !== 'non',
 };
-const isPlane = () => settings.craft === 'plane', isCar = () => settings.craft === 'car';
-const viewOf = () => (isPlane() ? settings.camPlane : isCar() ? settings.camCar : settings.cam);
+const isCar = () => settings.craft === 'car';
+const viewOf = () => (isCar() ? settings.camCar : settings.cam);
 
 /* ------------------------------------------------------------------ input: mouse aim, keyboard, gamepad, touch sticks
    Mouse aim, as in arcade flight games: the mouse moves an aim direction and the craft follows it.
@@ -104,14 +104,14 @@ const MOUSE_SENS = 0.0023;
 let padPrev = [];
 function readInput(dt) {
   const k = (a, b) => (keys.has(a) ? 1 : 0) - (keys.has(b) ? 1 : 0);
-  const plane = isPlane(), car = isCar(), planeMouse = plane && settings.planeMode === 'mouse', byMouse = !plane && !car && settings.mode === 'mouse', aimed = planeMouse || byMouse;
+  const car = isCar(), byMouse = !car && settings.mode === 'mouse', aimed = byMouse;
   // analogue sources
   let lx = 0, ly = 0, rx = 0, ry = 0, analog = false, gas = 0, brk = 0; let padHop = false, padBoost = false;
   pro.radio = false;
   try {
     const pad0 = proPad();                                                              // the radio the sticks were assigned on, otherwise the first device with four axes
     for (const gp of pad0 ? [pad0] : []) {
-      const PR = !car && !plane ? proRadio(gp) : null;                                 // a radio with its sticks assigned: the four axes as they are, the gas over its whole travel
+      const PR = !car ? proRadio(gp) : null;                                 // a radio with its sticks assigned: the four axes as they are, the gas over its whole travel
       if (PR) { lx = PR.yaw; ly = PR.thr * 2 - 1; rx = PR.roll; ry = PR.pitch; analog = true; pro.thr = PR.thr; pro.radio = true; padPrev = gp.buttons.map((x) => x.pressed); break; }
       // Mode 2, as in Liftoff and other FPV sims: left stick throttle and yaw, right stick pitch and roll.
       // Browsers without the standard layout (Firefox with a DualSense) put the right stick on axes 2 and 5, the triggers on 3 and 4.
@@ -145,15 +145,6 @@ function readInput(dt) {
     if (analog) { if (trig) t = gas - brk; else if (ly) t = ly; if (lx || rx) st = lx || rx; }
     input.throttle = analog && (trig || ly) ? t : ramp(input.throttle, t, 9); input.roll = analog && (lx || rx) ? st : ramp(input.roll, st, 8); input.brake = keys.has('Space') || padHop || touchBtn.hop ? 1 : 0; input.boost = keys.has('ShiftLeft') || keys.has('ShiftRight') || padBoost || touchBtn.boost ? 1 : 0;
     input.lean = analog && Math.abs(ry) > 0.12 ? clamp(-ry * 1.15, -1, 1) : ramp(input.lean, k('KeyQ', 'KeyE'), 14);       // the rider's weight: back to lift the front wheel, forward for the rear one
-  } else if (planeMouse) {
-    if (analog) { lookX += expo(rx) * 2.4 * dt; lookY -= expo(ry) * 1.7 * dt; }
-    aim.yaw -= lookX * 0.8; aim.pitch = clamp(aim.pitch - lookY * 0.8, -1.35, 1.35);
-    drone.throttle = clamp(drone.throttle + (k('KeyW', 'KeyS') + ly) * 0.9 * dt, 0, 1);
-    input.roll = 0; input.yaw = analog && lx ? lx : ramp(input.yaw, k('KeyD', 'KeyA'), 9);
-  } else if (plane) {                                               // keyboard only: arrows are the stick, left hand has engine and rudder
-    drone.throttle = clamp(drone.throttle + (k('KeyW', 'KeyS') + (analog ? ly : 0)) * 0.9 * dt, 0, 1);
-    if (analog) { input.pitch = expo(ry); input.roll = expo(rx); input.yaw = expo(lx); }
-    else { input.pitch = ramp(input.pitch, k('ArrowUp', 'ArrowDown'), 5); input.roll = ramp(input.roll, k('ArrowRight', 'ArrowLeft'), 5); input.yaw = ramp(input.yaw, k('KeyD', 'KeyA'), 6); }
   } else if (byMouse) {
     drone.yaw -= lookX; aim.pitch = clamp(aim.pitch - lookY, -1.0, 1.0);
     if (analog) { input.throttle = expo(ly); input.yaw = expo(lx); input.pitch = expo(ry); input.roll = expo(rx); }
@@ -169,7 +160,7 @@ function readInput(dt) {
   }
 }
 function labelSticks() {
-  const [l, r] = isCar() ? ['Accélérer · freiner', 'Tourner'] : isPlane() ? (settings.planeMode === 'mouse' ? ['Moteur · dérive', 'Viser'] : ['Moteur · dérive', 'Manche']) : ['Gaz · rotation', 'Avancer · glisser'];
+  const [l, r] = isCar() ? ['Accélérer · freiner', 'Tourner'] : ['Gaz · rotation', 'Avancer · glisser'];
   $('stick-l').querySelector('span').textContent = l; $('stick-r').querySelector('span').textContent = r;
 }
 
@@ -200,9 +191,9 @@ function initAudio() {
     Object.assign(audio, { ctx, master, wet, motor: { oscs, gain, filt, ng, whine, wg }, noiseBuf: nb });
   } catch { /* no audio available */ }
 }
-function setMotorSound(power, loud, plane = false, rate = 1) {
+function setMotorSound(power, loud, high = false, rate = 1) {        // high: the scooter's motor, a higher note than the drone's
   const a = audio; if (!a.ctx) return;
-  const t = a.ctx.currentTime, f = (plane ? 150 + power * 250 : 92 + power * 165) * rate, strain = Math.abs(drone.pr) + Math.abs(drone.rr);
+  const t = a.ctx.currentTime, f = (high ? 150 + power * 250 : 92 + power * 165) * rate, strain = Math.abs(drone.pr) + Math.abs(drone.rr);
   a.motor.oscs.forEach((o, i) => o.frequency.setTargetAtTime(f * (i > 1 ? 2 : 1) * (1 + (i % 2 ? 1 : -1) * Math.min(0.06, strain * 0.01)), t, 0.035));
   a.motor.whine.frequency.setTargetAtTime(f * 5.9, t, 0.035); a.motor.wg.gain.setTargetAtTime(0.25 * power, t, 0.05);
   a.motor.filt.frequency.setTargetAtTime(650 + power * 1700, t, 0.05);
@@ -260,15 +251,15 @@ function toggleSound() {
   $('btn-snd').textContent = settings.muted ? 'Son coupé' : 'Son';
 }
 
-/* ------------------------------------------------------------------ the craft: a cinewhoop drone or a tiny RC plane
+/* ------------------------------------------------------------------ the craft: a cinewhoop drone or an electric scooter
    One object carries whichever craft is flown, so gates, dog, camera and HUD treat both alike. */
-const DRONE_R = 0.13, PLANE_R = 0.04, CAR_R = 0.05;
-const craftR = () => (isPlane() ? PLANE_R : isCar() ? CAR_R : DRONE_R);
+const DRONE_R = 0.13, CAR_R = 0.05;
+const craftR = () => (isCar() ? CAR_R : DRONE_R);
 const drone = {
   pos: new V3(), vel: new V3(), quat: new THREE.Quaternion(), yaw: 0, pitch: 0, roll: 0, pr: 0, rr: 0, yawRate: 0, omega: new V3(),
   thrust: 0, throttle: 0, state: 'fly', landed: true, grounded: false, airT: 0, spin: new V3(), t: 0, shake: 0, autoLift: 0, launchCd: 0, stall: false, bank: 0,
   steer: 0, slip: 0, camYaw: 0,
-  group: new THREE.Group(), quadG: new THREE.Group(), planeG: new THREE.Group(), carG: new THREE.Group(), props: [], surf: {}, wheels: [],
+  group: new THREE.Group(), quadG: new THREE.Group(), carG: new THREE.Group(), props: [], surf: {}, wheels: [],
 };
 function buildQuad() {
   const g = drone.quadG; drone.group.add(g);
@@ -306,31 +297,6 @@ function buildQuad() {
   led(0xff2a1a, 0, 0.076, 0.04); led(0xffffff, 0, -0.07, 0.018);
   drone.glow = new THREE.PointLight(0xff7a1a, 0.3, 1.3, 2); drone.glow.position.set(0, -0.03, 0); g.add(drone.glow);
 }
-/* A micro RC plane, 26 cm of wingspan: foam airframe, high wing with dihedral, moving control surfaces. */
-function buildPlane() {
-  const g = drone.planeG; drone.group.add(g); g.scale.setScalar(0.5);
-  const foam = flat(0xf1eee6, 0.7), orange = flat(0xff7a1a, 0.5), dark = flat(0x16181b, 0.4, 0.2), S = drone.surf;
-  const add = (parent, geo, mat, x, y, z, cast = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cast; parent.add(m); return m; };
-  const rb = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, 2, r);
-  const body = add(g, new THREE.CapsuleGeometry(0.015, 0.1, 6, 14), foam, 0, 0, -0.01); body.rotation.x = Math.PI / 2; body.scale.set(0.9, 1, 1.15);
-  const boom = add(g, new THREE.CylinderGeometry(0.004, 0.011, 0.11, 10), foam, 0, 0.002, 0.095); boom.rotation.x = Math.PI / 2;
-  add(g, new THREE.ConeGeometry(0.012, 0.028, 14), orange, 0, 0, -0.088).rotation.x = -Math.PI / 2;                 // spinner
-  add(g, new THREE.SphereGeometry(0.012, 14, 10), new THREE.MeshPhysicalMaterial({ color: 0x0b1018, roughness: 0.05, clearcoat: 1 }), 0, 0.014, -0.03).scale.set(0.9, 0.8, 2.1);
-  for (const sx of [-1, 1]) {                                     // wing halves with dihedral
-    const w = new THREE.Group(); w.position.set(0, 0.02, -0.012); w.rotation.z = sx * 0.1; g.add(w);
-    add(w, rb(0.13, 0.0045, 0.042, 0.002), foam, sx * 0.065, 0, -0.006); add(w, rb(0.028, 0.005, 0.043, 0.002), orange, sx * 0.118, 0, -0.006, false);
-    const ail = new THREE.Group(); ail.position.set(sx * 0.075, 0, 0.016); w.add(ail); add(ail, rb(0.085, 0.003, 0.016, 0.001), orange, 0, 0, 0.008, false); S[sx < 0 ? 'ailL' : 'ailR'] = ail;
-    add(w, new THREE.SphereGeometry(0.003, 8, 6), new THREE.MeshStandardMaterial({ color: 0, emissive: sx < 0 ? 0xff2a1a : 0x2aff6a, emissiveIntensity: 5 }), sx * 0.131, 0, -0.006, false);
-    add(g, new THREE.CylinderGeometry(0.0012, 0.0012, 0.03, 5), dark, sx * 0.02, -0.024, -0.03, false).rotation.z = sx * 0.5;
-    add(g, new THREE.CylinderGeometry(0.008, 0.008, 0.004, 14), dark, sx * 0.027, -0.037, -0.03).rotation.z = Math.PI / 2;
-  }
-  add(g, rb(0.1, 0.003, 0.02, 0.001), foam, 0, 0.004, 0.128); S.elev = new THREE.Group(); S.elev.position.set(0, 0.004, 0.138); g.add(S.elev); add(S.elev, rb(0.1, 0.003, 0.016, 0.001), orange, 0, 0, 0.008, false);
-  add(g, rb(0.003, 0.04, 0.022, 0.001), foam, 0, 0.026, 0.128); S.rud = new THREE.Group(); S.rud.position.set(0, 0.026, 0.139); g.add(S.rud); add(S.rud, rb(0.003, 0.04, 0.016, 0.001), orange, 0, 0, 0.008, false);
-  S.disc = add(g, new THREE.CircleGeometry(0.034, 24), new THREE.MeshStandardMaterial({ color: 0xe6ecf0, transparent: true, opacity: 0, roughness: 0.4, side: THREE.DoubleSide, depthWrite: false }), 0, 0, -0.094, false);
-  S.prop = new THREE.Group(); S.prop.position.set(0, 0, -0.092); g.add(S.prop);
-  for (const sx of [-1, 1]) { const bl = add(S.prop, new THREE.BoxGeometry(0.03, 0.007, 0.0015), dark, sx * 0.016, 0, 0, false); bl.rotation.x = sx * 0.3; }
-  S.bladeMat = dark;
-}
 /* The ground craft: an electric scooter and its rider (it replaced the RC buggy). */
 function buildCar() {
   // The ground craft is an electric scooter with its rider, in the colours of Marseille: sky blue and white, a touch of pastis yellow.
@@ -367,11 +333,11 @@ function buildCar() {
     upper: [limb(sky, 0.011), limb(sky, 0.011)], fore: [limb(skin, 0.0085), limb(skin, 0.0085)], hand: [joint(skin, 0.0095), joint(skin, 0.0095)], crouch: 0, kick: 0, kickW: 0, yaw: 0, hop: 0, tuck: 0 };
 }
 function buildDrone() {
-  buildQuad(); buildPlane(); buildCar();
+  buildQuad(); buildCar();
   drone.group.traverse((o) => { if (o.isMesh && o.material.transparent) o.userData.noAO = true; });
   scene.add(drone.group); showCraft();
 }
-function showCraft() { drone.quadG.visible = settings.craft === 'quad'; drone.planeG.visible = isPlane(); drone.carG.visible = isCar(); }
+function showCraft() { drone.quadG.visible = settings.craft === 'quad'; drone.carG.visible = isCar(); }
 const _up = new V3(), _fwd = new V3(), _rt = new V3(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _v = new V3(), _t = new V3(), _vb = new V3(), _ab = new V3(), _f = new V3();
 const aimDir = (out) => out.set(-Math.sin(aim.yaw) * Math.cos(aim.pitch), Math.sin(aim.pitch), -Math.cos(aim.yaw) * Math.cos(aim.pitch));
 
@@ -381,14 +347,13 @@ function placeDrone(pos, yaw, onGround) {
   d.vel.set(0, 0, 0); d.yaw = yaw; d.pitch = d.roll = d.pr = d.rr = d.yawRate = 0; d.omega.set(0, 0, 0); d.quat.setFromEuler(_e.set(0, yaw, 0));
   d.thrust = onGround ? 0 : G; d.state = 'fly'; d.landed = !!onGround; d.grounded = !!onGround; d.airT = onGround ? 0 : 1; d.t = 0; d.autoLift = 0; d.launchCd = 0; d.stall = false;
   aim.yaw = yaw; aim.pitch = 0; mouse.dx = mouse.dy = 0; d.steer = 0; d.slip = 0; d.camYaw = yaw; d.drift = 0; d.driftT = 0; d.tier = 0; d.miniT = 0; d.wheelie = 0; d.wh = 0; d.whV = 0; d.whT = 0; d.whPts = 0; d.whZone = false; d.leanWas = 0; d.hopV = 0; d.turbo = false; d.vF = 0; d.trick = null; d.tricks = 0; d.kickV = 0; d.stumble = 0; d.holdSpent = false; d.miniK = 1; d.driftBy = ''; d.driftPts = 0; d.driftMax = 0; d.driftAge = 0; d.slipDeg = 0; d.near = 0; d.jump = 0; d.launch = 0; d.brakeK = 0; d.braking = 0; d.revT = 0; d.trickPts = 0; d.gy0 = undefined; d.gr0 = 0; d.over = null; d.lastDrift = null;
-  if (isPlane()) { d.throttle = onGround ? 0 : 0.65; if (!onGround) d.vel.set(-Math.sin(yaw) * PL.VREF, 0, -Math.cos(yaw) * PL.VREF); }
   input.throttle = input.yaw = input.pitch = input.roll = 0; proPidReset();
 }
 function crashDrone() {
   if (drone.state !== 'fly') return;
   drone.state = 'crash'; drone.t = 0; drone.thrust = 0; game.crashes++; livKnock(true);
   drone.spin.set(rand(-12, 12), rand(-6, 6), rand(-12, 12));
-  sfx.crash(); flashStatic(0.9); showBanner('Crash', isPlane() ? 'Avion au tapis' : 'Signal perdu', 1.4);
+  sfx.crash(); flashStatic(0.9); showBanner('Crash', 'Signal perdu', 1.4);
 }
 function respawnDrone(asked) {                // asked: the pilot's own key (back to the start in free roam); otherwise after a crash
   if (livOn() && liv.hasSafe) { placeDrone(isCar() ? _v.set(liv.safe.x, world.groundAt(liv.safe.x, liv.safe.z), liv.safe.z) : liv.safe, liv.safeYaw, isCar()); game.prev.copy(drone.pos); return; }     // on a delivery: back where the craft last was whole, not at the start
@@ -431,72 +396,6 @@ function flyQuad(dt) {
   d.vel.addScaledVector(d.vel, -(0.3 + 0.1 * sp) * dt);
 }
 
-/* RC plane. Lift, drag and side force from angle of attack and sideslip; the "instructor" turns the
-   aim direction into stick movements: bank toward the aim, pull, keep the ball centred. */
-/* The plane is a 13 cm slow-flyer. It cruises at walking pace and its gravity is cut to a fifth, which is the
-   trick that keeps banked turns wide and slow: at that scale the office is a hangar and there is time to aim. */
-const PL = { G: 2.1, KL: 2.49, CLA: 5.5, CL0: 0.15, A_STALL: 0.22, CD0: 0.19, KI: 0.12, KS: 5, TMAX: 1.9, VREF: 1.3 };
-const liftCoef = (a) => (a < PL.A_STALL ? Math.max(-0.7, PL.CL0 + PL.CLA * a) : (PL.CL0 + PL.CLA * PL.A_STALL) * Math.max(0.5, 1 - (a - PL.A_STALL) * 2.2));
-function flyPlane(dt) {
-  const d = drone, q = d.quat; _qi.copy(q).invert(); d.launchCd -= dt;
-  _fwd.set(0, 0, -1).applyQuaternion(q); _up.set(0, 1, 0).applyQuaternion(q); _rt.set(1, 0, 0).applyQuaternion(q);
-  const v = d.vel.length(); _vb.copy(d.vel).applyQuaternion(_qi);
-  const fs = Math.max(0.05, -_vb.z), alpha = v > 0.15 ? Math.atan2(-_vb.y, fs) : 0, beta = v > 0.15 ? Math.atan2(_vb.x, fs) : 0;
-  const auth = clamp(v * v / (PL.VREF * PL.VREF), 0.12, 1.35), bank = Math.atan2(-_rt.y, _up.y), theta = Math.asin(clamp(_fwd.y, -1, 1));
-  d.yaw = Math.atan2(-_fwd.x, -_fwd.z); d.pitch = theta; d.roll = -bank; d.bank = bank;
-  // ---- instructor
-  aimDir(_ab).applyQuaternion(_qi);                                               // aim direction seen from the cockpit
-  let hErr = d.yaw - aim.yaw; hErr = Math.atan2(Math.sin(hErr), Math.cos(hErr));  // positive: the aim is to the right
-  const behind = _ab.z > 0, up2 = Math.atan2(_ab.y, Math.hypot(_ab.x, _ab.z)), side = Math.atan2(_ab.x, Math.max(1e-3, -_ab.z));
-  let ail, elev, rud;
-  if (settings.planeMode === 'mouse') {
-    ail = clamp((clamp(hErr * 1.9, -1.05, 1.05) - bank) * 2.2, -1, 1); elev = behind ? 1 : clamp(up2 * 3.0, -0.6, 1); rud = clamp(side * 1.4, -1, 1) * 0.6;
-    if (Math.abs(input.yaw) > 0.05) rud = input.yaw;
-  } else {
-    // keyboard: the arrows ask for a bank angle and a climb angle; hands off, the plane levels out and flies straight.
-    // It also refuses to fly into the floor or the ceiling, and lowers its nose before it runs out of speed.
-    const under = world.surfAt ? world.surfAt(d.pos.x, d.pos.z) : 0, H = world.bounds.max.y - under, alt = d.pos.y - under, wantBank = clamp(input.roll * 0.85 + input.yaw * 0.3, -0.95, 0.95);
-    let wantPitch = input.pitch * (settings.planeUpClimbs ? 0.45 : -0.45);
-    const floorAt = 0.3 + Math.max(0, -d.vel.y) * 0.75, ceilAt = H - 0.38 - Math.max(0, d.vel.y) * 0.6;                 // the faster it sinks or climbs, the earlier it reacts
-    if (d.throttle > 0.2 && alt < floorAt) wantPitch = Math.max(wantPitch, clamp((floorAt - alt) * 2.6, 0, 0.45));
-    if (alt > ceilAt) wantPitch = Math.min(wantPitch, clamp((ceilAt - alt) * 2.6, -0.45, 0));
-    if (v < 1.0) wantPitch = Math.min(wantPitch, (v - 0.85) * 2.5);
-    ail = clamp((wantBank - bank) * 2.6, -1, 1); elev = clamp((wantPitch - theta) * 3.2 + Math.abs(bank) * 0.2, -0.6, 1); rud = clamp(input.yaw * 0.9 + input.roll * 0.45, -1, 1);   // the stick brings some rudder with it
-    aim.yaw += Math.atan2(Math.sin(d.yaw - aim.yaw), Math.cos(d.yaw - aim.yaw)) * (1 - Math.exp(-3.5 * dt)); aim.pitch = damp(aim.pitch, theta * 0.5, 3, dt);   // the pursuit camera follows the plane
-    hErr = clamp(input.yaw + input.roll, -1, 1) * 0.7;                                 // on the ground: steer with rudder or stick
-  }
-  // ---- angular rates (body frame: x pitch up, y yaw left, z roll left)
-  const om = d.omega; let wx, wy, wz;
-  if (d.grounded && v < 0.95) {                                                       // on its wheels: level, steer toward the aim
-    wx = (0.12 - theta) * 6; wy = clamp(-hErr * 3.5, -3, 3); wz = bank * 8;
-  } else {
-    const nLevel = clamp(Math.cos(theta) / Math.max(0.35, Math.cos(bank)), 0, 2.2), aTrim = clamp((PL.G * nLevel / (PL.KL * Math.max(0.4, v * v)) - PL.CL0) / PL.CLA, -0.05, 0.19);
-    const aCmd = clamp(aTrim + elev * 0.2, -0.12, 0.21), qff = (PL.KL * v * v * liftCoef(aCmd) - PL.G * _up.y) / Math.max(0.6, v);
-    wx = clamp(qff + (aCmd - alpha) * 10, -4.5, 4.5) * Math.min(1, auth * 1.3); wy = -rud * 1.4 * auth - beta * 5; wz = -ail * 3.2 * auth;
-  }
-  om.x = damp(om.x, wx, 10, dt); om.y = damp(om.y, wy, 10, dt); om.z = damp(om.z, wz, 6, dt);           // inertia on the roll: weight, not twitch
-  q.multiply(_q.setFromEuler(_e.set(om.x * dt, om.y * dt, om.z * dt))).normalize();
-  d.elevCmd = elev; d.ailCmd = ail; d.rudCmd = rud;
-  // ---- forces
-  const CL = liftCoef(alpha), qd = PL.KL * v * v;
-  d.stall = !d.grounded && (alpha > PL.A_STALL * 0.95 || v < 0.8);
-  if (v > 0.05) {
-    _f.copy(d.vel).multiplyScalar(1 / v);
-    _t.copy(_up).addScaledVector(_f, -_up.dot(_f)); if (_t.lengthSq() > 1e-6) d.vel.addScaledVector(_t.normalize(), qd * CL * dt);
-    _t.copy(_rt).addScaledVector(_f, -_rt.dot(_f)); if (_t.lengthSq() > 1e-6) d.vel.addScaledVector(_t.normalize(), -PL.KS * v * v * beta * dt);
-    d.vel.addScaledVector(_f, -qd * (PL.CD0 + PL.KI * CL * CL) * dt);
-  }
-  d.vel.addScaledVector(_fwd, d.throttle * PL.TMAX * dt); d.vel.y -= PL.G * dt; d.thrust = d.throttle * PL.TMAX;
-  if (d.grounded) {
-    const lat = d.vel.dot(_rt); d.vel.addScaledVector(_rt, -lat * Math.min(1, 10 * dt));                // wheels do not slide sideways
-    const hs = Math.hypot(d.vel.x, d.vel.z), brake = (d.throttle < 0.15 ? 0.9 : 0.15) * dt; if (hs > 1e-3) { const k = Math.max(0, hs - brake) / hs; d.vel.x *= k; d.vel.z *= k; }
-    if (hs < 0.3 && d.throttle > 0.25 && d.launchCd <= 0) {                                             // bungee launch off the ground
-      d.vel.set(_fwd.x, 0, _fwd.z).normalize().multiplyScalar(1.3); d.vel.y = 0.45; d.pos.y += 0.03; d.launchCd = 1.2; sfx.launch();
-    }
-  }
-}
-
-/* RC car. Speed along the heading, steering by wheelbase, tyres that hold up to a grip limit and slide beyond it. */
 /* The scooter: arcade handling, built to cruise. In the streets it tops out at 90 km/h, more on a boost; indoors it is a toy at walking pace.
    It pulls hard from rest and needs a long straight for the last kilometres an hour; at speed the tyres set how tight it turns, so a corner
    is braked for, or drifted.
@@ -592,14 +491,14 @@ function driveCar(dt) {
 
 
 function updateDrone(dt) {
-  const d = drone, plane = isPlane(), car = isCar(); d.t += dt;
+  const d = drone, car = isCar(); d.t += dt;
   if (d.state === 'held') return;
-  if (d.state === 'fly') { if (plane) flyPlane(dt); else if (car) driveCar(dt); else flyQuad(dt); ventPush(dt); }
+  if (d.state === 'fly') { if (car) driveCar(dt); else flyQuad(dt); ventPush(dt); }
   else {                                          // crashed: free fall, tumbling
     d.vel.y -= G * dt; d.vel.multiplyScalar(1 - 0.4 * dt);
     _q.setFromEuler(_e.set(d.spin.x * dt, d.spin.y * dt, d.spin.z * dt)); d.quat.multiply(_q);
     d.spin.multiplyScalar(1 - 1.2 * dt);
-    if (d.t > (plane ? 1.3 : 1.7)) { respawnDrone(); return; }
+    if (d.t > 1.7) { respawnDrone(); return; }
   }
   const onHit = (n) => {
     const vn = d.vel.dot(n), floorish = n.y > 0.7;
@@ -615,13 +514,6 @@ function updateDrone(dt) {
         if (impact > 3.2 * carK()) trottOuch(impact);                                   // a wall met head on at speed
       }
       if (floorish && d.airT > 0.34) { trottLand(d.airT, impact); d.airT = 0; }
-      return;
-    }
-    if (plane) {
-      const hard = floorish ? impact > 1.2 || Math.abs(d.bank) > 0.9 : impact > 1.6;                   // slow and light: only a square hit at full speed breaks it
-      d.vel.addScaledVector(n, -(floorish ? 1 : 1.15) * vn);
-      if (hard) { crashDrone(); return; }
-      if (!floorish) { sfx.bump(impact + 1); d.shake = 0.4; d.omega.y += rand(-1.5, 1.5); }
       return;
     }
     d.vel.addScaledVector(n, -(1 + (floorish && impact < 2.2 ? 0 : 0.3)) * vn);
@@ -641,7 +533,6 @@ function updateDrone(dt) {
   d.airT = d.grounded ? 0 : d.airT + dt;
   if (d.state === 'fly') {
     if (car) d.landed = d.vel.length() < 0.08;
-    else if (plane) { if (d.grounded && d.vel.length() < 0.15) d.landed = true; else if (d.airT > 0.1) d.landed = false; }
     else if (d.grounded && d.thrust < G * 0.9) { d.vel.x *= 1 - Math.min(1, 9 * dt); d.vel.z *= 1 - Math.min(1, 9 * dt); d.landed = true; }
     else if (d.airT > 0.1) d.landed = false;
   }
@@ -651,14 +542,6 @@ function syncDroneMesh(dt) {
   const d = drone; d.group.position.copy(d.pos); d.group.quaternion.copy(d.quat);
   if (isCar()) {
     syncTrott(dt); return;
-  }
-  if (isPlane()) {
-    const S = d.surf, rpm = d.state === 'fly' ? 10 + d.throttle * 70 : 4; d.rpm = damp(d.rpm || 0, rpm, 6, dt);
-    S.prop.rotation.z += d.rpm * dt; S.disc.material.opacity = clamp((d.rpm - 14) / 60, 0, 0.3); S.bladeMat.transparent = d.rpm > 26; S.bladeMat.opacity = d.rpm > 26 ? 0.25 : 1; S.bladeMat.depthWrite = d.rpm <= 26;
-    const e = d.state === 'fly' ? d.elevCmd || 0 : 0, a = d.state === 'fly' ? d.ailCmd || 0 : 0, r = d.state === 'fly' ? d.rudCmd || 0 : 0;
-    S.elev.rotation.x = damp(S.elev.rotation.x, -e * 0.5, 14, dt); S.rud.rotation.y = damp(S.rud.rotation.y, r * 0.5, 14, dt);
-    S.ailL.rotation.x = damp(S.ailL.rotation.x, a * 0.45, 14, dt); S.ailR.rotation.x = damp(S.ailR.rotation.x, -a * 0.45, 14, dt);
-    return;
   }
   const rpm = d.state === 'fly' ? (d.landed && d.thrust < 1 ? 14 : 34 + d.thrust * 5) : d.state === 'held' ? 0 : 6;
   d.rpm = damp(d.rpm || 0, rpm, 6, dt);

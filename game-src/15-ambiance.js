@@ -170,11 +170,17 @@ function ambWindows(mat, cells, wash = 0.12) {
       totalEmissiveRadiance *= 1.0 - 0.85 * uNight; totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.62, 0.32) * uWash * uNight;      // street lamps and shop fronts
       if (uNight > 0.01) {
         float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)); vec2 cell = uCells.x > 0.0 ? floor(vMapUv * uCells) + floor(vNW.xz * 0.21) * 7.0 : floor(vec2((vNW.x + vNW.z) * 1.9, vNW.y * 1.25));
-        float r = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453), glass = 1.0 - smoothstep(0.022, 0.05, lum);
-        totalEmissiveRadiance += mix(vec3(1.0, 0.66, 0.30), vec3(0.72, 0.84, 1.0), step(0.9, r)) * glass * step(1.0 - 0.5 * uNight, r) * (1.2 + 2.2 * fract(r * 7.3)) * min(1.0, uNight * 1.6);
+        vec2 room = uCells.x > 0.0 ? cell : floor(vec2((vNW.x + vNW.z) * 0.62, vNW.y * 0.345));      // on a photographed wall the light is switched by half-metre cells, its colour is chosen by room (1.6 m by a floor): one window, one colour
+        float r = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453), r2 = fract(r * 7.3), q = fract(sin(dot(room, vec2(39.3468, 11.135))) * 24634.6345), q2 = fract(q * 61.7), glass = 1.0 - smoothstep(0.022, 0.05, lum);
+        // the owner, 2 December 2026: « les fenêtres sont souvent trop brillantes, baisse un peu, et varie les teintes ». A lit window was 1.2 to 3.4 strong, which the screen shows as
+        // plain white, and nine in ten were the same orange; 0.34 to 0.96 was then too dull for him (« trouve un entre-deux, tu peux varier teinte et intensité »): now 0.42 to 2.2, most of them low (the square of a random number: half are under 0.86, one in six over 1.6), so that the colour of most survives and a few shine: from the amber of an old bulb to warm white, one in eight the cold white of
+        // a LED, one in twenty-five the dim blue of a television; 44 % of the cells lit for 50 %.
+        vec3 tint = mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.86, 0.64), q); float tv = step(0.96, q2); tint = mix(tint, vec3(0.78, 0.89, 1.0), step(0.835, q2)); tint = mix(tint, vec3(0.42, 0.60, 1.0), tv);
+        float pane = 1.0; if (uCells.x <= 0.0) { vec2 f = fract(vec2((vNW.x + vNW.z) * 1.9, vNW.y * 1.25)); pane = smoothstep(0.0, 0.1, f.x) * smoothstep(1.0, 0.9, f.x) * smoothstep(0.0, 0.08, f.y) * smoothstep(1.0, 0.92, f.y) * (0.62 + 0.38 * f.y); }      // a dark stretch of a photograph lit as one flat slab: glazing bars between the cells, and each pane brighter towards its top
+        totalEmissiveRadiance += tint * glass * pane * step(1.0 - 0.44 * uNight, r) * (0.42 + 1.75 * r2 * r2) * (1.0 - 0.4 * tv) * min(1.0, uNight * 1.6);
       }`);
   };
-  mat.customProgramCacheKey = () => 'amb-windows' + (cells ? cells.join('x') : '') + wash;
+  mat.customProgramCacheKey = () => 'amb-windows5' + (cells ? cells.join('x') : '') + wash;
 }
 function ambSway(mat, amount) {
   mat.onBeforeCompile = (sh) => {

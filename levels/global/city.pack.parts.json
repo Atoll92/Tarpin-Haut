@@ -1,5 +1,5 @@
 {
-  "total": 46319031,
+  "total": 46319386,
   "parts": [
     {
       "file": "city.pack.00",
@@ -19,7 +19,7 @@
     {
       "file": "city.pack.03",
       "offset": 37748736,
-      "size": 8570295
+      "size": 8570650
     }
   ]
 }

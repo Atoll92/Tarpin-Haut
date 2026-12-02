@@ -16,14 +16,13 @@ const GRAND_TOUR = {
   spawn: [-81.5, 93.6],
   medals: {
     quad: { or: 360, argent: 435, bronze: 540 },
-    plane: { or: 390, argent: 465, bronze: 570 },
   },
   gates: [
     [-90.04, -2.65, 91.33, -1.831, "L'Ombrière"],
     [-158, 1.8, 84, -1.678, 'Bassin du Vieux-Port'],
     [-282, 3.4, 77, -1.627, 'Passe des Forts'],
     [-344, 3.2, 58, -1.868, 'Fort Saint-Jean & MUCEM'],
-    [-338, 2.8, 32, 2.915, 'Villa Méditerranée'],
+    [-338, 3.6, 32, 2.915, 'Villa Méditerranée'],          // raised from 2.8 on 2 December 2026: with the Villa of the newer map the hoop sat in its frame
     [-376, 4.5, 122, -0.4, 'Cap du Pharo'],
     [-255, 12, 225, 0.866, 'Abbaye Saint-Victor'],
     [-168, 23, 368, 0.547, 'Flanc Ouest Bonne Mère'],
@@ -152,7 +151,7 @@ async function circShare(c) {
 /* the block of the menu, and the button « Porte » of the flight */
 function circUi() {
   const ok = !!circOk(); $('circ').hidden = !ok; $('btn-gate').hidden = !(ok && freeRoam()); circShow(); if (!ok) return;
-  const on = circIsOn(), m = circ.mine, r = circ.recu, n = m.gates.length, kind = (c) => (c.sol ? 'trottinette' : 'drone ou avion'), show = (id, v) => { $(id).hidden = !v; };
+  const on = circIsOn(), m = circ.mine, r = circ.recu, n = m.gates.length, kind = (c) => (c.sol ? 'trottinette' : 'drone'), show = (id, v) => { $(id).hidden = !v; };
   show('circ-recu', r);
   if (r) {
     const b = circBest(r), done = game.menuKind === 'finished' && on && circ.cur === r && r.t > 0, gap = done ? game.time - r.t : 0;
