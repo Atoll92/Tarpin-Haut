@@ -69,9 +69,9 @@ function buildVelodrome(M, g, K) {
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), new THREE.MeshStandardMaterial({ color: 0xff6a1a, emissive: 0xff5a10, emissiveIntensity: 0.35 })); H.add(ball);
     velo.hk = { H, L, Wd, P, bodies, heads, sticks, ball, bx: 0, bz: 0, bvx: 6, bvz: 2, next: 0, m4: new THREE.Matrix4() }; }
   // solid: the stands and what is over them, as a ring of upright slabs; the bowl itself is open from above
-  for (let i = 0; i < 28; i++) { const t0 = i / 28 * TAU, t1 = (i + 1) / 28 * TAU, s = Math.sin((t0 + t1) / 2), am = (ai + ao) / 2 + 6, bm = (bi + bo) / 2 + 6;
-    capsule(M, am * Math.cos(t0), bm * Math.sin(t0), am * Math.cos(t1), bm * Math.sin(t1), -1, Math.max(hin(s), hout(s)) + 5, (Math.min(ao - ai, bo - bi)) / 2 - 2);
-    capsule(M, (pl / 2 + 16) * Math.cos(t0), (pw / 2 + 13) * Math.sin(t0), (pl / 2 + 16) * Math.cos(t1), (pw / 2 + 13) * Math.sin(t1), -1, 9, 8); }
+  for (let i = 0; i < 28; i++) { const t0 = i / 28 * TAU, t1 = (i + 1) / 28 * TAU, s = Math.sin((t0 + t1) / 2), am = (ai + ao) * 0.5 + 1.5, bm = (bi + bo) * 0.5 + 1.5;
+    capsule(M, am * Math.cos(t0), bm * Math.sin(t0), am * Math.cos(t1), bm * Math.sin(t1), -1, Math.max(hin(s), hout(s)) + 3.2, Math.min(ao - ai, bo - bi) * 0.46);
+    capsule(M, (pl / 2 + 16) * Math.cos(t0), (pw / 2 + 13) * Math.sin(t0), (pl / 2 + 16) * Math.cos(t1), (pw / 2 + 13) * Math.sin(t1), -1, 8.5, 6.5); }
 }
 function updateVelodrome(dt) {
   const V = velo; if (!V.g || !V.g.parent || !world.city) { veloQuiet(); return; } const on = V.state.night > 0.5, M = V.M; V.players.visible = V.ball.visible = on;

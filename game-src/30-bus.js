@@ -61,7 +61,7 @@ function updateBus(dt) {
     const dx = _ta2.x - _tb2.x, dy = _ta2.y - _tb2.y, dz = _ta2.z - _tb2.z, l = Math.hypot(dx, dz) || 1; _trp.set((_ta2.x + _tb2.x) / 2 - dz / l * BUS.side * u, (_ta2.y + _tb2.y) / 2 + 0.03 * u, (_ta2.z + _tb2.z) / 2 + dx / l * BUS.side * u);
     if (cam.distanceTo(_trp) > 1300 * u) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
     _trq.setFromEuler(_tre.set(0, Math.atan2(-dz, dx), Math.atan2(dy, l), 'YZX')); _trm.compose(_trp, _trq, _trs); T.mesh.setMatrixAt(c.ix, _trm);
-    if (bi < 6 && drone.pos.distanceTo(_trp) < 50 * u) { let b = T.boxes[bi]; if (!b) { b = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(b); } bi++; const hx = (Math.abs(dx) + Math.abs(dz) * 0.25) / 2 + 0.3 * u, hz = (Math.abs(dz) + Math.abs(dx) * 0.25) / 2 + 0.3 * u; b.min[0] = _trp.x - hx; b.max[0] = _trp.x + hx; b.min[2] = _trp.z - hz; b.max[2] = _trp.z + hz; b.min[1] = _trp.y; b.max[1] = _trp.y + 3.4 * u; }
+    if (bi < 10 && drone.pos.distanceTo(_trp) < 55 * u) { let b = T.boxes[bi]; if (!b) { b = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(b); } bi++; setObb(b, _trp.x, _trp.z, _trp.y + 0.15 * u, _trp.y + (0.28 + BUS.H) * u, BUS.L * 0.49 * u, BUS.W * 0.49 * u, dx / l, dz / l); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
   T.mesh.instanceMatrix.needsUpdate = true; T.mat.emissiveIntensity = (amb.uni.uNight.value || 0) * 1.1;

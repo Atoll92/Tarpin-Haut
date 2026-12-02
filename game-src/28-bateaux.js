@@ -54,10 +54,10 @@ function updateBateaux(dt) {
     b.g.position.set(x, sea + Math.sin(T.t * 0.9 + b.ph) * 0.05 * u, z); b.g.rotation.set(Math.sin(T.t * 0.7 + b.ph) * 0.018, b.yaw, Math.sin(T.t * 1.1 + b.ph) * 0.01);
     const D = b.g.userData, wk = D.wake, wl = clamp(b.v / F.v, 0, 1); wk.visible = wl > 0.05; wk.scale.set((4 + wl * D.L * 2.2) * u, 1, (D.B * (0.9 + wl * 1.4)) * u); T.mats.wake.opacity = 0.4;
     if (drone.pos.distanceTo(b.g.position) < 80 * u && bi < 6) { let c = T.boxes[bi]; if (!c) { c = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(c); } bi++;
-      { const d = drone, top = c.max[1], on = b.box === c && game.state === 'play' && d.state === 'fly' && (d.grounded || d.landed) && d.pos.x > c.min[0] && d.pos.x < c.max[0] && d.pos.z > c.min[2] && d.pos.z < c.max[2] && Math.abs(d.pos.y - top - craftR()) < 0.1;      // a craft set down on the roof goes with the boat
-        if (on) { d.pos.x += x - b.px; d.pos.z += z - b.pz; if (!b.ridden) { b.ridden = true; toast(F.kind === 'ferry' ? 'Posé sur le Ferry Boat : la traversée est offerte' : 'Posé sur la navette : en route pour le large'); if (freeOn()) trottScore(200, F.kind === 'ferry' ? 'Posé sur le Ferry Boat' : 'Posé sur la navette'); } } else if (b.ridden && !(d.pos.x > c.min[0] && d.pos.x < c.max[0] && d.pos.z > c.min[2] && d.pos.z < c.max[2])) b.ridden = false;
+      { const d = drone, top = c.max[1], over = inObbXZ(d.pos.x, d.pos.z, c, 0.05), on = b.box === c && game.state === 'play' && d.state === 'fly' && (d.grounded || d.landed) && over && Math.abs(d.pos.y - top - craftR()) < 0.1;      // a craft set down on the roof goes with the boat
+        if (on) { d.pos.x += x - b.px; d.pos.z += z - b.pz; if (!b.ridden) { b.ridden = true; toast(F.kind === 'ferry' ? 'Posé sur le Ferry Boat : la traversée est offerte' : 'Posé sur la navette : en route pour le large'); if (freeOn()) trottScore(200, F.kind === 'ferry' ? 'Posé sur le Ferry Boat' : 'Posé sur la navette'); } } else if (b.ridden && !over) b.ridden = false;
         b.box = c; b.px = x; b.pz = z; }
-      const cs = Math.abs(Math.cos(b.yaw)), sn = Math.abs(Math.sin(b.yaw)), hx = (cs * D.L * 0.46 + sn * D.B * 0.5) / 2 * u, hz = (sn * D.L * 0.46 + cs * D.B * 0.5) / 2 * u; c.min[0] = x - hx; c.max[0] = x + hx; c.min[2] = z - hz; c.max[2] = z + hz; c.min[1] = sea - 1 * u; c.max[1] = sea + D.H * u; }
+      setObb(c, x, z, sea - 0.8 * u, sea + D.H * u, D.L * 0.45 * u, D.B * 0.46 * u, Math.cos(b.yaw), -Math.sin(b.yaw)); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
 }

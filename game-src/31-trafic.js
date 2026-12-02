@@ -54,7 +54,7 @@ function updateTrafic(dt) {
     if (cdx * cdx + cdz * cdz > far2) { c.on = false; traficPut(i, _tr0); continue; }
     const head = Math.atan2(-tz, tx); if (c.yaw === null) c.yaw = head; let dy = head - c.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c.yaw += dy * Math.min(1, step * 5);
     const y = city.col.groundAt(lx, lz) + o.y; _fm.compose(_fp.set(x, y, z), _fq.setFromEuler(_fe.set(0, c.yaw, 0)), _fs); traficPut(i, _fm);
-    if (bi < 8 && Math.abs(x - drone.pos.x) < 30 * u && Math.abs(z - drone.pos.z) < 30 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++; const h = 1.6 * u; bx.min[0] = x - h; bx.max[0] = x + h; bx.min[2] = z - h; bx.max[2] = z + h; bx.min[1] = y; bx.max[1] = y + 1.5 * u; }
+    if (bi < 12 && Math.abs(x - drone.pos.x) < 30 * u && Math.abs(z - drone.pos.z) < 30 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++; setObb(bx, x, z, y + 0.05 * u, y + 1.42 * u, 1.98 * u, 0.85 * u, Math.cos(c.yaw), -Math.sin(c.yaw)); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
   for (const m of T.mod || [T.body, T.cabin, T.wheel]) m.instanceMatrix.needsUpdate = true;

@@ -2,7 +2,7 @@
    A white marble copy of Michelangelo's David stands on a tall pedestal in the middle of the roundabout where the avenue du Prado
    meets the sea. Written in real metres, +X is the way he faces; M.ped = height of the pedestal, M.fig = height of the figure. */
 function buildDavid(M, g, K) {
-  const { std, box, capsule } = K, ped = M.ped, h = M.fig, marble = std(0xf2efe8, 0.5), stone = std(0xe4dfd3, 0.85), up = new THREE.Vector3(0, 1, 0);
+  const { std, box, capsule, obb } = K, ped = M.ped, h = M.fig, marble = std(0xf2efe8, 0.5), stone = std(0xe4dfd3, 0.85), up = new THREE.Vector3(0, 1, 0);
   box(g, 5.6, 0.45, 5.6, 0, 0, 0, stone); box(g, 4.2, 0.45, 4.2, 0, 0.45, 0, stone); box(g, 2.9, 0.5, 2.9, 0, 0.9, 0, stone);
   box(g, 2.3, ped - 2.0, 2.3, 0, 1.4, 0, marble); box(g, 2.8, 0.3, 2.8, 0, ped - 0.6, 0, stone); box(g, 2.0, 0.3, 2.0, 0, ped - 0.3, 0, marble);
   const F = new THREE.Group(); F.position.y = ped; F.scale.setScalar(h); g.add(F);
@@ -20,5 +20,5 @@ function buildDavid(M, g, K) {
   limb([0, 0.8, -0.005], [0.005, 0.85, -0.012], 0.03); ball([0.01, 0.905, -0.02], 0.058, 1.05, 1.15, 0.92); ball([0.0, 0.93, -0.015], 0.062, 1, 0.8, 1);   // neck, head, hair
   limb([0, 0.775, 0.135], [-0.01, 0.62, 0.15], 0.03); limb([-0.01, 0.62, 0.15], [0.03, 0.47, 0.14], 0.026); ball([0.04, 0.44, 0.135], 0.032);                // right arm, down along the thigh
   limb([0, 0.775, -0.135], [0.02, 0.64, -0.17], 0.03); limb([0.02, 0.64, -0.17], [0.045, 0.78, -0.11], 0.026); ball([0.05, 0.8, -0.1], 0.03);                // left arm, the hand at the shoulder (the sling)
-  capsule(M, -0.3, 0, 0.3, 0, 0, ped + h, 1.9);
+  obb(M, 0, 0, 4.4, 4.4, 0, 0.9); obb(M, 0, 0, 2.4, 2.4, 0.9, ped); capsule(M, 0, 0, 0, 0, ped, ped + h, 0.65);
 }

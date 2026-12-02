@@ -1,6 +1,19 @@
 /* ------------------------------------------------------------------ collision: sphere against boxes and voxels */
 const _n = new V3();
+function setObb(c, cx, cz, y0, y1, hx, hz, ux, uz) {
+  c.obb = true; c.cx = cx; c.cz = cz; c.hx = hx; c.hz = hz; c.ca = ux; c.sa = uz;
+  const ax = Math.abs(ux) * hx + Math.abs(uz) * hz, az = Math.abs(uz) * hx + Math.abs(ux) * hz;
+  c.min[0] = cx - ax; c.max[0] = cx + ax; c.min[1] = y0; c.max[1] = y1; c.min[2] = cz - az; c.max[2] = cz + az;
+  return c;
+}
+function inObbXZ(x, z, c, pad = 0) {
+  if (x < c.min[0] - pad || x > c.max[0] + pad || z < c.min[2] - pad || z > c.max[2] + pad) return false;
+  if (!c.obb) return true;
+  const dx = x - c.cx, dz = z - c.cz, lx = dx * c.ca + dz * c.sa, lz = -dx * c.sa + dz * c.ca;
+  return Math.abs(lx) <= c.hx + pad && Math.abs(lz) <= c.hz + pad;
+}
 function sphereBox(p, r, x0, y0, z0, x1, y1, z1, onHit) {
+  if (p.x + r <= x0 || p.x - r >= x1 || p.y + r <= y0 || p.y - r >= y1 || p.z + r <= z0 || p.z - r >= z1) return;
   const qx = clamp(p.x, x0, x1), qy = clamp(p.y, y0, y1), qz = clamp(p.z, z0, z1);
   let dx = p.x - qx, dy = p.y - qy, dz = p.z - qz;
   const d2 = dx * dx + dy * dy + dz * dz;
@@ -8,16 +21,45 @@ function sphereBox(p, r, x0, y0, z0, x1, y1, z1, onHit) {
   if (d2 > 1e-10) {
     const d = Math.sqrt(d2); _n.set(dx / d, dy / d, dz / d); p.addScaledVector(_n, r - d);
   } else {                                     // centre inside the box: leave by the nearest face
-    const pen = [p.x - x0, x1 - p.x, p.y - y0, y1 - p.y, p.z - z0, z1 - p.z];
-    let k = 0; for (let i = 1; i < 6; i++) if (pen[i] < pen[k]) k = i;
+    let best = p.x - x0, k = 0;
+    const p1 = x1 - p.x, p2 = p.y - y0, p3 = y1 - p.y, p4 = p.z - z0, p5 = z1 - p.z;
+    if (p1 < best) { best = p1; k = 1; } if (p2 < best) { best = p2; k = 2; }
+    if (p3 < best) { best = p3; k = 3; } if (p4 < best) { best = p4; k = 4; } if (p5 < best) { best = p5; k = 5; }
     _n.set(k === 0 ? -1 : k === 1 ? 1 : 0, k === 2 ? -1 : k === 3 ? 1 : 0, k === 4 ? -1 : k === 5 ? 1 : 0);
-    p.addScaledVector(_n, pen[k] + r);
+    p.addScaledVector(_n, best + r);
+  }
+  onHit(_n);
+}
+function sphereObb(p, r, c, onHit) {
+  if (p.x + r <= c.min[0] || p.x - r >= c.max[0] || p.y + r <= c.min[1] || p.y - r >= c.max[1] || p.z + r <= c.min[2] || p.z - r >= c.max[2]) return;
+  const dx = p.x - c.cx, dz = p.z - c.cz, ca = c.ca, sa = c.sa;
+  const lx = dx * ca + dz * sa, lz = -dx * sa + dz * ca;
+  const qx = clamp(lx, -c.hx, c.hx), qy = clamp(p.y, c.min[1], c.max[1]), qz = clamp(lz, -c.hz, c.hz);
+  const ex = lx - qx, ey = p.y - qy, ez = lz - qz, d2 = ex * ex + ey * ey + ez * ez;
+  if (d2 >= r * r) return;
+  if (d2 > 1e-10) {
+    const d = Math.sqrt(d2);
+    _n.set((ex * ca - ez * sa) / d, ey / d, (ex * sa + ez * ca) / d);
+    p.addScaledVector(_n, r - d);
+  } else {
+    let best = lx + c.hx, k = 0;
+    const p1 = c.hx - lx, p2 = p.y - c.min[1], p3 = c.max[1] - p.y, p4 = lz + c.hz, p5 = c.hz - lz;
+    if (p1 < best) { best = p1; k = 1; } if (p2 < best) { best = p2; k = 2; }
+    if (p3 < best) { best = p3; k = 3; } if (p4 < best) { best = p4; k = 4; } if (p5 < best) { best = p5; k = 5; }
+    if (k === 0) _n.set(-ca, 0, -sa); else if (k === 1) _n.set(ca, 0, sa);
+    else if (k === 2) _n.set(0, -1, 0); else if (k === 3) _n.set(0, 1, 0);
+    else if (k === 4) _n.set(sa, 0, -ca); else _n.set(-sa, 0, ca);
+    p.addScaledVector(_n, best + r);
   }
   onHit(_n);
 }
 function collideSphere(p, r, onHit) {
   const cs = world.colliders;
-  for (let i = 0; i < cs.length; i++) { const a = cs[i].min, b = cs[i].max; sphereBox(p, r, a[0], a[1], a[2], b[0], b[1], b[2], onHit); }
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i];
+    if (c.obb) sphereObb(p, r, c, onHit);
+    else { const a = c.min, b = c.max; sphereBox(p, r, a[0], a[1], a[2], b[0], b[1], b[2], onHit); }
+  }
   const v = world.vox;
   if (v) {
     // the car rides below the lowest layer of scan obstacles: test it against the layer just above, as if lowered to the floor
@@ -35,7 +77,12 @@ function collideSphere(p, r, onHit) {
 function pointBlocked(x, y, z) {
   if (world.city && cityBlocked(x, y, z)) return true;
   const cs = world.colliders;
-  for (let i = 0; i < cs.length; i++) { const a = cs[i].min, b = cs[i].max; if (x > a[0] && x < b[0] && y > a[1] && y < b[1] && z > a[2] && z < b[2]) return true; }
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i], a = c.min, b = c.max;
+    if (x > a[0] && x < b[0] && y > a[1] && y < b[1] && z > a[2] && z < b[2]) {
+      if (!c.obb || inObbXZ(x, z, c)) return true;
+    }
+  }
   return voxAt(x, y, z);
 }
 function voxAt(x, y, z) {

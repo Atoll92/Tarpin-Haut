@@ -5,7 +5,7 @@
    basin and whose +Z is to the left of someone walking up; y = 0 is the upper terrace. The two museums stay ordinary buildings. */
 const longchamp = { g: null, pos: new V3(), wat: null, streak: null, snd: null, R: 45 };
 function buildLongchamp(M, g, K) {
-  const { std, mk, box, cyl, wall, faces, capsule, S } = K, stone = '#e4d8bf', sm = std(0xe4d8bf), shade = std(0xb9ad94), marble = std(0xf3eee2, 0.55), rock = std(0x8f8a7c, 0.95), bronze = std(0x4d5a4c, 0.6, 0.4);
+  const { std, mk, box, cyl, wall, faces, capsule, obb, S } = K, stone = '#e4d8bf', sm = std(0xe4d8bf), shade = std(0xb9ad94), marble = std(0xf3eee2, 0.55), rock = std(0x8f8a7c, 0.95), bronze = std(0x4d5a4c, 0.6, 0.4);
   const ys = M.ys || {}, rings = M.rings || {}, yMid = ys.mid ?? -11.3, yBig = ys.big ?? -18, H = M.top - M.base, kh = H / 26;
   // ---- the water tower: a triumphal arch 26 m high over a deep niche
   const hb = 20.5 * kh, x0 = -20.5, dep = 15, pierW = 3.6, half = 8, rA = half - pierW, spring = 11 * kh;
@@ -26,8 +26,10 @@ function buildLongchamp(M, g, K) {
     for (const z of [-2.7, -0.9, 0.9, 2.7]) { const b = mk(g, new THREE.SphereGeometry(0.62, 10, 8), marble, -1.9, 2.5, z); b.scale.set(1.9, 1, 0.8); mk(g, new THREE.SphereGeometry(0.36, 8, 6), marble, -0.75, 2.75, z); }
     box(g, 2.2, 0.9, 3.2, -4.6, 2.2, 0, marble); cyl(g, 0.55, 0.36, 2.6, -4.6, 3.1, 0, marble, 10); mk(g, new THREE.SphereGeometry(0.34, 10, 8), marble, -4.6, 6.0, 0);
     for (const sz of [-1, 1]) { cyl(g, 0.34, 0.26, 1.9, -5.0, 3.1, sz * 1.25, marble, 8); mk(g, new THREE.SphereGeometry(0.26, 8, 6), marble, -5.0, 5.2, sz * 1.25); } }
-  capsule(M, x0 + 7, 0, x0 + dep - 7, 0, -2, hb + 2.5 * kh, half + 0.4); capsule(M, x0 + 4, 0, x0 + dep - 2, 0, hb, H, 6.5);
-  for (const sz of [-1, 1]) capsule(M, -13, sz * (half + 2), -13, sz * (half + 5), -2, 10.4, 5.2);
+  for (const sz of [-1, 1]) obb(M, x0 + dep / 2, sz * (half - pierW / 2), dep, pierW, -2, hb);
+  obb(M, x0 + 1.75, 0, 3.5, 2 * rA, -2, hb); obb(M, x0 + dep / 2, 0, dep + 0.6, 2 * half + 0.8, spring + rA, hb + 1.5 * kh);
+  obb(M, x0 + dep / 2, 0, dep - 3, 2 * half - 3, hb + 1.5 * kh, hb + 4.1 * kh); obb(M, x0 + dep / 2 + 2, 0, 5, 7, hb + 4.1 * kh, H);
+  for (const sz of [-1, 1]) obb(M, -13, sz * (half + 3.4), 10, 6.8, -2, 10.4);
   // ---- the colonnades: a quarter of an ellipse on each side, two rows of Ionic columns under a flat roof with a balustrade
   const CX = 6, CZ = 14.5, aI = 12.6, aO = 18.0, bI = 14.2, bO = 20.2, nC = 11, colH = 7.5, M4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new V3(), sc = new V3();
   const at = (th, k, sz) => [CX - (aI + (aO - aI) * k) * Math.cos(th), sz * (CZ + (bI + (bO - bI) * k) * Math.sin(th))];
@@ -40,7 +42,7 @@ function buildLongchamp(M, g, K) {
     beams.setMatrixAt(im++, M4.compose(v.set((a[0] + b[0]) / 2, colH + 0.9 + 0.8, (a[1] + b[1]) / 2), q, sc.set(len, 1.6, wid)));                                    // entablature and roof
     for (const k of [0.02, 0.98]) { const p0 = at(th0, k, sz), p1 = at(th1, k, sz), l2 = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) + 0.15; q.setFromEuler(e.set(0, Math.atan2(-(p1[1] - p0[1]), p1[0] - p0[0]), 0)); beams.setMatrixAt(im++, M4.compose(v.set((p0[0] + p1[0]) / 2, colH + 2.5 + 0.45, (p0[1] + p1[1]) / 2), q, sc.set(l2, 0.9, 0.35))); }
     beams.setMatrixAt(im++, M4.compose(v.set((a[0] + b[0]) / 2, 0.06, (a[1] + b[1]) / 2), q.setFromEuler(e.set(0, yaw, 0)), sc.set(len, 0.3, wid)));                    // the paved floor
-    capsule(M, a[0], a[1], b[0], b[1], colH + 0.6, colH + 3.4, wid / 2);
+    capsule(M, a[0], a[1], b[0], b[1], colH + 0.9, colH + 3.4, wid * 0.48);
   }
   for (const m of [cols, bases, beams]) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; g.add(m); }
   // ---- water. One rippling surface for the basins, one streaked sheet for the falls, drops for the jets and the spray
@@ -99,7 +101,7 @@ function longchampWet(M, x, z, rad = 0) {
 /* One of the two museums (Beaux-Arts on the left, Muséum on the right): a long bar parallel to the court, two end pavilions on the street
    side and the entrance pavilion on the court. +X runs down towards the boulevard; the street is some ten metres below the court. */
 function buildLongchampWing(M, g, K) {
-  const { std, mk, box, wall, faces, capsule, prism } = K, stone = '#e4d8bf', sm = std(0xe4d8bf), zinc = std(0x8f989d, 0.45, 0.35), cs = -(M.side || 1);
+  const { std, mk, box, wall, faces, obb, prism } = K, stone = '#e4d8bf', sm = std(0xe4d8bf), zinc = std(0x8f989d, 0.45, 0.35), cs = -(M.side || 1);
   const L = Math.min(M.len, 64) - 1.2, sink = Math.max(2, M.base - M.low + 1.5), ye = M.eave - M.base, yr = M.top - M.base, yc = (M.court ?? M.base + 10) - M.base, hw = ye + sink, wB = 21, zB = -cs * 1.5;
   // a facade: from the eave down, an attic of small windows, the tall arched windows of the galleries, and the plain base that only the street side shows
   const facade = (w, bays, door) => { const o = [], bw = w / bays; for (let i = 0; i < bays; i++) { const x = i * bw + bw / 2; o.push([x - 1.25, hw - 12.6, 2.5, 6.6, 'arch'], [x - 0.9, hw - 4.6, 1.8, 2.3, 'panel'], [i * bw + 0.15, hw - 13.2, 0.55, 12.4, 'panel']); if (hw - 13.4 - sink > 5.5) o.push([x - 1.0, sink + 1.2, 2.0, Math.min(4.2, hw - 15.6 - sink), 'lancet']); }
@@ -112,6 +114,7 @@ function buildLongchampWing(M, g, K) {
   const ent = facade(12, 1, true), entS = facade(10.5, 2); box(g, 12, hw + 2.2, 10.5, 0, -sink, cs * 14, faces(ent, entS, zinc, entS)); box(g, 12.8, 0.9, 11.3, 0, ye + 2.2, cs * 14, sm); prism(g, 10.5, 2.4, 12.4, 0, ye + 3.1, cs * 14, zinc, true);
   for (const sx of [-1, 1]) for (const dx of [2.6, 4.6]) { const m = mk(g, new THREE.CylinderGeometry(0.42, 0.48, ye - yc - 1.5, 12), std(0xf3eee2, 0.55), sx * dx, yc + (ye - yc - 1.5) / 2 + 0.6, cs * 19.6); m.castShadow = true; }
   box(g, 11, 0.6, 2.2, 0, yc, cs * 20, sm);
-  capsule(M, -L / 2 + wB / 2, zB, L / 2 - wB / 2, zB, -sink - 1, yr, wB / 2 + 0.3); capsule(M, 0, cs * 12, 0, cs * 15, -sink - 1, ye + 4, 6.2);
-  for (const sx of [-1, 1]) capsule(M, sx * (L / 2 - 6.5), -cs * 14, sx * (L / 2 - 6.5), -cs * 17, -sink - 1, ye + 1.5, 5.6);
+  obb(M, 0, zB, L, wB, -sink - 1, ye + 0.8); if (yr > ye + 1.2) obb(M, 0, zB, L - 2, wB * 0.55, ye + 0.8, yr);
+  obb(M, 0, cs * 14, 12, 10.5, -sink - 1, ye + 3.2);
+  for (const sx of [-1, 1]) obb(M, sx * (L / 2 - 6.5), -cs * 16, 13, 8.5, -sink - 1, ye + 1.1);
 }

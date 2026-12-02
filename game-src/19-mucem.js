@@ -100,7 +100,7 @@ function cosquerSign(wM, hM) {                                               // 
   return new THREE.MeshStandardMaterial({ map: t, roughness: 0.16, metalness: 0.25, envMapIntensity: 1.1 });
 }
 function buildVillaMed(M, g, K) {                                            // the Villa Méditerranée: a white C, its top floor thrown 36 m out over a basin, towards the open sea (north-north-west); +X is that way
-  const { std, mk, box, capsule } = K, H = M.top - M.base, L = M.len, W = M.wid, back = Math.min(24, L * 0.4), th = 5.6;
+  const { std, mk, box, obb } = K, H = M.top - M.base, L = M.len, W = M.wid, back = Math.min(24, L * 0.4), th = 5.6;
   const white = std(0xf1f0ea, 0.55), gl = mucemGlass(L - 6, 1.9, 1, { base: '#18222b' }), tip = mucemGlass(W - 5, 3.4, 1, { base: '#1d2a34' }), hall = mucemGlass(W - 8, 6.5, 1, { base: '#1f2b33' });
   box(g, back, H, W, -L / 2 + back / 2, 0, 0, white);                                                                 // the upright part, landward
   box(g, L, th, W, 0, H - th, 0, white);                                                                              // the flying floor
@@ -110,17 +110,15 @@ function buildVillaMed(M, g, K) {                                            // 
   const slot = std(0x1c2228, 0.3, 0.2); for (const [y, z0, z1] of [[H * 0.74, -W * 0.36, W * 0.02], [H * 0.56, -W * 0.3, W * 0.32], [H * 0.38, -W * 0.38, -W * 0.1], [H * 0.38, W * 0.04, W * 0.36], [H * 0.2, -W * 0.2, W * 0.18]]) box(g, 0.14, 0.85, z1 - z0, -L / 2 - 0.03, y, (z0 + z1) / 2, slot);      // the slot windows of the landward end
   const wat = new THREE.MeshStandardMaterial({ color: 0x1f6f7c, roughness: 0.07, metalness: 0.15, envMapIntensity: 1.3 }), basin = mk(g, new THREE.PlaneGeometry(L - back - 6, W + 6), wat, (back + 8) / 2 - 1, 0.35, 0); basin.rotation.x = -Math.PI / 2;
   box(g, L - back - 5, 0.5, W + 7, (back + 8) / 2 - 1, -0.25, 0, std(0xc9c6bd, 0.9));
-  for (const z of [-W / 2 + 6.8, -W / 6 + 2.2, W / 6 - 2.2, W / 2 - 6.8]) capsule(M, -L / 2 + 6.8, z, -L / 2 + back - 6.8, z, -1, H + 0.3, 7);
-  for (const z of [-W / 2 + 8, -W / 6, W / 6, W / 2 - 8]) capsule(M, -L / 2 + 8, z, L / 2 - 8, z, H - th - 0.2, H + 0.3, 8.2);
-  capsule(M, -L / 2 + back + 4, -W / 2 + 8, -L / 2 + back + 4, W / 2 - 8, -1, 6.6, 4.3);
+  obb(M, -L / 2 + back / 2, 0, back, W, -1, H); obb(M, 0, 0, L, W, H - th, H); obb(M, -L / 2 + back + 4, 0, 8, W - 8, -1, 6.5);
 }
 function buildPasserelle(M, g, K) {                                          // a footbridge of dark fibre concrete: one thin span, a deck between two solid parapets
-  const { std, mk, capsule } = K, L = M.len, rise = M.y1 - M.y0, ang = Math.atan2(rise, L), LL = Math.hypot(L, rise), dark = std(0x2f3237, 0.7), span = new THREE.Group();
+  const { std, mk, obb } = K, L = M.len, rise = M.y1 - M.y0, ang = Math.atan2(rise, L), LL = Math.hypot(L, rise), dark = std(0x2f3237, 0.7), span = new THREE.Group();
   span.position.set(0, M.y0, 0); span.rotation.z = ang; g.add(span);
   const part = (w, h, d, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), dark); m.position.set(LL / 2, y, z); m.castShadow = m.receiveShadow = true; span.add(m); };
   part(LL, 0.3, M.wid, -0.15, 0); part(LL, 1.25, 0.12, 0.475, M.wid / 2); part(LL, 1.25, 0.12, 0.475, -M.wid / 2); part(LL, 0.55, 0.5, -0.5, 0);
-  const n = Math.max(2, Math.ceil(L / 14));
-  for (let i = 0; i < n; i++) { const a = i / n, b = (i + 1) / n, ya = M.y0 + rise * a, yb = M.y0 + rise * b; capsule(M, L * a, 0, L * b, 0, Math.min(ya, yb) - 0.9, Math.max(ya, yb) + 1.3, M.wid / 2 + 0.25); }
+  const n = Math.max(3, Math.ceil(L / 10));
+  for (let i = 0; i < n; i++) { const a = i / n, b = (i + 1) / n, ya = M.y0 + rise * a, yb = M.y0 + rise * b; obb(M, L * (a + b) * 0.5, 0, L / n, M.wid, Math.min(ya, yb) - 0.55, Math.max(ya, yb) + 1.1); }
 }
 function buildPharo(M, g, K) {                                               // Palais du Pharo: a Second Empire U open to its garden; +X is the court side. Only its east wing lies inside the level.
   const { std, mk, box, cyl, wall, faces, prism } = K, stone = '#e7dcc3', sm = std(0xe7dcc3), slate = std(0x59636c, 0.55, 0.2), zinc = std(0x8b949a, 0.5, 0.3), top = M.top - M.base;

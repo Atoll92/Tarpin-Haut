@@ -28,6 +28,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
   const place = (g, M, sink = 0) => { if (STATIC_MONUMENTS.has(M.type)) compactGroup(g); g.scale.setScalar(1 / S); g.position.set(M.x / S, M.base / S - sink / S, M.z / S); g.rotation.y = Math.atan2(-M.ax[1], M.ax[0]); G.add(g); };
   const world = (M, lx, lz) => { const c = M.ax[0], s = M.ax[1]; return [(M.x + lx * c - lz * s) / S, (M.z + lx * s + lz * c) / S]; };          // model metres -> level axes (the frame turned so that +X is ax)
   const capsule = (M, x0, z0, x1, z1, y0, y1, r) => { const a = world(M, x0, z0), b = world(M, x1, z1); segs.push([a[0], a[1], b[0], b[1], (M.base + y0) / S, (M.base + y1) / S, r / S]); };
+  const obb = (M, cx, cz, w, d, y0, y1) => { const p = world(M, cx, cz); segs.push(['obb', p[0], p[1], (M.base + y0) / S, (M.base + y1) / S, w * 0.5 / S, d * 0.5 / S, M.ax[0], M.ax[1]]); };
   // stone with courses, and openings drawn on it: [x, y, w, h, kind] in metres from the bottom left; kind: 'lancet', 'door', 'rose', 'arch', 'louvre', 'panel'
   const wall = (wM, hM, base, open = [], opt = {}) => {
     const ppm = opt.ppm || 12, c = newCanvas(Math.max(8, Math.round(wM * ppm)), Math.max(8, Math.round(hM * ppm))), x = c.getContext('2d'), W = c.width, H = c.height, Y = (m) => H - m * ppm;
@@ -56,16 +57,16 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
 
   for (const M of list) {
     const g = new THREE.Group(), H = M.top - M.base; if (!M.ax) M.ax = [1, 0];
-    if (M.type === 'lcwing') { buildLongchampWing(M, g, { std, mk, box, cyl, wall, faces, capsule, world, prism, S }); place(g, M); continue; }
-    if (M.type === 'velodrome') { buildVelodrome(M, g, { std, mk, box, cyl, capsule, S }); place(g, M); continue; }
-    if (M.type === 'david') { buildDavid(M, g, { std, mk, box, cyl, capsule, S }); place(g, M); continue; }
+    if (M.type === 'lcwing') { buildLongchampWing(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, prism, S }); place(g, M); continue; }
+    if (M.type === 'velodrome') { buildVelodrome(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
+    if (M.type === 'david') { buildDavid(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
     if (M.type === 'tour') { buildTour(M, g, { std, mk, box, cyl, wall, faces, S }); place(g, M); continue; }
-    if (M.type === 'pharo') { buildPharo(M, g, { std, mk, box, cyl, wall, faces, prism, capsule, S }); place(g, M); continue; }
-    if (M.type === 'mucem') { buildMucem(M, g, { std, mk, box, cyl, capsule, S }); place(g, M); continue; }
+    if (M.type === 'pharo') { buildPharo(M, g, { std, mk, box, cyl, wall, faces, prism, capsule, obb, S }); place(g, M); continue; }
+    if (M.type === 'mucem') { buildMucem(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
     if (M.type === 'villamed') { if (!M.turned) { M.ax = [-M.ax[0], -M.ax[1]]; M.turned = true; }      // the footprint was measured with the overhang landward: it points out to sea
-      buildVillaMed(M, g, { std, mk, box, cyl, capsule, S }); place(g, M); continue; }
-    if (M.type === 'passerelle') { buildPasserelle(M, g, { std, mk, box, cyl, capsule, S }); place(g, M); continue; }
-    if (M.type === 'longchamp') { buildLongchamp(M, g, { std, mk, box, cyl, wall, faces, capsule, world, S }); place(g, M); continue; }
+      buildVillaMed(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
+    if (M.type === 'passerelle') { buildPasserelle(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
+    if (M.type === 'longchamp') { buildLongchamp(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, S }); place(g, M); continue; }
     if (M.type === 'reformes') {
       // Saint-Vincent-de-Paul: neo-Gothic, two stone spires over the top of the Canebière
       const L = M.len, k = H / 69, stone = '#d6ccb8', sm = std(0xd6ccb8), slate = std(0x59626b, 0.6, 0.15), fx = L / 2, tw = 8.6, tz = 10.2, th = 37 * k, bh = 9.5 * k;
@@ -77,7 +78,11 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
         const sp0 = th - 1.1 + bh, sp = cyl(g, 3.95, 0.12, Math.max(6, H - sp0), fx - tw / 2, sp0, sz * tz, sm, 8); sp.rotation.y = Math.PI / 8;
         for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) cyl(g, 0.75, 0.05, 6.5 * k, fx - tw / 2 + dx * 3.3, sp0, sz * tz + dz * 3.3, sm, 6);
         cyl(g, 0.16, 0.16, 2.2, fx - tw / 2, H - 0.4, sz * tz, std(0x2c2c2c, 0.5, 0.6), 6);
-        capsule(M, fx - tw / 2, sz * tz, fx - tw / 2, sz * tz, 0, sp0 + 4, tw * 0.62); capsule(M, fx - tw / 2, sz * tz, fx - tw / 2, sz * tz, sp0, H, 2.1);
+        obb(M, fx - tw / 2, sz * tz, tw, tw, -2, th - 1.1); obb(M, fx - tw / 2, sz * tz, 7.4, 7.4, th - 1.1, sp0);
+        const spH = Math.max(6, H - sp0);
+        capsule(M, fx - tw / 2, sz * tz, fx - tw / 2, sz * tz, sp0, sp0 + spH * 0.36, 3.2);
+        capsule(M, fx - tw / 2, sz * tz, fx - tw / 2, sz * tz, sp0 + spH * 0.36, sp0 + spH * 0.72, 1.85);
+        capsule(M, fx - tw / 2, sz * tz, fx - tw / 2, sz * tz, sp0 + spH * 0.72, H, 0.75);
       }
       const cw = 2 * tz - tw, ch = 30 * k, front = wall(cw, ch, stone, [[cw / 2 - 2.6, 0.3, 5.2, 10.5 * k, 'door'], [cw / 2 - 3.4, 15.5 * k, 6.8, 6.8, 'rose'], ...[-4, -2.4, -0.8, 0.8, 2.4, 4].map((dx) => [cw / 2 + dx - 0.5, 12 * k, 1, 2.6 * k, 'lancet'])]);
       box(g, 3, ch, cw, fx - 2.6, -2, 0, faces(sm, front, sm)); prism(g, cw, 6.5 * k, 3, fx - 2.6, ch - 2, 0, sm);
@@ -107,8 +112,8 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       for (const sz of [-1, 1]) for (const cx of [-pw / 2 - ow / 2 - 1.5, -pw / 2 - ow / 2 + 1.5, pw / 2 + ow / 2 - 1.5, pw / 2 + ow / 2 + 1.5]) {
         const z = sz * (Dp / 2 + 0.75); box(g, 1.3, 2.6, 1.3, cx, -1.5, z, sm); cyl(g, 0.46, 0.4, body * 0.56, cx, 1.1, z, sm, 12); box(g, 1.2, 0.5, 1.2, cx, 1.1 + body * 0.56, z, sm); box(g, 0.8, 2.3, 0.6, cx, body + 0.7, sz * (Dp / 2 + 0.2), std(0xcfc3a8));
       }
-      for (const sx of [-1, 1]) for (const dz of [-Dp / 4, Dp / 4]) for (const dx of [-pw / 4, pw / 4]) capsule(M, sx * (ow / 2 + pw / 2) + dx, dz - 1, sx * (ow / 2 + pw / 2) + dx, dz + 1, -2, H, pw / 4 + 0.15);
-      for (let i = -2; i <= 2; i++) capsule(M, -Wa / 2 + 1, i * 1.8, Wa / 2 - 1, i * 1.8, oy + ow / 2 + 0.9, H, 1.0);
+      for (const sx of [-1, 1]) obb(M, sx * (ow / 2 + pw / 2), 0, pw, Dp, -1.5, body + 0.7);
+      obb(M, 0, 0, Wa, Dp, oy + ow / 2, body + 0.7); obb(M, 0, 0, Wa - 1.4, Dp - 1, body + 0.7, H);
       place(g, { ...M, ax: M.ax });
     } else if (M.type === 'cantini') {
       // Fontaine Cantini: a white marble column carrying a statue, over a pedestal with four groups, in a round basin
@@ -118,7 +123,9 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       for (let a = 0; a < 4; a++) { const cx = Math.cos(a * Math.PI / 2 + 0.785) * 3.9, cz = Math.sin(a * Math.PI / 2 + 0.785) * 3.9; cyl(g, 1.2, 0.7, 2.6 * k, cx, 2.4 * k, cz, marble, 7); mk(g, new THREE.SphereGeometry(0.75, 8, 6), marble, cx, 5.5 * k, cz); mk(g, new THREE.SphereGeometry(1.5, 10, 6, 0, 6.2832, 0, 1.5708), marble, cx * 1.55, 0.6, cz * 1.55); }
       cyl(g, 1.0, 0.85, 10.4 * k, 0, 7.6 * k, 0, marble, 14); box(g, 2.5, 0.9 * k, 2.5, 0, 18 * k, 0, marble); cyl(g, 1.0, 0.45, 4.3 * k, 0, 18.9 * k, 0, marble, 10); mk(g, new THREE.SphereGeometry(0.55, 10, 8), marble, 0, 23.6 * k, 0);
       const arm = box(g, 0.3, 2.2 * k, 0.3, 0.55, 21.4 * k, 0, marble); arm.rotation.z = -0.5;
-      capsule(M, 0, 0, 0, 0, -1, 6.2 * k, 4.6); capsule(M, 0, 0, 0, 0, 6 * k, H, 1.3); const [bx0, bz0] = world(M, 0, 0); for (let a = 0; a < 24; a++) { const cx = M.x + Math.cos(a * 0.2618) * 9.3, cz = M.z + Math.sin(a * 0.2618) * 9.3; segs.push([cx / S, cz / S, cx / S, cz / S, (M.base - 1) / S, (M.base + 0.2) / S, 1.1 / S]); }
+      capsule(M, 0, 0, 0, 0, -0.6, 0.7, 9.6); capsule(M, 0, 0, 0, 0, 0, 2.6 * k, 4.5); capsule(M, 0, 0, 0, 0, 2.6 * k, 6.2 * k, 3.3);
+      capsule(M, 0, 0, 0, 0, 6.2 * k, 7.6 * k, 2.0); capsule(M, 0, 0, 0, 0, 7.6 * k, 18.9 * k, 1.05); capsule(M, 0, 0, 0, 0, 18.9 * k, H, 0.75);
+      const [bx0, bz0] = world(M, 0, 0);
       g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g);
     } else if (M.type === 'mobiles') {
       // Monument des Mobiles: a stone pedestal, the armed figure of France on top, bronze soldiers at its foot
@@ -126,7 +133,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       box(g, 7, 1.2, 7, 0, -0.6, 0, sm); box(g, 4.4, 6.2 * k, 4.4, 0, 0.6, 0, wall(4.4, 6.2 * k, '#d2c8b4', [[0.7, 1.2, 3, 3.6 * k, 'panel']])); box(g, 5, 0.6, 5, 0, 0.6 + 6.2 * k, 0, sm);
       cyl(g, 0.9, 0.5, 4.6 * k, 0, 1.2 + 6.2 * k, 0, bronze, 8); mk(g, new THREE.SphereGeometry(0.5, 8, 6), bronze, 0, 1.2 + 11.2 * k, 0); const fl = box(g, 0.14, 3.4 * k, 0.14, 0.7, 1.2 + 9 * k, 0, bronze); fl.rotation.z = -0.25;
       for (const [dx, dz] of [[2.9, 0], [-2.9, 0], [0, 2.9], [0, -2.9]]) { cyl(g, 0.55, 0.4, 2.4, dx, 0.6, dz, bronze, 6); mk(g, new THREE.SphereGeometry(0.36, 6, 5), bronze, dx, 3.3, dz); }
-      capsule(M, 0, 0, 0, 0, -1, H, 3.2); place(g, M);
+      obb(M, 0, 0, 7, 7, -0.6, 0.6); obb(M, 0, 0, 4.4, 4.4, 0.6, 1.2 + 6.2 * k); capsule(M, 0, 0, 0, 0, 1.2 + 6.2 * k, H, 0.85); place(g, M);
     } else if (M.type === 'major') {
       // Cathédrale de la Major: bands of white and green stone, two towers on the front, a tall dome over the crossing and smaller ones around.
       // After a photograph by Matthieu Colin (the cathedral seen from the MUCEM): the bands are narrow (some 65 cm each) and the dark ones much darker than
@@ -148,14 +155,17 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
         else { cyl(g, r * 0.16, r * 0.14, r * 0.35, x, y0 + r * 0.95, z, sm, 8); mk(g, new THREE.SphereGeometry(r * 0.17, 8, 6), domeM, x, y0 + r * 1.38, z); } };
       // front: a great porch arch between two domed towers
       const pf = striped(20, 30 * k, [[4.5, 0.4, 11, 21 * k, 'arch']]); box(g, 12, 30 * k, 20, fx - 6, -2, 0, faces(striped(12, 30 * k), pf, sm)); prism(g, 20, 5 * k, 12, fx - 6, 30 * k - 2, 0, lead, true);
-      for (const sz of [-1, 1]) { const ts = striped(9, 44 * k, [[3.4, 3, 2.2, 6, 'arch'], [3.4, 20 * k, 2.2, 7 * k, 'arch'], [2.4, 33 * k, 4.2, 7 * k, 'louvre']]); box(g, 9, 44 * k, 9, fx - 5, -2, sz * 14.5, faces(ts, ts, sm)); box(g, 9.8, 0.8, 9.8, fx - 5, 44 * k - 2, sz * 14.5, sm); dome(4.1, fx - 5, 44 * k - 1.2, sz * 14.5, 3.5 * k, 8); for (const [px, pz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) { cyl(g, 0.55, 0.55, 3.4 * k, fx - 5 + px * 4.3, 44 * k - 1.2, sz * 14.5 + pz * 4.3, sm, 6); mk(g, new THREE.ConeGeometry(0.75, 2.4 * k, 6), domeM, fx - 5 + px * 4.3, 44 * k - 1.2 + 3.4 * k + 1.2 * k, sz * 14.5 + pz * 4.3); } capsule(M, fx - 5, sz * 14.5, fx - 5, sz * 14.5, 0, 52 * k, 5.6); }
+      for (const sz of [-1, 1]) { const ts = striped(9, 44 * k, [[3.4, 3, 2.2, 6, 'arch'], [3.4, 20 * k, 2.2, 7 * k, 'arch'], [2.4, 33 * k, 4.2, 7 * k, 'louvre']]); box(g, 9, 44 * k, 9, fx - 5, -2, sz * 14.5, faces(ts, ts, sm)); box(g, 9.8, 0.8, 9.8, fx - 5, 44 * k - 2, sz * 14.5, sm); dome(4.1, fx - 5, 44 * k - 1.2, sz * 14.5, 3.5 * k, 8); for (const [px, pz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) { cyl(g, 0.55, 0.55, 3.4 * k, fx - 5 + px * 4.3, 44 * k - 1.2, sz * 14.5 + pz * 4.3, sm, 6); mk(g, new THREE.ConeGeometry(0.75, 2.4 * k, 6), domeM, fx - 5 + px * 4.3, 44 * k - 1.2 + 3.4 * k + 1.2 * k, sz * 14.5 + pz * 4.3); }
+        obb(M, fx - 5, sz * 14.5, 9, 9, -2, 44 * k - 1.2); capsule(M, fx - 5, sz * 14.5, fx - 5, sz * 14.5, 44 * k - 1.2, 47.5 * k - 1.2, 4.1);
+        const [twx, twz] = world(M, fx - 5, sz * 14.5); spheres.push([twx, (M.base + 47.5 * k - 1.2) / S, twz, 4.0 / S]); }
       // nave and aisles
       const nl = L * 0.42, nx = fx - 12 - nl / 2, nave = striped(nl, 30 * k, Array.from({ length: 6 }, (_, i) => [(i + 0.5) * nl / 6 - 1.6, 19 * k, 3.2, 7.5 * k, 'arch'])), ais = striped(nl, 17 * k, Array.from({ length: 6 }, (_, i) => [(i + 0.5) * nl / 6 - 1.4, 5, 2.8, 8 * k, 'arch']));
       box(g, nl, 30 * k, 17, nx, -2, 0, [sm, sm, sm, sm, nave, nave]); prism(g, 17.8, 5.5 * k, nl, nx, 30 * k - 2, 0, lead); box(g, nl, 17 * k, 40, nx, -2, 0, [sm, sm, lead, sm, ais, ais]);
       // transept, crossing dome, the domes of the arms
       const tx = nx - nl / 2 - 11, tr = striped(22, 32 * k, [[6.5, 6, 9, 20 * k, 'arch']]), trs = striped(50, 32 * k); box(g, 22, 32 * k, 50, tx, -2, 0, [trs, trs, sm, sm, tr, tr]);
       dome(9.5, tx, 32 * k - 2, 0, 17 * k, 8, true); for (const sz of [-1, 1]) dome(5.6, tx, 32 * k - 2, sz * 17.5, 4 * k, 8);
-      capsule(M, tx, 0, tx, 0, 30 * k, H, 9.5);
+      { const dBase = 32 * k - 2, dTop = dBase + 17 * k, [dxw, dzw] = world(M, tx, 0);
+        capsule(M, tx, 0, tx, 0, dBase, dTop, 9.5); spheres.push([dxw, (M.base + dTop) / S, dzw, 9.3 / S]); capsule(M, tx, 0, tx, 0, dTop + 9.0, H, 1.7); }
       // choir, its dome, the apse and its chapels
       const cl = L * 0.2, cx = tx - 11 - cl / 2, ch = striped(cl, 28 * k, [[cl / 2 - 6, 17 * k, 3, 7 * k, 'arch'], [cl / 2 + 3, 17 * k, 3, 7 * k, 'arch']]); box(g, cl, 28 * k, 18, cx, -2, 0, [sm, sm, sm, sm, ch, ch]); box(g, cl, 15 * k, 40, cx, -2, 0, [sm, sm, lead, sm, striped(cl, 15 * k), striped(cl, 15 * k)]); dome(6.2, cx, 28 * k - 2, 0, 5 * k, 8);
       const ax0 = cx - cl / 2, apm = striped(63, 26 * k); mk(g, new THREE.CylinderGeometry(9, 9, 26 * k, 16, 1, false, Math.PI, Math.PI), apm, ax0, 13 * k - 2, 0); mk(g, new THREE.SphereGeometry(9, 16, 8, Math.PI * 1.5, Math.PI, 0, 1.5708), domeM, ax0, 26 * k - 2, 0);

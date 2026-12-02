@@ -74,10 +74,9 @@ function buildPort() {
   const nm = label(K.name), st = label(K.name, 'MARSEILLE'), plate = (mat, w, h, x, y, z, ry) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w * u, h * u), mat); m.position.set(x * u, y * u, z * u); m.rotation.y = ry; G_.add(m); };
   { const x = 70, w0 = half(x - 9), w1 = half(x + 9), a = Math.atan2(w0 - w1, 18), y = 11.3, lean = (x - 60) / 54 * 7 * ((y - 1.5) / 13); for (const s of [-1, 1]) plate(nm, 18, 4.5, x + lean, y, s * (half(x) + 0.12), s > 0 ? a : Math.PI - a); }
   plate(st, 13, 3.2, -116.4, 9.5, 0, -Math.PI / 2);
-  // ---- what stops a drone: the hull and the decks, in slices across the ship (boxes squared to the world's axes)
+  // ---- what stops a drone: the hull and the decks, as exact oriented boxes aligned with the ship
   const cs = Math.cos(G_.rotation.y), sn = Math.sin(G_.rotation.y), wpt = (x, z) => [G_.position.x + (x * cs + z * sn) * u, G_.position.z + (-x * sn + z * cs) * u];
-  const solid = (x0, x1, w, y0, y1) => { const n = Math.ceil((x1 - x0) / 9); for (let i = 0; i < n; i++) { const a = x0 + (x1 - x0) * i / n, b = x0 + (x1 - x0) * (i + 1) / n, xs = [], zs = []; for (const [x, z] of [[a, -w], [a, w], [b, -w], [b, w]]) { const p = wpt(x, z); xs.push(p[0]); zs.push(p[1]); }
-    const pad = (Math.max(...xs) - Math.min(...xs) - Math.max(b - a, 2 * w) * u) * 0.3, c = { min: [Math.min(...xs) + pad, sea + y0 * u, Math.min(...zs) + pad], max: [Math.max(...xs) - pad, sea + y1 * u, Math.max(...zs) - pad], dogIgnore: true }; world.colliders.push(c); C.boxes.push(c); } };
+  const solid = (x0, x1, w, y0, y1) => { const p = wpt((x0 + x1) / 2, 0), c = setObb({ min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }, p[0], p[1], sea + y0 * u, sea + y1 * u, (x1 - x0) * 0.5 * u, w * u, cs, -sn); world.colliders.push(c); C.boxes.push(c); };
   for (let x = -114; x < 114; x += 12) solid(x, x + 12, Math.max(1.5, half(x + 6)), -2, 14.5);
   solid(-96, 84, hb - 0.6, 14.5, 23.5); solid(-88, 78, hb - 0.6, 23.5, 29.5); solid(-80, 68, hb - 2, 29.5, 35.3); solid(-60, -44, 4, 35.3, 48.5); solid(71, 84, hb + 2.5, 26.6, 32.1);
 }

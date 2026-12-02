@@ -500,7 +500,20 @@ const PROPS = {
 /* === 01c-physics.js === */
 /* ------------------------------------------------------------------ collision: sphere against boxes and voxels */
 const _n = new V3();
+function setObb(c, cx, cz, y0, y1, hx, hz, ux, uz) {
+  c.obb = true; c.cx = cx; c.cz = cz; c.hx = hx; c.hz = hz; c.ca = ux; c.sa = uz;
+  const ax = Math.abs(ux) * hx + Math.abs(uz) * hz, az = Math.abs(uz) * hx + Math.abs(ux) * hz;
+  c.min[0] = cx - ax; c.max[0] = cx + ax; c.min[1] = y0; c.max[1] = y1; c.min[2] = cz - az; c.max[2] = cz + az;
+  return c;
+}
+function inObbXZ(x, z, c, pad = 0) {
+  if (x < c.min[0] - pad || x > c.max[0] + pad || z < c.min[2] - pad || z > c.max[2] + pad) return false;
+  if (!c.obb) return true;
+  const dx = x - c.cx, dz = z - c.cz, lx = dx * c.ca + dz * c.sa, lz = -dx * c.sa + dz * c.ca;
+  return Math.abs(lx) <= c.hx + pad && Math.abs(lz) <= c.hz + pad;
+}
 function sphereBox(p, r, x0, y0, z0, x1, y1, z1, onHit) {
+  if (p.x + r <= x0 || p.x - r >= x1 || p.y + r <= y0 || p.y - r >= y1 || p.z + r <= z0 || p.z - r >= z1) return;
   const qx = clamp(p.x, x0, x1), qy = clamp(p.y, y0, y1), qz = clamp(p.z, z0, z1);
   let dx = p.x - qx, dy = p.y - qy, dz = p.z - qz;
   const d2 = dx * dx + dy * dy + dz * dz;
@@ -508,16 +521,45 @@ function sphereBox(p, r, x0, y0, z0, x1, y1, z1, onHit) {
   if (d2 > 1e-10) {
     const d = Math.sqrt(d2); _n.set(dx / d, dy / d, dz / d); p.addScaledVector(_n, r - d);
   } else {                                     // centre inside the box: leave by the nearest face
-    const pen = [p.x - x0, x1 - p.x, p.y - y0, y1 - p.y, p.z - z0, z1 - p.z];
-    let k = 0; for (let i = 1; i < 6; i++) if (pen[i] < pen[k]) k = i;
+    let best = p.x - x0, k = 0;
+    const p1 = x1 - p.x, p2 = p.y - y0, p3 = y1 - p.y, p4 = p.z - z0, p5 = z1 - p.z;
+    if (p1 < best) { best = p1; k = 1; } if (p2 < best) { best = p2; k = 2; }
+    if (p3 < best) { best = p3; k = 3; } if (p4 < best) { best = p4; k = 4; } if (p5 < best) { best = p5; k = 5; }
     _n.set(k === 0 ? -1 : k === 1 ? 1 : 0, k === 2 ? -1 : k === 3 ? 1 : 0, k === 4 ? -1 : k === 5 ? 1 : 0);
-    p.addScaledVector(_n, pen[k] + r);
+    p.addScaledVector(_n, best + r);
+  }
+  onHit(_n);
+}
+function sphereObb(p, r, c, onHit) {
+  if (p.x + r <= c.min[0] || p.x - r >= c.max[0] || p.y + r <= c.min[1] || p.y - r >= c.max[1] || p.z + r <= c.min[2] || p.z - r >= c.max[2]) return;
+  const dx = p.x - c.cx, dz = p.z - c.cz, ca = c.ca, sa = c.sa;
+  const lx = dx * ca + dz * sa, lz = -dx * sa + dz * ca;
+  const qx = clamp(lx, -c.hx, c.hx), qy = clamp(p.y, c.min[1], c.max[1]), qz = clamp(lz, -c.hz, c.hz);
+  const ex = lx - qx, ey = p.y - qy, ez = lz - qz, d2 = ex * ex + ey * ey + ez * ez;
+  if (d2 >= r * r) return;
+  if (d2 > 1e-10) {
+    const d = Math.sqrt(d2);
+    _n.set((ex * ca - ez * sa) / d, ey / d, (ex * sa + ez * ca) / d);
+    p.addScaledVector(_n, r - d);
+  } else {
+    let best = lx + c.hx, k = 0;
+    const p1 = c.hx - lx, p2 = p.y - c.min[1], p3 = c.max[1] - p.y, p4 = lz + c.hz, p5 = c.hz - lz;
+    if (p1 < best) { best = p1; k = 1; } if (p2 < best) { best = p2; k = 2; }
+    if (p3 < best) { best = p3; k = 3; } if (p4 < best) { best = p4; k = 4; } if (p5 < best) { best = p5; k = 5; }
+    if (k === 0) _n.set(-ca, 0, -sa); else if (k === 1) _n.set(ca, 0, sa);
+    else if (k === 2) _n.set(0, -1, 0); else if (k === 3) _n.set(0, 1, 0);
+    else if (k === 4) _n.set(sa, 0, -ca); else _n.set(-sa, 0, ca);
+    p.addScaledVector(_n, best + r);
   }
   onHit(_n);
 }
 function collideSphere(p, r, onHit) {
   const cs = world.colliders;
-  for (let i = 0; i < cs.length; i++) { const a = cs[i].min, b = cs[i].max; sphereBox(p, r, a[0], a[1], a[2], b[0], b[1], b[2], onHit); }
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i];
+    if (c.obb) sphereObb(p, r, c, onHit);
+    else { const a = c.min, b = c.max; sphereBox(p, r, a[0], a[1], a[2], b[0], b[1], b[2], onHit); }
+  }
   const v = world.vox;
   if (v) {
     // the car rides below the lowest layer of scan obstacles: test it against the layer just above, as if lowered to the floor
@@ -535,7 +577,12 @@ function collideSphere(p, r, onHit) {
 function pointBlocked(x, y, z) {
   if (world.city && cityBlocked(x, y, z)) return true;
   const cs = world.colliders;
-  for (let i = 0; i < cs.length; i++) { const a = cs[i].min, b = cs[i].max; if (x > a[0] && x < b[0] && y > a[1] && y < b[1] && z > a[2] && z < b[2]) return true; }
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i], a = c.min, b = c.max;
+    if (x > a[0] && x < b[0] && y > a[1] && y < b[1] && z > a[2] && z < b[2]) {
+      if (!c.obb || inObbXZ(x, z, c)) return true;
+    }
+  }
   return voxAt(x, y, z);
 }
 function voxAt(x, y, z) {
@@ -2970,7 +3017,7 @@ function buildCity(D, opt = {}) {
       VK.geos.forEach((geo, mi) => { const mine = L.filter((ci) => (ci * 7 + ((ci / 4) | 0)) % VK.geos.length === mi); if (!mine.length) return; const im = new THREE.InstancedMesh(geo, VK.mat, mine.length);
         mine.forEach((ci, i) => { const [x, z, yaw, col] = cars[ci]; im.setMatrixAt(i, m4.compose(pp.set(x, groundAt(x, z), z), qq.setFromEuler(_e.set(0, yaw + (ci % 2 ? Math.PI : 0), 0)), sc.set(1, 1, 1))); im.setColorAt(i, c3.setRGB(voitPaint(col), 0, 0)); });
         im.castShadow = im.receiveShadow = true; im.computeBoundingSphere(); G.add(im); tier(im, k, 0, voit.near); }); }
-    cars.forEach(([x, z, yaw]) => { const gy = groundAt(x, z), bx = Math.sin(yaw), bz = Math.cos(yaw); segs.push([x - bx * 1.8 / S, z - bz * 1.8 / S, x + bx * 1.8 / S, z + bz * 1.8 / S, gy, gy + 1.5 / S, 0.82 / S]); });
+    cars.forEach(([x, z, yaw]) => { const gy = groundAt(x, z), bx = Math.sin(yaw), bz = Math.cos(yaw); segs.push(['obb', x, z, gy, gy + 1.42 / S, 1.98 / S, 0.85 / S, bx, bz]); });
     city.cars = cars.map(([x, z, yaw]) => [x, z, yaw, groundAt(x, z), -9]); city.carGrid = new Map(); city.cars.forEach((c, i) => { const k = Math.floor(c[1] / 1.2) * 8192 + Math.floor(c[0] / 1.2), L = city.carGrid.get(k); if (L) L.push(i); else city.carGrid.set(k, [i]); });   // for the scooter: cars to clear, cars to brush
     city.furniture = { lamps: lamps.length, cars: cars.length }; }
 
@@ -3000,11 +3047,16 @@ function buildCity(D, opt = {}) {
 
   // ---- collision data
   const CELL = 4 / S, gw = Math.ceil(2 * hg / CELL);
-  const items = segs.map((s) => ({ t: 0, ax: s[0], az: s[1], bx: s[2], bz: s[3], y0: s[4], y1: s[5], r: s[6] || 0 }));
+  const items = segs.map((s) => s[0] === 'obb'
+    ? { t: 2, cx: s[1], cz: s[2], y0: s[3], y1: s[4], hx: s[5], hz: s[6], ca: s[7], sa: s[8], ax: Math.abs(s[7]) * s[5] + Math.abs(s[8]) * s[6], az: Math.abs(s[8]) * s[5] + Math.abs(s[7]) * s[6] }
+    : { t: 0, ax: s[0], az: s[1], bx: s[2], bz: s[3], y0: s[4], y1: s[5], r: s[6] || 0 });
   for (const s of spheres) if (s[3] > 0) items.push({ t: 1, x: s[0], y: s[1], z: s[2], r: s[3] });
   // the items of each 4 m cell, as one list of indices and where each cell starts in it (two passes: count, then fill)
   const bOff = new Uint32Array(gw * gw + 1), span = (it, fn) => {
-    const pad = 0.25 + (it.r || 0), x0 = it.t ? it.x - pad : Math.min(it.ax, it.bx) - pad, x1 = it.t ? it.x + pad : Math.max(it.ax, it.bx) + pad, z0b = it.t ? it.z - pad : Math.min(it.az, it.bz) - pad, z1 = it.t ? it.z + pad : Math.max(it.az, it.bz) + pad;
+    let x0, x1, z0b, z1;
+    if (it.t === 1) { const pad = 0.25 + it.r; x0 = it.x - pad; x1 = it.x + pad; z0b = it.z - pad; z1 = it.z + pad; }
+    else if (it.t === 2) { x0 = it.cx - it.ax - 0.25; x1 = it.cx + it.ax + 0.25; z0b = it.cz - it.az - 0.25; z1 = it.cz + it.az + 0.25; }
+    else { const pad = 0.25 + (it.r || 0); x0 = Math.min(it.ax, it.bx) - pad; x1 = Math.max(it.ax, it.bx) + pad; z0b = Math.min(it.az, it.bz) - pad; z1 = Math.max(it.az, it.bz) + pad; }
     for (let k = clamp(Math.floor((z0b + hg) / CELL), 0, gw - 1); k <= clamp(Math.floor((z1 + hg) / CELL), 0, gw - 1); k++) for (let j = clamp(Math.floor((x0 + hg) / CELL), 0, gw - 1); j <= clamp(Math.floor((x1 + hg) / CELL), 0, gw - 1); j++) fn(k * gw + j);
   };
   items.forEach((it) => span(it, (c) => { bOff[c + 1]++; })); for (let c = 0; c < gw * gw; c++) bOff[c + 1] += bOff[c];
@@ -3034,12 +3086,50 @@ function cityCollide(p, r, onHit) {
   const j0 = clamp(Math.floor((p.x - r + C.hg) / C.CELL), 0, C.gw - 1), j1 = clamp(Math.floor((p.x + r + C.hg) / C.CELL), 0, C.gw - 1), k0 = clamp(Math.floor((p.z - r + C.hg) / C.CELL), 0, C.gw - 1), k1 = clamp(Math.floor((p.z + r + C.hg) / C.CELL), 0, C.gw - 1);
   for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let q = C.bOff[k * C.gw + j], qe = C.bOff[k * C.gw + j + 1]; q < qe; q++) { const ii = C.bIdx[q];
     if (C.stamp[ii] === mark) continue; C.stamp[ii] = mark; const it = C.items[ii];
-    let qx, qy, qz, rr = r + it.r;
-    if (it.t) { qx = it.x; qy = it.y; qz = it.z; }
-    else { const ex = it.bx - it.ax, ez = it.bz - it.az, l2 = ex * ex + ez * ez, t = l2 > 1e-9 ? clamp(((p.x - it.ax) * ex + (p.z - it.az) * ez) / l2, 0, 1) : 0; qx = it.ax + ex * t; qz = it.az + ez * t; qy = clamp(p.y, it.y0, it.y1); }
-    const dx = p.x - qx, dy = p.y - qy, dz = p.z - qz, d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 >= rr * rr || d2 < 1e-12) continue;
-    const d = Math.sqrt(d2); _cn.set(dx / d, dy / d, dz / d); p.addScaledVector(_cn, rr - d); onHit(_cn);
+    if (it.t === 1) {
+      const dx = p.x - it.x, dy = p.y - it.y, dz = p.z - it.z, rr = r + it.r, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= rr * rr || d2 < 1e-12) continue;
+      const d = Math.sqrt(d2); _cn.set(dx / d, dy / d, dz / d); p.addScaledVector(_cn, rr - d); onHit(_cn);
+    } else if (it.t === 2) {
+      if (p.y + r <= it.y0 || p.y - r >= it.y1) continue;
+      const dx = p.x - it.cx, dz = p.z - it.cz, ca = it.ca, sa = it.sa;
+      const lx = dx * ca + dz * sa, lz = -dx * sa + dz * ca;
+      const qx = clamp(lx, -it.hx, it.hx), qy = clamp(p.y, it.y0, it.y1), qz = clamp(lz, -it.hz, it.hz);
+      const ex = lx - qx, ey = p.y - qy, ez = lz - qz, d2 = ex * ex + ey * ey + ez * ez;
+      if (d2 >= r * r) continue;
+      if (d2 > 1e-12) {
+        const d = Math.sqrt(d2); _cn.set((ex * ca - ez * sa) / d, ey / d, (ex * sa + ez * ca) / d); p.addScaledVector(_cn, r - d);
+      } else {
+        let best = lx + it.hx, kk = 0;
+        const p1 = it.hx - lx, p2 = p.y - it.y0, p3 = it.y1 - p.y, p4 = lz + it.hz, p5 = it.hz - lz;
+        if (p1 < best) { best = p1; kk = 1; } if (p2 < best) { best = p2; kk = 2; }
+        if (p3 < best) { best = p3; kk = 3; } if (p4 < best) { best = p4; kk = 4; } if (p5 < best) { best = p5; kk = 5; }
+        if (kk === 0) _cn.set(-ca, 0, -sa); else if (kk === 1) _cn.set(ca, 0, sa);
+        else if (kk === 2) _cn.set(0, -1, 0); else if (kk === 3) _cn.set(0, 1, 0);
+        else if (kk === 4) _cn.set(sa, 0, -ca); else _cn.set(-sa, 0, ca);
+        p.addScaledVector(_cn, best + r);
+      }
+      onHit(_cn);
+    } else {
+      if (p.y + r <= it.y0 || p.y - r >= it.y1) continue;
+      const ex = it.bx - it.ax, ez = it.bz - it.az, l2 = ex * ex + ez * ez, t = l2 > 1e-9 ? clamp(((p.x - it.ax) * ex + (p.z - it.az) * ez) / l2, 0, 1) : 0;
+      const dx = p.x - (it.ax + ex * t), dz = p.z - (it.az + ez * t), dh2 = dx * dx + dz * dz, rr = r + it.r;
+      if (dh2 >= rr * rr) continue;
+      if (p.y >= it.y0 && p.y <= it.y1) {
+        if (dh2 < 1e-12) continue;
+        const dh = Math.sqrt(dh2); _cn.set(dx / dh, 0, dz / dh); p.addScaledVector(_cn, rr - dh); onHit(_cn);
+      } else {
+        const qy = p.y > it.y1 ? it.y1 : it.y0, dy = p.y - qy;
+        if (dh2 <= it.r * it.r) {
+          if (Math.abs(dy) >= r) continue;
+          _cn.set(0, dy >= 0 ? 1 : -1, 0); p.y = qy + _cn.y * r; onHit(_cn);
+        } else {
+          const dh = Math.sqrt(dh2), dr = dh - it.r, d2 = dr * dr + dy * dy;
+          if (d2 >= r * r || d2 < 1e-12) continue;
+          const d = Math.sqrt(d2), s = dr / (dh * d); _cn.set(dx * s, dy / d, dz * s); p.addScaledVector(_cn, r - d); onHit(_cn);
+        }
+      }
+    }
   }
   if (C.arche && archCollide(C.arche, p, r, onHit)) { p.add(o); return; }                  // the viaduct: its own vault, piers, floor and parapets
   const i = cityCell(p.x, p.z);
@@ -4275,6 +4365,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
   const place = (g, M, sink = 0) => { if (STATIC_MONUMENTS.has(M.type)) compactGroup(g); g.scale.setScalar(1 / S); g.position.set(M.x / S, M.base / S - sink / S, M.z / S); g.rotation.y = Math.atan2(-M.ax[1], M.ax[0]); G.add(g); };
   const world = (M, lx, lz) => { const c = M.ax[0], s = M.ax[1]; return [(M.x + lx * c - lz * s) / S, (M.z + lx * s + lz * c) / S]; };          // model metres -> level axes (the frame turned so that +X is ax)
   const capsule = (M, x0, z0, x1, z1, y0, y1, r) => { const a = world(M, x0, z0), b = world(M, x1, z1); segs.push([a[0], a[1], b[0], b[1], (M.base + y0) / S, (M.base + y1) / S, r / S]); };
+  const obb = (M, cx, cz, w, d, y0, y1) => { const p = world(M, cx, cz); segs.push(['obb', p[0], p[1], (M.base + y0) / S, (M.base + y1) / S, w * 0.5 / S, d * 0.5 / S, M.ax[0], M.ax[1]]); };
   // stone with courses, and openings drawn on it: [x, y, w, h, kind] in metres from the bottom left; kind: 'lancet', 'door', 'rose', 'arch', 'louvre', 'panel'
   const wall = (wM, hM, base, open = [], opt = {}) => {
     const ppm = opt.ppm || 12, c = newCanvas(Math.max(8, Math.round(wM * ppm)), Math.max(8, Math.round(hM * ppm))), x = c.getContext('2d'), W = c.width, H = c.height, Y = (m) => H - m * ppm;
@@ -4303,16 +4394,16 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
 
   for (const M of list) {
     const g = new THREE.Group(), H = M.top - M.base; if (!M.ax) M.ax = [1, 0];
-    if (M.type === 'lcwing') { buildLongchampWing(M, g, { std, mk, box, cyl, wall, faces, capsule, world, prism, S }); place(g, M); continue; }
-    if (M.type === 'velodrome') { buildVelodrome(M, g, { std, mk, box, cyl, capsule, S }); place(g, M); continue; }
-    if (M.type === 'david') { buildDavid(M, g, { std, mk, box, cyl, capsule, S }); place(g, M); continue; }
+    if (M.type === 'lcwing') { buildLongchampWing(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, prism, S }); place(g, M); continue; }
+    if (M.type === 'velodrome') { buildVelodrome(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
+    if (M.type === 'david') { buildDavid(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
     if (M.type === 'tour') { buildTour(M, g, { std, mk, box, cyl, wall, faces, S }); place(g, M); continue; }
-    if (M.type === 'pharo') { buildPharo(M, g, { std, mk, box, cyl, wall, faces, prism, capsule, S }); place(g, M); continue; }
-    if (M.type === 'mucem') { buildMucem(M, g, { std, mk, box, cyl, capsule, S }); place(g, M); continue; }
+    if (M.type === 'pharo') { buildPharo(M, g, { std, mk, box, cyl, wall, faces, prism, capsule, obb, S }); place(g, M); continue; }
+    if (M.type === 'mucem') { buildMucem(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
     if (M.type === 'villamed') { if (!M.turned) { M.ax = [-M.ax[0], -M.ax[1]]; M.turned = true; }      // the footprint was measured with the overhang landward: it points out to sea
-      buildVillaMed(M, g, { std, mk, box, cyl, capsule, S }); place(g, M); continue; }
-    if (M.type === 'passerelle') { buildPasserelle(M, g, { std, mk, box, cyl, capsule, S }); place(g, M); continue; }
-    if (M.type === 'longchamp') { buildLongchamp(M, g, { std, mk, box, cyl, wall, faces, capsule, world, S }); place(g, M); continue; }
+      buildVillaMed(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
+    if (M.type === 'passerelle') { buildPasserelle(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
+    if (M.type === 'longchamp') { buildLongchamp(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, S }); place(g, M); continue; }
     if (M.type === 'reformes') {
       // Saint-Vincent-de-Paul: neo-Gothic, two stone spires over the top of the Canebière
       const L = M.len, k = H / 69, stone = '#d6ccb8', sm = std(0xd6ccb8), slate = std(0x59626b, 0.6, 0.15), fx = L / 2, tw = 8.6, tz = 10.2, th = 37 * k, bh = 9.5 * k;
@@ -4324,7 +4415,11 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
         const sp0 = th - 1.1 + bh, sp = cyl(g, 3.95, 0.12, Math.max(6, H - sp0), fx - tw / 2, sp0, sz * tz, sm, 8); sp.rotation.y = Math.PI / 8;
         for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) cyl(g, 0.75, 0.05, 6.5 * k, fx - tw / 2 + dx * 3.3, sp0, sz * tz + dz * 3.3, sm, 6);
         cyl(g, 0.16, 0.16, 2.2, fx - tw / 2, H - 0.4, sz * tz, std(0x2c2c2c, 0.5, 0.6), 6);
-        capsule(M, fx - tw / 2, sz * tz, fx - tw / 2, sz * tz, 0, sp0 + 4, tw * 0.62); capsule(M, fx - tw / 2, sz * tz, fx - tw / 2, sz * tz, sp0, H, 2.1);
+        obb(M, fx - tw / 2, sz * tz, tw, tw, -2, th - 1.1); obb(M, fx - tw / 2, sz * tz, 7.4, 7.4, th - 1.1, sp0);
+        const spH = Math.max(6, H - sp0);
+        capsule(M, fx - tw / 2, sz * tz, fx - tw / 2, sz * tz, sp0, sp0 + spH * 0.36, 3.2);
+        capsule(M, fx - tw / 2, sz * tz, fx - tw / 2, sz * tz, sp0 + spH * 0.36, sp0 + spH * 0.72, 1.85);
+        capsule(M, fx - tw / 2, sz * tz, fx - tw / 2, sz * tz, sp0 + spH * 0.72, H, 0.75);
       }
       const cw = 2 * tz - tw, ch = 30 * k, front = wall(cw, ch, stone, [[cw / 2 - 2.6, 0.3, 5.2, 10.5 * k, 'door'], [cw / 2 - 3.4, 15.5 * k, 6.8, 6.8, 'rose'], ...[-4, -2.4, -0.8, 0.8, 2.4, 4].map((dx) => [cw / 2 + dx - 0.5, 12 * k, 1, 2.6 * k, 'lancet'])]);
       box(g, 3, ch, cw, fx - 2.6, -2, 0, faces(sm, front, sm)); prism(g, cw, 6.5 * k, 3, fx - 2.6, ch - 2, 0, sm);
@@ -4354,8 +4449,8 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       for (const sz of [-1, 1]) for (const cx of [-pw / 2 - ow / 2 - 1.5, -pw / 2 - ow / 2 + 1.5, pw / 2 + ow / 2 - 1.5, pw / 2 + ow / 2 + 1.5]) {
         const z = sz * (Dp / 2 + 0.75); box(g, 1.3, 2.6, 1.3, cx, -1.5, z, sm); cyl(g, 0.46, 0.4, body * 0.56, cx, 1.1, z, sm, 12); box(g, 1.2, 0.5, 1.2, cx, 1.1 + body * 0.56, z, sm); box(g, 0.8, 2.3, 0.6, cx, body + 0.7, sz * (Dp / 2 + 0.2), std(0xcfc3a8));
       }
-      for (const sx of [-1, 1]) for (const dz of [-Dp / 4, Dp / 4]) for (const dx of [-pw / 4, pw / 4]) capsule(M, sx * (ow / 2 + pw / 2) + dx, dz - 1, sx * (ow / 2 + pw / 2) + dx, dz + 1, -2, H, pw / 4 + 0.15);
-      for (let i = -2; i <= 2; i++) capsule(M, -Wa / 2 + 1, i * 1.8, Wa / 2 - 1, i * 1.8, oy + ow / 2 + 0.9, H, 1.0);
+      for (const sx of [-1, 1]) obb(M, sx * (ow / 2 + pw / 2), 0, pw, Dp, -1.5, body + 0.7);
+      obb(M, 0, 0, Wa, Dp, oy + ow / 2, body + 0.7); obb(M, 0, 0, Wa - 1.4, Dp - 1, body + 0.7, H);
       place(g, { ...M, ax: M.ax });
     } else if (M.type === 'cantini') {
       // Fontaine Cantini: a white marble column carrying a statue, over a pedestal with four groups, in a round basin
@@ -4365,7 +4460,9 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       for (let a = 0; a < 4; a++) { const cx = Math.cos(a * Math.PI / 2 + 0.785) * 3.9, cz = Math.sin(a * Math.PI / 2 + 0.785) * 3.9; cyl(g, 1.2, 0.7, 2.6 * k, cx, 2.4 * k, cz, marble, 7); mk(g, new THREE.SphereGeometry(0.75, 8, 6), marble, cx, 5.5 * k, cz); mk(g, new THREE.SphereGeometry(1.5, 10, 6, 0, 6.2832, 0, 1.5708), marble, cx * 1.55, 0.6, cz * 1.55); }
       cyl(g, 1.0, 0.85, 10.4 * k, 0, 7.6 * k, 0, marble, 14); box(g, 2.5, 0.9 * k, 2.5, 0, 18 * k, 0, marble); cyl(g, 1.0, 0.45, 4.3 * k, 0, 18.9 * k, 0, marble, 10); mk(g, new THREE.SphereGeometry(0.55, 10, 8), marble, 0, 23.6 * k, 0);
       const arm = box(g, 0.3, 2.2 * k, 0.3, 0.55, 21.4 * k, 0, marble); arm.rotation.z = -0.5;
-      capsule(M, 0, 0, 0, 0, -1, 6.2 * k, 4.6); capsule(M, 0, 0, 0, 0, 6 * k, H, 1.3); const [bx0, bz0] = world(M, 0, 0); for (let a = 0; a < 24; a++) { const cx = M.x + Math.cos(a * 0.2618) * 9.3, cz = M.z + Math.sin(a * 0.2618) * 9.3; segs.push([cx / S, cz / S, cx / S, cz / S, (M.base - 1) / S, (M.base + 0.2) / S, 1.1 / S]); }
+      capsule(M, 0, 0, 0, 0, -0.6, 0.7, 9.6); capsule(M, 0, 0, 0, 0, 0, 2.6 * k, 4.5); capsule(M, 0, 0, 0, 0, 2.6 * k, 6.2 * k, 3.3);
+      capsule(M, 0, 0, 0, 0, 6.2 * k, 7.6 * k, 2.0); capsule(M, 0, 0, 0, 0, 7.6 * k, 18.9 * k, 1.05); capsule(M, 0, 0, 0, 0, 18.9 * k, H, 0.75);
+      const [bx0, bz0] = world(M, 0, 0);
       g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g);
     } else if (M.type === 'mobiles') {
       // Monument des Mobiles: a stone pedestal, the armed figure of France on top, bronze soldiers at its foot
@@ -4373,7 +4470,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       box(g, 7, 1.2, 7, 0, -0.6, 0, sm); box(g, 4.4, 6.2 * k, 4.4, 0, 0.6, 0, wall(4.4, 6.2 * k, '#d2c8b4', [[0.7, 1.2, 3, 3.6 * k, 'panel']])); box(g, 5, 0.6, 5, 0, 0.6 + 6.2 * k, 0, sm);
       cyl(g, 0.9, 0.5, 4.6 * k, 0, 1.2 + 6.2 * k, 0, bronze, 8); mk(g, new THREE.SphereGeometry(0.5, 8, 6), bronze, 0, 1.2 + 11.2 * k, 0); const fl = box(g, 0.14, 3.4 * k, 0.14, 0.7, 1.2 + 9 * k, 0, bronze); fl.rotation.z = -0.25;
       for (const [dx, dz] of [[2.9, 0], [-2.9, 0], [0, 2.9], [0, -2.9]]) { cyl(g, 0.55, 0.4, 2.4, dx, 0.6, dz, bronze, 6); mk(g, new THREE.SphereGeometry(0.36, 6, 5), bronze, dx, 3.3, dz); }
-      capsule(M, 0, 0, 0, 0, -1, H, 3.2); place(g, M);
+      obb(M, 0, 0, 7, 7, -0.6, 0.6); obb(M, 0, 0, 4.4, 4.4, 0.6, 1.2 + 6.2 * k); capsule(M, 0, 0, 0, 0, 1.2 + 6.2 * k, H, 0.85); place(g, M);
     } else if (M.type === 'major') {
       // Cathédrale de la Major: bands of white and green stone, two towers on the front, a tall dome over the crossing and smaller ones around.
       // After a photograph by Matthieu Colin (the cathedral seen from the MUCEM): the bands are narrow (some 65 cm each) and the dark ones much darker than
@@ -4395,14 +4492,17 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
         else { cyl(g, r * 0.16, r * 0.14, r * 0.35, x, y0 + r * 0.95, z, sm, 8); mk(g, new THREE.SphereGeometry(r * 0.17, 8, 6), domeM, x, y0 + r * 1.38, z); } };
       // front: a great porch arch between two domed towers
       const pf = striped(20, 30 * k, [[4.5, 0.4, 11, 21 * k, 'arch']]); box(g, 12, 30 * k, 20, fx - 6, -2, 0, faces(striped(12, 30 * k), pf, sm)); prism(g, 20, 5 * k, 12, fx - 6, 30 * k - 2, 0, lead, true);
-      for (const sz of [-1, 1]) { const ts = striped(9, 44 * k, [[3.4, 3, 2.2, 6, 'arch'], [3.4, 20 * k, 2.2, 7 * k, 'arch'], [2.4, 33 * k, 4.2, 7 * k, 'louvre']]); box(g, 9, 44 * k, 9, fx - 5, -2, sz * 14.5, faces(ts, ts, sm)); box(g, 9.8, 0.8, 9.8, fx - 5, 44 * k - 2, sz * 14.5, sm); dome(4.1, fx - 5, 44 * k - 1.2, sz * 14.5, 3.5 * k, 8); for (const [px, pz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) { cyl(g, 0.55, 0.55, 3.4 * k, fx - 5 + px * 4.3, 44 * k - 1.2, sz * 14.5 + pz * 4.3, sm, 6); mk(g, new THREE.ConeGeometry(0.75, 2.4 * k, 6), domeM, fx - 5 + px * 4.3, 44 * k - 1.2 + 3.4 * k + 1.2 * k, sz * 14.5 + pz * 4.3); } capsule(M, fx - 5, sz * 14.5, fx - 5, sz * 14.5, 0, 52 * k, 5.6); }
+      for (const sz of [-1, 1]) { const ts = striped(9, 44 * k, [[3.4, 3, 2.2, 6, 'arch'], [3.4, 20 * k, 2.2, 7 * k, 'arch'], [2.4, 33 * k, 4.2, 7 * k, 'louvre']]); box(g, 9, 44 * k, 9, fx - 5, -2, sz * 14.5, faces(ts, ts, sm)); box(g, 9.8, 0.8, 9.8, fx - 5, 44 * k - 2, sz * 14.5, sm); dome(4.1, fx - 5, 44 * k - 1.2, sz * 14.5, 3.5 * k, 8); for (const [px, pz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) { cyl(g, 0.55, 0.55, 3.4 * k, fx - 5 + px * 4.3, 44 * k - 1.2, sz * 14.5 + pz * 4.3, sm, 6); mk(g, new THREE.ConeGeometry(0.75, 2.4 * k, 6), domeM, fx - 5 + px * 4.3, 44 * k - 1.2 + 3.4 * k + 1.2 * k, sz * 14.5 + pz * 4.3); }
+        obb(M, fx - 5, sz * 14.5, 9, 9, -2, 44 * k - 1.2); capsule(M, fx - 5, sz * 14.5, fx - 5, sz * 14.5, 44 * k - 1.2, 47.5 * k - 1.2, 4.1);
+        const [twx, twz] = world(M, fx - 5, sz * 14.5); spheres.push([twx, (M.base + 47.5 * k - 1.2) / S, twz, 4.0 / S]); }
       // nave and aisles
       const nl = L * 0.42, nx = fx - 12 - nl / 2, nave = striped(nl, 30 * k, Array.from({ length: 6 }, (_, i) => [(i + 0.5) * nl / 6 - 1.6, 19 * k, 3.2, 7.5 * k, 'arch'])), ais = striped(nl, 17 * k, Array.from({ length: 6 }, (_, i) => [(i + 0.5) * nl / 6 - 1.4, 5, 2.8, 8 * k, 'arch']));
       box(g, nl, 30 * k, 17, nx, -2, 0, [sm, sm, sm, sm, nave, nave]); prism(g, 17.8, 5.5 * k, nl, nx, 30 * k - 2, 0, lead); box(g, nl, 17 * k, 40, nx, -2, 0, [sm, sm, lead, sm, ais, ais]);
       // transept, crossing dome, the domes of the arms
       const tx = nx - nl / 2 - 11, tr = striped(22, 32 * k, [[6.5, 6, 9, 20 * k, 'arch']]), trs = striped(50, 32 * k); box(g, 22, 32 * k, 50, tx, -2, 0, [trs, trs, sm, sm, tr, tr]);
       dome(9.5, tx, 32 * k - 2, 0, 17 * k, 8, true); for (const sz of [-1, 1]) dome(5.6, tx, 32 * k - 2, sz * 17.5, 4 * k, 8);
-      capsule(M, tx, 0, tx, 0, 30 * k, H, 9.5);
+      { const dBase = 32 * k - 2, dTop = dBase + 17 * k, [dxw, dzw] = world(M, tx, 0);
+        capsule(M, tx, 0, tx, 0, dBase, dTop, 9.5); spheres.push([dxw, (M.base + dTop) / S, dzw, 9.3 / S]); capsule(M, tx, 0, tx, 0, dTop + 9.0, H, 1.7); }
       // choir, its dome, the apse and its chapels
       const cl = L * 0.2, cx = tx - 11 - cl / 2, ch = striped(cl, 28 * k, [[cl / 2 - 6, 17 * k, 3, 7 * k, 'arch'], [cl / 2 + 3, 17 * k, 3, 7 * k, 'arch']]); box(g, cl, 28 * k, 18, cx, -2, 0, [sm, sm, sm, sm, ch, ch]); box(g, cl, 15 * k, 40, cx, -2, 0, [sm, sm, lead, sm, striped(cl, 15 * k), striped(cl, 15 * k)]); dome(6.2, cx, 28 * k - 2, 0, 5 * k, 8);
       const ax0 = cx - cl / 2, apm = striped(63, 26 * k); mk(g, new THREE.CylinderGeometry(9, 9, 26 * k, 16, 1, false, Math.PI, Math.PI), apm, ax0, 13 * k - 2, 0); mk(g, new THREE.SphereGeometry(9, 16, 8, Math.PI * 1.5, Math.PI, 0, 1.5708), domeM, ax0, 26 * k - 2, 0);
@@ -5240,7 +5340,7 @@ function updateFeu(dt) {
    basin and whose +Z is to the left of someone walking up; y = 0 is the upper terrace. The two museums stay ordinary buildings. */
 const longchamp = { g: null, pos: new V3(), wat: null, streak: null, snd: null, R: 45 };
 function buildLongchamp(M, g, K) {
-  const { std, mk, box, cyl, wall, faces, capsule, S } = K, stone = '#e4d8bf', sm = std(0xe4d8bf), shade = std(0xb9ad94), marble = std(0xf3eee2, 0.55), rock = std(0x8f8a7c, 0.95), bronze = std(0x4d5a4c, 0.6, 0.4);
+  const { std, mk, box, cyl, wall, faces, capsule, obb, S } = K, stone = '#e4d8bf', sm = std(0xe4d8bf), shade = std(0xb9ad94), marble = std(0xf3eee2, 0.55), rock = std(0x8f8a7c, 0.95), bronze = std(0x4d5a4c, 0.6, 0.4);
   const ys = M.ys || {}, rings = M.rings || {}, yMid = ys.mid ?? -11.3, yBig = ys.big ?? -18, H = M.top - M.base, kh = H / 26;
   // ---- the water tower: a triumphal arch 26 m high over a deep niche
   const hb = 20.5 * kh, x0 = -20.5, dep = 15, pierW = 3.6, half = 8, rA = half - pierW, spring = 11 * kh;
@@ -5261,8 +5361,10 @@ function buildLongchamp(M, g, K) {
     for (const z of [-2.7, -0.9, 0.9, 2.7]) { const b = mk(g, new THREE.SphereGeometry(0.62, 10, 8), marble, -1.9, 2.5, z); b.scale.set(1.9, 1, 0.8); mk(g, new THREE.SphereGeometry(0.36, 8, 6), marble, -0.75, 2.75, z); }
     box(g, 2.2, 0.9, 3.2, -4.6, 2.2, 0, marble); cyl(g, 0.55, 0.36, 2.6, -4.6, 3.1, 0, marble, 10); mk(g, new THREE.SphereGeometry(0.34, 10, 8), marble, -4.6, 6.0, 0);
     for (const sz of [-1, 1]) { cyl(g, 0.34, 0.26, 1.9, -5.0, 3.1, sz * 1.25, marble, 8); mk(g, new THREE.SphereGeometry(0.26, 8, 6), marble, -5.0, 5.2, sz * 1.25); } }
-  capsule(M, x0 + 7, 0, x0 + dep - 7, 0, -2, hb + 2.5 * kh, half + 0.4); capsule(M, x0 + 4, 0, x0 + dep - 2, 0, hb, H, 6.5);
-  for (const sz of [-1, 1]) capsule(M, -13, sz * (half + 2), -13, sz * (half + 5), -2, 10.4, 5.2);
+  for (const sz of [-1, 1]) obb(M, x0 + dep / 2, sz * (half - pierW / 2), dep, pierW, -2, hb);
+  obb(M, x0 + 1.75, 0, 3.5, 2 * rA, -2, hb); obb(M, x0 + dep / 2, 0, dep + 0.6, 2 * half + 0.8, spring + rA, hb + 1.5 * kh);
+  obb(M, x0 + dep / 2, 0, dep - 3, 2 * half - 3, hb + 1.5 * kh, hb + 4.1 * kh); obb(M, x0 + dep / 2 + 2, 0, 5, 7, hb + 4.1 * kh, H);
+  for (const sz of [-1, 1]) obb(M, -13, sz * (half + 3.4), 10, 6.8, -2, 10.4);
   // ---- the colonnades: a quarter of an ellipse on each side, two rows of Ionic columns under a flat roof with a balustrade
   const CX = 6, CZ = 14.5, aI = 12.6, aO = 18.0, bI = 14.2, bO = 20.2, nC = 11, colH = 7.5, M4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new V3(), sc = new V3();
   const at = (th, k, sz) => [CX - (aI + (aO - aI) * k) * Math.cos(th), sz * (CZ + (bI + (bO - bI) * k) * Math.sin(th))];
@@ -5275,7 +5377,7 @@ function buildLongchamp(M, g, K) {
     beams.setMatrixAt(im++, M4.compose(v.set((a[0] + b[0]) / 2, colH + 0.9 + 0.8, (a[1] + b[1]) / 2), q, sc.set(len, 1.6, wid)));                                    // entablature and roof
     for (const k of [0.02, 0.98]) { const p0 = at(th0, k, sz), p1 = at(th1, k, sz), l2 = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) + 0.15; q.setFromEuler(e.set(0, Math.atan2(-(p1[1] - p0[1]), p1[0] - p0[0]), 0)); beams.setMatrixAt(im++, M4.compose(v.set((p0[0] + p1[0]) / 2, colH + 2.5 + 0.45, (p0[1] + p1[1]) / 2), q, sc.set(l2, 0.9, 0.35))); }
     beams.setMatrixAt(im++, M4.compose(v.set((a[0] + b[0]) / 2, 0.06, (a[1] + b[1]) / 2), q.setFromEuler(e.set(0, yaw, 0)), sc.set(len, 0.3, wid)));                    // the paved floor
-    capsule(M, a[0], a[1], b[0], b[1], colH + 0.6, colH + 3.4, wid / 2);
+    capsule(M, a[0], a[1], b[0], b[1], colH + 0.9, colH + 3.4, wid * 0.48);
   }
   for (const m of [cols, bases, beams]) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; g.add(m); }
   // ---- water. One rippling surface for the basins, one streaked sheet for the falls, drops for the jets and the spray
@@ -5334,7 +5436,7 @@ function longchampWet(M, x, z, rad = 0) {
 /* One of the two museums (Beaux-Arts on the left, Muséum on the right): a long bar parallel to the court, two end pavilions on the street
    side and the entrance pavilion on the court. +X runs down towards the boulevard; the street is some ten metres below the court. */
 function buildLongchampWing(M, g, K) {
-  const { std, mk, box, wall, faces, capsule, prism } = K, stone = '#e4d8bf', sm = std(0xe4d8bf), zinc = std(0x8f989d, 0.45, 0.35), cs = -(M.side || 1);
+  const { std, mk, box, wall, faces, obb, prism } = K, stone = '#e4d8bf', sm = std(0xe4d8bf), zinc = std(0x8f989d, 0.45, 0.35), cs = -(M.side || 1);
   const L = Math.min(M.len, 64) - 1.2, sink = Math.max(2, M.base - M.low + 1.5), ye = M.eave - M.base, yr = M.top - M.base, yc = (M.court ?? M.base + 10) - M.base, hw = ye + sink, wB = 21, zB = -cs * 1.5;
   // a facade: from the eave down, an attic of small windows, the tall arched windows of the galleries, and the plain base that only the street side shows
   const facade = (w, bays, door) => { const o = [], bw = w / bays; for (let i = 0; i < bays; i++) { const x = i * bw + bw / 2; o.push([x - 1.25, hw - 12.6, 2.5, 6.6, 'arch'], [x - 0.9, hw - 4.6, 1.8, 2.3, 'panel'], [i * bw + 0.15, hw - 13.2, 0.55, 12.4, 'panel']); if (hw - 13.4 - sink > 5.5) o.push([x - 1.0, sink + 1.2, 2.0, Math.min(4.2, hw - 15.6 - sink), 'lancet']); }
@@ -5347,8 +5449,9 @@ function buildLongchampWing(M, g, K) {
   const ent = facade(12, 1, true), entS = facade(10.5, 2); box(g, 12, hw + 2.2, 10.5, 0, -sink, cs * 14, faces(ent, entS, zinc, entS)); box(g, 12.8, 0.9, 11.3, 0, ye + 2.2, cs * 14, sm); prism(g, 10.5, 2.4, 12.4, 0, ye + 3.1, cs * 14, zinc, true);
   for (const sx of [-1, 1]) for (const dx of [2.6, 4.6]) { const m = mk(g, new THREE.CylinderGeometry(0.42, 0.48, ye - yc - 1.5, 12), std(0xf3eee2, 0.55), sx * dx, yc + (ye - yc - 1.5) / 2 + 0.6, cs * 19.6); m.castShadow = true; }
   box(g, 11, 0.6, 2.2, 0, yc, cs * 20, sm);
-  capsule(M, -L / 2 + wB / 2, zB, L / 2 - wB / 2, zB, -sink - 1, yr, wB / 2 + 0.3); capsule(M, 0, cs * 12, 0, cs * 15, -sink - 1, ye + 4, 6.2);
-  for (const sx of [-1, 1]) capsule(M, sx * (L / 2 - 6.5), -cs * 14, sx * (L / 2 - 6.5), -cs * 17, -sink - 1, ye + 1.5, 5.6);
+  obb(M, 0, zB, L, wB, -sink - 1, ye + 0.8); if (yr > ye + 1.2) obb(M, 0, zB, L - 2, wB * 0.55, ye + 0.8, yr);
+  obb(M, 0, cs * 14, 12, 10.5, -sink - 1, ye + 3.2);
+  for (const sx of [-1, 1]) obb(M, sx * (L / 2 - 6.5), -cs * 16, 13, 8.5, -sink - 1, ye + 1.1);
 }
 
 /* === 18-livraison.js === */
@@ -5689,7 +5792,7 @@ function cosquerSign(wM, hM) {                                               // 
   return new THREE.MeshStandardMaterial({ map: t, roughness: 0.16, metalness: 0.25, envMapIntensity: 1.1 });
 }
 function buildVillaMed(M, g, K) {                                            // the Villa Méditerranée: a white C, its top floor thrown 36 m out over a basin, towards the open sea (north-north-west); +X is that way
-  const { std, mk, box, capsule } = K, H = M.top - M.base, L = M.len, W = M.wid, back = Math.min(24, L * 0.4), th = 5.6;
+  const { std, mk, box, obb } = K, H = M.top - M.base, L = M.len, W = M.wid, back = Math.min(24, L * 0.4), th = 5.6;
   const white = std(0xf1f0ea, 0.55), gl = mucemGlass(L - 6, 1.9, 1, { base: '#18222b' }), tip = mucemGlass(W - 5, 3.4, 1, { base: '#1d2a34' }), hall = mucemGlass(W - 8, 6.5, 1, { base: '#1f2b33' });
   box(g, back, H, W, -L / 2 + back / 2, 0, 0, white);                                                                 // the upright part, landward
   box(g, L, th, W, 0, H - th, 0, white);                                                                              // the flying floor
@@ -5699,17 +5802,15 @@ function buildVillaMed(M, g, K) {                                            // 
   const slot = std(0x1c2228, 0.3, 0.2); for (const [y, z0, z1] of [[H * 0.74, -W * 0.36, W * 0.02], [H * 0.56, -W * 0.3, W * 0.32], [H * 0.38, -W * 0.38, -W * 0.1], [H * 0.38, W * 0.04, W * 0.36], [H * 0.2, -W * 0.2, W * 0.18]]) box(g, 0.14, 0.85, z1 - z0, -L / 2 - 0.03, y, (z0 + z1) / 2, slot);      // the slot windows of the landward end
   const wat = new THREE.MeshStandardMaterial({ color: 0x1f6f7c, roughness: 0.07, metalness: 0.15, envMapIntensity: 1.3 }), basin = mk(g, new THREE.PlaneGeometry(L - back - 6, W + 6), wat, (back + 8) / 2 - 1, 0.35, 0); basin.rotation.x = -Math.PI / 2;
   box(g, L - back - 5, 0.5, W + 7, (back + 8) / 2 - 1, -0.25, 0, std(0xc9c6bd, 0.9));
-  for (const z of [-W / 2 + 6.8, -W / 6 + 2.2, W / 6 - 2.2, W / 2 - 6.8]) capsule(M, -L / 2 + 6.8, z, -L / 2 + back - 6.8, z, -1, H + 0.3, 7);
-  for (const z of [-W / 2 + 8, -W / 6, W / 6, W / 2 - 8]) capsule(M, -L / 2 + 8, z, L / 2 - 8, z, H - th - 0.2, H + 0.3, 8.2);
-  capsule(M, -L / 2 + back + 4, -W / 2 + 8, -L / 2 + back + 4, W / 2 - 8, -1, 6.6, 4.3);
+  obb(M, -L / 2 + back / 2, 0, back, W, -1, H); obb(M, 0, 0, L, W, H - th, H); obb(M, -L / 2 + back + 4, 0, 8, W - 8, -1, 6.5);
 }
 function buildPasserelle(M, g, K) {                                          // a footbridge of dark fibre concrete: one thin span, a deck between two solid parapets
-  const { std, mk, capsule } = K, L = M.len, rise = M.y1 - M.y0, ang = Math.atan2(rise, L), LL = Math.hypot(L, rise), dark = std(0x2f3237, 0.7), span = new THREE.Group();
+  const { std, mk, obb } = K, L = M.len, rise = M.y1 - M.y0, ang = Math.atan2(rise, L), LL = Math.hypot(L, rise), dark = std(0x2f3237, 0.7), span = new THREE.Group();
   span.position.set(0, M.y0, 0); span.rotation.z = ang; g.add(span);
   const part = (w, h, d, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), dark); m.position.set(LL / 2, y, z); m.castShadow = m.receiveShadow = true; span.add(m); };
   part(LL, 0.3, M.wid, -0.15, 0); part(LL, 1.25, 0.12, 0.475, M.wid / 2); part(LL, 1.25, 0.12, 0.475, -M.wid / 2); part(LL, 0.55, 0.5, -0.5, 0);
-  const n = Math.max(2, Math.ceil(L / 14));
-  for (let i = 0; i < n; i++) { const a = i / n, b = (i + 1) / n, ya = M.y0 + rise * a, yb = M.y0 + rise * b; capsule(M, L * a, 0, L * b, 0, Math.min(ya, yb) - 0.9, Math.max(ya, yb) + 1.3, M.wid / 2 + 0.25); }
+  const n = Math.max(3, Math.ceil(L / 10));
+  for (let i = 0; i < n; i++) { const a = i / n, b = (i + 1) / n, ya = M.y0 + rise * a, yb = M.y0 + rise * b; obb(M, L * (a + b) * 0.5, 0, L / n, M.wid, Math.min(ya, yb) - 0.55, Math.max(ya, yb) + 1.1); }
 }
 function buildPharo(M, g, K) {                                               // Palais du Pharo: a Second Empire U open to its garden; +X is the court side. Only its east wing lies inside the level.
   const { std, mk, box, cyl, wall, faces, prism } = K, stone = '#e7dcc3', sm = std(0xe7dcc3), slate = std(0x59636c, 0.55, 0.2), zinc = std(0x8b949a, 0.5, 0.3), top = M.top - M.base;
@@ -5966,9 +6067,9 @@ function buildVelodrome(M, g, K) {
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), new THREE.MeshStandardMaterial({ color: 0xff6a1a, emissive: 0xff5a10, emissiveIntensity: 0.35 })); H.add(ball);
     velo.hk = { H, L, Wd, P, bodies, heads, sticks, ball, bx: 0, bz: 0, bvx: 6, bvz: 2, next: 0, m4: new THREE.Matrix4() }; }
   // solid: the stands and what is over them, as a ring of upright slabs; the bowl itself is open from above
-  for (let i = 0; i < 28; i++) { const t0 = i / 28 * TAU, t1 = (i + 1) / 28 * TAU, s = Math.sin((t0 + t1) / 2), am = (ai + ao) / 2 + 6, bm = (bi + bo) / 2 + 6;
-    capsule(M, am * Math.cos(t0), bm * Math.sin(t0), am * Math.cos(t1), bm * Math.sin(t1), -1, Math.max(hin(s), hout(s)) + 5, (Math.min(ao - ai, bo - bi)) / 2 - 2);
-    capsule(M, (pl / 2 + 16) * Math.cos(t0), (pw / 2 + 13) * Math.sin(t0), (pl / 2 + 16) * Math.cos(t1), (pw / 2 + 13) * Math.sin(t1), -1, 9, 8); }
+  for (let i = 0; i < 28; i++) { const t0 = i / 28 * TAU, t1 = (i + 1) / 28 * TAU, s = Math.sin((t0 + t1) / 2), am = (ai + ao) * 0.5 + 1.5, bm = (bi + bo) * 0.5 + 1.5;
+    capsule(M, am * Math.cos(t0), bm * Math.sin(t0), am * Math.cos(t1), bm * Math.sin(t1), -1, Math.max(hin(s), hout(s)) + 3.2, Math.min(ao - ai, bo - bi) * 0.46);
+    capsule(M, (pl / 2 + 16) * Math.cos(t0), (pw / 2 + 13) * Math.sin(t0), (pl / 2 + 16) * Math.cos(t1), (pw / 2 + 13) * Math.sin(t1), -1, 8.5, 6.5); }
 }
 function updateVelodrome(dt) {
   const V = velo; if (!V.g || !V.g.parent || !world.city) { veloQuiet(); return; } const on = V.state.night > 0.5, M = V.M; V.players.visible = V.ball.visible = on;
@@ -5995,7 +6096,7 @@ function updateVelodrome(dt) {
    A white marble copy of Michelangelo's David stands on a tall pedestal in the middle of the roundabout where the avenue du Prado
    meets the sea. Written in real metres, +X is the way he faces; M.ped = height of the pedestal, M.fig = height of the figure. */
 function buildDavid(M, g, K) {
-  const { std, box, capsule } = K, ped = M.ped, h = M.fig, marble = std(0xf2efe8, 0.5), stone = std(0xe4dfd3, 0.85), up = new THREE.Vector3(0, 1, 0);
+  const { std, box, capsule, obb } = K, ped = M.ped, h = M.fig, marble = std(0xf2efe8, 0.5), stone = std(0xe4dfd3, 0.85), up = new THREE.Vector3(0, 1, 0);
   box(g, 5.6, 0.45, 5.6, 0, 0, 0, stone); box(g, 4.2, 0.45, 4.2, 0, 0.45, 0, stone); box(g, 2.9, 0.5, 2.9, 0, 0.9, 0, stone);
   box(g, 2.3, ped - 2.0, 2.3, 0, 1.4, 0, marble); box(g, 2.8, 0.3, 2.8, 0, ped - 0.6, 0, stone); box(g, 2.0, 0.3, 2.0, 0, ped - 0.3, 0, marble);
   const F = new THREE.Group(); F.position.y = ped; F.scale.setScalar(h); g.add(F);
@@ -6013,7 +6114,7 @@ function buildDavid(M, g, K) {
   limb([0, 0.8, -0.005], [0.005, 0.85, -0.012], 0.03); ball([0.01, 0.905, -0.02], 0.058, 1.05, 1.15, 0.92); ball([0.0, 0.93, -0.015], 0.062, 1, 0.8, 1);   // neck, head, hair
   limb([0, 0.775, 0.135], [-0.01, 0.62, 0.15], 0.03); limb([-0.01, 0.62, 0.15], [0.03, 0.47, 0.14], 0.026); ball([0.04, 0.44, 0.135], 0.032);                // right arm, down along the thigh
   limb([0, 0.775, -0.135], [0.02, 0.64, -0.17], 0.03); limb([0.02, 0.64, -0.17], [0.045, 0.78, -0.11], 0.026); ball([0.05, 0.8, -0.1], 0.03);                // left arm, the hand at the shoulder (the sling)
-  capsule(M, -0.3, 0, 0.3, 0, 0, ped + h, 1.9);
+  obb(M, 0, 0, 4.4, 4.4, 0, 0.9); obb(M, 0, 0, 2.4, 2.4, 0.9, ped); capsule(M, 0, 0, 0, 0, ped, ped + h, 0.65);
 }
 
 /* === 23-depart.js === */
@@ -6463,10 +6564,9 @@ function buildPort() {
   const nm = label(K.name), st = label(K.name, 'MARSEILLE'), plate = (mat, w, h, x, y, z, ry) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w * u, h * u), mat); m.position.set(x * u, y * u, z * u); m.rotation.y = ry; G_.add(m); };
   { const x = 70, w0 = half(x - 9), w1 = half(x + 9), a = Math.atan2(w0 - w1, 18), y = 11.3, lean = (x - 60) / 54 * 7 * ((y - 1.5) / 13); for (const s of [-1, 1]) plate(nm, 18, 4.5, x + lean, y, s * (half(x) + 0.12), s > 0 ? a : Math.PI - a); }
   plate(st, 13, 3.2, -116.4, 9.5, 0, -Math.PI / 2);
-  // ---- what stops a drone: the hull and the decks, in slices across the ship (boxes squared to the world's axes)
+  // ---- what stops a drone: the hull and the decks, as exact oriented boxes aligned with the ship
   const cs = Math.cos(G_.rotation.y), sn = Math.sin(G_.rotation.y), wpt = (x, z) => [G_.position.x + (x * cs + z * sn) * u, G_.position.z + (-x * sn + z * cs) * u];
-  const solid = (x0, x1, w, y0, y1) => { const n = Math.ceil((x1 - x0) / 9); for (let i = 0; i < n; i++) { const a = x0 + (x1 - x0) * i / n, b = x0 + (x1 - x0) * (i + 1) / n, xs = [], zs = []; for (const [x, z] of [[a, -w], [a, w], [b, -w], [b, w]]) { const p = wpt(x, z); xs.push(p[0]); zs.push(p[1]); }
-    const pad = (Math.max(...xs) - Math.min(...xs) - Math.max(b - a, 2 * w) * u) * 0.3, c = { min: [Math.min(...xs) + pad, sea + y0 * u, Math.min(...zs) + pad], max: [Math.max(...xs) - pad, sea + y1 * u, Math.max(...zs) - pad], dogIgnore: true }; world.colliders.push(c); C.boxes.push(c); } };
+  const solid = (x0, x1, w, y0, y1) => { const p = wpt((x0 + x1) / 2, 0), c = setObb({ min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }, p[0], p[1], sea + y0 * u, sea + y1 * u, (x1 - x0) * 0.5 * u, w * u, cs, -sn); world.colliders.push(c); C.boxes.push(c); };
   for (let x = -114; x < 114; x += 12) solid(x, x + 12, Math.max(1.5, half(x + 6)), -2, 14.5);
   solid(-96, 84, hb - 0.6, 14.5, 23.5); solid(-88, 78, hb - 0.6, 23.5, 29.5); solid(-80, 68, hb - 2, 29.5, 35.3); solid(-60, -44, 4, 35.3, 48.5); solid(71, 84, hb + 2.5, 26.6, 32.1);
 }
@@ -6648,7 +6748,8 @@ function updateTram(dt) {
       const dx = _ta2.x - _tb2.x, dy = _ta2.y - _tb2.y, dz = _ta2.z - _tb2.z, yaw = Math.atan2(-dz, dx) + (m === nm - 1 ? Math.PI : 0), pitch = Math.atan2(dy, Math.hypot(dx, dz)) * (m === nm - 1 ? -1 : 1);
       _trp.set((_ta2.x + _tb2.x) / 2, (_ta2.y + _tb2.y) / 2 + 0.06 * u, (_ta2.z + _tb2.z) / 2); _trq.setFromEuler(_tre.set(0, yaw, pitch, 'YZX')); _trm.compose(_trp, _trq, _trs); mesh.setMatrixAt(ix, _trm); if (m === 3) T.panto.setMatrixAt(ci, _trm);
       if (bi < 28 && drone.pos.distanceTo(_trp) < 60 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++;                       // what the drone can hit: the modules close to it
-        const hx = (Math.abs(dx) + Math.abs(dz) * 0.4) / 2 + 0.3 * u, hz = (Math.abs(dz) + Math.abs(dx) * 0.4) / 2 + 0.3 * u; bx.min[0] = _trp.x - hx; bx.max[0] = _trp.x + hx; bx.min[2] = _trp.z - hz; bx.max[2] = _trp.z + hz; bx.min[1] = _trp.y; bx.max[1] = _trp.y + 3.7 * u; }
+        const l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l, isCab = m === 0 || m === nm - 1, off = isCab ? (m === 0 ? -0.22 * u : 0.22 * u) : 0;
+        setObb(bx, _trp.x + ux * off, _trp.z + uz * off, _trp.y + 0.15 * u, _trp.y + 3.52 * u, (isCab ? M[m] * 0.46 : M[m] * 0.49) * u, TRAM.wid * 0.48 * u, ux, uz); }
     }
     c.vis = near; c.dist = near && tramAt(P, c.s, _ta2) ? cam.distanceTo(_ta2) : 1e9; ci++; mi++;
   }
@@ -6713,10 +6814,10 @@ function updateBateaux(dt) {
     b.g.position.set(x, sea + Math.sin(T.t * 0.9 + b.ph) * 0.05 * u, z); b.g.rotation.set(Math.sin(T.t * 0.7 + b.ph) * 0.018, b.yaw, Math.sin(T.t * 1.1 + b.ph) * 0.01);
     const D = b.g.userData, wk = D.wake, wl = clamp(b.v / F.v, 0, 1); wk.visible = wl > 0.05; wk.scale.set((4 + wl * D.L * 2.2) * u, 1, (D.B * (0.9 + wl * 1.4)) * u); T.mats.wake.opacity = 0.4;
     if (drone.pos.distanceTo(b.g.position) < 80 * u && bi < 6) { let c = T.boxes[bi]; if (!c) { c = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(c); } bi++;
-      { const d = drone, top = c.max[1], on = b.box === c && game.state === 'play' && d.state === 'fly' && (d.grounded || d.landed) && d.pos.x > c.min[0] && d.pos.x < c.max[0] && d.pos.z > c.min[2] && d.pos.z < c.max[2] && Math.abs(d.pos.y - top - craftR()) < 0.1;      // a craft set down on the roof goes with the boat
-        if (on) { d.pos.x += x - b.px; d.pos.z += z - b.pz; if (!b.ridden) { b.ridden = true; toast(F.kind === 'ferry' ? 'Posé sur le Ferry Boat : la traversée est offerte' : 'Posé sur la navette : en route pour le large'); if (freeOn()) trottScore(200, F.kind === 'ferry' ? 'Posé sur le Ferry Boat' : 'Posé sur la navette'); } } else if (b.ridden && !(d.pos.x > c.min[0] && d.pos.x < c.max[0] && d.pos.z > c.min[2] && d.pos.z < c.max[2])) b.ridden = false;
+      { const d = drone, top = c.max[1], over = inObbXZ(d.pos.x, d.pos.z, c, 0.05), on = b.box === c && game.state === 'play' && d.state === 'fly' && (d.grounded || d.landed) && over && Math.abs(d.pos.y - top - craftR()) < 0.1;      // a craft set down on the roof goes with the boat
+        if (on) { d.pos.x += x - b.px; d.pos.z += z - b.pz; if (!b.ridden) { b.ridden = true; toast(F.kind === 'ferry' ? 'Posé sur le Ferry Boat : la traversée est offerte' : 'Posé sur la navette : en route pour le large'); if (freeOn()) trottScore(200, F.kind === 'ferry' ? 'Posé sur le Ferry Boat' : 'Posé sur la navette'); } } else if (b.ridden && !over) b.ridden = false;
         b.box = c; b.px = x; b.pz = z; }
-      const cs = Math.abs(Math.cos(b.yaw)), sn = Math.abs(Math.sin(b.yaw)), hx = (cs * D.L * 0.46 + sn * D.B * 0.5) / 2 * u, hz = (sn * D.L * 0.46 + cs * D.B * 0.5) / 2 * u; c.min[0] = x - hx; c.max[0] = x + hx; c.min[2] = z - hz; c.max[2] = z + hz; c.min[1] = sea - 1 * u; c.max[1] = sea + D.H * u; }
+      setObb(c, x, z, sea - 0.8 * u, sea + D.H * u, D.L * 0.45 * u, D.B * 0.46 * u, Math.cos(b.yaw), -Math.sin(b.yaw)); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
 }
@@ -6847,7 +6948,7 @@ function updateBus(dt) {
     const dx = _ta2.x - _tb2.x, dy = _ta2.y - _tb2.y, dz = _ta2.z - _tb2.z, l = Math.hypot(dx, dz) || 1; _trp.set((_ta2.x + _tb2.x) / 2 - dz / l * BUS.side * u, (_ta2.y + _tb2.y) / 2 + 0.03 * u, (_ta2.z + _tb2.z) / 2 + dx / l * BUS.side * u);
     if (cam.distanceTo(_trp) > 1300 * u) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
     _trq.setFromEuler(_tre.set(0, Math.atan2(-dz, dx), Math.atan2(dy, l), 'YZX')); _trm.compose(_trp, _trq, _trs); T.mesh.setMatrixAt(c.ix, _trm);
-    if (bi < 6 && drone.pos.distanceTo(_trp) < 50 * u) { let b = T.boxes[bi]; if (!b) { b = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(b); } bi++; const hx = (Math.abs(dx) + Math.abs(dz) * 0.25) / 2 + 0.3 * u, hz = (Math.abs(dz) + Math.abs(dx) * 0.25) / 2 + 0.3 * u; b.min[0] = _trp.x - hx; b.max[0] = _trp.x + hx; b.min[2] = _trp.z - hz; b.max[2] = _trp.z + hz; b.min[1] = _trp.y; b.max[1] = _trp.y + 3.4 * u; }
+    if (bi < 10 && drone.pos.distanceTo(_trp) < 55 * u) { let b = T.boxes[bi]; if (!b) { b = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(b); } bi++; setObb(b, _trp.x, _trp.z, _trp.y + 0.15 * u, _trp.y + (0.28 + BUS.H) * u, BUS.L * 0.49 * u, BUS.W * 0.49 * u, dx / l, dz / l); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
   T.mesh.instanceMatrix.needsUpdate = true; T.mat.emissiveIntensity = (amb.uni.uNight.value || 0) * 1.1;
@@ -6910,7 +7011,7 @@ function updateTrafic(dt) {
     if (cdx * cdx + cdz * cdz > far2) { c.on = false; traficPut(i, _tr0); continue; }
     const head = Math.atan2(-tz, tx); if (c.yaw === null) c.yaw = head; let dy = head - c.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c.yaw += dy * Math.min(1, step * 5);
     const y = city.col.groundAt(lx, lz) + o.y; _fm.compose(_fp.set(x, y, z), _fq.setFromEuler(_fe.set(0, c.yaw, 0)), _fs); traficPut(i, _fm);
-    if (bi < 8 && Math.abs(x - drone.pos.x) < 30 * u && Math.abs(z - drone.pos.z) < 30 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++; const h = 1.6 * u; bx.min[0] = x - h; bx.max[0] = x + h; bx.min[2] = z - h; bx.max[2] = z + h; bx.min[1] = y; bx.max[1] = y + 1.5 * u; }
+    if (bi < 12 && Math.abs(x - drone.pos.x) < 30 * u && Math.abs(z - drone.pos.z) < 30 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++; setObb(bx, x, z, y + 0.05 * u, y + 1.42 * u, 1.98 * u, 0.85 * u, Math.cos(c.yaw), -Math.sin(c.yaw)); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
   for (const m of T.mod || [T.body, T.cabin, T.wheel]) m.instanceMatrix.needsUpdate = true;

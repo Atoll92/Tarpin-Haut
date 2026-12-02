@@ -170,7 +170,8 @@ function updateTram(dt) {
       const dx = _ta2.x - _tb2.x, dy = _ta2.y - _tb2.y, dz = _ta2.z - _tb2.z, yaw = Math.atan2(-dz, dx) + (m === nm - 1 ? Math.PI : 0), pitch = Math.atan2(dy, Math.hypot(dx, dz)) * (m === nm - 1 ? -1 : 1);
       _trp.set((_ta2.x + _tb2.x) / 2, (_ta2.y + _tb2.y) / 2 + 0.06 * u, (_ta2.z + _tb2.z) / 2); _trq.setFromEuler(_tre.set(0, yaw, pitch, 'YZX')); _trm.compose(_trp, _trq, _trs); mesh.setMatrixAt(ix, _trm); if (m === 3) T.panto.setMatrixAt(ci, _trm);
       if (bi < 28 && drone.pos.distanceTo(_trp) < 60 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++;                       // what the drone can hit: the modules close to it
-        const hx = (Math.abs(dx) + Math.abs(dz) * 0.4) / 2 + 0.3 * u, hz = (Math.abs(dz) + Math.abs(dx) * 0.4) / 2 + 0.3 * u; bx.min[0] = _trp.x - hx; bx.max[0] = _trp.x + hx; bx.min[2] = _trp.z - hz; bx.max[2] = _trp.z + hz; bx.min[1] = _trp.y; bx.max[1] = _trp.y + 3.7 * u; }
+        const l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l, isCab = m === 0 || m === nm - 1, off = isCab ? (m === 0 ? -0.22 * u : 0.22 * u) : 0;
+        setObb(bx, _trp.x + ux * off, _trp.z + uz * off, _trp.y + 0.15 * u, _trp.y + 3.52 * u, (isCab ? M[m] * 0.46 : M[m] * 0.49) * u, TRAM.wid * 0.48 * u, ux, uz); }
     }
     c.vis = near; c.dist = near && tramAt(P, c.s, _ta2) ? cam.distanceTo(_ta2) : 1e9; ci++; mi++;
   }

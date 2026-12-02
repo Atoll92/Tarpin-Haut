@@ -772,7 +772,7 @@ function buildCity(D, opt = {}) {
       VK.geos.forEach((geo, mi) => { const mine = L.filter((ci) => (ci * 7 + ((ci / 4) | 0)) % VK.geos.length === mi); if (!mine.length) return; const im = new THREE.InstancedMesh(geo, VK.mat, mine.length);
         mine.forEach((ci, i) => { const [x, z, yaw, col] = cars[ci]; im.setMatrixAt(i, m4.compose(pp.set(x, groundAt(x, z), z), qq.setFromEuler(_e.set(0, yaw + (ci % 2 ? Math.PI : 0), 0)), sc.set(1, 1, 1))); im.setColorAt(i, c3.setRGB(voitPaint(col), 0, 0)); });
         im.castShadow = im.receiveShadow = true; im.computeBoundingSphere(); G.add(im); tier(im, k, 0, voit.near); }); }
-    cars.forEach(([x, z, yaw]) => { const gy = groundAt(x, z), bx = Math.sin(yaw), bz = Math.cos(yaw); segs.push([x - bx * 1.8 / S, z - bz * 1.8 / S, x + bx * 1.8 / S, z + bz * 1.8 / S, gy, gy + 1.5 / S, 0.82 / S]); });
+    cars.forEach(([x, z, yaw]) => { const gy = groundAt(x, z), bx = Math.sin(yaw), bz = Math.cos(yaw); segs.push(['obb', x, z, gy, gy + 1.42 / S, 1.98 / S, 0.85 / S, bx, bz]); });
     city.cars = cars.map(([x, z, yaw]) => [x, z, yaw, groundAt(x, z), -9]); city.carGrid = new Map(); city.cars.forEach((c, i) => { const k = Math.floor(c[1] / 1.2) * 8192 + Math.floor(c[0] / 1.2), L = city.carGrid.get(k); if (L) L.push(i); else city.carGrid.set(k, [i]); });   // for the scooter: cars to clear, cars to brush
     city.furniture = { lamps: lamps.length, cars: cars.length }; }
 
@@ -802,11 +802,16 @@ function buildCity(D, opt = {}) {
 
   // ---- collision data
   const CELL = 4 / S, gw = Math.ceil(2 * hg / CELL);
-  const items = segs.map((s) => ({ t: 0, ax: s[0], az: s[1], bx: s[2], bz: s[3], y0: s[4], y1: s[5], r: s[6] || 0 }));
+  const items = segs.map((s) => s[0] === 'obb'
+    ? { t: 2, cx: s[1], cz: s[2], y0: s[3], y1: s[4], hx: s[5], hz: s[6], ca: s[7], sa: s[8], ax: Math.abs(s[7]) * s[5] + Math.abs(s[8]) * s[6], az: Math.abs(s[8]) * s[5] + Math.abs(s[7]) * s[6] }
+    : { t: 0, ax: s[0], az: s[1], bx: s[2], bz: s[3], y0: s[4], y1: s[5], r: s[6] || 0 });
   for (const s of spheres) if (s[3] > 0) items.push({ t: 1, x: s[0], y: s[1], z: s[2], r: s[3] });
   // the items of each 4 m cell, as one list of indices and where each cell starts in it (two passes: count, then fill)
   const bOff = new Uint32Array(gw * gw + 1), span = (it, fn) => {
-    const pad = 0.25 + (it.r || 0), x0 = it.t ? it.x - pad : Math.min(it.ax, it.bx) - pad, x1 = it.t ? it.x + pad : Math.max(it.ax, it.bx) + pad, z0b = it.t ? it.z - pad : Math.min(it.az, it.bz) - pad, z1 = it.t ? it.z + pad : Math.max(it.az, it.bz) + pad;
+    let x0, x1, z0b, z1;
+    if (it.t === 1) { const pad = 0.25 + it.r; x0 = it.x - pad; x1 = it.x + pad; z0b = it.z - pad; z1 = it.z + pad; }
+    else if (it.t === 2) { x0 = it.cx - it.ax - 0.25; x1 = it.cx + it.ax + 0.25; z0b = it.cz - it.az - 0.25; z1 = it.cz + it.az + 0.25; }
+    else { const pad = 0.25 + (it.r || 0); x0 = Math.min(it.ax, it.bx) - pad; x1 = Math.max(it.ax, it.bx) + pad; z0b = Math.min(it.az, it.bz) - pad; z1 = Math.max(it.az, it.bz) + pad; }
     for (let k = clamp(Math.floor((z0b + hg) / CELL), 0, gw - 1); k <= clamp(Math.floor((z1 + hg) / CELL), 0, gw - 1); k++) for (let j = clamp(Math.floor((x0 + hg) / CELL), 0, gw - 1); j <= clamp(Math.floor((x1 + hg) / CELL), 0, gw - 1); j++) fn(k * gw + j);
   };
   items.forEach((it) => span(it, (c) => { bOff[c + 1]++; })); for (let c = 0; c < gw * gw; c++) bOff[c + 1] += bOff[c];
@@ -836,12 +841,50 @@ function cityCollide(p, r, onHit) {
   const j0 = clamp(Math.floor((p.x - r + C.hg) / C.CELL), 0, C.gw - 1), j1 = clamp(Math.floor((p.x + r + C.hg) / C.CELL), 0, C.gw - 1), k0 = clamp(Math.floor((p.z - r + C.hg) / C.CELL), 0, C.gw - 1), k1 = clamp(Math.floor((p.z + r + C.hg) / C.CELL), 0, C.gw - 1);
   for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let q = C.bOff[k * C.gw + j], qe = C.bOff[k * C.gw + j + 1]; q < qe; q++) { const ii = C.bIdx[q];
     if (C.stamp[ii] === mark) continue; C.stamp[ii] = mark; const it = C.items[ii];
-    let qx, qy, qz, rr = r + it.r;
-    if (it.t) { qx = it.x; qy = it.y; qz = it.z; }
-    else { const ex = it.bx - it.ax, ez = it.bz - it.az, l2 = ex * ex + ez * ez, t = l2 > 1e-9 ? clamp(((p.x - it.ax) * ex + (p.z - it.az) * ez) / l2, 0, 1) : 0; qx = it.ax + ex * t; qz = it.az + ez * t; qy = clamp(p.y, it.y0, it.y1); }
-    const dx = p.x - qx, dy = p.y - qy, dz = p.z - qz, d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 >= rr * rr || d2 < 1e-12) continue;
-    const d = Math.sqrt(d2); _cn.set(dx / d, dy / d, dz / d); p.addScaledVector(_cn, rr - d); onHit(_cn);
+    if (it.t === 1) {
+      const dx = p.x - it.x, dy = p.y - it.y, dz = p.z - it.z, rr = r + it.r, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= rr * rr || d2 < 1e-12) continue;
+      const d = Math.sqrt(d2); _cn.set(dx / d, dy / d, dz / d); p.addScaledVector(_cn, rr - d); onHit(_cn);
+    } else if (it.t === 2) {
+      if (p.y + r <= it.y0 || p.y - r >= it.y1) continue;
+      const dx = p.x - it.cx, dz = p.z - it.cz, ca = it.ca, sa = it.sa;
+      const lx = dx * ca + dz * sa, lz = -dx * sa + dz * ca;
+      const qx = clamp(lx, -it.hx, it.hx), qy = clamp(p.y, it.y0, it.y1), qz = clamp(lz, -it.hz, it.hz);
+      const ex = lx - qx, ey = p.y - qy, ez = lz - qz, d2 = ex * ex + ey * ey + ez * ez;
+      if (d2 >= r * r) continue;
+      if (d2 > 1e-12) {
+        const d = Math.sqrt(d2); _cn.set((ex * ca - ez * sa) / d, ey / d, (ex * sa + ez * ca) / d); p.addScaledVector(_cn, r - d);
+      } else {
+        let best = lx + it.hx, kk = 0;
+        const p1 = it.hx - lx, p2 = p.y - it.y0, p3 = it.y1 - p.y, p4 = lz + it.hz, p5 = it.hz - lz;
+        if (p1 < best) { best = p1; kk = 1; } if (p2 < best) { best = p2; kk = 2; }
+        if (p3 < best) { best = p3; kk = 3; } if (p4 < best) { best = p4; kk = 4; } if (p5 < best) { best = p5; kk = 5; }
+        if (kk === 0) _cn.set(-ca, 0, -sa); else if (kk === 1) _cn.set(ca, 0, sa);
+        else if (kk === 2) _cn.set(0, -1, 0); else if (kk === 3) _cn.set(0, 1, 0);
+        else if (kk === 4) _cn.set(sa, 0, -ca); else _cn.set(-sa, 0, ca);
+        p.addScaledVector(_cn, best + r);
+      }
+      onHit(_cn);
+    } else {
+      if (p.y + r <= it.y0 || p.y - r >= it.y1) continue;
+      const ex = it.bx - it.ax, ez = it.bz - it.az, l2 = ex * ex + ez * ez, t = l2 > 1e-9 ? clamp(((p.x - it.ax) * ex + (p.z - it.az) * ez) / l2, 0, 1) : 0;
+      const dx = p.x - (it.ax + ex * t), dz = p.z - (it.az + ez * t), dh2 = dx * dx + dz * dz, rr = r + it.r;
+      if (dh2 >= rr * rr) continue;
+      if (p.y >= it.y0 && p.y <= it.y1) {
+        if (dh2 < 1e-12) continue;
+        const dh = Math.sqrt(dh2); _cn.set(dx / dh, 0, dz / dh); p.addScaledVector(_cn, rr - dh); onHit(_cn);
+      } else {
+        const qy = p.y > it.y1 ? it.y1 : it.y0, dy = p.y - qy;
+        if (dh2 <= it.r * it.r) {
+          if (Math.abs(dy) >= r) continue;
+          _cn.set(0, dy >= 0 ? 1 : -1, 0); p.y = qy + _cn.y * r; onHit(_cn);
+        } else {
+          const dh = Math.sqrt(dh2), dr = dh - it.r, d2 = dr * dr + dy * dy;
+          if (d2 >= r * r || d2 < 1e-12) continue;
+          const d = Math.sqrt(d2), s = dr / (dh * d); _cn.set(dx * s, dy / d, dz * s); p.addScaledVector(_cn, r - d); onHit(_cn);
+        }
+      }
+    }
   }
   if (C.arche && archCollide(C.arche, p, r, onHit)) { p.add(o); return; }                  // the viaduct: its own vault, piers, floor and parapets
   const i = cityCell(p.x, p.z);
