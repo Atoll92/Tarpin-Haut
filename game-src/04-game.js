@@ -464,7 +464,7 @@ function setDelivery(on) {
 }
 function setCombat(on) {
   settings.combat = on; store.set('drone-bureau-combat', on ? 'oui' : 'non');
-  lightsOn(); $('btn-combat').setAttribute('aria-pressed', String(on)); $('btn-combat').textContent = on ? 'Combat : canon et drones cibles' : 'Combat : désactivé';
+  lightsOn(); $('btn-combat').setAttribute('aria-pressed', String(on)); $('btn-combat').textContent = on ? 'Combat : activé · cibles Marseille' : 'Combat : désactivé';
   if (game.state !== 'play') resetTargets(); renderKeys();
 }
 function setDogAsleep(on) {
@@ -549,10 +549,12 @@ function updateCamera(dt) {
   }
   const assisted = !proRaw(), lp = assisted ? aim.pitch : 0;
   if (view === 'fpv' && d.state !== 'held') {
-    fpvFov = damp(fpvFov, 96 + Math.min(13, sp * 1.65) + punch, 5, dt); setFov(fpvFov);
-    if (assisted) camera.quaternion.setFromEuler(_e.set(lp, d.yaw, d.roll * 0.4));          // stabilised camera: it looks where you look, with a hint of bank
+    fpvFov = damp(fpvFov, 96 + Math.min(14, sp * 1.75) + punch, 5, dt); setFov(fpvFov);
+    if (assisted) camera.quaternion.setFromEuler(_e.set(lp, d.yaw, d.roll * 0.44));          // stabilised camera: it looks where you look, with crisp bank feel
     else camera.quaternion.copy(d.quat).multiply(settings.mode === 'acro' ? pro.tiltQ : _tilt);
-    if (d.shake > 0) camera.quaternion.multiply(_q.setFromEuler(_e.set(rand(-1, 1) * d.shake * 0.03, 0, rand(-1, 1) * d.shake * 0.05)));
+    const airBuzz = !reduceMotion && d.state === 'fly' && sp > 3.6 ? clamp((sp - 3.6) / 7, 0, 1) * 0.065 : 0;
+    const sh = Math.max(d.shake, airBuzz);
+    if (sh > 0) camera.quaternion.multiply(_q.setFromEuler(_e.set(rand(-1, 1) * sh * 0.03, 0, rand(-1, 1) * sh * 0.05)));
     camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.03); camPos.copy(camera.position);
     return;
   }

@@ -4,12 +4,12 @@
 const LensShader = {
   uniforms: {
     tDiffuse: { value: null }, uK: { value: 0 }, uCA: { value: 0.001 }, uVig: { value: 0.3 }, uGrain: { value: 0.03 }, uTime: { value: 0 },
-    uBlur: { value: 0 }, uAspect: { value: 1 }, uLetter: { value: 0 }, uDanger: { value: 0 }, uFade: { value: 0 },
+    uBlur: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: 1 }, uLetter: { value: 0 }, uDanger: { value: 0 }, uFade: { value: 0 },
     uHi: { value: new THREE.Vector3(1.04, 1.0, 0.95) }, uLo: { value: new THREE.Vector3(-0.012, 0.002, 0.026) }, uSat: { value: 1 }, uCon: { value: 0.14 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `precision highp float;
-    uniform sampler2D tDiffuse; uniform float uK, uCA, uVig, uGrain, uTime, uBlur, uAspect, uLetter, uDanger, uFade, uSat, uCon; uniform vec3 uHi, uLo; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float uK, uCA, uVig, uGrain, uTime, uBlur, uSpeed, uAspect, uLetter, uDanger, uFade, uSat, uCon; uniform vec3 uHi, uLo; varying vec2 vUv;
     float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     vec2 lens(vec2 uv, float k){ vec2 c = uv - 0.5; c.x *= uAspect; float r2 = dot(c, c), rm = 0.25 * uAspect * uAspect + 0.25; c *= (1.0 + k * r2) / (1.0 + k * rm); c.x /= uAspect; return c + 0.5; }
     void main(){
@@ -39,6 +39,14 @@ const LensShader = {
       col += uLo * (1.0 - smoothstep(0.0, 0.55, l));                                      // shadows,
       col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, uSat);                 // saturation
       col = mix(col, col * col * (3.0 - 2.0 * col), uCon);                                // and a little contrast
+      // Kinetic peripheral speed streaks at high velocity (zero extra texture fetches)
+      if (uSpeed > 0.02) {
+        float ang = atan(ca.y, ca.x);
+        float s1 = pow(max(0.0, sin(ang * 26.0 + floor(uTime * 18.0) * 1.7)), 14.0);
+        float s2 = pow(max(0.0, sin(ang * 41.0 - floor(uTime * 24.0) * 2.3)), 18.0);
+        float edge = smoothstep(0.42, 1.08, r2);
+        col += vec3(1.0, 0.94, 0.86) * (s1 * 0.65 + s2 * 0.45) * edge * uSpeed * 0.14;
+      }
       col *= 1.0 - uVig * smoothstep(0.22, 1.2, r2);
       col = mix(col, col * vec3(1.2, 0.55, 0.45) + vec3(0.1, 0.0, 0.0), uDanger * smoothstep(0.25, 1.0, r2));
       col += (hash(vUv * vec2(1733.0, 977.0) + fract(uTime) * vec2(37.0, 91.0)) - 0.5) * uGrain * (1.0 - 0.55 * l);
@@ -46,7 +54,7 @@ const LensShader = {
       gl_FragColor = vec4(col, 1.0);
     }`,
 };
-const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, lens: null, quality: 'high', auto: true, drs: 1, acc: 0, frames: 0, k: 0, blur: 0, letter: 0.09, danger: 0, fade: 0 };
+const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, lens: null, quality: 'high', auto: true, drs: 1, acc: 0, frames: 0, k: 0, blur: 0, speed: 0, letter: 0.09, danger: 0, fade: 0 };
 const QUALITY = { high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
 const QUALITY_LABEL = { high: 'haute', medium: 'moyenne', low: 'basse' };
 const _fxSz = new THREE.Vector2();
@@ -62,6 +70,8 @@ function initFx() {
   fx.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.28, 0.65, 1.35);
   fx.out = new OutputPass(); fx.lens = new ShaderPass(LensShader);
   amb.pass = new AtmoPass(AtmoShader); amb.pass.enabled = false;
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); toast('Contexte graphique interrompu — reprise en cours…'); }, false);
+  canvas.addEventListener('webglcontextrestored', () => { setQuality(fx.quality, !fx.auto); toast('Rendu 3D restauré'); }, false);
 }
 function applyDrsRatio() {
   const Q = QUALITY[fx.quality];
@@ -139,12 +149,16 @@ function watchFrameRate(rawDt) {
 }
 function renderFrame(dt, now) {
   const u = fx.lens.uniforms, playing = game.state === 'play', fpv = playing && viewOf() === 'fpv' && drone.state !== 'held', sp = drone.vel.length(), pursuit = playing && isCar() && !fpv;
+  const fastRatio = (fpv || pursuit) && drone.state === 'fly' ? clamp(isCar() ? (sp - 2.2 * carK()) / (3.8 * carK()) + (drone.turbo ? 0.45 : 0) : (sp - 2.5) / 5.5, 0, 1.2) : 0;
   fx.k = damp(fx.k, fpv || (game.state === 'replay' && rp.onboard) ? 0.24 : pursuit ? 0.11 : playing ? 0.06 : 0.03, 6, dt);
-  fx.blur = damp(fx.blur, (fpv || pursuit) && drone.state === 'fly' ? clamp(isCar() ? (sp - 2.4 * carK()) / (4.4 * carK()) : (sp - 2.2) / 6, 0, 1) * (isCar() ? 0.045 : 0.07) : 0, 5, dt);
+  fx.blur = damp(fx.blur, fastRatio * (isCar() ? 0.045 : 0.068), 5, dt);
+  fx.speed = damp(fx.speed, fastRatio, 6, dt);
   fx.letter = damp(fx.letter, game.state === 'play' ? 0 : 0.085, 4, dt);
   fx.danger = damp(fx.danger, game.state === 'play' && (dog.state === 'crouch' || dog.state === 'jump') ? 1 : game.state === 'play' && dog.state === 'chase' ? 0.3 + 0.2 * Math.sin(now * 0.008) : 0, 8, dt);
   fx.fade = Math.min(1, fx.fade + dt * 0.9);
-  u.uK.value = fx.k; u.uBlur.value = reduceMotion ? 0 : fx.blur; u.uLetter.value = fx.letter; u.uDanger.value = fx.danger; u.uFade.value = fx.fade; u.uTime.value = now * 0.001;
-  u.uGrain.value = fpv ? 0.04 : 0.028; u.uVig.value = fpv ? 0.36 : 0.26;
+  u.uK.value = fx.k; u.uBlur.value = reduceMotion ? 0 : fx.blur; u.uSpeed.value = reduceMotion ? 0 : fx.speed;
+  u.uCA.value = reduceMotion ? 0.0005 : 0.0009 + fx.speed * 0.0022;
+  u.uLetter.value = fx.letter; u.uDanger.value = fx.danger; u.uFade.value = fx.fade; u.uTime.value = now * 0.001;
+  u.uGrain.value = fpv ? 0.034 : 0.024; u.uVig.value = (fpv ? 0.34 : 0.24) + fx.speed * 0.12;
   if (fx.composer) fx.composer.render(dt); else renderer.render(scene, camera);
 }

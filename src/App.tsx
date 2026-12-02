@@ -337,7 +337,6 @@ export default function App() {
   const [raceRivals, setRaceRivals] = useState<number>(2);
   const [raceAmbiance, setRaceAmbiance] = useState<string>('doree');
   const [launchingId, setLaunchingId] = useState<string | null>(null);
-  const [spotlightDismissed, setSpotlightDismissed] = useState(false);
 
   const [pilotName, setPilotName] = useState<string>(() => {
     try {
@@ -715,11 +714,6 @@ export default function App() {
     }
   };
 
-  const topPlayer = players[0];
-  const myRank = gameState?.pilotId
-    ? players.findIndex((p) => p.pilotId === gameState.pilotId) + 1
-    : 0;
-  const topDailyRun = dailyData?.leaderboard[0];
   const inFlight = gameState?.state === 'play' || gameState?.state === 'replay';
   const showMenuWidgets = !inFlight;
 
@@ -782,23 +776,17 @@ export default function App() {
         </div>
       )}
 
-      {/* Desktop Top-Right Viral Action Bar (clear of left #menu sheet) */}
+      {/* Sleek Single-Row Studio Top-Right Dock (leaves 3D viewport unobstructed) */}
       {showMenuWidgets && (
-        <div className="pointer-events-none fixed top-4 right-4 z-30 hidden md:flex items-center gap-2">
+        <div className="pointer-events-none fixed top-4 right-4 z-30 hidden md:flex items-center gap-1.5 rounded border border-[#2b4558]/90 bg-[#080f16]/94 p-1.5 shadow-xl">
           <button
             type="button"
             onClick={() => setModal('grand-tour')}
-            className="pointer-events-auto flex items-center gap-2 rounded border border-[#86dba8]/80 bg-[#091118]/95 px-3.5 py-2 text-left transition hover:border-[#ffd23a] hover:bg-[#142736]"
+            title="Circuit officiel Grand Tour de Marseille (24 portes)"
+            className="pointer-events-auto flex items-center gap-1.5 rounded bg-[#142736] px-3 py-1.5 font-osd text-xs uppercase tracking-wider text-[#86dba8] transition hover:bg-[#86dba8] hover:text-[#080f16]"
           >
-            <Flag className="h-4 w-4 shrink-0 text-[#86dba8]" />
-            <div>
-              <div className="font-osd text-[11px] uppercase tracking-wider text-[#86dba8]">
-                Circuit Officiel · 24 Portes
-              </div>
-              <div className="font-display text-base font-bold leading-none text-[#f3efe4] uppercase">
-                Grand Tour{gameState?.grandTourBest ? ` · ${formatRaceTime(gameState.grandTourBest)}` : ' · 11 km'}
-              </div>
-            </div>
+            <Flag className="h-3.5 w-3.5 shrink-0" />
+            <span>Grand Tour{gameState?.grandTourBest ? ` · ${formatRaceTime(gameState.grandTourBest)}` : ''}</span>
           </button>
 
           <button
@@ -807,18 +795,21 @@ export default function App() {
               refreshDaily();
               setModal('daily');
             }}
-            className="pointer-events-auto flex items-center gap-2 rounded border border-[#ff7a1a]/70 bg-[#091118]/95 px-3.5 py-2 text-left transition hover:border-[#ffd23a] hover:bg-[#142736]"
+            title="Défi du Jour avec drone fantôme"
+            className="pointer-events-auto flex items-center gap-1.5 rounded px-3 py-1.5 font-osd text-xs uppercase tracking-wider text-[#ff7a1a] transition hover:bg-[#142736] hover:text-[#ffd23a]"
           >
-            <Flame className="h-4 w-4 shrink-0 text-[#ff7a1a]" />
-            <div>
-              <div className="font-osd text-[11px] uppercase tracking-wider text-[#ff7a1a]">
-                Défi du Jour
-              </div>
-              <div className="font-display text-base font-bold leading-none text-[#f3efe4] uppercase">
-                {dailyData?.challenge.title || 'Chargement…'}
-                {topDailyRun ? ` · ${topDailyRun.score} pts` : ''}
-              </div>
-            </div>
+            <Flame className="h-3.5 w-3.5 shrink-0" />
+            <span>Défi du Jour</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setModal('spots')}
+            title="Décollage express vers les monuments et rues de Marseille"
+            className="pointer-events-auto flex items-center gap-1.5 rounded px-3 py-1.5 font-osd text-xs uppercase tracking-wider text-[#f3efe4] transition hover:bg-[#142736] hover:text-[#ff7a1a]"
+          >
+            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#86dba8]" />
+            <span>Marseille &amp; Rues</span>
           </button>
 
           <button
@@ -827,46 +818,22 @@ export default function App() {
               refreshLeaderboard();
               setModal('players');
             }}
-            className="pointer-events-auto flex items-center gap-2 rounded border border-[#2b4558] bg-[#091118]/95 px-3.5 py-2 text-left transition hover:border-[#ff7a1a] hover:bg-[#142736]"
+            title="Classement des pilotes"
+            className="pointer-events-auto flex items-center gap-1.5 rounded px-3 py-1.5 font-osd text-xs uppercase tracking-wider text-[#f3efe4] transition hover:bg-[#142736] hover:text-[#ffd23a]"
           >
-            <Trophy className="h-4 w-4 shrink-0 text-[#ffd23a]" />
-            <div>
-              <div className="font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
-                Classement Pilotes
-              </div>
-              <div className="font-display text-base font-bold leading-none text-[#f3efe4] uppercase">
-                {topPlayer && topPlayer.score > 0
-                  ? `#1 ${topPlayer.pilotName} · ${topPlayer.score} pts`
-                  : myRank > 0
-                  ? `Votre rang : #${myRank}`
-                  : 'Scores en direct'}
-              </div>
-            </div>
+            <Trophy className="h-3.5 w-3.5 shrink-0 text-[#ffd23a]" />
+            <span>Scores</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setModal('spots')}
-            className="pointer-events-auto flex items-center gap-2 rounded border border-[#2b4558] bg-[#091118]/95 px-3.5 py-2 text-left transition hover:border-[#ff7a1a] hover:bg-[#142736]"
-          >
-            <MapPin className="h-4 w-4 shrink-0 text-[#86dba8]" />
-            <div>
-              <div className="font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
-                Marseille 3D
-              </div>
-              <div className="font-display text-base font-bold leading-none text-[#f3efe4] uppercase">
-                Départ Express & Rues
-              </div>
-            </div>
-          </button>
+          <div className="h-4 w-px bg-[#2b4558]" />
 
           <button
             type="button"
             onClick={() => window.__tarpin?.exportPostcard()}
             title="Exporter une carte postale Marseille 1200×630 PNG"
-            className="pointer-events-auto flex items-center gap-1.5 rounded border border-[#2b4558] bg-[#091118]/95 px-3 py-2.5 font-osd text-xs uppercase tracking-wider text-[#f3efe4] transition hover:border-[#ff7a1a] hover:text-[#ff7a1a]"
+            className="pointer-events-auto flex items-center gap-1.5 rounded px-2.5 py-1.5 font-osd text-xs uppercase tracking-wider text-[#9fb2bf] transition hover:bg-[#142736] hover:text-[#ff7a1a]"
           >
-            <Camera className="h-4 w-4" />
+            <Camera className="h-3.5 w-3.5 shrink-0" />
             <span>Carte</span>
           </button>
         </div>
@@ -916,135 +883,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Desktop Bottom-Right Quick-Drop Spotlight Card (when still in Bureau test) */}
-      {showMenuWidgets && modal === 'none' && gameState && !gameState.city && !spotlightDismissed && (
-        <div className="pointer-events-auto fixed right-5 bottom-5 z-30 hidden w-[420px] max-w-[calc(100vw-505px)] rounded border border-[#2b4558] bg-[#091118]/95 p-4 text-[#f3efe4] shadow-2xl md:block">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="font-osd text-[11px] uppercase tracking-[0.12em] text-[#ff7a1a]">
-                Décollage instantané · 20 km²
-              </div>
-              <h2 className="font-display text-2xl font-black leading-tight uppercase">
-                Plongez directement dans Marseille
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSpotlightDismissed(true)}
-              aria-label="Masquer cet encart"
-              className="rounded border border-transparent p-1 text-[#9fb2bf] hover:border-[#2b4558] hover:text-[#f3efe4]"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
 
-          <div className="relative mt-3">
-            <div className="flex items-center rounded border border-[#2b4558] bg-[#142736] px-2.5 py-1.5 focus-within:border-[#ff7a1a]">
-              <Search className="mr-2 h-4 w-4 shrink-0 text-[#9fb2bf]" />
-              <input
-                type="search"
-                value={streetQuery}
-                onChange={(e) => setStreetQuery(e.target.value)}
-                onKeyDown={(e) => e.stopPropagation()}
-                onKeyUp={(e) => e.stopPropagation()}
-                placeholder="Cherche ta rue (Canebière, Corniche, Panier…)"
-                className="w-full bg-transparent font-body text-sm text-[#f3efe4] placeholder-[#9fb2bf] focus:outline-none"
-              />
-            </div>
-            {streetMatches.length > 0 && (
-              <ul className="mt-1.5 max-h-44 overflow-y-auto rounded border border-[#2b4558] bg-[#0c1822]">
-                {streetMatches.map((st) => (
-                  <li key={`${st.n}-${st.x}-${st.z}`}>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleLaunchSpot({
-                          id: st.n,
-                          level: 'global',
-                          x: st.x,
-                          z: st.z,
-                        })
-                      }
-                      className="flex w-full items-center justify-between border-b border-[#2b4558]/60 px-3 py-2 text-left text-sm hover:bg-[#142736]"
-                    >
-                      <span className="font-medium text-[#f3efe4]">{st.n}</span>
-                      <span className="font-osd text-[11px] uppercase text-[#ff7a1a]">
-                        {st.district} →
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {CURATED_SPOTS.slice(0, 3).map((spot) => (
-              <button
-                key={spot.id}
-                type="button"
-                onClick={() =>
-                  handleLaunchSpot({
-                    id: spot.id,
-                    level: spot.level,
-                    lieu: spot.lieu,
-                    ambiance: spot.ambiance,
-                  })
-                }
-                className="group relative overflow-hidden rounded border border-[#2b4558] bg-[#142736] text-left transition hover:border-[#ff7a1a]"
-              >
-                <img
-                  src={spot.image}
-                  alt={spot.title}
-                  className="h-20 w-full object-cover transition duration-300 group-hover:scale-105"
-                />
-                <div className="bg-[#091118]/95 px-2 py-1.5">
-                  <div className="truncate font-display text-sm font-bold uppercase text-[#f3efe4]">
-                    {spot.title}
-                  </div>
-                  <div className="font-osd text-[10px] uppercase text-[#ff7a1a]">
-                    {spot.badge}
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                handleLaunchSpot({
-                  id: 'rue-italie',
-                  level: 'marseille',
-                  ambiance: 'doree',
-                })
-              }
-              className="flex items-center gap-1.5 rounded border border-[#2b4558] bg-[#142736] px-2.5 py-1.5 font-osd text-xs uppercase text-[#9fb2bf] hover:border-[#86dba8] hover:text-[#86dba8]"
-            >
-              <Zap className="h-3.5 w-3.5" />
-              <span>9 Mo</span>
-            </button>
-            <button
-              type="button"
-              disabled={!!launchingId}
-              onClick={() => handleLaunchGrandTour({ craft: 'quad', withRivals: 2, ambiance: 'doree' })}
-              className="flex items-center gap-1.5 rounded border border-[#86dba8] bg-[#142736] px-3 py-1.5 font-osd text-xs font-bold uppercase tracking-wider text-[#86dba8] hover:bg-[#86dba8] hover:text-[#091118]"
-            >
-              <Flag className="h-3.5 w-3.5" />
-              <span>Grand Tour (24 portes)</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleLaunchDaily}
-              className="flex items-center gap-1.5 rounded bg-[#ff7a1a] px-3 py-1.5 font-osd text-xs font-bold uppercase tracking-wider text-[#091118] hover:bg-[#ff9447]"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              <span>Défi du Jour</span>
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* MODAL 1: SPOTS MARSEILLE & RECHERCHE DE RUE */}
       {modal === 'spots' && (

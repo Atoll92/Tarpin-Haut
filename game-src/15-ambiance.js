@@ -8,16 +8,16 @@ const AMBIANCES = {
     cloud: [0, [1, 1, 1], [0.6, 0.7, 0.8], 0], stars: 0, exposure: 1.2, bloom: 0.14, env: 0.55, grade: { hi: [1.04, 1.0, 0.95], lo: [-0.012, 0.002, 0.026], sat: 1, con: 0.14 }, wet: 0, rain: 0, wind: 0.2, night: 0, glow: 0.22, sound: {} },
   aube: { name: 'Aube', sun: [96, 7], sunCol: 0xffb48a, sunInt: 2.6, hemi: [0xbfc8e6, 0x8f7f80, 0.75], zenith: [0.20, 0.36, 0.70], horizon: [0.98, 0.72, 0.62], fog: { col: [0.86, 0.72, 0.70], vis: 4200, low: 0.8, fall: 22 }, scatter: 1.3, rays: 0.5,
     cloud: [0.38, [1.0, 0.80, 0.72], [0.50, 0.46, 0.60], 0.006], stars: 0.0, exposure: 1.18, bloom: 0.2, env: 0.5, grade: { hi: [1.05, 0.98, 0.94], lo: [0.0, 0.004, 0.03], sat: 0.96, con: 0.12 }, wet: 0.25, rain: 0, wind: 0.15, night: 0.12, glow: 0.2, sound: { wind: 0.02, gulls: 1 } },
-  jour: { name: 'Plein jour', sun: null, sunCol: 0xfff1dc, sunInt: 4.6, hemi: [0xdfe6f2, 0x9a8f82, 0.8], zenith: [0.11, 0.30, 0.74], horizon: [0.60, 0.74, 0.93], fog: { col: [0.56, 0.68, 0.86], vis: 9000, low: 0.25, fall: 120 }, scatter: 0.35, rays: 0.12,
-    cloud: [0.22, [1.0, 1.0, 1.0], [0.62, 0.68, 0.80], 0.004], stars: 0, exposure: 1.2, bloom: 0.14, env: 0.55, grade: { hi: [1.04, 1.0, 0.95], lo: [-0.012, 0.002, 0.026], sat: 1.04, con: 0.14 }, wet: 0, rain: 0, wind: 0.22, night: 0, glow: 0.22, sound: { cicadas: 0.5, gulls: 1 } },
-  mistral: { name: 'Mistral', sun: [222, 44], sunCol: 0xfff4e2, sunInt: 5.2, hemi: [0xd4e2ff, 0x9a8f82, 0.8], zenith: [0.05, 0.22, 0.70], horizon: [0.50, 0.70, 0.96], fog: { col: [0.52, 0.68, 0.92], vis: 30000, low: 0.05, fall: 200 }, scatter: 0.2, rays: 0.05,
-    cloud: [0.05, [1.0, 1.0, 1.0], [0.7, 0.75, 0.85], 0.03], stars: 0, exposure: 1.24, bloom: 0.12, env: 0.6, grade: { hi: [1.02, 1.0, 0.98], lo: [-0.02, 0.0, 0.04], sat: 1.14, con: 0.2 }, wet: 0, rain: 0, wind: 1.0, night: 0, glow: 0.22, dust: 1, sound: { wind: 0.5, gulls: 0.6 } },
-  doree: { name: 'Heure dorée', sun: [263, 10.5], sunCol: 0xffa862, sunInt: 4.6, hemi: [0xe4d6d8, 0xb08a6c, 0.85], zenith: [0.13, 0.26, 0.62], horizon: [1.0, 0.62, 0.36], fog: { col: [0.92, 0.62, 0.42], vis: 7500, low: 0.3, fall: 40 }, scatter: 1.5, rays: 0.8,
-    cloud: [0.3, [1.0, 0.70, 0.46], [0.46, 0.36, 0.50], 0.005], stars: 0, exposure: 1.22, bloom: 0.24, env: 0.42, grade: { hi: [1.07, 0.99, 0.9], lo: [-0.01, 0.0, 0.045], sat: 1.08, con: 0.16 }, wet: 0, rain: 0, wind: 0.3, night: 0.1, glow: 0.2, sound: { cicadas: 0.3, gulls: 1 } },
-  orage: { name: 'Orage', sun: [205, 48], sunCol: 0xb9c4d6, sunInt: 0.7, hemi: [0xaab6c8, 0x6f7078, 1.0], zenith: [0.22, 0.25, 0.31], horizon: [0.45, 0.49, 0.55], fog: { col: [0.42, 0.46, 0.52], vis: 1500, low: 0.5, fall: 60 }, scatter: 0.1, rays: 0,
-    cloud: [1.0, [0.52, 0.55, 0.60], [0.16, 0.18, 0.23], 0.022], stars: 0, exposure: 1.05, bloom: 0.2, env: 0.5, grade: { hi: [0.97, 1.0, 1.04], lo: [0.0, 0.006, 0.02], sat: 0.8, con: 0.18 }, wet: 1, rain: 1, wind: 0.75, night: 0.35, glow: 0.3, storm: 1, sound: { rain: 0.5, wind: 0.25 } },
-  nuit: { name: 'Nuit', sun: [148, 38], sunCol: 0x9db4ff, sunInt: 0.95, hemi: [0x4a5c9a, 0x7a5236, 0.95], zenith: [0.006, 0.012, 0.04], horizon: [0.05, 0.065, 0.14], fog: { col: [0.05, 0.06, 0.12], vis: 6000, low: 0.4, fall: 50 }, scatter: 0.25, rays: 0,
-    cloud: [0.2, [0.12, 0.14, 0.24], [0.02, 0.025, 0.06], 0.004], stars: 1, exposure: 1.22, bloom: 0.5, env: 0.6, grade: { hi: [1.0, 0.99, 1.02], lo: [-0.004, 0.004, 0.03], sat: 1.0, con: 0.14 }, wet: 0.15, rain: 0, wind: 0.2, night: 1, glow: 0.06, sound: { crickets: 0.5 } },
+  jour: { name: 'Plein jour', sun: null, sunCol: 0xfff3df, sunInt: 4.8, hemi: [0xdce7f8, 0xa29382, 0.84], zenith: [0.09, 0.28, 0.76], horizon: [0.62, 0.77, 0.96], fog: { col: [0.56, 0.70, 0.88], vis: 9800, low: 0.22, fall: 120 }, scatter: 0.42, rays: 0.16,
+    cloud: [0.22, [1.0, 1.0, 1.0], [0.60, 0.68, 0.82], 0.004], stars: 0, exposure: 1.22, bloom: 0.16, env: 0.58, grade: { hi: [1.05, 1.01, 0.95], lo: [-0.012, 0.003, 0.028], sat: 1.08, con: 0.16 }, wet: 0, rain: 0, wind: 0.22, night: 0, glow: 0.22, sound: { cicadas: 0.5, gulls: 1 } },
+  mistral: { name: 'Mistral', sun: [222, 44], sunCol: 0xfff6e6, sunInt: 5.3, hemi: [0xcfe2ff, 0x9c9082, 0.84], zenith: [0.04, 0.20, 0.74], horizon: [0.50, 0.72, 0.98], fog: { col: [0.50, 0.69, 0.94], vis: 32000, low: 0.04, fall: 200 }, scatter: 0.24, rays: 0.08,
+    cloud: [0.06, [1.0, 1.0, 1.0], [0.68, 0.75, 0.88], 0.03], stars: 0, exposure: 1.25, bloom: 0.14, env: 0.62, grade: { hi: [1.03, 1.01, 0.98], lo: [-0.018, 0.002, 0.042], sat: 1.16, con: 0.20 }, wet: 0, rain: 0, wind: 1.0, night: 0, glow: 0.22, dust: 1, sound: { wind: 0.5, gulls: 0.6 } },
+  doree: { name: 'Heure dorée', sun: [263, 10.5], sunCol: 0xffac64, sunInt: 4.85, hemi: [0xe8d4d6, 0xb68b6a, 0.88], zenith: [0.11, 0.24, 0.64], horizon: [1.0, 0.61, 0.34], fog: { col: [0.94, 0.63, 0.42], vis: 8200, low: 0.28, fall: 42 }, scatter: 1.65, rays: 0.92,
+    cloud: [0.30, [1.0, 0.74, 0.48], [0.44, 0.34, 0.52], 0.005], stars: 0, exposure: 1.24, bloom: 0.26, env: 0.46, grade: { hi: [1.08, 0.99, 0.90], lo: [-0.010, 0.001, 0.048], sat: 1.12, con: 0.18 }, wet: 0, rain: 0, wind: 0.3, night: 0.1, glow: 0.22, sound: { cicadas: 0.3, gulls: 1 } },
+  orage: { name: 'Orage', sun: [205, 48], sunCol: 0xb9c4d6, sunInt: 0.75, hemi: [0xaab6c8, 0x6f7078, 1.02], zenith: [0.20, 0.24, 0.31], horizon: [0.44, 0.49, 0.56], fog: { col: [0.42, 0.46, 0.53], vis: 1600, low: 0.5, fall: 60 }, scatter: 0.12, rays: 0,
+    cloud: [1.0, [0.54, 0.57, 0.62], [0.15, 0.17, 0.23], 0.022], stars: 0, exposure: 1.08, bloom: 0.22, env: 0.52, grade: { hi: [0.97, 1.0, 1.05], lo: [0.0, 0.006, 0.024], sat: 0.84, con: 0.19 }, wet: 1, rain: 1, wind: 0.75, night: 0.35, glow: 0.3, storm: 1, sound: { rain: 0.5, wind: 0.25 } },
+  nuit: { name: 'Nuit', sun: [148, 38], sunCol: 0x9db4ff, sunInt: 0.98, hemi: [0x4a5c9a, 0x7a5236, 0.95], zenith: [0.006, 0.014, 0.045], horizon: [0.055, 0.072, 0.155], fog: { col: [0.05, 0.065, 0.13], vis: 6400, low: 0.4, fall: 50 }, scatter: 0.28, rays: 0,
+    cloud: [0.2, [0.14, 0.16, 0.28], [0.02, 0.025, 0.065], 0.004], stars: 1, exposure: 1.24, bloom: 0.52, env: 0.62, grade: { hi: [1.02, 0.99, 1.03], lo: [-0.004, 0.005, 0.034], sat: 1.04, con: 0.16 }, wet: 0.15, rain: 0, wind: 0.2, night: 1, glow: 0.06, sound: { crickets: 0.5 } },
 };
 const AMB_ORDER = ['doree', 'jour', 'mistral', 'aube', 'orage', 'nuit'], AMB_ODDS = { doree: 3, jour: 2, mistral: 2, aube: 1.5, orage: 1.5, nuit: 1.5 };
 const amb = { id: 'doree', uni: { uTime: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 }, uWind: { value: 0.3 }, uWindDir: { value: new THREE.Vector2(0.55, 0.83) }, uFlash: { value: 0 } },
@@ -36,18 +36,22 @@ function ambSkyMaterial() {
       float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y); }
       float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + vec2(17.0, 9.0); a *= 0.5; } return s * 1.04; }
       void main(){ vec3 d = normalize(vD); float h = max(d.y, 0.0), s = max(dot(d, uSun), 0.0);
-        vec3 c = mix(uHorizon, uZenith, pow(h, 0.5));
-        c += uSunCol * pow(s, 5.0) * 0.22 * (1.0 - h) * uDisc;                                 // the horizon warms towards the sun
+        // Physically-inspired Rayleigh gradient + warm Mie horizon band toward the sun
+        vec3 c = mix(uHorizon, uZenith, pow(h, 0.46));
+        float horizonBelt = exp(-h * 7.5);
+        c += uSunCol * (pow(s, 4.0) * 0.28 + pow(s, 14.0) * 0.22) * horizonBelt * uDisc;
         if (uStars > 0.0) {
           vec3 q = d * 260.0, cell = floor(q); float r = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453), tw = 0.7 + 0.3 * sin(uTime * 3.0 + r * 40.0);
-          c += vec3(0.9, 0.95, 1.0) * smoothstep(0.32, 0.0, length(fract(q) - 0.5)) * step(0.982, r) * tw * uStars * smoothstep(0.02, 0.3, d.y) * 1.4;
-          c += vec3(0.95, 0.97, 1.0) * (smoothstep(0.99955, 0.9997, s) * 2.2 + pow(s, 260.0) * 0.3) * uStars;          // the moon stands where the light comes from
+          c += vec3(0.9, 0.95, 1.0) * smoothstep(0.32, 0.0, length(fract(q) - 0.5)) * step(0.982, r) * tw * uStars * smoothstep(0.02, 0.3, d.y) * 1.45;
+          c += vec3(0.95, 0.97, 1.0) * (smoothstep(0.99955, 0.9997, s) * 2.4 + pow(s, 240.0) * 0.34) * uStars;
         }
-        c += uSunCol * (pow(s, 900.0) * 30.0 + pow(s, 40.0) * 0.5 + pow(s, 6.0) * 0.16) * uDisc;
+        c += uSunCol * (pow(s, 950.0) * 32.0 + pow(s, 44.0) * 0.55 + pow(s, 6.0) * 0.18) * uDisc;
         if (uCloud > 0.01 && d.y > 0.0) {
-          vec2 p = d.xz / (d.y + 0.13) * 1.5 + uTime * uCloudSpeed * vec2(0.9, 0.35); float n = fbm(p) * 0.72 + vn(p * 5.3 + 3.1) * 0.19 + vn(p * 11.0 + 7.0) * 0.09, t = mix(0.74, 0.2, uCloud);
+          vec2 p = d.xz / (d.y + 0.13) * 1.5 + uTime * uCloudSpeed * vec2(0.9, 0.35);
+          float n = fbm(p) * 0.72 + vn(p * 5.3 + 3.1) * 0.19 + vn(p * 11.0 + 7.0) * 0.09, t = mix(0.74, 0.2, uCloud);
           float dens = smoothstep(t, t + 0.2, n) * smoothstep(0.0, 0.11, d.y), thick = smoothstep(t + 0.06, t + 0.42, n);
-          vec3 cc = mix(uCloudCol, uCloudShade, thick) + uSunCol * pow(s, 9.0) * (1.0 - thick) * 0.7 * uDisc + vec3(0.9, 0.93, 1.0) * uFlash * (0.5 + n);
+          float silver = pow(s, 10.0) * (1.0 - thick * 0.78) * 0.85 * uDisc;
+          vec3 cc = mix(uCloudCol, uCloudShade, thick) + uSunCol * silver + vec3(0.9, 0.93, 1.0) * uFlash * (0.5 + n);
           c = mix(c, cc, dens);
         }
         c = mix(c, uHorizon * 0.92, smoothstep(0.0, -0.06, d.y));
