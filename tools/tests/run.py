@@ -1,6 +1,21 @@
-import sys, asyncio, pathlib, mimetypes, json
+import sys, asyncio, pathlib, mimetypes, json, os
 from playwright.async_api import async_playwright
-import os; ROOT = pathlib.Path(os.environ.get('ROOT', '/home/claude/drone'));      # ROOT=/path/to/dist to test the React shell LIBS = pathlib.Path('/home/claude/libs/node_modules')
+# Paths: everything is relative to the repository, so the tests run the same on a Mac and on Linux.
+#   TARPIN_TEST  the test folder (default <repo>/.test, ignored by git; `tools/tests/prepare.sh` fills it)
+#   ROOT         what is served as http://game.test/ (default $TARPIN_TEST/drone; ROOT=<repo>/dist to test the React shell)
+#   OUT          where the scripts' pictures and files go (default $TARPIN_TEST/out); the scripts still say
+#                /home/claude/test (the old sandbox): that text is replaced by OUT before a script runs
+#   LIBS         node_modules that answer cdn.jsdelivr.net/npm/... (default <repo>/node_modules)
+#   CHROME       unset: Playwright's own Chromium; `chrome`: the Google Chrome installed; or a path to a browser
+#   GL           unset or `soft`: software renderer (SwiftShader, as the game's IS_SOFTWARE_GL guard expects);
+#                `gpu`: the machine's own GPU (Metal on a Mac), faster and closer to what a player sees
+#   HEADED=1     show the browser window
+#   CHROME_ARGS  more flags, e.g. --auto-accept-this-tab-capture for k48
+REPO = pathlib.Path(__file__).resolve().parents[2]
+TEST = pathlib.Path(os.environ.get('TARPIN_TEST', REPO / '.test'))
+ROOT = pathlib.Path(os.environ.get('ROOT', TEST / 'drone'))
+OUT = pathlib.Path(os.environ.get('OUT', TEST / 'out')); OUT.mkdir(parents=True, exist_ok=True)
+LIBS = pathlib.Path(os.environ.get('LIBS', REPO / 'node_modules'))
 async def handler(route):
     url = route.request.url
     if url.startswith('http://game.test/'):
@@ -17,9 +32,21 @@ async def handler(route):
         if p.exists(): return await route.fulfill(path=str(p), content_type='text/javascript')
         print('MISSING', url); return await route.abort()
     return await route.abort()
+def launch_opts():
+    gl = os.environ.get('GL', 'soft')
+    args = ['--no-sandbox', '--ignore-gpu-blocklist', '--enable-webgl', '--unsafely-treat-insecure-origin-as-secure=http://game.test']
+    if gl == 'gpu': args += ['--enable-gpu'] + (['--use-angle=metal'] if sys.platform == 'darwin' else [])
+    else: args += ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+    o = {'args': args + os.environ.get('CHROME_ARGS', '').split(), 'headless': not os.environ.get('HEADED')}
+    c = os.environ.get('CHROME')
+    if c == 'chrome': o['channel'] = 'chrome'
+    elif c: o['executable_path'] = c
+    return o
 async def main(script):
+    if not (ROOT / 'index.html').exists() and not (ROOT / 'play.html').exists():
+        sys.exit(f'nothing to serve in {ROOT}: run tools/tests/prepare.sh first')
     async with async_playwright() as pw:
-        b = await pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=(['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--enable-webgl','--unsafely-treat-insecure-origin-as-secure=http://game.test'] + os.environ.get('CHROME_ARGS', '').split()))      # CHROME_ARGS: more flags, e.g. --auto-accept-this-tab-capture for k48
+        b = await pw.chromium.launch(**launch_opts())
         ctx = await b.new_context(viewport={'width':1280,'height':720})
         page = await ctx.new_page()
         logs = []
@@ -28,9 +55,9 @@ async def main(script):
         await page.route('**/*', handler)
         await page.goto('http://game.test/index.html')
         await page.wait_for_timeout(2500)
-        ns = {'page': page, 'logs': logs, 'asyncio': asyncio}
+        ns = {'page': page, 'logs': logs, 'asyncio': asyncio, 'OUT': str(OUT)}
         exec('async def _s(page, logs):\n' + '\n'.join('    ' + l for l in script.splitlines()), ns)
         await ns['_s'](page, logs)
         print('--- logs'); [print(l[:400]) for l in logs[:30]]
         await b.close()
-asyncio.run(main(open(sys.argv[1]).read()))
+asyncio.run(main(open(sys.argv[1]).read().replace('/home/claude/test', str(OUT))))

@@ -11,3 +11,5 @@ coverage/
 data/viral-store.json*
 jeu-seul.html
 __pycache__/
+.test/
+.venv/
