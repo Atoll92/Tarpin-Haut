@@ -230,6 +230,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
    spreading at the foot like a skirt, thin uprights that follow the curve; grey-blue glass by day, floors lit a cold white at night. */
 const FAR_TOWERS = { global: [{ x: -1100, z: -1878, h: 147, yaw: 0.3 }] };
 function farTower(D, G, S) {
+  ilesSink(D);                                                                                                            // the islands' sea (42-iles.js)
   const list = FAR_TOWERS[D.head.id], C = D.head.ctx; if (!list || !C) return;
   for (const T of list) {
     const m = C.n, col = Math.floor((T.x + C.half) / C.cs), row = Math.floor((T.z + C.half) / C.cs), ring = []; if (col < 4 || row < 4 || col > m - 5 || row > m - 5) continue;
