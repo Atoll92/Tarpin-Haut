@@ -7985,7 +7985,7 @@ function ecranFrame(dt) { fosdFrame(dt); miniFrame(dt); }
      roof were read on a satellite view (looked at, not copied): from the north end, the stage wall, the gymnasium some 45 m in, the lifts and
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
-const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815] }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140] } };
+const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815] }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140] }, 'global-c2': { orient: [1716, 1717] } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
   for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
@@ -7998,6 +7998,7 @@ function colinExtras(D, G, S, Bs, segs) {
   if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) colinRadieuse(G, S, b, segs); }
   if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinNDMont(G, S, b, segs); }
   if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); }
+  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); }
   if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); }
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
@@ -8187,6 +8188,59 @@ function colinGare(G, S, b, shed, hon, segs) {
     for (let k = 0; k <= ribs; k++) { const s = s0 + k * L / ribs; p3.set((o[0] + ax[0] * s + pr[0] * tc) * u, top + 0.05 * u, -(o[1] + ax[1] * s + pr[1] * tc) * u); m4.compose(p3, q, one); im.setMatrixAt(k, m4); }
     p3.set(cx * u, top + 1.5 * u, -cy * u); m4.compose(p3, q, new V3(L / 0.16, 1, 0.3 / (W + 0.4))); im.setMatrixAt(ribs + 1, m4); im.userData.noAO = true; G.add(im);                                                        // the ridge beam
     segs.push([(o[0] + ax[0] * s0 + pr[0] * tc) * u, -(o[1] + ax[1] * s0 + pr[1] * tc) * u, (o[0] + ax[0] * s1 + pr[0] * tc) * u, -(o[1] + ax[1] * s1 + pr[1] * tc) * u, top - 4 * u, top + 1.5 * u, (W / 2) * u]); }
+}
+
+/* ------------------------------------------------------------------ the monument to the Armée d'Orient, corniche Kennedy, 2 December 2026
+   Gaston Castel's « portique en plein ciel » (1927) on its terrace over the sea, near the Vallon des Auffes. The pack held it as two plain blocks
+   of 6 m (the two piers, buildings 1716 and 1717 of global-c2, opened in the pack so that they are neither drawn nor solid); the LiDAR gives the
+   arch some 14.4 m over the terrace at the end away from the sea. After the Panoramax panoramas taken round it (GoPro Max, April 2025; looked
+   at): a massive arch of grey granite, a round opening with steps rising through it, on each side a block carrying the years (1915, 1916 on
+   the sea side, 1917, 1918 above) on which a small figure stands, and in front of them, falling towards the sea, two long sloping buttresses.
+   The crescent and star at the top of the arch, on the side of the sea. The figures are left out; the palms of the intrados too. */
+function colinOrient(G, S, bA, bB, segs) {
+  const u = 1 / S, obb = (R) => { let len = 0, th = 0; for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length], d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d > len) { len = d; th = Math.atan2(q[1] - p[1], q[0] - p[0]); } } return th; };
+  let th = obb(bA.rings[0]); const ax = [Math.cos(th), Math.sin(th)]; if (ax[0] < 0) { ax[0] = -ax[0]; ax[1] = -ax[1]; }              // along the piers, towards the land (east): the arch stands at that end
+  const aw = [-ax[1], ax[0]], pts = [...bA.rings[0], ...bB.rings[0]], cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+  const sv = (p) => ((p[0] - cx) * ax[0] + (p[1] - cz) * ax[1]) * S, wv = (p) => ((p[0] - cx) * aw[0] + (p[1] - cz) * aw[1]) * S;
+  const s0 = Math.min(...pts.map(sv)), s1 = Math.max(...pts.map(sv)), wA = bA.rings[0].map(wv), wB = bB.rings[0].map(wv);
+  const [lo, hi] = Math.max(...wA) < Math.max(...wB) ? [wA, wB] : [wB, wA], W0 = Math.min(...lo), W1 = Math.max(...hi), g0 = Math.max(...lo), g1 = Math.min(...hi);
+  const gm = (g0 + g1) / 2, gap = Math.max(4.4, g1 - g0), y0 = Math.min(bA.base, bB.base), yaw = Math.atan2(-ax[1], ax[0]);        // the frame turns +X onto the piers' axis
+  const at = (s, w, h) => new V3(cx + (ax[0] * s + aw[0] * w) * u, y0 + h * u, cz + (ax[1] * s + aw[1] * w) * u);
+  const c = newCanvas(512, 512), x = c.getContext('2d'); x.fillStyle = '#b3b0a7'; x.fillRect(0, 0, 512, 512);                     // grey granite in courses of some 60 cm, each block its own shade
+  for (let r = 0; r < 512; r += 32) for (let k = -(r / 32 % 2) * 40; k < 512; k += 80) { const v = 160 + Math.floor(Math.random() * 30); x.fillStyle = `rgb(${v},${v - 2},${v - 8})`; x.fillRect(k + 1, r + 1, 78, 30); }
+  for (let i = 0; i < 9000; i++) { const v = 120 + Math.random() * 90 | 0; x.fillStyle = `rgba(${v},${v},${v - 6},0.35)`; x.fillRect(Math.random() * 512, Math.random() * 512, 1.5, 1.5); }
+  const tex = toTex(c, true, true); tex.repeat.set(1 / 5, 1 / 5); tex.anisotropy = ANISO;
+  const granite = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, color: 0xffffff }), pale = new THREE.MeshStandardMaterial({ color: 0xc9c5bb, roughness: 0.85 });
+  const place = (m, s, w, h) => { m.position.copy(at(s, w, h)); m.rotation.y = yaw; m.castShadow = true; m.receiveShadow = true; G.add(m); return m; };
+  const box = (ls, lw, lh, s, w, h, mat = granite) => place(new THREE.Mesh(new THREE.BoxGeometry(ls * u, lh * u, lw * u), mat), s, w, h + lh / 2);
+  const solid = (sa, sb, wa, wb, ha, hb) => segs.push(['obb', ...(() => { const p = at((sa + sb) / 2, (wa + wb) / 2, 0); return [p.x, p.z]; })(), y0 + ha * u, y0 + hb * u, (sb - sa) / 2 * u, (wb - wa) / 2 * u, ax[0], ax[1]]);
+  const H = 14.4, D = 5.2, sa = s1 - D, Ho = 10.6;                                                                                    // the arch: its height over the terrace, its depth, the top of its opening
+  // ---- the arch: its face cut round the opening (a round head), extruded along the piers
+  const sh = new THREE.Shape(); sh.moveTo(W0 * u, 0); sh.lineTo((W0 + 0.6) * u, H * u); sh.lineTo((W1 - 0.6) * u, H * u); sh.lineTo(W1 * u, 0); sh.lineTo((gm + gap / 2) * u, 0);
+  sh.lineTo((gm + gap / 2) * u, (Ho - gap / 2) * u); sh.absarc(gm * u, (Ho - gap / 2) * u, gap / 2 * u, 0, Math.PI, false); sh.lineTo((gm - gap / 2) * u, 0); sh.closePath();
+  const ag = new THREE.ExtrudeGeometry(sh, { depth: D * u, bevelEnabled: false }); ag.rotateY(Math.PI / 2);                     // the shape lies across the piers, its depth along them
+  const arch = new THREE.Mesh(ag, granite); arch.position.copy(at(sa, 0, 0)); arch.rotation.y = yaw; arch.castShadow = arch.receiveShadow = true; G.add(arch);
+  box(D + 0.5, W1 - W0 - 0.6, 0.5, s1 - D / 2, (W0 + W1) / 2, H, pale);                                                         // the coping
+  solid(sa, s1, W0, gm - gap / 2, 0, H); solid(sa, s1, gm + gap / 2, W1, 0, H); solid(sa, s1, gm - gap / 2, gm + gap / 2, Ho, H + 0.5);
+  // ---- the crescent and the star, high on the side of the sea
+  const cr = new THREE.Shape(); cr.absarc(0, 0, 1.1 * u, 0, Math.PI * 2, false); const hole = new THREE.Path(); hole.absarc(0.45 * u, 0.15 * u, 0.9 * u, 0, Math.PI * 2, true); cr.holes.push(hole);
+  const crg = new THREE.ExtrudeGeometry(cr, { depth: 0.25 * u, bevelEnabled: false }); crg.rotateY(-Math.PI / 2); const crm = new THREE.Mesh(crg, pale); crm.position.copy(at(sa - 0.05, gm - 0.35, H - 2.1)); crm.rotation.y = yaw; G.add(crm);
+  const st = new THREE.Shape(); for (let k = 0; k < 10; k++) { const r = (k % 2 ? 0.22 : 0.55) * u, a = k * Math.PI / 5 + Math.PI / 2; k ? st.lineTo(Math.cos(a) * r, Math.sin(a) * r) : st.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+  const stg = new THREE.ExtrudeGeometry(st, { depth: 0.25 * u, bevelEnabled: false }); stg.rotateY(-Math.PI / 2); const stm = new THREE.Mesh(stg, pale); stm.position.copy(at(sa - 0.05, gm + 0.55, H - 2.0)); stm.rotation.y = yaw; G.add(stm);
+  // ---- the blocks of the years before the arch, and the sloping buttresses falling to the sea
+  const yr = (txt) => { const k = newCanvas(512, 256), q = k.getContext('2d'); q.drawImage(c, 0, 0, 512, 256); q.fillStyle = 'rgba(70,68,62,0.55)'; q.font = 'bold 64px serif'; q.textAlign = 'center'; q.fillText(txt, 256, 62); return new THREE.MeshStandardMaterial({ map: toTex(k, true, false), roughness: 0.9 }); };
+  const DB = 2.6, sb = sa - DB, HB = 8.4;
+  for (const [w0, w1, t] of [[W0, gm - gap / 2, '1915'], [gm + gap / 2, W1, '1916']]) {
+    const mid = (w0 + w1) / 2, wd = w1 - w0, face = yr(t);
+    place(new THREE.Mesh(new THREE.BoxGeometry(DB * u, HB * u, wd * u), [granite, face, granite, granite, granite, granite]), sb + DB / 2, mid, HB / 2);          // the face towards the sea carries the year
+    box(DB + 0.4, wd + 0.3, 0.45, sb + DB / 2, mid, HB, pale); solid(sb, sa, w0, w1, 0, HB + 0.45);
+    const L = sb - s0, wg = new THREE.Shape(); wg.moveTo(0, 0); wg.lineTo(L * u, 0); wg.lineTo(L * u, (HB - 2.6) * u); wg.lineTo(0, 0.7 * u); wg.closePath();       // the buttress: a wedge, low at the sea, high against the block
+    const wgg = new THREE.ExtrudeGeometry(wg, { depth: (wd - 0.4) * u, bevelEnabled: false }); const wm = new THREE.Mesh(wgg, granite); wm.position.copy(at(s0, w0 + 0.2, 0)); wm.rotation.y = yaw; wm.castShadow = wm.receiveShadow = true; G.add(wm);
+    for (let k = 0; k < 4; k++) { const a0 = s0 + L * k / 4, a1 = s0 + L * (k + 1) / 4; solid(a0, a1, w0 + 0.2, w1 - 0.2, 0, 0.7 + (HB - 3.3) * (k + 1) / 4); }
+  }
+  // ---- the steps rising through the arch from the terrace
+  const NS = 12, top = 1.8; for (let k = 0; k < NS; k++) { const a0 = s0 + (sa + 1 - s0) * k / NS; box(sa + 1 - a0, gap, top / NS, (a0 + sa + 1) / 2, gm, top * k / NS, pale); }
+  solid(s0, s1, gm - gap / 2, gm + gap / 2, 0, top * 0.5);
 }
 
 /* === 41-ia.js === */
