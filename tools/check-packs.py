@@ -12,6 +12,8 @@ for man in sorted(glob.glob(os.path.join(sys.argv[1] if len(sys.argv) > 1 else '
             assert len(b) == p['size'] and len(buf) == p['offset'], f"{p['file']}: {len(b)} bytes at {len(buf)}, the manifest says {p['size']} at {p['offset']}"
             buf += b
         assert len(buf) == m['total'], f'{len(buf)} bytes in all, the manifest says {m["total"]}'
-        gzip.decompress(bytes(buf)); print('ok  ', d, len(buf))
+        gzip.decompress(bytes(buf))
+        import hashlib; assert m.get('v') == hashlib.sha256(bytes(buf)).hexdigest()[:12], f"version {m.get('v')} is not that of the parts: run tools/split-pack.py again"
+        print('ok  ', d, len(buf), m['v'])
     except Exception as e: bad += 1; print('BAD ', d, e)
 sys.exit(1 if bad else 0)

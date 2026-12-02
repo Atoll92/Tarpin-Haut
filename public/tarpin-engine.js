@@ -2217,14 +2217,14 @@ async function loadCityData(which = 'marseille', activate = true) {
     };
     let loadedSplit = false;
     if (which === 'global' || which === 'bb') {
-      const mr = await fetch(`${dir}/city.pack.parts.json`);
+      const mr = await fetch(`${dir}/city.pack.parts.json`, { cache: 'no-cache' });           // always asked again: it names the version of the parts
       if (mr.ok) {
         const manifest = await mr.json();
         const total = manifest.total || 0;
         gz = new Uint8Array(total);
         let got = 0;
         await Promise.all(manifest.parts.map(async (p) => {
-          const pr = await fetch(`${dir}/${p.file}`);
+          const pr = await fetch(`${dir}/${p.file}?v=${manifest.v || manifest.total}`);       // a new map is a new address: no part of an older one comes from a cache
           if (!pr.ok) throw new Error(`${dir}/${p.file} : ${pr.status}`);
           let cursor = p.offset;
           await readStream(pr, (chunk) => {
