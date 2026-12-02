@@ -30,7 +30,7 @@ for (const k of Object.keys(sfx)) {
    The director knows the whole flight in advance, so it can put a camera where the craft is about to pass:
    tripod fly-bys, a crane, a camera waiting behind the next gate, tracking shots, an orbit, the dog's side of the story. */
 const rp = {
-  pilot: false, film: null,
+  pilot: false, film: null, view: 'auto',          // cam: 'auto' (the director cuts between shots), 'pilot' (the pilot's own camera) or one kind of shot kept
   t: 0, dur: 0, speed: 1, slow: 1, paused: false, from: 'finished', live: null, passes: [], evI: 0, shot: null, cuts: 0, lastKind: '', lost: 0, onboard: false,
   cam: new V3(), look: new V3(), dir: new V3(1, 0, 0), fov: 50, lastNext: -1, lastDog: -1, dogT: 0, crashT: -9, wasCrash: false,
 };
@@ -67,7 +67,7 @@ function startReplay() {
   game.state = 'replay'; unlockMouse(); $('menu').hidden = true; $('osd').hidden = true; $('touch').hidden = true; touchRelease(); $('replay').hidden = false; initAudio();
   $('rp-play').textContent = 'Pause'; $('rp-speed').textContent = 'Vitesse 1×'; rpPilotUi();
 }
-function stopReplay() { if (rp.film) { rpFilmStop(); return; } livReplayEnd(); rp.onboard = false; rp.pilot = false; rpPilotUi(); $('replay').hidden = true; restoreLive(rp.live); openMenu(rp.from); }
+function stopReplay() { if (rp.film) { rpFilmStop(); return; } livReplayEnd(); rp.onboard = false; rp.pilot = false; rp.view = 'auto'; rpPilotUi(); $('replay').hidden = true; restoreLive(rp.live); openMenu(rp.from); }
 function seekReplay(t, fade) {
   rp.t = clamp(t, 0, rp.dur); rp.shot = null; rp.slow = 1; rp.lastNext = -1; rp.lastDog = -1; rp.crashT = -9; rp.wasCrash = false; if (fade) fx.fade = 0;
   rp.evI = rec.events.findIndex((e) => e[0] >= rp.t); if (rp.evI < 0) rp.evI = rec.events.length;
@@ -80,7 +80,7 @@ function updateReplay(dt) {
     if (s && s.kind === 'gate' && Math.abs(rp.t - s.passT) < 0.2) slow = 0.4;
     if (dog.state === 'jump' || dog.state === 'fall') slow = 0.3;
     if (rp.t - rp.crashT < 0.5) slow = 0.35;
-    if (rp.pilot) slow = 1;                                                            // the pilot's view keeps the flight's own time
+    if (rp.view !== 'auto') slow = 1;                                                   // the pilot's view and a camera chosen keep the flight's own time
     rp.slow = damp(rp.slow, slow, 9, dt); rp.t += dt * rp.speed * rp.slow;
     if (rp.t >= rp.dur) { if (rp.film) { rp.t = rp.dur; rpFilmStop(); } else seekReplay(0, true); }
     while (rp.evI < rec.events.length && rec.events[rp.evI][0] <= rp.t) { const e = rec.events[rp.evI++]; if (e[0] > rp.t - 0.3) { if (e[1] === '@banner') { if (rp.pilot) showBanner(...e[2]); } else sfx[e[1]](e[2]); } }
@@ -185,12 +185,15 @@ function pickShot() {
   if (hunting && last !== 'dog') order.push('dog');
   const pass = rp.passes.find((p) => p.t > t + 0.7 && p.t < t + 2.8);
   if (pass && last !== 'gate' && Math.random() < 0.6) order.push('gate');
+  if (rp.view !== 'auto' && rp.view !== 'pilot') order.length = 0;                     // one kind of shot chosen: that one, the chase if it cannot be placed
   const pool = [['flyby', 2.6], ['crane', 1.1], ['side', 1.3], ['corner', 1], ['orbit', 1], ['chase', 1.2], ['lead', 1], ['onboard', 0.55]].filter((e) => e[0] !== last && !(world.city && e[0] === 'corner'));      // a city has no room corner to shoot from: the search for one cost long rays for nothing
+  if (rp.view !== 'auto' && rp.view !== 'pilot') { order.push(rp.view); pool.length = 0; }
   while (pool.length) { let r = Math.random() * pool.reduce((a, e) => a + e[1], 0), i = 0; while (i < pool.length - 1 && (r -= pool[i][1]) > 0) i++; order.push(pool.splice(i, 1)[0][0]); }
   order.push('chase');
   if (drone.vel.lengthSq() > 0.2) rp.dir.copy(drone.vel).setY(0).normalize();
   for (const k of order) {
     const s = makeShot(k, pass); if (!s) continue;
+    if (rp.view !== 'auto' && RP_HOLD.has(k)) s.dur = Infinity;                       // a moving camera chosen stays on the craft the whole flight
     rp.shot = s; rp.lastKind = k; rp.cam.copy(s.pos); rp.look.copy(drone.pos); rp.fov = s.fov; rp.lost = 0;
     $('rp-cam').textContent = `Cam ${(rp.cuts++ % 8) + 1} · ${SHOT_NAME[k]}`; return;
   }
@@ -200,9 +203,9 @@ function directReplay(dt) {
   let cut = !s || t - s.t0 > s.dur || t < s.t0;
   if (s && !cut) {
     if (s.kind !== 'onboard') { rp.lost = clearView(rp.cam, P) ? 0 : rp.lost + dt; if (rp.lost > 0.45 || (s.kind !== 'corner' && rp.cam.distanceTo(P) > 7 * rigScale())) cut = true; }
-    if (drone.state === 'crash' && s.kind !== 'impact' && t - rp.crashT < 0.1) cut = true;
-    if (hunting && s.kind !== 'dog' && t - s.t0 > 0.5) cut = true;
-    if (s.kind === 'onboard' && drone.state !== 'fly') cut = true;
+    if (rp.view === 'auto' && drone.state === 'crash' && s.kind !== 'impact' && t - rp.crashT < 0.1) cut = true;
+    if (rp.view === 'auto' && hunting && s.kind !== 'dog' && t - s.t0 > 0.5) cut = true;
+    if (s.kind === 'onboard' && drone.state !== 'fly' && rp.view === 'auto') cut = true;
     if (isCar() && s.kind === 'corner' && t - s.t0 > 2.5) cut = true;
   }
   if (cut) pickShot();
@@ -245,7 +248,7 @@ function replayKey(code) {
   else if (code === 'ArrowLeft') seekReplay(rp.t - 3);
   else if (code === 'ArrowRight') seekReplay(rp.t + 3);
   else if (code === 'KeyV') cycleReplaySpeed();
-  else if (code === 'KeyC' && !rp.film) rpSetPilot(!rp.pilot);
+  else if (code === 'KeyC' && !rp.film) { const i = RP_CAMS.findIndex((c) => c[0] === rp.view); rpSetCam(RP_CAMS[(i + 1) % RP_CAMS.length][0]); }
 }
 function toggleReplayPause() { rp.paused = !rp.paused; $('rp-play').textContent = rp.paused ? 'Lecture' : 'Pause'; }
 function cycleReplaySpeed() { rp.speed = SPEEDS[(SPEEDS.indexOf(rp.speed) + 1) % SPEEDS.length]; $('rp-speed').textContent = `Vitesse ${String(rp.speed).replace('.', ',')}×`; }
@@ -253,21 +256,25 @@ $('rp-play').addEventListener('click', toggleReplayPause);
 $('rp-speed').addEventListener('click', cycleReplaySpeed);
 $('rp-exit').addEventListener('click', stopReplay);
 
-/* ---- « Vue pilote »: the flight seen again through the pilot's own camera, with the screen he had (time, gates, pointer, mini-map, acro screen),
-   and « Filmer »: that view recorded with its sound by the browser's own capture of the tab (getDisplayMedia: Chrome and Edge on a computer ask
+/* ---- The camera of the replay, chosen in its bar (key C goes round them): « Montage auto » (the director, as before), « Vue pilote » (the flight seen
+   again through the pilot's own camera, with the screen he had: time, gates, pointer, mini-map, acro screen, banners), or one kind of shot kept
+   for the whole flight (chase, face, tracking, orbit, onboard; tripod and crane are placed again as the craft goes). « Filmer »: the view chosen recorded with its sound by the browser's own capture of the tab (getDisplayMedia: Chrome and Edge on a computer ask
    which tab to share, this one is offered first; the sound comes with « partager l'audio de l'onglet »). The replay plays once from the start at
    its own speed; the replay's bar, the buttons of the screen and the pointer are hidden while it films; Échap stops and keeps what is done. */
 const hudLive = () => game.state === 'play' || (game.state === 'replay' && rp.pilot);
+const RP_CAMS = [['auto', 'Montage auto'], ['pilot', 'Vue pilote'], ['chase', 'Poursuite'], ['lead', 'Face'], ['side', 'Travelling'], ['orbit', 'Orbite'], ['onboard', 'Embarquée'], ['flyby', 'Trépied'], ['crane', 'Grue']];
+const RP_HOLD = new Set(['chase', 'lead', 'side', 'orbit', 'onboard']);
 function rpPilotUi() {
-  const on = game.state === 'replay' && rp.pilot; $('rp-pov').setAttribute('aria-pressed', String(on)); $('rp-pov').textContent = on ? 'Vue pilote : oui' : 'Vue pilote';
+  const on = game.state === 'replay' && rp.pilot, sel = $('rp-camsel'); if (sel.value !== rp.view) sel.value = rp.view;
   $('osd').hidden = !(on || game.state === 'play'); $('osd').classList.toggle('rp-pilot', on); if (on) { $('rp-cam').textContent = 'Vue pilote'; osd.t = 0; }
   $('rp-film').hidden = !(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 }
-function rpSetPilot(on) {
-  if (game.state !== 'replay') return; rp.pilot = on; rp.shot = null; rp.onboard = false;
-  if (!on) { const L = rp.live; game.time = L ? L.game.time : game.time; seekReplay(rp.t); }
+function rpSetCam(v) {
+  if (game.state !== 'replay' || !RP_CAMS.some((c) => c[0] === v)) return; rp.view = v; rp.pilot = v === 'pilot'; rp.shot = null; rp.onboard = false;
+  if (!rp.pilot) { const L = rp.live; game.time = L ? L.game.time : game.time; seekReplay(rp.t); }
   rpPilotUi();
 }
+const rpSetPilot = (on) => rpSetCam(on ? 'pilot' : 'auto');
 async function rpFilm() {
   if (rp.film) { rpFilmStop(); return; }
   if (game.state !== 'replay' || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia || !window.MediaRecorder) { toast('Ce navigateur ne sait pas filmer l\'onglet : il faut Chrome ou Edge sur ordinateur'); return; }
@@ -284,7 +291,7 @@ async function rpFilm() {
   mr.onstop = () => rpFilmSave(rp.filmDone);
   vt.addEventListener('ended', () => { if (rp.film) rpFilmStop(); });                  // « Arrêter le partage » in the browser's own bar
   initAudio(); if (audio.ctx && audio.ctx.state === 'suspended') audio.ctx.resume();
-  rpSetPilot(true); seekReplay(0, false); $('banner').classList.remove('on'); osd.bannerT = 0; rp.paused = false; rp.speed = 1; $('rp-play').textContent = 'Pause'; $('rp-speed').textContent = 'Vitesse 1×';
+  seekReplay(0, false); rp.shot = null; $('banner').classList.remove('on'); osd.bannerT = 0; rp.paused = false; rp.speed = 1; $('rp-play').textContent = 'Pause'; $('rp-speed').textContent = 'Vitesse 1×';
   document.body.classList.add('rp-filming'); $('rp-film').textContent = 'Arrêter';
   mr.start(1000);
   if (!rp.film.sound) toast('Film sans le son : cochez « Partager l\'audio de l\'onglet » la prochaine fois');
@@ -302,6 +309,6 @@ function rpFilmSave(F) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `tarpin-haut-vol-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   toast(`Film enregistré (${ext.toUpperCase()}, ${(blob.size / 1e6).toFixed(1)} Mo${F.sound ? ', avec le son' : ', sans le son'})`);
 }
-$('rp-pov').addEventListener('click', () => rpSetPilot(!rp.pilot));
+{ const sel = $('rp-camsel'); for (const [v, t] of RP_CAMS) { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); } sel.addEventListener('change', () => { rpSetCam(sel.value); sel.blur(); }); }
 $('rp-film').addEventListener('click', rpFilm);
 $('rp-line').addEventListener('click', (e) => { const r = e.currentTarget.getBoundingClientRect(); seekReplay((e.clientX - r.left) / r.width * rp.dur); });
