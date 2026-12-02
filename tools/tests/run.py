@@ -19,7 +19,7 @@ async def handler(route):
     return await route.abort()
 async def main(script):
     async with async_playwright() as pw:
-        b = await pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--enable-webgl','--unsafely-treat-insecure-origin-as-secure=http://game.test'])
+        b = await pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=(['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--enable-webgl','--unsafely-treat-insecure-origin-as-secure=http://game.test'] + os.environ.get('CHROME_ARGS', '').split()))      # CHROME_ARGS: more flags, e.g. --auto-accept-this-tab-capture for k48
         ctx = await b.new_context(viewport={'width':1280,'height':720})
         page = await ctx.new_page()
         logs = []

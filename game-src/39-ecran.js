@@ -33,7 +33,7 @@ function fosdText(g, t, x, y, size, align = 'left', col = '#fff') {
 }
 const fosdClock = (t) => { const m = Math.floor(t / 60), s = Math.floor(t % 60), ms = Math.floor((t * 1000) % 1000); return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}:${String(ms).padStart(3, '0')}`; };
 function fosdFrame(dt) {
-  const d = drone, on = game.state === 'play' && settings.craft === 'quad' && settings.mode === 'acro' && d.state !== 'held', O = $('osd');
+  const d = drone, on = hudLive() && settings.craft === 'quad' && settings.mode === 'acro' && d.state !== 'held', O = $('osd');
   if (on !== fosd.on) { fosd.on = on; O.classList.toggle('fpv', on); $('fosd').hidden = !on; }
   if (!on) return;
   const cv = fosd.cv || (fosd.cv = $('fosd')), W = window.innerWidth, H = window.innerHeight, dpr = Math.min(1.5, window.devicePixelRatio || 1);
@@ -77,7 +77,7 @@ function miniImage() {
   return mini.img;
 }
 function miniFrame(dt) {
-  const cv = mini.cv || (mini.cv = $('minimap')), d = drone, on = settings.mini && game.state === 'play' && d.state !== 'held';
+  const cv = mini.cv || (mini.cv = $('minimap')), d = drone, on = settings.mini && hudLive() && d.state !== 'held';
   if (cv.hidden === on) { cv.hidden = !on; mini.snap = true; } if (!on) return;
   const css = cv.clientWidth || 160, dpr = Math.min(2, window.devicePixelRatio || 1), px = Math.round(css * dpr); if (cv.width !== px) { cv.width = cv.height = px; mini.g = cv.getContext('2d'); }
   const g = mini.g || (mini.g = cv.getContext('2d')), R = css / 2, unit = ecranUnit(), outdoors = world.city && !!world.groundAt;
@@ -109,7 +109,7 @@ function miniFrame(dt) {
 
 /* ---- the landing camera */
 function atterrWanted(dt) {
-  const A = atterr, d = drone; if (!settings.atterr || game.state !== 'play' || isCar() || d.state !== 'fly' || clip.on || pro.exp || cine.on) { A.on = false; return false; }
+  const A = atterr, d = drone; if (!settings.atterr || !hudLive() || isCar() || d.state !== 'fly' || clip.on || pro.exp || cine.on) { A.on = false; return false; }
   const unit = ecranUnit(), out = world.city && !!world.groundAt, sc = out ? 1 : 0.045, alt = ecranAlt() * unit, vy = d.vel.y * unit, hs = Math.hypot(d.vel.x, d.vel.z) * unit; A.h = alt;
   A.down = d.landed ? A.down + dt : 0;
   if (!A.on) { if (!d.landed && d.airT > 0.6 && ((alt < 14 * sc && vy < -0.4 * sc && hs < 7 * sc) || (alt < 4.5 * sc && hs < 3.5 * sc && vy < 0.3 * sc))) A.on = true; }

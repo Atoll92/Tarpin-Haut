@@ -1,7 +1,8 @@
 /* ------------------------------------------------------------------ flight recorder
-   Thirty times a second the craft, the dog and the course progress are written to a buffer.
+   Thirty times a second the craft, the dog, the course progress, the race clock and the pilot's own camera are written to a buffer
+   (the camera so that « Vue pilote » can show the flight again exactly as it was seen).
    Sounds are logged as events so the replay can play them back at the right moment. */
-const REC_HZ = 30, RS = 16, DOG_STATES = ['rest', 'alert', 'chase', 'crouch', 'jump', 'fall', 'land', 'hold', 'return'], CRAFT_STATES = ['fly', 'crash', 'held'];
+const REC_HZ = 30, RS = 26, DOG_STATES = ['rest', 'alert', 'chase', 'crouch', 'jump', 'fall', 'land', 'hold', 'return'], CRAFT_STATES = ['fly', 'crash', 'held'];
 const rec = { data: new Float32Array(RS * REC_HZ * 90), n: 0, t: 0, acc: 0, on: false, events: [], craft: '', world: '' };
 function recPush() {
   if ((rec.n + 1) * RS > rec.data.length) {
@@ -12,6 +13,8 @@ function recPush() {
   a[o] = d.pos.x; a[o + 1] = d.pos.y; a[o + 2] = d.pos.z; a[o + 3] = d.quat.x; a[o + 4] = d.quat.y; a[o + 5] = d.quat.z; a[o + 6] = d.quat.w;
   a[o + 7] = isCar() ? clamp(d.thrust / 8, 0, 1) : clamp(d.thrust / (G * 2.2), 0, 1); a[o + 8] = CRAFT_STATES.indexOf(d.state) + (d.landed ? 4 : 0); a[o + 9] = game.next;
   a[o + 10] = dog.pos.x; a[o + 11] = dog.pos.y; a[o + 12] = dog.pos.z; a[o + 13] = dog.heading; a[o + 14] = DOG_STATES.indexOf(dog.state); a[o + 15] = dog.speed;
+  const c = camera.position, q = camera.quaternion; a[o + 16] = c.x; a[o + 17] = c.y; a[o + 18] = c.z; a[o + 19] = q.x; a[o + 20] = q.y; a[o + 21] = q.z; a[o + 22] = q.w;
+  a[o + 23] = camera.fov; a[o + 24] = game.time; a[o + 25] = viewOf() === 'fpv' && d.state !== 'held' ? 1 : 0;
   rec.n++;
 }
 function recStart() { rec.n = 0; rec.t = 0; rec.acc = 0; rec.on = true; rec.events.length = 0; rec.craft = settings.craft; rec.world = world.name; recPush(); }
@@ -27,6 +30,7 @@ for (const k of Object.keys(sfx)) {
    The director knows the whole flight in advance, so it can put a camera where the craft is about to pass:
    tripod fly-bys, a crane, a camera waiting behind the next gate, tracking shots, an orbit, the dog's side of the story. */
 const rp = {
+  pilot: false, film: null,
   t: 0, dur: 0, speed: 1, slow: 1, paused: false, from: 'finished', live: null, passes: [], evI: 0, shot: null, cuts: 0, lastKind: '', lost: 0, onboard: false,
   cam: new V3(), look: new V3(), dir: new V3(1, 0, 0), fov: 50, lastNext: -1, lastDog: -1, dogT: 0, crashT: -9, wasCrash: false,
 };
@@ -61,9 +65,9 @@ function startReplay() {
   for (let i = 1; i < rec.n; i++) { const a = rec.data[i * RS + 9], b = rec.data[(i - 1) * RS + 9]; if (a === b + 1) rp.passes.push({ t: i / REC_HZ, idx: b }); }
   seekReplay(0, true);
   game.state = 'replay'; unlockMouse(); $('menu').hidden = true; $('osd').hidden = true; $('touch').hidden = true; touchRelease(); $('replay').hidden = false; initAudio();
-  $('rp-play').textContent = 'Pause'; $('rp-speed').textContent = 'Vitesse 1×';
+  $('rp-play').textContent = 'Pause'; $('rp-speed').textContent = 'Vitesse 1×'; rpPilotUi();
 }
-function stopReplay() { livReplayEnd(); rp.onboard = false; $('replay').hidden = true; restoreLive(rp.live); openMenu(rp.from); }
+function stopReplay() { if (rp.film) { rpFilmStop(); return; } livReplayEnd(); rp.onboard = false; rp.pilot = false; rpPilotUi(); $('replay').hidden = true; restoreLive(rp.live); openMenu(rp.from); }
 function seekReplay(t, fade) {
   rp.t = clamp(t, 0, rp.dur); rp.shot = null; rp.slow = 1; rp.lastNext = -1; rp.lastDog = -1; rp.crashT = -9; rp.wasCrash = false; if (fade) fx.fade = 0;
   rp.evI = rec.events.findIndex((e) => e[0] >= rp.t); if (rp.evI < 0) rp.evI = rec.events.length;
@@ -76,9 +80,10 @@ function updateReplay(dt) {
     if (s && s.kind === 'gate' && Math.abs(rp.t - s.passT) < 0.2) slow = 0.4;
     if (dog.state === 'jump' || dog.state === 'fall') slow = 0.3;
     if (rp.t - rp.crashT < 0.5) slow = 0.35;
+    if (rp.pilot) slow = 1;                                                            // the pilot's view keeps the flight's own time
     rp.slow = damp(rp.slow, slow, 9, dt); rp.t += dt * rp.speed * rp.slow;
-    if (rp.t >= rp.dur) { seekReplay(0, true); }
-    while (rp.evI < rec.events.length && rec.events[rp.evI][0] <= rp.t) { const e = rec.events[rp.evI++]; if (e[0] > rp.t - 0.3) sfx[e[1]](e[2]); }
+    if (rp.t >= rp.dur) { if (rp.film) { rp.t = rp.dur; rpFilmStop(); } else seekReplay(0, true); }
+    while (rp.evI < rec.events.length && rec.events[rp.evI][0] <= rp.t) { const e = rec.events[rp.evI++]; if (e[0] > rp.t - 0.3) { if (e[1] === '@banner') { if (rp.pilot) showBanner(...e[2]); } else sfx[e[1]](e[2]); } }
   }
   // ---- put the world in its recorded state
   const f = clamp(rp.t * REC_HZ, 0, rec.n - 1), i = Math.min(rec.n - 2, Math.floor(f)), a = rec.data, o = i * RS, p = o + RS, d = drone;
@@ -94,7 +99,7 @@ function updateReplay(dt) {
   dog.pos.set(lerp(a[o + 10], a[p + 10], k), lerp(a[o + 11], a[p + 11], k), lerp(a[o + 12], a[p + 12], k));
   let dh = a[p + 13] - a[o + 13]; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); dog.heading = a[o + 13] + dh * k; dog.speed = playing ? lerp(a[o + 15], a[p + 15], k) * rp.slow * rp.speed : 0;
   const ds = a[o + 14]; if (ds !== rp.lastDog) { dog.state = DOG_STATES[ds] || 'rest'; rp.dogT = 0; rp.lastDog = ds; } else rp.dogT += dt * rp.slow; dog.t = rp.dogT;
-  directReplay(dt);
+  if (rp.pilot) { game.time = lerp(a[o + 24], a[p + 24], k); rp.onboard = a[k < 0.5 ? o + 25 : p + 25] > 0.5; } else directReplay(dt);
   $('rp-fill').style.width = `${(rp.t / rp.dur * 100).toFixed(2)}%`;
   const mm = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`; $('rp-time').textContent = `${mm(rp.t)} / ${mm(rp.dur)}`;
 }
@@ -203,6 +208,13 @@ function directReplay(dt) {
   if (cut) pickShot();
 }
 function replayCamera(dt) {
+  if (rp.pilot) {                                                                      // the pilot's own camera, as it was during the flight
+    const f = clamp(rp.t * REC_HZ, 0, rec.n - 1), i = Math.min(rec.n - 2, Math.floor(f)), a = rec.data, o = i * RS, p = o + RS;
+    let k = f - i; if (Math.hypot(a[p + 16] - a[o + 16], a[p + 17] - a[o + 17], a[p + 18] - a[o + 18]) > 0.6) k = k < 0.5 ? 0 : 1;
+    camera.position.set(lerp(a[o + 16], a[p + 16], k), lerp(a[o + 17], a[p + 17], k), lerp(a[o + 18], a[p + 18], k));
+    camera.quaternion.copy(_rq.set(a[o + 19], a[o + 20], a[o + 21], a[o + 22])).slerp(_rq2.set(a[p + 19], a[p + 20], a[p + 21], a[p + 22]), k);
+    setFov(lerp(a[o + 23], a[p + 23], k)); camPos.copy(camera.position); return;
+  }
   if (livReplayCam()) return;                                                          // a long throw seen again: the camera by the customer's door
   const s = rp.shot; if (!s) return; const P = drone.pos, V = drone.vel, now = performance.now() * 0.001, tl = rp.t - s.t0;
   rp.onboard = s.kind === 'onboard';
@@ -233,10 +245,63 @@ function replayKey(code) {
   else if (code === 'ArrowLeft') seekReplay(rp.t - 3);
   else if (code === 'ArrowRight') seekReplay(rp.t + 3);
   else if (code === 'KeyV') cycleReplaySpeed();
+  else if (code === 'KeyC' && !rp.film) rpSetPilot(!rp.pilot);
 }
 function toggleReplayPause() { rp.paused = !rp.paused; $('rp-play').textContent = rp.paused ? 'Lecture' : 'Pause'; }
 function cycleReplaySpeed() { rp.speed = SPEEDS[(SPEEDS.indexOf(rp.speed) + 1) % SPEEDS.length]; $('rp-speed').textContent = `Vitesse ${String(rp.speed).replace('.', ',')}×`; }
 $('rp-play').addEventListener('click', toggleReplayPause);
 $('rp-speed').addEventListener('click', cycleReplaySpeed);
 $('rp-exit').addEventListener('click', stopReplay);
+
+/* ---- « Vue pilote »: the flight seen again through the pilot's own camera, with the screen he had (time, gates, pointer, mini-map, acro screen),
+   and « Filmer »: that view recorded with its sound by the browser's own capture of the tab (getDisplayMedia: Chrome and Edge on a computer ask
+   which tab to share, this one is offered first; the sound comes with « partager l'audio de l'onglet »). The replay plays once from the start at
+   its own speed; the replay's bar, the buttons of the screen and the pointer are hidden while it films; Échap stops and keeps what is done. */
+const hudLive = () => game.state === 'play' || (game.state === 'replay' && rp.pilot);
+function rpPilotUi() {
+  const on = game.state === 'replay' && rp.pilot; $('rp-pov').setAttribute('aria-pressed', String(on)); $('rp-pov').textContent = on ? 'Vue pilote : oui' : 'Vue pilote';
+  $('osd').hidden = !(on || game.state === 'play'); $('osd').classList.toggle('rp-pilot', on); if (on) { $('rp-cam').textContent = 'Vue pilote'; osd.t = 0; }
+  $('rp-film').hidden = !(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+}
+function rpSetPilot(on) {
+  if (game.state !== 'replay') return; rp.pilot = on; rp.shot = null; rp.onboard = false;
+  if (!on) { const L = rp.live; game.time = L ? L.game.time : game.time; seekReplay(rp.t); }
+  rpPilotUi();
+}
+async function rpFilm() {
+  if (rp.film) { rpFilmStop(); return; }
+  if (game.state !== 'replay' || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia || !window.MediaRecorder) { toast('Ce navigateur ne sait pas filmer l\'onglet : il faut Chrome ou Edge sur ordinateur'); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60, displaySurface: 'browser' }, audio: { suppressLocalAudioPlayback: false }, preferCurrentTab: true, selfBrowserSurface: 'include', surfaceSwitching: 'exclude', systemAudio: 'exclude' }); }
+  catch (e) { if (e && e.name !== 'NotAllowedError') toast(`Pas de film : ${e.message || e}`); return; }
+  if (game.state !== 'replay') { stream.getTracks().forEach((t) => t.stop()); return; }
+  const vt = stream.getVideoTracks()[0], surf = vt && vt.getSettings ? vt.getSettings().displaySurface : '';
+  const types = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,opus', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'], type = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  const px = (vt && vt.getSettings && vt.getSettings().width || 1920) * (vt && vt.getSettings && vt.getSettings().height || 1080);
+  const mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(clamp(px * 6, 8e6, 40e6)), audioBitsPerSecond: 192000 }), chunks = [];
+  rp.film = { mr, stream, chunks, type: mr.mimeType || type, sound: stream.getAudioTracks().length > 0, surf };
+  mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  mr.onstop = () => rpFilmSave(rp.filmDone);
+  vt.addEventListener('ended', () => { if (rp.film) rpFilmStop(); });                  // « Arrêter le partage » in the browser's own bar
+  initAudio(); if (audio.ctx && audio.ctx.state === 'suspended') audio.ctx.resume();
+  rpSetPilot(true); seekReplay(0, false); $('banner').classList.remove('on'); osd.bannerT = 0; rp.paused = false; rp.speed = 1; $('rp-play').textContent = 'Pause'; $('rp-speed').textContent = 'Vitesse 1×';
+  document.body.classList.add('rp-filming'); $('rp-film').textContent = 'Arrêter';
+  mr.start(1000);
+  if (!rp.film.sound) toast('Film sans le son : cochez « Partager l\'audio de l\'onglet » la prochaine fois');
+  else if (surf && surf !== 'browser') toast('Vous filmez tout l\'écran : choisissez plutôt cet onglet la prochaine fois');
+}
+function rpFilmStop() {
+  const F = rp.film; if (!F) return; rp.film = null; rp.filmDone = F;
+  document.body.classList.remove('rp-filming'); $('rp-film').textContent = 'Filmer'; rp.paused = true; $('rp-play').textContent = 'Lecture';
+  try { if (F.mr.state !== 'inactive') F.mr.stop(); else rpFilmSave(F); } catch { rpFilmSave(F); }
+}
+function rpFilmSave(F) {
+  if (!F || F.saved) return; F.saved = true; F.stream.getTracks().forEach((t) => t.stop());
+  if (!F.chunks.length) { toast('Rien n\'a été filmé'); return; }
+  const ext = /mp4/.test(F.type) ? 'mp4' : 'webm', blob = new Blob(F.chunks, { type: F.type.split(';')[0] || 'video/webm' }), d = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `tarpin-haut-vol-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast(`Film enregistré (${ext.toUpperCase()}, ${(blob.size / 1e6).toFixed(1)} Mo${F.sound ? ', avec le son' : ', sans le son'})`);
+}
+$('rp-pov').addEventListener('click', () => rpSetPilot(!rp.pilot));
+$('rp-film').addEventListener('click', rpFilm);
 $('rp-line').addEventListener('click', (e) => { const r = e.currentTarget.getBoundingClientRect(); seekReplay((e.clientX - r.left) / r.width * rp.dur); });
