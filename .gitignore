@@ -10,3 +10,4 @@ coverage/
 !.env.example
 data/viral-store.json*
 jeu-seul.html
+__pycache__/
