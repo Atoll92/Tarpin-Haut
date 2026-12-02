@@ -28,12 +28,27 @@ jobs:
         run: npm install --no-audit --no-fund --legacy-peer-deps
       - name: Setup Pages
         uses: actions/configure-pages@v5
+      - name: Ensure Three.js vendor build files
+        run: |
+          mkdir -p vendor/three/build
+          if [ ! -f vendor/three/build/three.module.min.js ]; then
+            curl -fsSL https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js -o vendor/three/build/three.module.min.js
+          fi
+          if [ ! -f vendor/three/build/three.core.min.js ]; then
+            curl -fsSL https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.core.min.js -o vendor/three/build/three.core.min.js
+          fi
       - name: Build static bundle with levels & assets
         env:
           GITHUB_PAGES: "true"
         run: npm run build
-      - name: Touch .nojekyll
-        run: touch dist/.nojekyll
+      - name: Verify Pages bundle assets
+        run: |
+          test -f dist/tarpin-engine.js
+          test -f dist/vendor/three/build/three.module.min.js
+          test -f dist/vendor/three/build/three.core.min.js
+          test -f dist/levels/global/city.pack.parts.json
+          test -f dist/levels/global/city.pack.00
+          touch dist/.nojekyll
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

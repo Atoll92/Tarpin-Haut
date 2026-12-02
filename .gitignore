@@ -1,6 +1,8 @@
 node_modules/
-build/
-dist/
+/build/
+!vendor/three/build/
+!vendor/three/build/**
+/dist/
 coverage/
 .DS_Store
 *.log
