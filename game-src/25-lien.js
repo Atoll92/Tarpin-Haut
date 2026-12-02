@@ -21,7 +21,7 @@ function lienBoot() {
   const lieu = LIEUX.find((l) => l[0] === (q.get('lieu') || '').toLowerCase()), d = (q.get('d') || '').split(',').map(Number), ciel = q.get('ciel'); let cc = circDec(q.get('circuit') || '');
   let niv = lieu ? 'global' : q.get('niveau') || (cc ? 'global' : null), pt = lieu ? { x: lieu[2], z: lieu[3] } : d.length === 2 && d.every(Number.isFinite) ? { x: d[0], z: d[1] } : null;
   if (!['bureau', 'marseille', 'bb', 'global'].includes(niv)) niv = null;
-  const strip = () => { try { for (const k of ['lieu', 'niveau', 'd', 'ciel', 'grand', 'nouveau', 'circuit', 't']) q.delete(k); const s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch { /* the address stays as it is */ } };
+  const strip = () => { try { for (const k of ['lieu', 'niveau', 'd', 'ciel', 'grand', 'nouveau', 'circuit', 't', 'nom', 'pn', 'pr', 'dep', 'c', 'par']) q.delete(k); const s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch { /* the address stays as it is */ } };
   if (!niv && !ciel) {
     return;
   }
@@ -29,7 +29,8 @@ function lienBoot() {
   if (niv) {
     if (LITE && !TELEPHONE_GRAND && (niv === 'bb' || niv === 'global') && q.get('grand') !== '1') { lien.note = cc ? "Ce circuit se court dans tout Marseille, trop lourd pour un téléphone : ouvrez son lien sur un ordinateur." : "Sur téléphone, on commence par le quartier de la rue d'Italie. Toute la ville est dans « Niveau » : elle est lourde, mieux vaut un ordinateur."; cc = null; niv = 'marseille'; pt = null; }
     if (cc && CIRC.LEVELS.includes(niv)) {                              // a circuit sent by someone: kept for this level, and raced as soon as it opens
-      const t = parseFloat(q.get('t')); store.set('drone-bureau-circuit-recu-' + niv, JSON.stringify({ c: circEnc(cc), t: t > 0 && t < 36000 ? +t.toFixed(2) : 0 })); store.set('drone-bureau-circuit-ouvrir', niv); pt = null;
+      const t = parseFloat(q.get('t')); const ex = { nom: q.get('nom') || '', id: q.get('c') || '', auteur: q.get('par') || '', pn: q.get('pn') ? q.get('pn').split('|') : null, pr: q.get('pr') ? q.get('pr').split('_').map(Number) : null, dep: q.get('dep') ? q.get('dep').split(',').map(Number) : null };      // what the editor adds: name, labels, sizes, start, community id
+      store.set('drone-bureau-circuit-recu-' + niv, JSON.stringify({ c: circEnc(cc), t: t > 0 && t < 36000 ? +t.toFixed(2) : 0, ...circExtraOf(circExtra(cc, ex)) })); store.set('drone-bureau-circuit-ouvrir', niv); pt = null;
     }
     store.set('drone-bureau-niveau', niv); store.set('drone-bureau-niveau-essai', '');
     if (pt && MAPS[niv]) { store.set('drone-bureau-depart-' + niv, JSON.stringify({ x: +pt.x.toFixed(2), z: +pt.z.toFixed(2) })); setPlay('libre', true); }

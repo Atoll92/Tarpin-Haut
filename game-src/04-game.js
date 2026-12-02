@@ -370,7 +370,7 @@ function resetRun() {
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
-  if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${activeOfficialCourse().title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
+  if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${circIsOn() ? circ.cur.nom || 'Votre circuit' : activeOfficialCourse().title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
   const t = freeRoam() ? (isCar() ? 'Balade libre' : 'Vol libre') : isCar() ? 'Zou !' : 'Gaz !';
   if (isCar()) return [t, touchAxes.active ? 'Stick gauche pour rouler, boutons Saut et Turbo à droite' : 'Flèches pour rouler, Espace pour sauter et déraper, Maj pour le turbo'];
   if (settings.mode === 'mouse') return [t, 'Espace pour monter, Z (W) pour avancer'];

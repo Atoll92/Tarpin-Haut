@@ -132,6 +132,7 @@
   <p class="lede" id="lede">Sept portes à passer dans l'ordre, le plus vite possible. Le chien dort près du canapé et se réveille de temps en temps : au-dessus de 1,5&nbsp;m, vous êtes hors de portée.</p>
 
   <div id="menu-quick"></div>
+  <div id="menu-commu"></div>
   <div id="result" hidden><em id="res-medal"></em><strong id="res-time"></strong><b id="res-delta"></b><span id="res-detail"></span></div>
   <p id="medals" class="medals"></p>
 
@@ -147,7 +148,7 @@
   <div id="circ" hidden>
     <div id="circ-recu" hidden><p id="circ-recu-txt"></p><div class="circ-btns"><button type="button" id="circ-recu-run" aria-pressed="false">Courir ce circuit</button><button type="button" id="circ-recu-share" title="Le même circuit, avec votre meilleur temps à battre">Renvoyer avec mon temps</button><button type="button" id="circ-recu-drop">L'oublier</button></div></div>
     <p id="circ-txt"></p>
-    <div class="circ-btns"><button type="button" id="circ-run" aria-pressed="false">Courir mon circuit</button><button type="button" id="circ-share" title="Un lien qui ouvre le jeu sur ce circuit, avec votre temps à battre s'il y en a un">Partager le lien</button><button type="button" id="circ-undo">Retirer la dernière porte</button><button type="button" id="circ-clear">Effacer</button><button type="button" id="circ-off">Course du niveau</button></div>
+    <div class="circ-btns"><button type="button" id="circ-edit" title="La carte du parcours : déplacer, tourner, nommer les portes, tester, vérifier avec l'IA, publier">Éditeur de parcours</button><button type="button" id="circ-run" aria-pressed="false">Courir mon circuit</button><button type="button" id="circ-share" title="Un lien qui ouvre le jeu sur ce circuit, avec votre temps à battre s'il y en a un">Partager le lien</button><button type="button" id="circ-undo">Retirer la dernière porte</button><button type="button" id="circ-clear">Effacer</button><button type="button" id="circ-off">Course du niveau</button></div>
     <div class="circ-btns" id="circ-lib" hidden><input type="text" id="circ-name" maxlength="40" placeholder="Nom du circuit" aria-label="Nom sous lequel garder ce circuit"><button type="button" id="circ-keep" title="Pilote Pro : garder ce circuit sous ce nom, pour en poser un autre">Garder</button><select id="circ-list" aria-label="Circuits gardés"></select><button type="button" id="circ-load" title="Le circuit choisi remplace celui en cours">Reprendre</button><button type="button" id="circ-del">Supprimer</button></div>
     <div class="circ-btns" id="ia-box"><button type="button" id="ia-n" aria-pressed="false" title="Des drones pilotés par l'IA courent avec vous, chacun avec sa traînée de couleur (en mode Course, en drone)">Rivaux IA : aucun</button><button type="button" id="ia-lvl" hidden title="Vitesse et inclinaison des rivaux">Niveau : moyen</button></div>
     <p id="ia-txt" hidden></p>
@@ -223,3 +224,56 @@
 
   <p class="note"><b>Scan expérimental.</b> Fichier .spz ou .ply exporté de Scaniverse ou d'un autre outil de Gaussian Splatting. Il reste sur votre appareil. Les collisions, le sol et les portes sont calculés automatiquement.</p>
 </section>
+
+<!-- éditeur de parcours (49-editeur.js) -->
+<section id="editeur" hidden role="dialog" aria-modal="true" aria-labelledby="ed-t">
+  <canvas id="ed-canvas" aria-label="Carte du parcours : touchez une porte pour la choisir, faites-la glisser pour la déplacer"></canvas>
+  <div class="sm-zoom ed-zoom"><button type="button" id="ed-in" aria-label="Zoomer">+</button><button type="button" id="ed-out" aria-label="Dézoomer">−</button><button type="button" id="ed-fit" aria-label="Voir tout le parcours" title="Voir tout le parcours">⤢</button></div>
+  <aside class="ed-side">
+    <p class="kicker">Éditeur de parcours · <span id="ed-niv"></span></p>
+    <h2 id="ed-t" class="ed-visually">Éditeur de parcours</h2>
+    <input type="text" id="ed-nom" maxlength="40" placeholder="Nom du parcours" aria-label="Nom du parcours (40 signes au plus)" autocomplete="off" spellcheck="false">
+    <p id="ed-sum"></p>
+    <div class="circ-btns"><button type="button" id="ed-add" aria-pressed="false" title="Touchez la carte : une porte s'ajoute après la porte choisie">Ajouter sur la carte</button><button type="button" id="ed-dep" aria-pressed="false" title="Touchez la carte là où le parcours commence (sinon, quelques mètres avant la porte 1)">Placer le départ</button><button type="button" id="ed-undo" title="Annuler (Ctrl Z)">Annuler</button><button type="button" id="ed-redo" title="Rétablir (Ctrl Maj Z)">Rétablir</button></div>
+    <div id="ed-sel" hidden>
+      <p class="ed-h">Porte <b id="ed-sel-n"></b></p>
+      <input type="text" id="ed-lab" maxlength="28" placeholder="Nom affiché au passage (facultatif)" aria-label="Nom de la porte, affiché quand on la passe" autocomplete="off" spellcheck="false">
+      <div class="circ-btns"><button type="button" id="ed-l" title="Tourner de 15° à gauche">↺ 15°</button><button type="button" id="ed-r" title="Tourner de 15° à droite">↻ 15°</button><button type="button" id="ed-up" title="Monter de 2 m">Monter</button><button type="button" id="ed-dn" title="Descendre de 2 m">Descendre</button><button type="button" id="ed-sm">Plus petite</button><button type="button" id="ed-bg">Plus grande</button><button type="button" id="ed-ins" title="Une porte à mi-chemin de la suivante">Insérer après</button><button type="button" id="ed-del" title="Supprimer (Suppr)">Supprimer</button></div>
+      <p id="ed-sel-info"></p>
+    </div>
+    <div class="ed-main">
+      <button type="button" class="btn primary" id="ed-fly">Voler et poser des portes</button>
+      <button type="button" class="btn" id="ed-test" title="Courir le parcours tout de suite, au chrono, puis revenir ici">Tester</button>
+      <button type="button" class="btn" id="ed-ia" title="Les rivaux IA essaient le parcours : peuvent-ils le boucler, en combien de temps, où bloquent-ils ?">Vérifier avec l'IA</button>
+      <button type="button" class="btn" id="ed-publish" title="Le nommer et le publier pour les autres pilotes, ou en garder le lien">Publier</button>
+    </div>
+    <p id="ed-ai" hidden></p>
+    <p id="ed-info" role="status"></p>
+    <p class="ed-legal">Parcours virtuel : ne vole pas ici en vrai, le centre de Marseille est réglementé pour les drones.</p>
+    <p class="ed-keys">En vol : <b>X</b> pose une porte · <b>H</b> prend la plus proche et la porte · <b>Suppr</b> l'efface · <b>Y</b> la carte · <b>Ctrl Z</b> annule</p>
+    <div class="circ-btns"><button type="button" id="ed-clear">Tout effacer</button><button type="button" id="ed-close">Fermer l'éditeur</button></div>
+  </aside>
+  <div id="ed-pubbox" hidden role="dialog" aria-modal="true" aria-labelledby="ed-pub-t">
+    <div class="ed-pub-in">
+      <p class="kicker">Publier</p><h2 id="ed-pub-t">Votre parcours</h2>
+      <div id="ed-pub-form">
+        <label class="ed-f"><span>Nom du parcours</span><input type="text" id="ed-pub-nom" maxlength="40" autocomplete="off" spellcheck="false"></label>
+        <label class="ed-f"><span>Votre nom de pilote</span><input type="text" id="ed-pub-pilote" maxlength="24" autocomplete="nickname" spellcheck="false" placeholder="Un pseudo suffit"></label>
+        <p id="ed-pub-niv"></p><p id="ed-pub-best"></p>
+        <p id="ed-pub-what" class="ed-what"></p>
+        <p class="ed-legal">Parcours virtuel : ne vole pas ici en vrai, le centre de Marseille est réglementé pour les drones.</p>
+        <p id="ed-pub-msg" role="status"></p>
+        <div class="ed-main"><button type="button" class="btn primary" id="ed-pub-go">Publier</button><button type="button" class="btn" id="ed-pub-link" title="Rien n'est envoyé : le lien contient tout le parcours">Seulement le lien</button><button type="button" class="btn btn-sm" id="ed-pub-cancel">Annuler</button></div>
+      </div>
+      <div id="ed-pub-res" hidden>
+        <p id="ed-pub-rt" role="status"></p>
+        <input type="text" id="ed-pub-url" readonly aria-label="Lien du parcours">
+        <img id="ed-pub-img" hidden alt="Aperçu du parcours sur la carte, avec son nom et son temps à battre">
+        <p id="ed-pub-msg2" role="status"></p>
+        <div class="ed-main"><button type="button" class="btn primary" id="ed-pub-share">Partager le lien</button><button type="button" class="btn" id="ed-pub-dl">Télécharger l'image</button><button type="button" class="btn btn-sm" id="ed-pub-close">Fermer</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+<div id="ed-bar" hidden><span id="ed-bar-t"></span><div class="ed-bar-b"><button type="button" id="ed-b-drop" title="Poser une porte ici (X)">Porte</button><button type="button" id="ed-b-grab" title="Prendre la porte la plus proche, la poser (H)">Prendre</button><button type="button" id="ed-b-del" title="Effacer la porte la plus proche (Suppr)">Effacer</button><button type="button" id="ed-b-map" title="La carte du parcours (Y)">Carte</button><button type="button" id="ed-b-test">Tester</button></div></div>
+<button type="button" id="ed-back" hidden>Retour à l'éditeur</button>

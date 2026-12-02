@@ -119,12 +119,28 @@
         <p class="ld-t" id="ld-title">Marseille arrive</p>
         <div class="ld-bar" id="ld-bar"><i id="ld-fill"></i></div>
         <p class="ld-s" id="ld-sub"></p>
-        <p class="ld-h">En attendant, les commandes :</p>
+        <p class="ld-tip" id="ld-tip" aria-live="off"></p>
+        <p class="ld-h" id="ld-h">En attendant, les commandes :</p>
         <dl class="keys" id="ld-keys"></dl>
       </div>
     </section>
-    <section id="proset" hidden aria-label="Pilote Pro : réglages de vol" role="dialog" aria-modal="true">
-      <header><p class="kicker">Pilote Pro</p><h2>Réglages de vol</h2><p class="pro-note">Pour voler à la radio comme sur un vrai quad. Le mode « Acro » ne remet rien à plat : les manches règlent des vitesses de rotation, les gaz la poussée.</p></header>
+    <section id="bienvenue" hidden role="dialog" aria-modal="true" aria-labelledby="bv-t">
+      <div class="bv-box">
+        <p class="kicker" id="bv-kicker">Premier vol</p>
+        <h2 id="bv-t">Avant de décoller</h2>
+        <div class="seg seg-compact bv-tabs" role="group" aria-label="Avec quoi vous pilotez" id="bv-tabs">
+          <button type="button" data-k="clavier" aria-pressed="true"><b>Clavier</b><span>Touches</span></button>
+          <button type="button" data-k="souris" aria-pressed="false"><b>Souris</b><span>Elle dirige</span></button>
+          <button type="button" data-k="manette" aria-pressed="false"><b>Manette</b><span>Ou radio</span></button>
+          <button type="button" data-k="tactile" aria-pressed="false"><b>Tactile</b><span>Deux sticks</span></button>
+        </div>
+        <dl class="keys bv-keys" id="bv-keys"></dl>
+        <ol class="bv-steps" id="bv-steps"></ol>
+        <div class="bv-btns"><button type="button" class="btn primary" id="bv-go">C'est parti</button><button type="button" class="btn btn-sm" id="bv-close">Retour au menu</button></div>
+      </div>
+    </section>
+    <section id="proset" hidden aria-label="Réglages de vol : radio et mode acro" role="dialog" aria-modal="true">
+      <header><p class="kicker">Radio et mode acro</p><h2>Réglages de vol</h2><p class="pro-note">Pour voler à la radio comme sur un vrai quad. Le mode « Acro » ne remet rien à plat : les manches règlent des vitesses de rotation, les gaz la poussée.</p></header>
       <div id="pro-body"></div>
       <div id="pro-foot" class="circ-btns"></div>
     </section>
@@ -145,9 +161,12 @@
     <section id="menu" aria-label="Menu">
       <p class="kicker" id="kicker">Niveau « Bureau test »</p>
       <h1><svg class="mark" viewBox="0 0 64 28" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4"><ellipse cx="12" cy="9" rx="10" ry="3.2"/><ellipse cx="52" cy="9" rx="10" ry="3.2"/><path d="M12 12v5h40v-5M24 17l4 7h8l4-7"/></g></svg>Tarpin <em>Haut</em></h1>
+      <p class="menu-state" id="menu-state" hidden></p>
       <p class="lede" id="lede">Sept portes à passer dans l'ordre, le plus vite possible. Le chien dort près du canapé et se réveille de temps en temps : au-dessus de 1,5&nbsp;m, vous êtes hors de portée.</p>
 
-      <div id="result" hidden><em id="res-medal"></em><strong id="res-time"></strong><span id="res-detail"></span></div>
+      <div id="menu-quick"></div>
+      <div id="menu-commu"></div>
+      <div id="result" hidden><em id="res-medal"></em><strong id="res-time"></strong><b id="res-delta"></b><span id="res-detail"></span></div>
       <p id="medals" class="medals"></p>
 
       <label class="level" for="level-select"><span>Niveau</span>
@@ -162,7 +181,7 @@
       <div id="circ" hidden>
         <div id="circ-recu" hidden><p id="circ-recu-txt"></p><div class="circ-btns"><button type="button" id="circ-recu-run" aria-pressed="false">Courir ce circuit</button><button type="button" id="circ-recu-share" title="Le même circuit, avec votre meilleur temps à battre">Renvoyer avec mon temps</button><button type="button" id="circ-recu-drop">L'oublier</button></div></div>
         <p id="circ-txt"></p>
-        <div class="circ-btns"><button type="button" id="circ-run" aria-pressed="false">Courir mon circuit</button><button type="button" id="circ-share" title="Un lien qui ouvre le jeu sur ce circuit, avec votre temps à battre s'il y en a un">Partager le lien</button><button type="button" id="circ-undo">Retirer la dernière porte</button><button type="button" id="circ-clear">Effacer</button><button type="button" id="circ-off">Course du niveau</button></div>
+        <div class="circ-btns"><button type="button" id="circ-edit" title="La carte du parcours : déplacer, tourner, nommer les portes, tester, vérifier avec l'IA, publier">Éditeur de parcours</button><button type="button" id="circ-run" aria-pressed="false">Courir mon circuit</button><button type="button" id="circ-share" title="Un lien qui ouvre le jeu sur ce circuit, avec votre temps à battre s'il y en a un">Partager le lien</button><button type="button" id="circ-undo">Retirer la dernière porte</button><button type="button" id="circ-clear">Effacer</button><button type="button" id="circ-off">Course du niveau</button></div>
         <div class="circ-btns" id="circ-lib" hidden><input type="text" id="circ-name" maxlength="40" placeholder="Nom du circuit" aria-label="Nom sous lequel garder ce circuit"><button type="button" id="circ-keep" title="Pilote Pro : garder ce circuit sous ce nom, pour en poser un autre">Garder</button><select id="circ-list" aria-label="Circuits gardés"></select><button type="button" id="circ-load" title="Le circuit choisi remplace celui en cours">Reprendre</button><button type="button" id="circ-del">Supprimer</button></div>
         <div class="circ-btns" id="ia-box"><button type="button" id="ia-n" aria-pressed="false" title="Des drones pilotés par l'IA courent avec vous, chacun avec sa traînée de couleur (en mode Course, en drone)">Rivaux IA : aucun</button><button type="button" id="ia-lvl" hidden title="Vitesse et inclinaison des rivaux">Niveau : moyen</button></div>
         <p id="ia-txt" hidden></p>
@@ -186,6 +205,9 @@
         <button type="button" class="btn" id="btn-restart" hidden>Recommencer</button>
         <button type="button" class="btn" id="btn-replay" hidden>Revoir le vol</button>
         <button type="button" class="btn" id="btn-share" hidden title="Un lien qui ouvre le jeu à cet endroit précis">Partager ce lieu</button>
+        <button type="button" class="btn" id="btn-share-res" hidden title="Votre temps et un lien vers le même parcours">Partager mon temps</button>
+        <button type="button" class="btn btn-sm" id="btn-help" hidden title="Les commandes, au clavier, à la souris, à la manette ou au doigt">Commandes</button>
+        <button type="button" class="btn btn-sm" id="btn-home" hidden title="Quitter ce vol et revenir à l'accueil : lieux, circuits, défi du jour">Accueil</button>
         <label class="btn" for="scan-file">Charger un scan<input type="file" id="scan-file" accept=".spz,.ply,.splat,.ksplat,.sog"></label>
         <label class="btn" for="add-file" id="add-label" hidden>Ajouter un scan au niveau<input type="file" id="add-file" accept=".spz,.ply,.splat,.ksplat,.sog"></label>
       </div>
@@ -202,6 +224,9 @@
         <button type="button" id="sc-exit" title="Revient à la pièce de test">Bureau test</button>
       </div>
 
+      <details id="menu-more" class="more">
+      <summary>Réglages <small>son, image, aides au vol, options</small></summary>
+      <div class="more-in">
       <button type="button" class="toggle" id="btn-dog" aria-pressed="false">Chien : il se réveille et vous chasse</button>
       <button type="button" class="toggle" id="btn-combat" aria-pressed="false">Combat : désactivé</button>
       <button type="button" class="toggle" id="btn-liv" aria-pressed="false" hidden title="Expérimental : un service de cinq minutes, des commandes à prendre devant de vrais restaurants et à livrer à de vraies adresses, en drone ou en trottinette">Livraison (expérimental) : désactivée</button>
@@ -212,19 +237,79 @@
         <select id="quartier-select" aria-label="Votre quartier"></select>
       </label>
       <div id="quartier-tally" hidden><p id="quartier-txt"></p><div class="circ-btns"><button type="button" id="quartier-share" title="Vos chiffres et un lien vers votre quartier">Partager</button></div></div>
-      <button type="button" class="link" id="btn-pro" hidden title="Radio USB, rates, PID, courbe des gaz, réglages du drone">Pilote Pro · radio, rates, PID, gaz…</button>
+      <button type="button" class="link" id="btn-pro" hidden title="Radio USB, mode acro, quad, rates, PID, courbe des gaz, caméra FPV">Réglages de vol · radio, acro, rates, PID…</button>
       <button type="button" class="toggle" id="btn-street" aria-pressed="true" hidden>Adresse : rue et numéro affichés</button>
       <button type="button" class="toggle" id="btn-mini" aria-pressed="false" title="Une carte ronde en vol, le nez de l'engin en haut (touche I)">Mini-carte : masquée</button>
       <button type="button" class="toggle" id="btn-atterr" aria-pressed="false" title="Une vue vers le bas qui paraît seule quand le drone descend près du sol (touche U)">Caméra d'atterrissage : coupée</button>
+      <div class="seg seg-compact" role="group" aria-label="Qualité d'image" id="qual-seg">
+        <button type="button" id="q-auto" aria-pressed="true"><b>Auto</b><span>S'adapte à l'appareil</span></button>
+        <button type="button" id="q-high" aria-pressed="false"><b>Haute</b><span>Ombres fines, effets</span></button>
+        <button type="button" id="q-medium" aria-pressed="false"><b>Moyenne</b><span>Plus fluide</span></button>
+        <button type="button" id="q-low" aria-pressed="false"><b>Basse</b><span>Petits appareils</span></button>
+      </div>
       <label class="vol" for="vol"><span>Volume</span><input type="range" id="vol" min="0" max="100" step="5" value="80"><output id="vol-out" for="vol">80 %</output></label>
+      </div>
+      </details>
 
       <dl class="keys" id="keys"></dl>
 
-      <button type="button" class="link" id="btn-quality" title="Change la qualité d'image">Qualité : auto</button>
       <a class="link" id="lnk-soutien" href="./#soutenir" hidden>Un café pour le prochain quartier</a>
 
       <p class="note"><b>Scan expérimental.</b> Fichier .spz ou .ply exporté de Scaniverse ou d'un autre outil de Gaussian Splatting. Il reste sur votre appareil. Les collisions, le sol et les portes sont calculés automatiquement.</p>
     </section>
+
+    <!-- éditeur de parcours (49-editeur.js) -->
+    <section id="editeur" hidden role="dialog" aria-modal="true" aria-labelledby="ed-t">
+      <canvas id="ed-canvas" aria-label="Carte du parcours : touchez une porte pour la choisir, faites-la glisser pour la déplacer"></canvas>
+      <div class="sm-zoom ed-zoom"><button type="button" id="ed-in" aria-label="Zoomer">+</button><button type="button" id="ed-out" aria-label="Dézoomer">−</button><button type="button" id="ed-fit" aria-label="Voir tout le parcours" title="Voir tout le parcours">⤢</button></div>
+      <aside class="ed-side">
+        <p class="kicker">Éditeur de parcours · <span id="ed-niv"></span></p>
+        <h2 id="ed-t" class="ed-visually">Éditeur de parcours</h2>
+        <input type="text" id="ed-nom" maxlength="40" placeholder="Nom du parcours" aria-label="Nom du parcours (40 signes au plus)" autocomplete="off" spellcheck="false">
+        <p id="ed-sum"></p>
+        <div class="circ-btns"><button type="button" id="ed-add" aria-pressed="false" title="Touchez la carte : une porte s'ajoute après la porte choisie">Ajouter sur la carte</button><button type="button" id="ed-dep" aria-pressed="false" title="Touchez la carte là où le parcours commence (sinon, quelques mètres avant la porte 1)">Placer le départ</button><button type="button" id="ed-undo" title="Annuler (Ctrl Z)">Annuler</button><button type="button" id="ed-redo" title="Rétablir (Ctrl Maj Z)">Rétablir</button></div>
+        <div id="ed-sel" hidden>
+          <p class="ed-h">Porte <b id="ed-sel-n"></b></p>
+          <input type="text" id="ed-lab" maxlength="28" placeholder="Nom affiché au passage (facultatif)" aria-label="Nom de la porte, affiché quand on la passe" autocomplete="off" spellcheck="false">
+          <div class="circ-btns"><button type="button" id="ed-l" title="Tourner de 15° à gauche">↺ 15°</button><button type="button" id="ed-r" title="Tourner de 15° à droite">↻ 15°</button><button type="button" id="ed-up" title="Monter de 2 m">Monter</button><button type="button" id="ed-dn" title="Descendre de 2 m">Descendre</button><button type="button" id="ed-sm">Plus petite</button><button type="button" id="ed-bg">Plus grande</button><button type="button" id="ed-ins" title="Une porte à mi-chemin de la suivante">Insérer après</button><button type="button" id="ed-del" title="Supprimer (Suppr)">Supprimer</button></div>
+          <p id="ed-sel-info"></p>
+        </div>
+        <div class="ed-main">
+          <button type="button" class="btn primary" id="ed-fly">Voler et poser des portes</button>
+          <button type="button" class="btn" id="ed-test" title="Courir le parcours tout de suite, au chrono, puis revenir ici">Tester</button>
+          <button type="button" class="btn" id="ed-ia" title="Les rivaux IA essaient le parcours : peuvent-ils le boucler, en combien de temps, où bloquent-ils ?">Vérifier avec l'IA</button>
+          <button type="button" class="btn" id="ed-publish" title="Le nommer et le publier pour les autres pilotes, ou en garder le lien">Publier</button>
+        </div>
+        <p id="ed-ai" hidden></p>
+        <p id="ed-info" role="status"></p>
+        <p class="ed-legal">Parcours virtuel : ne vole pas ici en vrai, le centre de Marseille est réglementé pour les drones.</p>
+        <p class="ed-keys">En vol : <b>X</b> pose une porte · <b>H</b> prend la plus proche et la porte · <b>Suppr</b> l'efface · <b>Y</b> la carte · <b>Ctrl Z</b> annule</p>
+        <div class="circ-btns"><button type="button" id="ed-clear">Tout effacer</button><button type="button" id="ed-close">Fermer l'éditeur</button></div>
+      </aside>
+      <div id="ed-pubbox" hidden role="dialog" aria-modal="true" aria-labelledby="ed-pub-t">
+        <div class="ed-pub-in">
+          <p class="kicker">Publier</p><h2 id="ed-pub-t">Votre parcours</h2>
+          <div id="ed-pub-form">
+            <label class="ed-f"><span>Nom du parcours</span><input type="text" id="ed-pub-nom" maxlength="40" autocomplete="off" spellcheck="false"></label>
+            <label class="ed-f"><span>Votre nom de pilote</span><input type="text" id="ed-pub-pilote" maxlength="24" autocomplete="nickname" spellcheck="false" placeholder="Un pseudo suffit"></label>
+            <p id="ed-pub-niv"></p><p id="ed-pub-best"></p>
+            <p id="ed-pub-what" class="ed-what"></p>
+            <p class="ed-legal">Parcours virtuel : ne vole pas ici en vrai, le centre de Marseille est réglementé pour les drones.</p>
+            <p id="ed-pub-msg" role="status"></p>
+            <div class="ed-main"><button type="button" class="btn primary" id="ed-pub-go">Publier</button><button type="button" class="btn" id="ed-pub-link" title="Rien n'est envoyé : le lien contient tout le parcours">Seulement le lien</button><button type="button" class="btn btn-sm" id="ed-pub-cancel">Annuler</button></div>
+          </div>
+          <div id="ed-pub-res" hidden>
+            <p id="ed-pub-rt" role="status"></p>
+            <input type="text" id="ed-pub-url" readonly aria-label="Lien du parcours">
+            <img id="ed-pub-img" hidden alt="Aperçu du parcours sur la carte, avec son nom et son temps à battre">
+            <p id="ed-pub-msg2" role="status"></p>
+            <div class="ed-main"><button type="button" class="btn primary" id="ed-pub-share">Partager le lien</button><button type="button" class="btn" id="ed-pub-dl">Télécharger l'image</button><button type="button" class="btn btn-sm" id="ed-pub-close">Fermer</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div id="ed-bar" hidden><span id="ed-bar-t"></span><div class="ed-bar-b"><button type="button" id="ed-b-drop" title="Poser une porte ici (X)">Porte</button><button type="button" id="ed-b-grab" title="Prendre la porte la plus proche, la poser (H)">Prendre</button><button type="button" id="ed-b-del" title="Effacer la porte la plus proche (Suppr)">Effacer</button><button type="button" id="ed-b-map" title="La carte du parcours (Y)">Carte</button><button type="button" id="ed-b-test">Tester</button></div></div>
+    <button type="button" id="ed-back" hidden>Retour à l'éditeur</button>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

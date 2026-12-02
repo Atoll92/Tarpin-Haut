@@ -1511,6 +1511,7 @@ function updateDrone(dt) {
       if (floorish && d.airT > 0.34) { trottLand(d.airT, impact); d.airT = 0; }
       return;
     }
+    if (settings.mode === 'acro') { acroHit(n, vn); return; }                                // acro: bounces, tumbles and breaks by the metre (45-acro.js)
     d.vel.addScaledVector(n, -(1 + (floorish && impact < 2.2 ? 0 : 0.3)) * vn);
     _t.copy(d.vel).addScaledVector(n, -d.vel.dot(n)); d.vel.addScaledVector(_t, -0.12);
     if (impact > 5.0) { crashDrone(); return; }
@@ -1855,7 +1856,18 @@ function setQuality(q, manual) {
     for (const p of passes) fx.composer.addPass(p);
   }
   syncFx(); resize(); fx.acc = 0; fx.frames = 0; if (amb.on && world.city) applyAmbiance(false);
-  const el = $('btn-quality'); if (el) el.textContent = `Qualité : ${fx.auto ? 'auto (' + QUALITY_LABEL[q] + ')' : QUALITY_LABEL[q]}`;
+  qualityUi();
+}
+/* the four buttons « Qualité d'image » of the settings: Auto (it says which level it chose), Haute, Moyenne, Basse */
+function qualityUi() {
+  const cur = fx.auto ? 'auto' : fx.quality;
+  for (const k of ['auto', 'high', 'medium', 'low']) { const b = $('q-' + k); if (b) b.setAttribute('aria-pressed', String(k === cur)); }
+  const a = $('q-auto'); if (a && a.lastElementChild) a.lastElementChild.textContent = fx.auto ? `Ici : ${QUALITY_LABEL[fx.quality]}` : "S'adapte à l'appareil";
+}
+function setQualityChoice(nx) {
+  fx.trial = null; fx.hold = false; fx.drs = 1; store.set('drone-bureau-qualite', nx);
+  if (nx === 'auto') setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false); else setQuality(nx, true);
+  toast(`Qualité d'image : ${nx === 'auto' ? 'automatique (' + QUALITY_LABEL[fx.quality] + ')' : QUALITY_LABEL[nx]}`);
 }
 function syncFx() { if (fx.gtao) fx.gtao.enabled = !IS_SOFTWARE_GL && QUALITY[fx.quality].ao && !world.isScan && !world.city;
   fx.bloom.strength = world.isScan && !world.city ? 0.16 : world.city ? AMBIANCES[amb.id].bloom * (world.isScan ? 0.7 : 1) : 0.26; }
@@ -1871,11 +1883,7 @@ function resize() {
   if (air.dust) air.dust.material.uniforms.uScale.value = h * renderer.getPixelRatio() / 620;
 }
 window.addEventListener('resize', resize);
-function cycleQuality() {
-  fx.trial = null; fx.hold = false; fx.drs = 1; const order = ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
-  store.set('drone-bureau-qualite', nx);
-  if (nx === 'auto') setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false); else setQuality(nx, true);
-}
+function cycleQuality() { const order = ['auto', 'high', 'medium', 'low']; setQualityChoice(order[(order.indexOf(fx.auto ? 'auto' : fx.quality) + 1) % order.length]); }
 /* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
   if (!fx.auto || IS_SOFTWARE_GL || rawDt > 0.25 || document.visibilityState !== 'visible' || game.state !== 'play') return;
@@ -1916,6 +1924,7 @@ function renderFrame(dt, now) {
   u.uCA.value = reduceMotion ? 0.0005 : 0.0009 + fx.speed * 0.0022;
   u.uLetter.value = fx.letter; u.uDanger.value = fx.danger; u.uFade.value = fx.fade; u.uTime.value = now * 0.001;
   u.uGrain.value = fpv ? 0.034 : 0.024; u.uVig.value = (fpv ? 0.34 : 0.24) + fx.speed * 0.12;
+  if (typeof acroLens === 'function') acroLens(u, fpv);                                          // acro: its own lens and picture (45-acro.js)
   if (fx.composer) fx.composer.render(dt); else renderer.render(scene, camera);
 }
 
@@ -6495,7 +6504,7 @@ function lienBoot() {
   const lieu = LIEUX.find((l) => l[0] === (q.get('lieu') || '').toLowerCase()), d = (q.get('d') || '').split(',').map(Number), ciel = q.get('ciel'); let cc = circDec(q.get('circuit') || '');
   let niv = lieu ? 'global' : q.get('niveau') || (cc ? 'global' : null), pt = lieu ? { x: lieu[2], z: lieu[3] } : d.length === 2 && d.every(Number.isFinite) ? { x: d[0], z: d[1] } : null;
   if (!['bureau', 'marseille', 'bb', 'global'].includes(niv)) niv = null;
-  const strip = () => { try { for (const k of ['lieu', 'niveau', 'd', 'ciel', 'grand', 'nouveau', 'circuit', 't']) q.delete(k); const s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch { /* the address stays as it is */ } };
+  const strip = () => { try { for (const k of ['lieu', 'niveau', 'd', 'ciel', 'grand', 'nouveau', 'circuit', 't', 'nom', 'pn', 'pr', 'dep', 'c', 'par']) q.delete(k); const s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch { /* the address stays as it is */ } };
   if (!niv && !ciel) {
     return;
   }
@@ -6503,7 +6512,8 @@ function lienBoot() {
   if (niv) {
     if (LITE && !TELEPHONE_GRAND && (niv === 'bb' || niv === 'global') && q.get('grand') !== '1') { lien.note = cc ? "Ce circuit se court dans tout Marseille, trop lourd pour un téléphone : ouvrez son lien sur un ordinateur." : "Sur téléphone, on commence par le quartier de la rue d'Italie. Toute la ville est dans « Niveau » : elle est lourde, mieux vaut un ordinateur."; cc = null; niv = 'marseille'; pt = null; }
     if (cc && CIRC.LEVELS.includes(niv)) {                              // a circuit sent by someone: kept for this level, and raced as soon as it opens
-      const t = parseFloat(q.get('t')); store.set('drone-bureau-circuit-recu-' + niv, JSON.stringify({ c: circEnc(cc), t: t > 0 && t < 36000 ? +t.toFixed(2) : 0 })); store.set('drone-bureau-circuit-ouvrir', niv); pt = null;
+      const t = parseFloat(q.get('t')); const ex = { nom: q.get('nom') || '', id: q.get('c') || '', auteur: q.get('par') || '', pn: q.get('pn') ? q.get('pn').split('|') : null, pr: q.get('pr') ? q.get('pr').split('_').map(Number) : null, dep: q.get('dep') ? q.get('dep').split(',').map(Number) : null };      // what the editor adds: name, labels, sizes, start, community id
+      store.set('drone-bureau-circuit-recu-' + niv, JSON.stringify({ c: circEnc(cc), t: t > 0 && t < 36000 ? +t.toFixed(2) : 0, ...circExtraOf(circExtra(cc, ex)) })); store.set('drone-bureau-circuit-ouvrir', niv); pt = null;
     }
     store.set('drone-bureau-niveau', niv); store.set('drone-bureau-niveau-essai', '');
     if (pt && MAPS[niv]) { store.set('drone-bureau-depart-' + niv, JSON.stringify({ x: +pt.x.toFixed(2), z: +pt.z.toFixed(2) })); setPlay('libre', true); }
@@ -6621,19 +6631,40 @@ const COMPTEUR = '';
 if (/^https:\/\/[a-z0-9-]+\.goatcounter\.com\/count$/.test(COMPTEUR)) { const s = document.createElement('script'); s.async = true; s.src = 'https://gc.zgo.at/count.js'; s.dataset.goatcounter = COMPTEUR; document.head.append(s); }
 
 /* ---- a level being fetched: a real bar (the big levels weigh tens of megabytes) and the controls to read meanwhile */
-const loadUi = { on: 0, which: '' };
+const loadUi = { on: 0, which: '', tip: 0, tipT: null };
+/* what to know while the city comes: one at a time, a new one every few seconds */
+const LOAD_TIPS = [
+  ['Départ', "Dans le menu, « Choisir sur la carte » : cherchez votre rue et décollez devant chez vous."],
+  ['Course', 'Suivez la flèche orange : elle montre la prochaine porte, même cachée derrière un immeuble.'],
+  ['Crash', 'Après un crash, une touche ou un stick vous fait repartir tout de suite de la dernière porte.'],
+  ['Photo', 'O prend une photo de la vue, signée du nom de la rue ; J filme 12 secondes à la verticale.'],
+  ['Replay', "À l'arrivée, « Revoir le vol » : montage automatique, vue pilote, ou la caméra de votre choix."],
+  ['Style', 'En ville, raser le sol, frôler un mur ou passer sous l’Ombrière rapporte des points de style.'],
+  ['Mistral', 'Par mistral, le vent pousse le drone par rafales : à l’abri des immeubles, c’est plus calme.'],
+  ['Circuit', 'En vol libre, X pose une porte où vous êtes : votre circuit, puis un lien pour défier vos amis.'],
+  ['Vue', 'C passe de la vue FPV à la vue suivie ; R ramène à la dernière porte.'],
+  ['Ciel', 'L change d’heure et de météo en vol : heure dorée, nuit, orage…'],
+];
+function loadTip() {
+  const el = $('ld-tip'); if (!el) return; const [k, t] = LOAD_TIPS[loadUi.tip++ % LOAD_TIPS.length];
+  el.textContent = ''; const b = document.createElement('b'); b.textContent = k; el.append(b, t);
+}
 const mo = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',');
 function loadBegin(title) {
   loadUi.on++; loadUi.which = ''; $('ld-title').textContent = title; $('ld-fill').style.width = '0'; $('ld-bar').classList.add('busy'); $('ld-sub').textContent = 'Connexion…';
-  const k = $('ld-keys'); k.textContent = ''; for (const n of $('keys').children) { if (k.children.length >= 12) break; k.append(n.cloneNode(true)); } $('loading').hidden = false;
+  const k = $('ld-keys'); k.textContent = ''; let rows = 0;                        // the first group of the controls, whole pairs only (a key without its line was left at the end)
+  for (const n of $('keys').children) { if (n.className === 'grp') { if (rows) break; k.append(n.cloneNode(true)); continue; } if (n.tagName === 'DT' && rows >= 6) break; k.append(n.cloneNode(true)); if (n.tagName === 'DD') rows++; }
+  $('ld-keys').hidden = $('ld-h').hidden = LITE || touchAxes.active;                  // on a phone the keys mean nothing: the tips say enough
+  loadUi.tip = Math.floor(Math.random() * LOAD_TIPS.length); loadTip(); clearInterval(loadUi.tipT); loadUi.tipT = setInterval(loadTip, 5200);
+  $('loading').hidden = false;
 }
 function loadBytes(which, got, total) {
   if (!loadUi.on || (loadUi.which && loadUi.which !== which)) return; loadUi.which = which; const known = total > 0 && got <= total;
   $('ld-bar').classList.toggle('busy', !known); if (known) $('ld-fill').style.width = (got / total * 100).toFixed(1) + '%';
-  $('ld-sub').textContent = known ? `${mo(got)} / ${mo(total)} Mo` : `${mo(got)} Mo reçus`;
+  $('ld-sub').textContent = known ? `${Math.round(got / total * 100)} % · ${mo(got)} / ${mo(total)} Mo` : `${mo(got)} Mo reçus`;
 }
 function loadSay(text) { if (!loadUi.on) return; loadUi.which = ''; $('ld-bar').classList.add('busy'); $('ld-sub').textContent = text; }
-function loadEnd() { loadUi.on = Math.max(0, loadUi.on - 1); if (!loadUi.on) $('loading').hidden = true; }
+function loadEnd() { loadUi.on = Math.max(0, loadUi.on - 1); if (!loadUi.on) { $('loading').hidden = true; clearInterval(loadUi.tipT); } }
 
 /* === 26-port.js === */
 /* ------------------------------------------------------------------ a cruise ship at the quay of the J4
@@ -7362,7 +7393,7 @@ async function selectOfficialCourse(courseId, quiet = false) {
 }
 const circ = { mine: { sol: false, gates: [] }, recu: null, cur: null, course: null, keep: null, group: new THREE.Group() };
 scene.add(circ.group); GAME_KEYS.add('KeyX'); GAME_KEYS.add('Backspace'); GAME_KEYS.add('KeyV');
-const circMax = () => (pro.on ? CIRC.MAXPRO : CIRC.MAX);                            // Pilote Pro lays long circuits; anyone can race one that came by a link
+const circMax = () => (proHas('longCircuits') ? CIRC.MAXPRO : CIRC.MAX);                            // Pilote Pro lays long circuits; anyone can race one that came by a link
 const circOk = () => departOk() && CIRC.LEVELS.includes(world.cityId);
 const circIsOn = () => !!circ.course && world.courses === circ.course;
 const circEnc = (c) => (c.sol ? 's' : 'a') + c.gates.map((g) => [g[0] * 10, g[1] * 10, g[2] * 10, g[3] / DEG].map((v) => Math.round(v) || 0).join('.')).join('_');
@@ -7371,6 +7402,26 @@ function circDec(s, min = CIRC.MIN) {
   const gates = s.slice(1).split('_').map((t) => t.split('.').map((v) => (v === '' ? NaN : Number(v))));
   if (gates.length < min || gates.length > CIRC.MAXPRO || gates.some((g) => g.length !== 4 || !g.every(Number.isInteger) || Math.abs(g[0]) > 1e5 || Math.abs(g[2]) > 1e5 || Math.abs(g[1]) > 2e4 || Math.abs(g[3]) > 720)) return null;
   return { sol: s[0] === 's', gates: gates.map((g) => [g[0] / 10, g[1] / 10, g[2] / 10, g[3] * DEG]) };
+}
+/* What a circuit may carry beside its gates (the editor, 49-editeur.js, and the community): its name, a label and a size for each gate, its start
+   and its id on the server. Kept with a received circuit and written into its link (&nom, &pn, &pr, &dep, &c), all optional. */
+function circExtra(c, r) {
+  if (!c || !r) return c;
+  if (typeof r.nom === 'string' && r.nom.trim()) c.nom = r.nom.trim().slice(0, 40);
+  if (typeof r.id === 'string' && /^[\w-]{1,40}$/.test(r.id)) c.id = r.id;
+  if (typeof r.auteur === 'string') c.auteur = r.auteur.slice(0, 24);
+  if (Array.isArray(r.dep) && r.dep.length === 2 && r.dep.every(Number.isFinite)) c.spawn = [+r.dep[0], +r.dep[1]];
+  c.gates.forEach((g, i) => {
+    const n = Array.isArray(r.pn) && typeof r.pn[i] === 'string' ? r.pn[i].trim().slice(0, 28) : '', rr = Array.isArray(r.pr) ? +r.pr[i] : 0;
+    g[4] = n; g[5] = rr >= 0.2 && rr <= 1.5 ? rr : 0;
+  });
+  return c;
+}
+function circExtraOf(c) {                                                          // the same, to be kept or written into a link
+  const e = {}; if (c.nom) e.nom = c.nom; if (c.id) e.id = c.id; if (c.auteur) e.auteur = c.auteur; if (c.spawn) e.dep = [+c.spawn[0].toFixed(1), +c.spawn[1].toFixed(1)];
+  if (c.gates.some((g) => g[4])) e.pn = c.gates.map((g) => (g[4] || '').replace(/\|/g, '/'));
+  if (c.gates.some((g) => g[5])) e.pr = c.gates.map((g) => +(g[5] || 0).toFixed(2));
+  return e;
 }
 function circHash(c) { let h = 2166136261; for (const ch of circEnc(c)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return (h >>> 0).toString(36); }
 const circRecKey = (c) => `drone-bureau-record-ville-${world.cityId}-circuit-${circHash(c)}`;       // one record per circuit, whoever drew it
@@ -7383,8 +7434,8 @@ function circSync() {
   circ.cur = circ.course = circ.keep = null; circ.mine = { sol: false, gates: [] }; circ.recu = null;
   const open = store.get('drone-bureau-circuit-ouvrir'); if (open) store.set('drone-bureau-circuit-ouvrir', '');
   if (!circOk()) { circDraft(); circUi(); return; }
-  const m = circDec(store.get(circStoreKey('')) || '', 1); if (m) circ.mine = m;
-  try { const r = JSON.parse(store.get(circStoreKey('recu-')) || 'null'), c = r && circDec(r.c); if (c) { c.t = r.t > 0 ? +r.t : 0; circ.recu = c; } } catch { /* nothing kept */ }
+  const m = circDec(store.get(circStoreKey('')) || '', 1); if (m) circ.mine = m; if (typeof editEnrich === 'function') editEnrich();      // its names, sizes and start, kept by the editor (49-editeur.js)
+  try { const r = JSON.parse(store.get(circStoreKey('recu-')) || 'null'), c = r && circDec(r.c); if (c) { c.t = r.t > 0 ? +r.t : 0; circ.recu = circExtra(c, r); } } catch { /* nothing kept */ }
   circDraft();
   if (circ.recu && open === world.cityId) circRun(circ.recu, true); else circUi();
 }
@@ -7403,7 +7454,7 @@ function circDrop() {
   if (!freeRoam()) { toast('Les portes de votre circuit se posent en mode Libre'); return; }
   const d = drone, sol = isCar(), m = circ.mine; if (d.state !== 'fly') return;
   if (m.gates.length && m.sol !== sol) { toast(m.sol ? 'Votre circuit est au sol : continuez en trottinette, ou effacez-le dans le menu' : 'Votre circuit est en l\'air : continuez en vol, ou effacez-le dans le menu'); return; }
-  if (m.gates.length >= circMax()) { toast(`${circMax()} portes : le circuit est complet${pro.on ? '' : ' (Pilote Pro en pose davantage)'}`); return; }
+  if (m.gates.length >= circMax()) { toast(`${circMax()} portes : le circuit est complet${proHas('longCircuits') ? '' : ' (le Passe Pilote Pro en pose davantage)'}`); return; }
   const gr = world.groundAt(d.pos.x, d.pos.z), y = sol ? gr + CIRC.R_SOL : Math.max(d.pos.y, gr + CIRC.R_AIR + 0.1), q = (v) => Math.round(v * 10) / 10, last = m.gates[m.gates.length - 1];
   if (last && Math.hypot(last[0] - d.pos.x, last[1] - y, last[2] - d.pos.z) < 1.5) { toast('Trop près de la porte précédente : avancez un peu'); return; }
   m.sol = sol; m.gates.push([q(d.pos.x), q(y), q(d.pos.z), Math.round(d.yaw / DEG) * DEG]); circSave(); circDraft(); sfx.gate();
@@ -7420,7 +7471,7 @@ function circRun(c, boot) {
   if (!circOk() || !c || c.gates.length < CIRC.MIN || game.state === 'play' || depart.busy) return;
   if (settings.delivery) setDelivery(false);                                             // on delivery the course is closed
   if (!circIsOn()) circ.keep = world.courses;
-  const r = c.sol ? CIRC.R_SOL : CIRC.R_AIR, list = c.gates.map((g) => ({ pos: [g[0], g[1], g[2]], yaw: g[3], r, out: true }));
+  const r = c.sol ? CIRC.R_SOL : CIRC.R_AIR, list = c.gates.map((g) => ({ pos: [g[0], g[1], g[2]], yaw: g[3], r: g[5] || r, name: g[4] || '', out: true }));      // a gate's own size and label, when the editor gave it one
   circ.cur = c; circ.course = world.courses = { air: list, ground: list };
   setPlay('course', true);
   if (c.sol !== isCar()) setCraft(c.sol ? 'car' : 'quad'); else setGates(list);
@@ -7433,18 +7484,20 @@ function circOff() {
 }
 function circLeave() { if (!circIsOn()) return; circOff(); if (game.state !== 'play') { recClear(); resetRun(); openMenu('menu'); departSync(); } }
 /* the start of a circuit: a few metres before its first gate, on the side its author came from; the craft then faces the gate */
-function circStart() { if (!circIsOn()) return null; const g = circ.cur.gates[0]; return { x: g[0] + Math.sin(g[3]) * CIRC.BACK, z: g[2] + Math.cos(g[3]) * CIRC.BACK }; }
+function circStart() { if (!circIsOn()) return null; if (circ.cur.spawn) return { x: circ.cur.spawn[0], z: circ.cur.spawn[1] }; const g = circ.cur.gates[0]; return { x: g[0] + Math.sin(g[3]) * CIRC.BACK, z: g[2] + Math.cos(g[3]) * CIRC.BACK }; }
 function circAim() { if (!circIsOn()) return; const g = circ.cur.gates[0], s = world.spawn.pos; if (Math.hypot(g[0] - s.x, g[2] - s.z) > 0.2) world.spawn.yaw = Math.atan2(-(g[0] - s.x), -(g[2] - s.z)); }
 
 /* the address that opens the game on a circuit, with the time to beat: the player's own best on it when there is one */
 function circUrl(c) {
   const u = new URL(location.href), t = circBest(c); u.search = ''; u.hash = '';
-  return { url: u.toString() + '?niveau=' + world.cityId + '&circuit=' + circEnc(c) + (t ? '&t=' + t.toFixed(2) : ''), t };
+  const e = circExtraOf(c), q = new URLSearchParams(); if (e.nom) q.set('nom', e.nom); if (e.pn) q.set('pn', e.pn.join('|')); if (e.pr) q.set('pr', e.pr.join('_')); if (e.dep) q.set('dep', e.dep.join(',')); if (e.id) q.set('c', e.id); if (e.auteur) q.set('par', e.auteur);
+  const more = q.toString();
+  return { url: u.toString() + '?niveau=' + world.cityId + '&circuit=' + circEnc(c) + (t ? '&t=' + t.toFixed(2) : '') + (more ? '&' + more.replace(/%2C/g, ',') : ''), t };
 }
 async function circShare(c) {
   if (!circOk() || !c || c.gates.length < CIRC.MIN) return;
   const { url, t } = circUrl(c), g = c.gates[0], here = !dist.list || districtRects(dist.list[dist.cur], dist.cur).some((r) => g[0] > r[0] && g[0] < r[2] && g[2] > r[1] && g[2] < r[3]), where = here ? placeName(g[0], g[2]) : '';
-  const text = `Un circuit de ${c.gates.length} portes ${c.sol ? 'en trottinette' : 'en drone'} à Marseille${where ? ' (' + where + ')' : ''}${t ? ' : ' + fmt(t) + ' à battre.' : '. À toi de poser le premier temps.'}`;
+  const text = c.nom ? `« ${c.nom} », un parcours de ${c.gates.length} portes ${c.sol ? 'en trottinette' : 'en drone'} à Marseille${t ? ' : ' + fmt(t) + ' à battre.' : '. À toi de poser le premier temps.'}` : `Un circuit de ${c.gates.length} portes ${c.sol ? 'en trottinette' : 'en drone'} à Marseille${where ? ' (' + where + ')' : ''}${t ? ' : ' + fmt(t) + ' à battre.' : '. À toi de poser le premier temps.'}`;
   if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) { try { await navigator.share({ title: MARQUE, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(url); toast(t ? `Lien du circuit copié, avec votre temps à battre (${fmt(t)})` : 'Lien du circuit copié : qui l\'ouvre court votre circuit'); }
   catch { scanStatus('Lien du circuit : ' + url); }
@@ -7457,12 +7510,12 @@ function circUi() {
   show('circ-recu', r);
   if (r) {
     const b = circBest(r), done = game.menuKind === 'finished' && on && circ.cur === r && r.t > 0, gap = done ? game.time - r.t : 0;
-    $('circ-recu-txt').textContent = `Circuit reçu : ${r.gates.length} portes (${kind(r)})${r.t ? ' · temps à battre ' + fmt(r.t) : ''}${b ? ' · votre meilleur ' + fmt(b) : ''}`
+    $('circ-recu-txt').textContent = `${r.nom ? '« ' + r.nom + ' »' + (r.auteur ? ' de ' + r.auteur : '') + ' : ' : 'Circuit reçu : '}${r.gates.length} portes (${kind(r)})${r.t ? ' · temps à battre ' + fmt(r.t) : ''}${b ? ' · votre meilleur ' + fmt(b) : ''}`
       + (done ? (gap < 0 ? ` · battu de ${(-gap).toFixed(2)} s : renvoyez-lui le lien` : ` · à ${gap.toFixed(2)} s`) : b && r.t && b < r.t ? ' · battu' : '');
     $('circ-recu-run').setAttribute('aria-pressed', String(on && circ.cur === r)); show('circ-recu-share', b);
   }
   if (on && !$('result').hidden) {                                                   // the result panel speaks of the circuit, not of the level
-    const fin = game.menuKind === 'finished', toBeat = circ.cur.t > 0 ? circ.cur.t : 0, gap = game.time - toBeat; $('res-medal').textContent = circ.cur === r ? 'Circuit reçu' : 'Votre circuit';
+    const fin = game.menuKind === 'finished', toBeat = circ.cur.t > 0 ? circ.cur.t : 0, gap = game.time - toBeat; $('res-medal').textContent = circ.cur.nom || (circ.cur === r ? 'Circuit reçu' : 'Votre circuit');
     if (!fin) $('res-detail').textContent = 'Votre meilleur temps sur ce circuit';
     else if (toBeat) $('res-detail').textContent = `Temps à battre ${fmt(toBeat)} : ${gap < 0 ? 'battu de ' + (-gap).toFixed(2) + ' s' : 'manqué de ' + gap.toFixed(2) + ' s'} · ${game.record ? 'votre nouveau record' : 'votre record ' + fmt(circBest(circ.cur))}`;
   }
@@ -7471,13 +7524,13 @@ function circUi() {
     : 'Votre circuit : en mode Libre, la touche X (ou le bouton « Porte ») pose une porte là où vous êtes, dans votre rue ou ailleurs. De 2 à ' + circMax() + ' portes, puis un lien à envoyer : qui l\'ouvre court votre circuit.';
   show('circ-run', n >= CIRC.MIN); show('circ-share', n >= CIRC.MIN); show('circ-undo', n); show('circ-clear', n); show('circ-off', on);
   $('circ-run').setAttribute('aria-pressed', String(on && circ.cur === m));
-  show('circ-lib', pro.on); if (pro.on) { const L = circLib(), s = $('circ-list'), was = s.value; s.textContent = ''; for (const c of L) { const o = document.createElement('option'); o.value = c.n; o.textContent = `${c.n} · ${(circDec(c.c, 1) || { gates: [] }).gates.length} portes`; s.append(o); } if (L.some((c) => c.n === was)) s.value = was; show('circ-list', L.length); show('circ-load', L.length); show('circ-del', L.length); show('circ-keep', n >= CIRC.MIN); show('circ-name', n >= CIRC.MIN); }
+  show('circ-lib', proHas('circuitLibrary')); if (proHas('circuitLibrary')) { const L = circLib(), s = $('circ-list'), was = s.value; s.textContent = ''; for (const c of L) { const o = document.createElement('option'); o.value = c.n; o.textContent = `${c.n} · ${(circDec(c.c, 1) || { gates: [] }).gates.length} portes`; s.append(o); } if (L.some((c) => c.n === was)) s.value = was; show('circ-list', L.length); show('circ-load', L.length); show('circ-del', L.length); show('circ-keep', n >= CIRC.MIN); show('circ-name', n >= CIRC.MIN); }
   iaUi();
 }
 /* Pilote Pro: as many circuits as one likes, kept by name for each level */
 function circLib() { try { const L = JSON.parse(store.get(circStoreKey('s-')) || '[]'); return Array.isArray(L) ? L.filter((c) => c && typeof c.n === 'string' && circDec(c.c, 1)) : []; } catch { return []; } }
 function circLibSave(L) { store.set(circStoreKey('s-'), JSON.stringify(L)); circUi(); }
-function circKeep() { const m = circ.mine; if (!pro.on || m.gates.length < CIRC.MIN) return; const L = circLib(), name = ($('circ-name').value.trim() || `Circuit ${L.length + 1}`).slice(0, 40), i = L.findIndex((c) => c.n === name), e = { n: name, c: circEnc(m) }; if (i >= 0) L[i] = e; else L.push(e); $('circ-name').value = ''; circLibSave(L); $('circ-list').value = name; toast(`« ${name} » gardé`); }
+function circKeep() { const m = circ.mine; if (!proHas('circuitLibrary') || m.gates.length < CIRC.MIN) return; const L = circLib(), name = ($('circ-name').value.trim() || `Circuit ${L.length + 1}`).slice(0, 40), i = L.findIndex((c) => c.n === name), e = { n: name, c: circEnc(m) }; if (i >= 0) L[i] = e; else L.push(e); $('circ-name').value = ''; circLibSave(L); $('circ-list').value = name; toast(`« ${name} » gardé`); }
 function circLoad() { const c = circLib().find((q) => q.n === $('circ-list').value), m = c && circDec(c.c, 1); if (!m) return; if (circIsOn() && circ.cur === circ.mine) circLeave(); circ.mine = m; circSave(); circDraft(); circUi(); toast(`« ${c.n} » repris : ${m.gates.length} portes`); }
 function circDel() { const n = $('circ-list').value; circLibSave(circLib().filter((c) => c.n !== n)); }
 $('circ-name').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.code === 'Enter' || e.code === 'NumpadEnter') circKeep(); });      // typing a name is not flying
@@ -7745,10 +7798,10 @@ function voitKit(u, alongX) {
 const voitPaint = (col) => Math.max(0, CAR_COLORS.indexOf(col));
 
 /* === 38-pro.js === */
-/* ------------------------------------------------------------------ « Pilote Pro »: a real radio, an acro mode with rates and a PID loop, the drone's tune
+/* ------------------------------------------------------------------ flight settings: a real radio, an acro mode with rates and a PID loop, the quad's tune
    For pilots who fly with a radio (RadioMaster, TBS, DJI… plugged in by USB, seen by the browser as a joystick) and want the sticks to do
-   what they do on a real quad. Off by default: `?pro=1` in the address turns it on for this browser (`?pro=0` off again), then the menu
-   has a button « Pilote Pro » that opens a page of flight settings, and a fourth way of flying, « Acro ».
+   what they do on a real quad. Free for everyone since 2 December 2026: the menu's button « Réglages de vol » opens the page, and the
+   fourth way of flying, « Acro », is in the list of modes. Only the tools of the paid « Passe Pilote Pro » ask for `pro.on` (PRO_PASS below).
    - Radio: which axis of the joystick is which stick. Two presets follow the channel order of EdgeTX/OpenTX radios (AETR, TAER); any other
      radio is assigned by hand, stick after stick (the browser does not say what an axis is). The gas stick does not spring back on most
      radios: its travel is the whole throttle, bottom = motors idle. A sprung gas stick (DJI) is assigned the same way.
@@ -7766,7 +7819,13 @@ const PRO = { AXES: ['roll', 'pitch', 'yaw'], AXIS_FR: { roll: 'Roulis', pitch: 
   STEPS: [['thr', 'Gaz : manche tout en bas, puis tout en haut'], ['yaw', 'Lacet : manche à fond à droite'], ['pitch', 'Tangage : manche à fond vers l\'avant'], ['roll', 'Roulis : manche à fond à droite']],
   PID: { KP: { roll: 0.9, pitch: 0.9, yaw: 0.35 }, KI: { roll: 0.12, pitch: 0.12, yaw: 0.06 }, KD: 0.02, LIM: { roll: 180, pitch: 180, yaw: 50 }, TAU: 0.02 } };
 const proDefaults = () => ({ radio: 'pad', map: null, dev: '', model: 'bf', bf: { roll: [1.15, 0.7, 0], pitch: [1.15, 0.7, 0], yaw: [1.15, 0.7, 0] }, act: { roll: [70, 670, 0], pitch: [70, 670, 0], yaw: [70, 670, 0] },
-  pid: { roll: [58, 50, 22], pitch: [44, 40, 20], yaw: [70, 45, 0] }, thr: [0, 100, 50, 0], idle: 0.04, angle: 55, tilt: 25, twr: 3.2, drag: 1, wash: 1 });
+  pid: { roll: [58, 50, 22], pitch: [44, 40, 20], yaw: [70, 45, 0] }, thr: [0, 100, 50, 0], idle: 0.04, angle: 55, tilt: 25, twr: 8.8, drag: 1, wash: 1,
+  // the acro model of 45-acro.js (fm 2): the quad, feedforward, TPA, air mode, the pack, real scale, how hard a knock breaks her, turtle by itself
+  fm: 2, quad: '5', ff: { roll: 120, pitch: 125, yaw: 120 }, tpa: [65, 1350], air: 1, batt: 1, reel: 1, solid: 11, turtle: 1,
+  // the camera: field of view across a 16:9 picture, lens, a digital or an analogue picture
+  fov: 126, lens: 'fpv', look: 'hd',
+  // the radio: a sprung gas stick (DJI), the dead band round the centre, axes turned round, switches (46-radio.js)
+  spring: 0, dead: 0.02, inv: { roll: 0, pitch: 0, yaw: 0, thr: 0 }, sw: { arm: null, turtle: null } });
 const pro = { on: false, cfg: proDefaults(), thr: null, radio: false, wiz: null, tiltQ: new THREE.Quaternion(), ui: null, seen: '', profs: {},
   pid: { i: { roll: 0, pitch: 0, yaw: 0 }, m: { roll: 0, pitch: 0, yaw: 0 }, lp: { roll: 0, pitch: 0, yaw: 0 }, n: { roll: 0, pitch: 0, yaw: 0 } } };
 /* a saved value is taken only where it has the shape of the default it replaces */
@@ -7777,9 +7836,19 @@ function proTake(def, v) {
   if (def && typeof def === 'object') { const o = {}; for (const k of Object.keys(def)) o[k] = proTake(def[k], v ? v[k] : undefined); return o; }
   return def;
 }
+/* ---- what is free and what needs the « Passe Pilote Pro » (decided 2 December 2026)
+   Free for everyone: the acro mode, a USB radio and its assignment, calibration and switches, rates, PID, the throttle curve, the quads,
+   the camera: the whole page of flight settings. The pass (`pro.on`: localStorage `drone-bureau-pro`, `?pro=1` / `?pro=0`) holds the tools
+   only, one key each below; a feature asks `proHas(key)`. Later: strong AI rivals, cosmetics. */
+const PRO_PASS = { export4k: 'Export 4K d\'un replay, image par image', longCircuits: 'Circuits de plus de 12 portes', circuitLibrary: 'Bibliothèque de circuits par niveau' };
+const proHas = (feature) => !!PRO_PASS[feature] && pro.on;
+const proSwOk = (w) => (w && typeof w === 'object' && (w.t === 'b' || w.t === 'a') && Number.isInteger(w.i) && w.i >= 0 && w.i < 64 && Number.isFinite(w.on) ? { t: w.t, i: w.i, on: w.on } : null);
 const proMapOk = (m) => !!m && typeof m === 'object' && ['thr', 'yaw', 'pitch', 'roll'].every((k) => Array.isArray(m[k]) && m[k].length >= 2 && m[k].every((x) => typeof x === 'number' && Number.isFinite(x)));
-(() => { try { const q = new URLSearchParams(location.search).get('pro'); if (q === '1' || q === '0') store.set('drone-bureau-pro', q); pro.on = store.get('drone-bureau-pro') !== '0';
-  const c = JSON.parse(store.get('drone-bureau-pro-reglages') || 'null'); if (c && typeof c === 'object') { pro.cfg = proTake(proDefaults(), c); pro.cfg.map = proMapOk(c.map) ? c.map : null; }
+(() => { try { const q = new URLSearchParams(location.search).get('pro'); if (q === '1' || q === '0') store.set('drone-bureau-pro', q); pro.on = store.get('drone-bureau-pro') === '1';
+  const c = JSON.parse(store.get('drone-bureau-pro-reglages') || 'null'); if (c && typeof c === 'object') { pro.cfg = proTake(proDefaults(), c); pro.cfg.map = proMapOk(c.map) ? c.map : null;
+    pro.cfg.sw = { arm: proSwOk(c.sw && c.sw.arm), turtle: proSwOk(c.sw && c.sw.turtle) };
+    if (c.fm !== 2) { pro.cfg.twr = proDefaults().twr; pro.cfg.fm = 2; } }                       // settings of the first acro model: its thrust ratio meant another thing
+  if (!['5', '3', '65'].includes(pro.cfg.quad)) pro.cfg.quad = '5'; if (!['rect', 'fpv', 'fish'].includes(pro.cfg.lens)) pro.cfg.lens = 'fpv'; if (!['hd', 'dvr'].includes(pro.cfg.look)) pro.cfg.look = 'hd';
   if (!PRO.RADIOS[pro.cfg.radio] || (pro.cfg.radio === 'custom' && !pro.cfg.map)) pro.cfg.radio = 'pad'; if (pro.cfg.model !== 'act') pro.cfg.model = 'bf';
   const p = JSON.parse(store.get('drone-bureau-pro-profils') || 'null'); if (p && typeof p === 'object') for (const k of Object.keys(p).slice(0, 24)) { const v = p[k]; if (v && (v.model === 'bf' || v.model === 'act') && Array.isArray(v.r) && v.r.length === 3 && v.r.every((a) => Array.isArray(a) && a.length === 3 && a.every((x) => Number.isFinite(x)))) pro.profs[k.slice(0, 28)] = v; } } catch { /* defaults */ } })();
 function proSave() { store.set('drone-bureau-pro-reglages', JSON.stringify(pro.cfg)); pro.tiltQ.setFromAxisAngle(_rt.set(1, 0, 0), pro.cfg.tilt * DEG); }
@@ -7791,14 +7860,21 @@ function proRate(x, axis) { const C = pro.cfg; return C.model === 'act' ? proAct
 /* the throttle curve: the stick's travel 0..1 -> the share of the thrust asked for (start, end, middle and expo as in Betaflight) */
 function proThr(t) { const [s, e, mid, ex] = pro.cfg.thr, m = clamp(mid / 100, 0.01, 0.99), x = ex / 100, d = t - m, y = d > 0 ? 1 - m : m, c = m + d * (1 - x + x * d * d / (y * y)); return clamp((s + (e - s) * c) / 100, 0, 1); }
 /* the radio to read: the one the sticks were assigned on when it is plugged in, otherwise the first device with four axes */
-function proPads() { try { return Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter((g) => g && g.connected); } catch { return []; } }
-function proPad() { const L = proPads().filter((g) => g.axes.length >= 4); return (pro.on && pro.cfg.dev && L.find((g) => g.id === pro.cfg.dev)) || L.find((g) => g.mapping !== 'standard' && pro.on && pro.cfg.radio !== 'pad') || L[0] || null; }
+function proPads() { let L = []; try { L = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter((g) => g && g.connected); } catch { /* blocked in a frame */ } return typeof radioExtra === 'function' ? L.concat(radioExtra()) : L; }
+/* with several devices plugged in (a radio, a pad, a 3D mouse, a virtual device), the one that moved last is the one in the hands */
+const proAct = new Map();
+function proPad() { const L = proPads().filter((g) => g.axes.length >= 4); if (!L.length) return null;
+  const now = performance.now(); for (const g of L) { const k = g.index + '|' + g.id, prev = proAct.get(k), a = Array.from(g.axes); if (!prev) proAct.set(k, { a, t: 0 }); else { if (a.some((v, i) => Math.abs(v - (prev.a[i] ?? v)) > 0.08)) { prev.t = now; prev.a = a; } } }
+  const last = L.slice().sort((x, y) => (proAct.get(y.index + '|' + y.id)?.t || 0) - (proAct.get(x.index + '|' + x.id)?.t || 0))[0];
+  return (pro.cfg.dev && L.find((g) => g.id === pro.cfg.dev)) || L.find((g) => g.mapping !== 'standard' && pro.cfg.radio !== 'pad' && proAct.get(g.index + '|' + g.id)?.t) || (proAct.get(last.index + '|' + last.id)?.t ? last : null) || L.find((g) => g.mapping !== 'standard' && pro.cfg.radio !== 'pad') || L[0]; }
 /* the four sticks read from a radio: null when the radio is a plain game pad, or not there */
 function proRadio(gp) {
-  if (!pro.on || pro.cfg.radio === 'pad') return null; const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio][1]; if (!M) return null;
-  const A = gp.axes, get = (k) => { const m = M[k]; if (!m || m[0] >= A.length) return null; const lo = m[2] ?? -1, hi = m[3] ?? 1, v = clamp((A[m[0]] - (lo + hi) / 2) / Math.max(0.05, (hi - lo) / 2), -1, 1) * m[1]; return v; };
+  if (pro.cfg.radio === 'pad') return null; const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio][1]; if (!M) return null;
+  // each axis: [index, sign, low end, high end, centre]; the centre (where the stick rests) may sit off the middle of the travel
+  const A = gp.axes, C = pro.cfg, get = (k) => { const m = M[k]; if (!m || m[0] >= A.length) return null; const lo = m[2] ?? -1, hi = m[3] ?? 1, mid = k !== 'thr' && Number.isFinite(m[4]) ? clamp(m[4], lo + 0.05, hi - 0.05) : (lo + hi) / 2, x = A[m[0]];
+    const v = clamp(x >= mid ? (x - mid) / Math.max(0.05, hi - mid) : (x - mid) / Math.max(0.05, mid - lo), -1, 1) * m[1]; return C.inv[k] ? -v : v; };
   const t = get('thr'), y = get('yaw'), p = get('pitch'), r = get('roll'); if (t === null || y === null || p === null || r === null) return null;
-  const c = (v) => (Math.abs(v) < 0.02 ? 0 : v); return { thr: (t + 1) / 2, yaw: c(y), pitch: c(p), roll: c(r) };
+  const db = clamp(C.dead, 0, 0.2), c = (v) => (Math.abs(v) <= db ? 0 : Math.sign(v) * (Math.abs(v) - db) / (1 - db)); return { thr: (t + 1) / 2, yaw: c(y), pitch: c(p), roll: c(r) };
 }
 /* the rate loop: for each axis the gap between the rate asked for and the rate she has becomes a torque (P), with what the gap has
    added up to (I, held back while the stick moves) and against her own angular acceleration (D); the motors follow with a lag and a limit.
@@ -7818,27 +7894,17 @@ function proPid(dt, sp) {
   }
   d.pr = w.pitch; d.rr = w.roll; d.yawRate = w.yaw;
 }
-function proPidReset() { const S = pro.pid; for (const a of PRO.AXES) S.i[a] = S.m[a] = S.lp[a] = S.n[a] = 0; }
-/* acro: body rates from the sticks through the rate loop, attitude kept as a quaternion, thrust straight from the gas */
-function flyAcro(dt) {
-  const d = drone, C = pro.cfg, air = d.grounded && d.thrust < G * 0.9 ? 0.15 : 1;
-  _up.set(0, 1, 0).applyQuaternion(d.quat);
-  if (d.landed) { d.quat.slerp(_q.setFromEuler(_e.set(0, d.yaw, 0)), 1 - Math.exp(-8 * dt)); d.pr = d.rr = 0; d.yawRate = damp(d.yawRate, -proRate(input.yaw, 'yaw') * DEG, 12, dt); proPidReset(); d.quat.multiply(_q.setFromEuler(_e.set(0, d.yawRate * dt, 0))).normalize(); }      // on the ground she sits level, ready to leave
-  else { proPid(dt, { pitch: -proRate(input.pitch, 'pitch') * DEG * air, roll: -proRate(input.roll, 'roll') * DEG * air, yaw: -proRate(input.yaw, 'yaw') * DEG }); d.quat.multiply(_q.setFromEuler(_e.set(d.pr * dt, d.yawRate * dt, d.rr * dt))).normalize(); }
-  _e.setFromQuaternion(d.quat, 'YXZ'); d.pitch = _e.x; d.yaw = _e.y; d.roll = _e.z; _up.set(0, 1, 0).applyQuaternion(d.quat);
-  // a radio gives the whole travel of its gas stick, through the throttle curve; keys, pads and touch sticks spring back to the middle, which is made the hover
-  const radio = pro.radio && pro.thr !== null, it = input.throttle, t = radio ? C.idle + (1 - C.idle) * proThr(pro.thr) : clamp(it >= 0 ? (1 + (C.twr - 1) * it) / C.twr : (1 + it) / C.twr, 0, 1);
-  d.thrust = damp(d.thrust, d.landed && (radio ? pro.thr < 0.04 : it < 0.08) ? 0 : G * C.twr * t, 24, dt);
-  const sp = d.vel.length(); d.vel.addScaledVector(_up, d.thrust * dt); d.vel.y -= G * dt; d.vel.addScaledVector(d.vel, -(0.3 + 0.1 * sp) * C.drag * dt);
-}
+function proPidReset() { const S = pro.pid; for (const a of PRO.AXES) S.i[a] = S.m[a] = S.lp[a] = S.n[a] = 0; if (typeof acroReset === 'function') acroReset(); }
+/* acro: the quad of 45-acro.js (motors, mixer, Betaflight's rate loop, the air, the pack) */
+function flyAcro(dt) { acroFly(dt); }
 const proRaw = () => settings.mode === 'manual' || settings.mode === 'acro';                      // the two ways of flying where nothing levels or aims for the pilot
-const proAngle = () => (pro.on ? pro.cfg.angle * DEG : 0.86);                                     // how far the manual mode lets her lean
+const proAngle = () => pro.cfg.angle * DEG;                                     // how far the manual mode lets her lean
 
 /* ---- a radio plugged in: said at once, so that a pilot knows the browser has seen it (it shows a device only once a stick has moved) */
 const proShort = (id) => String(id || 'sans nom').replace(/\s*\((STANDARD GAMEPAD )?Vendor:.*$/i, '').slice(0, 38) || 'sans nom';
 window.addEventListener('gamepadconnected', (e) => {
   const g = e.gamepad, radio = g.mapping !== 'standard' && g.axes.length >= 4; pro.seen = g.id;
-  if (pro.on && radio && (pro.cfg.radio === 'pad' || (pro.cfg.radio === 'custom' && pro.cfg.dev && pro.cfg.dev !== g.id))) toast(`Radio vue : ${proShort(g.id)} · menu, « Pilote Pro », « Assigner les manches »`);
+  if (radio && (pro.cfg.radio === 'pad' || (pro.cfg.radio === 'custom' && pro.cfg.dev && pro.cfg.dev !== g.id))) toast(`Radio vue : ${proShort(g.id)} · menu, « Réglages de vol », « Assigner les manches »`);
   else toast(`${radio ? 'Radio' : 'Manette'} vue : ${proShort(g.id)}`);
   proUi();
 });
@@ -7859,7 +7925,7 @@ function proWizard() {
     const atEnd = best >= 0 && (W.hi[best] - A[best] < 0.12 || A[best] - W.lo[best] < 0.12), ok = key === 'thr' ? span > 1.2 && atEnd : span > 0.6; W.hold = best >= 0 && ok ? W.hold + h : 0;
     if (W.hold >= 0.5) {
       if (key === 'thr') W.map.thr = [best, W.hi[best] - A[best] < A[best] - W.lo[best] ? 1 : -1, +W.lo[best].toFixed(3), +W.hi[best].toFixed(3)];
-      else { const s = Math.sign(A[best] - W.base[best]) || 1, half = Math.abs(A[best] - W.base[best]); W.map[key] = [best, s, +(W.base[best] - half).toFixed(3), +(W.base[best] + half).toFixed(3)]; }
+      else { const s = Math.sign(A[best] - W.base[best]) || 1, half = Math.abs(A[best] - W.base[best]); W.map[key] = [best, s, +(W.base[best] - half).toFixed(3), +(W.base[best] + half).toFixed(3), +W.base[best].toFixed(3)]; }
       W.i++; W.hold = 0; W.rest = 1.2;
       if (W.i >= PRO.STEPS.length) { clearInterval(W.timer); pro.cfg.map = W.map; pro.cfg.dev = W.dev; pro.cfg.radio = 'custom'; pro.wiz = null; proSave(); toast('Radio assignée : essayez les manches, les barres doivent suivre'); } }
     proUi();
@@ -7867,7 +7933,7 @@ function proWizard() {
   proUi();
 }
 
-/* ---- the page of flight settings (the button « Pilote Pro » of the menu): one card per subject, numbers typed or stepped */
+/* ---- the page of flight settings (the button « Réglages de vol » of the menu): one card per subject, numbers typed or stepped */
 function proBuild() {
   const B = $('pro-body'), U = pro.ui = { sync: [], max: {} }, C = () => pro.cfg, el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props || {}); e.append(...kids); return e; };
   const sel = (id, opts) => { const s = el('select', { id }); for (const [v, t] of opts) s.append(el('option', { value: v, textContent: t })); return s; };
@@ -7896,20 +7962,35 @@ function proBuild() {
   U.psave = btn('Sauvegarder le profil', () => { const name = U.pname.value.trim().slice(0, 28); if (!name) { U.pname.focus(); toast('Donnez un nom au profil'); return; } if (!pro.profs[name] && Object.keys(pro.profs).length >= 24) { toast('24 profils au plus : supprimez-en un'); return; } const m = C().model; pro.profs[name] = { model: m, r: PRO.AXES.map((a) => C()[m][a].slice()) }; keepProfs(); U.profs(); U.prof.value = 'u:' + name; U.pdel.disabled = false; U.pname.value = ''; toast(`Profil « ${name} » gardé`); });
   U.pdel = btn('Supprimer le profil', () => { const v = U.prof.value; if (!v.startsWith('u:')) return; delete pro.profs[v.slice(2)]; keepProfs(); U.profs(); });
   U.prof.addEventListener('change', () => { U.pdel.disabled = !U.prof.value.startsWith('u:'); }); U.profs();
-  // the rate loop
-  const pid = el('div', { className: 'pro-grid g4' }, el('span'), ...head('P', 'I', 'D'));
-  for (const a of PRO.AXES) pid.append(el('span', { textContent: PRO.AXIS_FR[a] }), ...[0, 1, 2].map((k) => num(`${PRO.AXIS_FR[a]} · ${'PID'[k]}`, 0, 250, 1, () => C().pid[a][k], (v) => { C().pid[a][k] = Math.round(v); })));
+  // the rate loop: P, I, D and feedforward per axis, TPA
+  const pid = el('div', { className: 'pro-grid g5' }, el('span'), ...head('P', 'I', 'D', 'F'));
+  for (const a of PRO.AXES) pid.append(el('span', { textContent: PRO.AXIS_FR[a] }), ...[0, 1, 2].map((k) => num(`${PRO.AXIS_FR[a]} · ${'PID'[k]}`, 0, 250, 1, () => C().pid[a][k], (v) => { C().pid[a][k] = Math.round(v); })), num(`${PRO.AXIS_FR[a]} · F`, 0, 500, 1, () => C().ff[a], (v) => { C().ff[a] = Math.round(v); }));
+  const tpa = el('div', { className: 'pro-grid g4' }, el('b', { textContent: 'TPA %' }), num('TPA, part du D retirée à plein gaz', 0, 100, 1, () => C().tpa[0], (v) => { C().tpa[0] = Math.round(v); }), el('b', { textContent: 'Seuil gaz' }), num('TPA, seuil des gaz', 1000, 2000, 10, () => C().tpa[1], (v) => { C().tpa[1] = Math.round(v); }));
+  // small helpers of the new cards: a box to tick, a list to choose from
+  const chk = (label, get, set, title) => { const i = el('input', { type: 'checkbox', checked: !!get() }); i.addEventListener('change', () => { set(i.checked ? 1 : 0); proSave(); proUi(); }); U.sync.push(() => { i.checked = !!get(); }); return el('label', { className: 'pro-chk', title: title || '' }, i, el('span', { textContent: label })); };
+  const pick = (label, opts, get, set) => { const s = sel('', opts); s.value = get(); s.addEventListener('change', () => { set(s.value); proSave(); proUi(); }); U.sync.push(() => { s.value = get(); }); return el('label', { className: 'pro-row' }, el('span', { textContent: label }), s); };
+  // the quad: which one, and what can be changed of it
+  U.hover = el('p', { className: 'pro-note pro-live' });
+  const quad = pick('Quad', Object.entries(ACRO.QUADS).map(([k, q]) => [k, q.name]), () => C().quad, (v) => { C().quad = v; C().twr = ACRO.QUADS[v].twr; acroNewPack(); toast(`${ACRO.QUADS[v].name} : poussée ${ACRO.QUADS[v].twr} × son poids`); });
+  // the radio: its travels, its switches, a DJI radio over USB, what the computer says of a device
+  const radioBtns = el('div', { className: 'circ-btns' }, U.assign, btn('Calibrer les courses…', () => radioCalibrate()), btn('Interrupteurs…', () => radioSwitches()), btn('DJI RC-N1 / RC231 (USB)…', () => radioDji()), btn('Diagnostic USB…', () => radioHid()));
+  const inv = el('div', { className: 'pro-chks' }, el('span', { textContent: 'Inverser :' }), ...['thr', 'yaw', 'pitch', 'roll'].map((k) => chk({ thr: 'Gaz', yaw: 'Lacet', pitch: 'Tangage', roll: 'Roulis' }[k], () => C().inv[k], (v) => { C().inv[k] = v; })));
+  U.sw = el('p', { className: 'pro-live' }); U.hid = el('p', { className: 'pro-live', hidden: true });
   // gas
   const TH = ['Début', 'Fin', 'Mid', 'Expo'], gas = el('div', { className: 'pro-grid g4' }, ...TH.flatMap((n, k) => [el('b', { textContent: n }), num('Gaz · ' + n, 0, 100, 1, () => C().thr[k], (v) => { C().thr[k] = Math.round(v); })]));
   U.gcurve = el('canvas', { width: 300, height: 130, className: 'pro-curve' });
-  U.reset = btn('Paramètres par défaut', () => { const keep = { radio: C().radio, map: C().map, dev: C().dev }; pro.cfg = Object.assign(proDefaults(), keep); proSave(); rates(); proUi(); toast('Rates, PID, gaz et drone remis aux valeurs par défaut'); });
+  U.reset = btn('Paramètres par défaut', () => { const keep = { radio: C().radio, map: C().map, dev: C().dev, sw: C().sw, inv: C().inv, spring: C().spring, dead: C().dead }; pro.cfg = Object.assign(proDefaults(), keep); proSave(); rates(); proUi(); toast('Rates, PID, gaz et drone remis aux valeurs par défaut'); });
   U.close = btn('Fermer', proClose);
   B.append(
-    card('Radio', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Type' }), U.radio), el('div', { className: 'circ-btns' }, U.assign), U.step, U.sticks, U.live),
-    card('Drone (mode Acro)', '', slide('Caméra FPV, inclinaison', 0, 60, 1, () => C().tilt, (v) => { C().tilt = v; }, '°'), slide('Poussée pour le poids', 1.8, 8, 0.1, () => C().twr, (v) => { C().twr = v; }, ' ×'), slide('Traînée', 0.4, 1.6, 0.05, () => C().drag, (v) => { C().drag = v; }, ' ×'), slide('Turbulences en descente', 0, 2, 0.1, () => C().wash, (v) => { C().wash = v; }, ' ×')),
+    card('Radio', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Type' }), U.radio), radioBtns, U.step, U.sticks, U.live, U.sw, U.hid,
+      el('div', { className: 'pro-chks' }, chk('Gaz à ressort (revient au centre : DJI…)', () => C().spring, (v) => { C().spring = v; }, 'Le centre du manche de gaz tient le quad en l\'air, comme au clavier'), el('label', { className: 'pro-chk' }, el('span', { textContent: 'Zone morte' }), num('Zone morte des manches', 0, 0.2, 0.01, () => C().dead, (v) => { C().dead = v; }))), inv),
+    card('Quad (mode Acro)', '', quad, U.hover, slide('Poussée pour le poids', 1.5, 14, 0.1, () => C().twr, (v) => { C().twr = v; }, ' ×'), slide('Traînée', 0.4, 1.6, 0.05, () => C().drag, (v) => { C().drag = v; }, ' ×'), slide('Turbulences en descente', 0, 2, 0.1, () => C().wash, (v) => { C().wash = v; }, ' ×'), slide('Résiste aux chocs jusqu\'à', 4, 30, 1, () => C().solid, (v) => { C().solid = v; }, ' m/s'),
+      el('div', { className: 'pro-chks' }, chk('Échelle réelle', () => C().reel, (v) => { C().reel = v; }, 'La ville est à 1:4 : en acro, le quad y vole en mètres réels (gravité, poussée, traînée)'), chk('Air mode', () => C().air, (v) => { C().air = v; }, 'Toute l\'autorité des moteurs gardée à gaz coupés'), chk('Batterie (chute de tension)', () => C().batt, (v) => { C().batt = v; acroNewPack(); }), chk('Turtle sans interrupteur', () => C().turtle, (v) => { C().turtle = v; }, 'Sur le dos au sol : le manche de roulis ou de tangage la retourne'))),
+    card('Caméra FPV', '', slide('Inclinaison', 0, 60, 1, () => C().tilt, (v) => { C().tilt = v; }, '°'), slide('Champ de vision (16:9)', 80, 160, 1, () => C().fov, (v) => { C().fov = v; }, '°'),
+      pick('Objectif', [['rect', 'Rectiligne'], ['fpv', 'Grand-angle FPV'], ['fish', 'Fisheye']], () => C().lens, (v) => { C().lens = v; }), pick('Image', [['hd', 'Numérique HD'], ['dvr', 'Analogique (DVR)']], () => C().look, (v) => { C().look = v; })),
     card('Rates', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Modèle sélectionné' }), U.model), U.rates, U.curve),
     card('Profils de rates', '', U.prof, el('div', { className: 'circ-btns' }, U.papply), U.pname, el('div', { className: 'circ-btns' }, U.psave, U.pdel)),
-    card('PID', '', pid, el('p', { className: 'pro-note', textContent: 'Une boucle de vitesse par axe. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre les turbulences.' })),
+    card('PID', '', pid, tpa, el('p', { className: 'pro-note', textContent: 'La boucle de Betaflight, mêmes échelles. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre le vent et les turbulences ; F donne d\'avance le couple que demande le manche. TPA retire du D à plein gaz.' })),
     card('Mode stabilisé (Manuel)', '', el('label', { className: 'pro-row' }, el('span', { textContent: 'Angle limite' }), num('Angle limite', 20, 80, 1, () => C().angle, (v) => { C().angle = Math.round(v); }), el('output', { textContent: '°' }))),
     card('Gaz', '', gas, U.gcurve, el('label', { className: 'pro-row' }, el('span', { textContent: 'Ralenti des moteurs en vol' }), num('Ralenti des moteurs', 0, 0.2, 0.01, () => C().idle, (v) => { C().idle = v; }), el('output'))),
   );
@@ -7923,6 +8004,7 @@ function proDraw() {
     x.strokeStyle = ink; x.lineWidth = 1; x.beginPath(); x.moveTo(W / 2 + 0.5, 0); x.lineTo(W / 2 + 0.5, H); x.moveTo(0, H / 2 + 0.5); x.lineTo(W, H / 2 + 0.5); x.stroke(); x.font = '11px ui-monospace, monospace'; x.fillStyle = 'rgba(243,239,228,.75)'; x.textAlign = 'right'; x.fillText(`${Math.round(top)} deg/s`, W / 2 - 5, 12);
     PRO.AXES.forEach((a, k) => { x.strokeStyle = PRO.AXIS_COL[a]; x.lineWidth = 2; x.globalAlpha = 0.9; x.beginPath(); for (let i = 0; i <= 80; i++) { const s = i / 40 - 1, y = H / 2 - proRate(s, a) / top * (H / 2 - 6) + (k - 1) * 0.8; i ? x.lineTo(i / 80 * (W - 4) + 2, y) : x.moveTo(2, y); } x.stroke(); }); x.globalAlpha = 1;
     for (const a of PRO.AXES) if (U.max[a]) U.max[a].textContent = String(Math.round(Math.abs(proRate(1, a)))); }
+  if (U.hover) { const Q = acroQuad(), C = pro.cfg; U.hover.textContent = `${Math.round(Q.m * 1000)} g · ${(C.twr * Q.m * G / 4 / G * 1000).toFixed(0)} g de poussée par moteur · vol stationnaire vers ${Math.round(acroHover() * 100)} % de gaz · ${Q.cells}S ${Q.mah} mAh`; }
   { const c = U.gcurve, x = c.getContext('2d'), W = c.width, H = c.height; x.clearRect(0, 0, W, H); x.strokeStyle = ink; x.lineWidth = 1; x.strokeRect(0.5, 0.5, W - 1, H - 1); x.beginPath(); x.moveTo(W / 2 + 0.5, 0); x.lineTo(W / 2 + 0.5, H); x.moveTo(0, H / 2 + 0.5); x.lineTo(W, H / 2 + 0.5); x.stroke();
     x.strokeStyle = '#ff7a1a'; x.lineWidth = 2; x.beginPath(); for (let i = 0; i <= 60; i++) { const y = H - 3 - proThr(i / 60) * (H - 6); i ? x.lineTo(i / 60 * (W - 4) + 2, y) : x.moveTo(2, y); } x.stroke(); }
 }
@@ -7937,14 +8019,14 @@ function proLive() {
   const line = (g) => `${proShort(g.id)} · ${g.axes.length} axes, ${g.buttons.length} boutons` + (g.axes.length < 4 ? ' (pas assez d\'axes pour une radio)' : '');
   let t = all.map(line).join('  |  ');
   if (gp) { t += ` · axes ${Array.from(gp.axes, (v, i) => `${i}:${v >= 0 ? '+' : ''}${v.toFixed(2)}`).join(' ')}`; t += R ? ` · gaz ${Math.round(R.thr * 100)} %` : pro.cfg.radio === 'pad' ? (gp.mapping !== 'standard' ? ' · pas encore assignée : « Assigner les manches »' : ' · lue comme une manette de jeu') : ' · pas assez d\'axes pour ce réglage'; }
-  U.live.textContent = t;
+  U.live.textContent = t; if (U.sw) U.sw.textContent = radioSwLine();
 }
-function proOpen() { if (!pro.on) return; $('proset').hidden = false; proUi(); pro.ui.close.focus?.(); $('proset').scrollTop = 0; }
+function proOpen() { $('proset').hidden = false; proUi(); pro.ui.close.focus?.(); $('proset').scrollTop = 0; }
 function proClose() { if (pro.wiz) proWizard(); $('proset').hidden = true; $('btn-pro').focus?.(); }
 function proUi() {
-  $('btn-pro').hidden = !pro.on; $('mode-acro').hidden = !pro.on; $('rp-4k').hidden = !pro.on; if (!pro.on || $('proset').hidden) return; if (!pro.ui) proBuild(); const U = pro.ui, W = pro.wiz;
+  $('btn-pro').hidden = false; $('mode-acro').hidden = false; $('rp-4k').hidden = !proHas('export4k'); if ($('proset').hidden) return; if (!pro.ui) proBuild(); const U = pro.ui, W = pro.wiz;
   U.radio.value = pro.cfg.radio; U.model.value = pro.cfg.model; U.sync.forEach((f) => f()); U.rs.forEach((f) => f()); U.assign.textContent = W ? 'Annuler l\'assignation' : 'Assigner les manches…';
-  U.step.hidden = !W; if (W) U.step.textContent = W.rest > 0 ? `${W.i} sur 4 · relâchez les manches…` : `${W.i + 1} sur 4 · ${PRO.STEPS[W.i][1]}, et tenez-le une demi-seconde`;
+  const RW = typeof radioWizText === 'function' ? radioWizText() : ''; U.step.hidden = !W && !RW; if (RW) U.step.textContent = RW; if (W) U.step.textContent = W.rest > 0 ? `${W.i} sur 4 · relâchez les manches…` : `${W.i + 1} sur 4 · ${PRO.STEPS[W.i][1]}, et tenez-le une demi-seconde`;
   proDraw();
 }
 $('btn-pro').addEventListener('click', proOpen);
@@ -8210,6 +8292,7 @@ function proDrawPilotHud(g, W, H) {
 }
 async function proExport(opt = {}) {
   if (pro.exp) { pro.exp.stop = true; return null; }
+  if (!proHas('export4k')) return null;
   if (game.state !== 'replay') return null;
   if (!window.VideoEncoder || !window.VideoFrame) { toast('Ce navigateur ne sait pas encoder un film image par image : il faut Chrome ou Edge sur ordinateur'); return null; }
   const fps = opt.fps || 30, sizes = opt.w ? [[opt.w, opt.h]] : [[3840, 2160], [2560, 1440], [1920, 1080]]; let cfg = null;
@@ -8291,17 +8374,21 @@ function fosdFrame(dt) {
   if (fosd.w !== Math.round(W * dpr) || fosd.h !== Math.round(H * dpr)) { fosd.w = cv.width = Math.round(W * dpr); fosd.h = cv.height = Math.round(H * dpr); fosd.g = cv.getContext('2d'); }
   const g = fosd.g, u = clamp(Math.min(H / 720, W / 900), 0.62, 1.7), cx = W / 2, cy = H / 2, unit = ecranUnit();
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  // the battery of the flight: four cells that sag with the gas and empty over some six minutes; a pack costs nothing here, it is only read
-  const thr = clamp(d.thrust / (G * pro.cfg.twr), 0, 1); if (d.landed && d.thrust < 0.5) { if (fosd.air > 20) { fosd.used = 0; fosd.air = 0; } } else { fosd.air += dt; fosd.used = Math.min(1, fosd.used + dt * (0.12 + 0.88 * thr * thr) / 150); }
-  fosd.volt = damp(fosd.volt, 16.8 - 2.4 * fosd.used - 1.1 * thr, 3, dt);
+  // the battery: the pack of the acro model (45-acro.js) when it is on, its voltage under load, what has been drawn; otherwise a gauge only read
+  const thr = clamp(d.thrust / (G * pro.cfg.twr), 0, 1), batt = pro.cfg.batt && game.state !== 'replay', Q = acroQuad(); if (d.landed && d.thrust < 0.5) { if (fosd.air > 20) { fosd.used = 0; fosd.air = 0; } } else fosd.air += dt;
+  if (batt) { fosd.used = 1 - acro.soc; fosd.volt = damp(fosd.volt, acro.volt, 12, dt); } else { fosd.used = Math.min(1, fosd.used + (d.landed && d.thrust < 0.5 ? 0 : dt * (0.12 + 0.88 * thr * thr) / 150)); fosd.volt = damp(fosd.volt, Q.cells * (4.2 - 0.6 * fosd.used) - Q.cells * 0.27 * thr, 3, dt); }
   // top left: the mode in its box, the battery
   { const x = 22 * u, y = 34 * u, bw = 78 * u, bh = 30 * u; g.lineWidth = 2 * u; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeRect(x - 1, y - bh / 2 - 1, bw + 2, bh + 2); g.strokeStyle = '#fff'; g.beginPath(); g.roundRect(x, y - bh / 2, bw, bh, 9 * u); g.stroke();
-    fosdText(g, 'ACRO', x + bw / 2, y + u, 20 * u, 'center'); const low = fosd.volt < 14.2; fosdText(g, `${fosd.volt.toFixed(1)}V`, x + bw + 18 * u, y + u, 17 * u, 'left', low ? '#ff5a4a' : '#fff');
+    fosdText(g, 'ACRO', x + bw / 2, y + u, 20 * u, 'center'); const low = fosd.volt < Q.cells * 3.5; fosdText(g, `${fosd.volt.toFixed(1)}V`, x + bw + 18 * u, y + u, 17 * u, 'left', low ? '#ff5a4a' : '#fff');
+    if (batt) fosdText(g, `${Math.round(acro.mah)} mAh  ${acro.amp.toFixed(1)} A`, x, y + 30 * u, 14 * u, 'left');
     const bx = x + bw + 76 * u; g.strokeStyle = '#fff'; g.lineWidth = 1.5 * u; g.strokeRect(bx, y - 7 * u, 26 * u, 14 * u); g.fillStyle = low ? '#ff5a4a' : '#fff'; g.fillRect(bx + 26 * u, y - 3 * u, 2.5 * u, 6 * u); g.fillRect(bx + 2 * u, y - 5 * u, 22 * u * clamp(1 - fosd.used, 0.04, 1), 10 * u); }
   // top centre: the clock of the course (or of the flight), the gate and the time since the last one
   { const gates = world.gates.length, lv = livOn(), t = lv ? liv.clock : gates ? game.time : fosd.air, lap = gates ? game.time - (game.splits[game.splits.length - 1] || 0) : 0;
     fosdText(g, fosdClock(Math.max(0, t)), cx, 34 * u, 26 * u, 'center');
     fosdText(g, lv ? `SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}` : gates ? `PORTE ${Math.min(game.next + 1, gates)}/${gates}   ${fosdClock(lap)}` : 'VOL LIBRE', cx, 62 * u, 15 * u, 'center'); }
+  // what Betaflight's OSD says in the middle: disarmed, the arming refused for the gas, turtle, a pack at its end
+  { const warn = game.state === 'replay' ? '' : acro.turtle ? 'TURTLE' : acro.block ? 'ARMEMENT : GAZ EN BAS' : !acro.armed ? 'DÉSARMÉ' : batt && fosd.volt < Q.cells * 3.3 ? 'BATTERIE FAIBLE' : '';
+    if (warn) fosdText(g, warn, cx, H * 0.33, 24 * u, 'center', acro.armed ? '#ffd23a' : '#fff'); }
   // the compass tape: the heading at its middle, a mark every 15 degrees, the four winds named
   { const hd = ((-d.yaw / DEG) % 360 + 360) % 360, y = Math.max(104 * u, H * 0.17), half = 150 * u, pxDeg = half / 67.5, N = { 0: 'N', 90: 'E', 180: 'S', 270: 'O' };
     for (let a = Math.ceil((hd - 67.5) / 15) * 15; a <= hd + 67.5; a += 15) { const x = cx + (a - hd) * pxDeg, n = ((a % 360) + 360) % 360, big = n % 90 === 0;
@@ -8318,7 +8405,7 @@ function fosdFrame(dt) {
     const L = inRp ? [rp.sticks.yaw, rp.sticks.thr] : [input.yaw, radio ? pro.thr * 2 - 1 : input.throttle], R = inRp ? [rp.sticks.roll, rp.sticks.pitch] : [input.roll, input.pitch];
     for (const [k, P] of [[0, L], [1, R]]) { const x = cx + (k ? gap / 2 : -gap / 2 - s); g.fillStyle = 'rgba(10,14,18,.28)'; g.fillRect(x, y, s, s); g.setLineDash([5 * u, 4 * u]); g.lineWidth = 1.5 * u; g.strokeStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.moveTo(x + s / 2, y); g.lineTo(x + s / 2, y + s); g.moveTo(x, y + s / 2); g.lineTo(x + s, y + s / 2); g.stroke(); g.setLineDash([]);
       const px = x + s / 2 + clamp(P[0], -1, 1) * (s / 2 - 5 * u), py = y + s / 2 - clamp(P[1], -1, 1) * (s / 2 - 5 * u); g.lineWidth = 4 * u; g.strokeStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); g.lineWidth = 2 * u; g.strokeStyle = '#fff'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); }
-    fosdText(g, `GAZ ${Math.round(thr * 100)} %`, cx, y + s + 15 * u, 13 * u, 'center');
+    fosdText(g, `GAZ ${Math.round((game.state === 'replay' ? thr : acro.thr) * 100)} %`, cx, y + s + 15 * u, 13 * u, 'center');
     if (rec.on) { const ry = H * 0.8; g.fillStyle = '#ff3b30'; g.beginPath(); g.arc(30 * u, ry, 6 * u, 0, 6.2832); g.fill(); fosdText(g, 'Rec.', 42 * u, ry + u, 16 * u, 'left', '#ff5a4a'); } }
 }
 
@@ -10369,6 +10456,996 @@ window.__tarpin = {
   },
 };
 
+/* === 45-acro.js === */
+/* ------------------------------------------------------------------ the acro mode, built as a quad is built (free; settings in 38-pro.js)
+   What used to turn the sticks straight into angular accelerations is now a small quad made of its parts, stepped 480 times a second:
+   - Four motors on the arms of an X frame (Betaflight's order and spin directions, props in). Each one is told an output by the mixer,
+     its speed follows with a spool-up time and a limit on how fast it can change, and its thrust goes as the square of its speed
+     (thrust ∝ ω²). The thrust falls as the air comes through the disc faster (climbing, a punch-out: the prop's pitch speed), rises a
+     little in forward flight (translational lift) and close to the ground (ground effect, Cheeseman and Bennett), and turns rough and
+     uneven when she sinks into her own wake (vortex ring, « prop wash »).
+   - The torques: each motor's thrust on its arm (roll, pitch), the drag of each prop on the air and the reaction of its rotor speeding
+     up or slowing down (yaw: why a yaw input snaps in at once and then holds), the gyroscopic coupling of the body (ω × Iω), the
+     inertia of the body per axis.
+   - The flight controller: Betaflight's rate PID with its own scalings (P 0.032029, I 0.244381, D 0.000529, the sum divided by 1000 into
+     the mixer, limits 500 / 500 / 400), D on the gyro through a 100 Hz low-pass, I held back while the stick moves (iterm relax) and
+     while the mixer is saturated, feedforward on the stick's speed, TPA on D past 1350 µs, and the mixer of Betaflight: air mode keeps
+     the whole range of the PID at zero throttle, without it the motors clip at idle; when the corrections ask for more than the motors
+     have, they are scaled down and the throttle gives way.
+   - The air: drag of the body per axis (a flat plate from above, a small front), the drag of the spinning props in their own plane.
+   - The pack: open-circuit voltage by state of charge, sag under current (internal resistance), the motors' top speed with it; a
+     5-inch 1300 mAh lasts some three minutes of hard flying. Optional.
+   - Three quads with real-world numbers: a 5-inch freestyle on 6S (650 g, 8.8 : 1), a 3-inch cinewhoop with a GoPro (450 g, 4.9 : 1),
+     a 65 mm tiny whoop on 1S (21 g, 3.4 : 1). Sources of the orders of size: manufacturers' thrust tables for 2306 / 1804 / 0702 motors
+     on those props, the usual weights of such builds, inertias summed from the weights of motors, pack and frame on their arms.
+   - Real scale: the city is drawn at 1:4 and the rest of the game falls at 9.81 game units a second², four times a real metre's
+     gravity there: in acro the quad is flown in metres (gravity, thrust, drag), so that she falls, climbs and carries her speed as a
+     real one does in the streets of the model. A switch puts back the game's scale.
+   - Arming from a switch of the radio (refused with the gas up, as Betaflight does), turtle mode when she lies upside down (a switch,
+     or by itself: the roll or pitch stick flips her), light knocks that bounce and set her tumbling, hard ones that break her.
+   Everything in SI units inside; the game's units at the edges (`acroU`). */
+const ACRO = {
+  RHO: 1.225, KP: 0.032029, KI: 0.244381, KD: 0.000529, KF: 0.00013754, MIX: 1000, LIM: { roll: 500, pitch: 500, yaw: 400 }, ILIM: 400, HZ: 480,
+  AX: { roll: 'z', pitch: 'x', yaw: 'y' },
+  // m kg; twr thrust / weight; arm m (motor's distance from each axis of the X); I kg m² about body x (pitch), y (yaw), z (roll); tau s (spool-up);
+  // slew: the most a motor's speed can change, share of its top speed per second; kq: prop torque / thrust (m); jr: rotor inertia kg m²;
+  // wmax rad/s at full output; vps m/s: the prop's pitch speed at full output; rp m: prop radius; cd: drag area Cd·A m² side, top, front;
+  // ch: drag of the props in their plane, N per m/s at full output; pack: cells, mAh, internal resistance Ω, current at full output A
+  QUADS: {
+    '5': { name: '5 pouces freestyle · 6S · 650 g', m: 0.65, twr: 8.8, arm: 0.078, I: [0.0025, 0.0040, 0.0022], tau: 0.022, slew: 20, kq: 0.0115, jr: 9e-6, wmax: 3450, vps: 58, rp: 0.0635, cd: [0.012, 0.03, 0.010], ch: 0.2, cells: 6, mah: 1300, rint: 0.025, imax: 130 },
+    '3': { name: '3 pouces cinewhoop · 4S · 450 g avec GoPro', m: 0.45, twr: 4.9, arm: 0.051, I: [0.0013, 0.0019, 0.0012], tau: 0.02, slew: 24, kq: 0.009, jr: 2.5e-6, wmax: 4200, vps: 34, rp: 0.038, cd: [0.018, 0.05, 0.016], ch: 0.35, cells: 4, mah: 850, rint: 0.04, imax: 60 },
+    '65': { name: 'Tiny whoop 65 mm · 1S · 21 g', m: 0.021, twr: 3.4, arm: 0.023, I: [1.1e-5, 1.8e-5, 1.0e-5], tau: 0.015, slew: 30, kq: 0.0028, jr: 3e-8, wmax: 5750, vps: 18, rp: 0.0155, cd: [0.0012, 0.004, 0.0011], ch: 0.02, cells: 1, mah: 300, rint: 0.06, imax: 12 },
+  },
+  // the four motors in Betaflight's order: 1 rear right, 2 front right, 3 rear left, 4 front left; x right, z back (forward is -z); s +1 counter-clockwise from above
+  MOT: [[1, 1, -1], [1, -1, 1], [-1, 1, 1], [-1, -1, -1]],
+  LENS: { rect: 0, fpv: 0.24, fish: 0.55 },
+};
+const acro = {
+  w: new V3(), thr: 0, r: [0, 0, 0, 0], c: [0, 0, 0, 0], wn: [0, 0, 0, 0], wt: [0, 0, 0, 0], wh: [0, 0, 0, 0], armed: true, block: false, turtle: false, sat: false, agl: 99, washS: 0,
+  soc: 1, volt: 25.2, amp: 0, mah: 0, restT: 0, cost: 0,
+  pid: { i: { roll: 0, pitch: 0, yaw: 0 }, dl: { roll: 0, pitch: 0, yaw: 0 }, gPrev: { roll: 0, pitch: 0, yaw: 0 }, s1: { roll: 0, pitch: 0, yaw: 0 }, s2: { roll: 0, pitch: 0, yaw: 0 }, sPrev: { roll: 0, pitch: 0, yaw: 0 }, relax: { roll: 0, pitch: 0, yaw: 0 }, sum: { roll: 0, pitch: 0, yaw: 0 } },
+};
+const _acQ = new THREE.Quaternion(), _acQi = new THREE.Quaternion(), _acV = new V3(), _acW = new V3(), _acB = new V3(), _acT = new V3(), _acF = new V3();
+const acroQuad = () => ACRO.QUADS[pro.cfg.quad] || ACRO.QUADS['5'];
+/* metres in a game unit for the flight: the city's 4 in real scale, otherwise 1 (the game's own feel) */
+const acroU = () => (pro.cfg.reel && world.city && city.col ? city.col.S : 1);
+/* open-circuit voltage of a LiPo cell by state of charge (a usual discharge curve at rest) */
+function acroVoc(soc) { const P = [[0, 3.27], [0.05, 3.5], [0.1, 3.6], [0.2, 3.7], [0.4, 3.78], [0.6, 3.87], [0.8, 4.0], [0.9, 4.08], [1, 4.2]], s = clamp(soc, 0, 1); for (let i = 1; i < P.length; i++) if (s <= P[i][0]) { const [a, va] = P[i - 1], [b, vb] = P[i]; return va + (vb - va) * (s - a) / (b - a); } return 4.2; }
+/* the motors' speed for an output: an ESC's duty against a loaded prop, a little under linear at the top; vf the pack's voltage against the reference */
+const acroRpm = (c, vf) => vf * c * (1.15 - 0.15 * c);
+const acroVf = () => (pro.cfg.batt ? clamp(acro.volt / (acroQuad().cells * 4.0), 0.3, 1.06) : 1);
+/* the throttle that holds her up, level and still: what a sprung stick (keys, pad, touch, a DJI radio) gives at its centre */
+function acroHover() {
+  const C = pro.cfg, Q = acroQuad(), r = Math.sqrt(1 / Math.max(1.05, C.twr));
+  const vf = C.batt ? clamp((Q.cells * acroVoc(acro.soc) - (Q.imax * r * r * r + 0.6 * Q.cells / 6) * Q.rint) / (Q.cells * 4.0), 0.3, 1.06) : 1;   // the pack as it sags at the hover's current
+  const q = 1.3225 - 0.6 * r / vf, c = q > 0 ? (1.15 - Math.sqrt(q)) / 0.3 : 1; return clamp((c - C.idle) / (1 - C.idle), 0.02, 0.98); }
+function acroReset() { const P = acro.pid; for (const a of PRO.AXES) P.i[a] = P.dl[a] = P.gPrev[a] = P.s1[a] = P.s2[a] = P.sPrev[a] = P.relax[a] = P.sum[a] = 0; acro.wn.fill(0); }
+function acroNewPack() { const Q = acroQuad(); acro.soc = 1; acro.mah = 0; acro.amp = 0; acro.volt = Q.cells * 4.2; }
+acroNewPack();
+
+/* one tick of the game (1/120 s): the sticks, the switches, then the quad stepped at 480 Hz */
+function acroFly(dt) {
+  const t0 = performance.now(), d = drone, C = pro.cfg, Q = acroQuad(), u = acroU(), m = Q.m, Tmax = C.twr * m * G / 4;
+  _up.set(0, 1, 0).applyQuaternion(d.quat);
+  // gas: a radio's whole travel through its curve; a sprung stick has the hover at its centre
+  const radio = pro.radio && pro.thr !== null, sprung = !radio || C.spring, it = radio ? pro.thr * 2 - 1 : input.throttle;
+  let thr; if (!sprung) thr = proThr(pro.thr); else { const hv = acroHover(); thr = it >= 0 ? hv + (1 - hv) * it : hv * (1 + it); if (d.landed && it < 0.08) thr = 0; }
+  const low = sprung ? it < 0.1 : pro.thr < 0.05; acro.thr = thr;
+  // arming: from the radio's switch when one is assigned (refused while the gas is up), otherwise always armed
+  const sw = typeof radioSw === 'function' ? radioSw('arm') : null;
+  if (sw === null) { acro.armed = true; acro.block = false; } else if (!sw) { acro.armed = false; acro.block = false; } else if (!acro.armed) { if (low) { acro.armed = true; acro.block = false; } else acro.block = true; }
+  const tsw = typeof radioSw === 'function' ? radioSw('turtle') : null, turtleOk = tsw === null ? !!C.turtle : tsw;
+  // the height of the props over what is under her, in metres (ground effect)
+  acro.agl = typeof ecranAlt === 'function' ? ecranAlt() * u : 99;
+  // the battery between two flights: a fresh pack once she has sat still on the ground for four seconds
+  if (d.landed && (thr < 0.05 || !acro.armed)) { acro.restT += dt; if (acro.restT > 4 && acro.soc < 0.97) { acroNewPack(); if (C.batt && game.state === 'play') toast('Batterie neuve'); } } else acro.restT = 0;
+  // setpoints in degrees per second, as before (stick right / forward / right = negative body rates)
+  const sp = { roll: -proRate(input.roll, 'roll'), pitch: -proRate(input.pitch, 'pitch'), yaw: -proRate(input.yaw, 'yaw') };
+  const w = acro.w.set(d.pr, d.yawRate, d.rr), n = Math.max(1, Math.ceil(dt * ACRO.HZ - 1e-6)), h = dt / n;
+  if (d.landed) {                                                                                       // on the ground: she rests on her feet, or on her back
+    acroReset(); w.set(0, 0, 0); acro.turtle = false;
+    const inv = _up.y < 0; _e.setFromQuaternion(d.quat, 'YXZ');
+    if (inv && acro.armed && turtleOk && (Math.abs(input.roll) > 0.3 || Math.abs(input.pitch) > 0.3)) {          // turtle: two motors spun backwards roll her over
+      acro.turtle = true; const ax = Math.abs(input.roll) >= Math.abs(input.pitch) ? _acV.set(0, 0, -Math.sign(input.roll)) : _acV.set(-Math.sign(input.pitch), 0, 0);
+      d.quat.multiply(_acQ.setFromAxisAngle(ax, 5 * dt)).normalize();
+    } else {
+      _acQ.setFromEuler(_e.set(0, _e.y, inv ? Math.PI : 0, 'YXZ')); d.quat.slerp(_acQ, 1 - Math.exp(-8 * dt));
+    }
+    for (let i = 0; i < 4; i++) { const tgt = acro.armed && !acro.turtle ? acroRpm(C.idle + (1 - C.idle) * (inv ? 0 : thr), acroVf()) : 0; acro.r[i] += (tgt - acro.r[i]) * (1 - Math.exp(-dt / Q.tau)); }
+    let T = 0; for (let i = 0; i < 4; i++) T += Tmax * acro.r[i] * acro.r[i]; if (inv) T = 0;
+    d.thrust = T / m; _up.set(0, 1, 0).applyQuaternion(d.quat); d.vel.addScaledVector(_up, d.thrust * dt / u); d.vel.y -= G * dt / u;
+  } else for (let s = 0; s < n; s++) acroStep(h, sp, thr, Tmax, u);
+  d.pr = w.x; d.yawRate = w.y; d.rr = w.z;
+  _e.setFromQuaternion(d.quat, 'YXZ'); d.pitch = _e.x; d.yaw = _e.y; d.roll = _e.z; _up.set(0, 1, 0).applyQuaternion(d.quat);
+  acro.cost = acro.cost * 0.98 + (performance.now() - t0) * 0.02;
+}
+
+/* 1/480 s of flight: the flight controller, the mixer, the motors, the pack, the forces and torques */
+function acroStep(h, sp, thr, Tmax, u) {
+  const d = drone, C = pro.cfg, Q = acroQuad(), P = acro.pid, w = acro.w, m = Q.m, vf = acroVf();
+  // the stick's setpoint smoothed as Betaflight smooths the radio's frames (here the browser's, one a frame): two first-order steps at 35 Hz
+  const kS = 1 - Math.exp(-2 * Math.PI * 35 * h), kD = 1 - Math.exp(-2 * Math.PI * 100 * h), kR = 1 - Math.exp(-2 * Math.PI * 15 * h);
+  const tpa = 1 - (C.tpa[0] / 100) * clamp((thr - (C.tpa[1] - 1000) / 1000) / Math.max(0.05, 1 - (C.tpa[1] - 1000) / 1000), 0, 1);
+  const out = {};
+  for (const a of PRO.AXES) {
+    const g = w[ACRO.AX[a]] / DEG, K = C.pid[a];
+    P.s1[a] += (sp[a] - P.s1[a]) * kS; P.s2[a] += (P.s1[a] - P.s2[a]) * kS; const spS = P.s2[a], dsp = (spS - P.sPrev[a]) / h; P.sPrev[a] = spS;
+    const e = spS - g; P.relax[a] += (spS - P.relax[a]) * kR; const relax = a === 'yaw' ? 1 : clamp(1 - Math.abs(spS - P.relax[a]) / 40, 0, 1);
+    if (!acro.sat && acro.armed) P.i[a] = clamp(P.i[a] + ACRO.KI * K[1] * e * h * relax, -ACRO.ILIM, ACRO.ILIM);
+    const dg = (g - P.gPrev[a]) / h; P.gPrev[a] = g; P.dl[a] += (dg - P.dl[a]) * kD;
+    const sum = ACRO.KP * K[0] * e + P.i[a] - ACRO.KD * K[2] * P.dl[a] * tpa + ACRO.KF * C.ff[a] * dsp;
+    out[a] = clamp(sum, -ACRO.LIM[a], ACRO.LIM[a]) / ACRO.MIX; P.sum[a] = out[a];
+  }
+  // the mixer (Betaflight's): corrections first, the throttle placed where they fit
+  const mix = [0, 0, 0, 0]; let lo = 1e9, hi = -1e9;
+  for (let i = 0; i < 4; i++) { const M = ACRO.MOT[i]; mix[i] = out.roll * M[0] - out.pitch * M[1] - out.yaw * M[2]; lo = Math.min(lo, mix[i]); hi = Math.max(hi, mix[i]); }
+  let t = thr; const range = hi - lo; acro.sat = range > 1;
+  if (range > 1) { for (let i = 0; i < 4; i++) mix[i] /= range; if (C.air) t = 0.5; lo /= range; hi /= range; }
+  else if (C.air || t > 0.5) t = clamp(t, -lo, 1 - hi);
+  // the motors: output -> speed (spool-up, slew limit, the pack's voltage), the yaw of their rotors speeding up
+  let yawRotor = 0, cube = 0;
+  for (let i = 0; i < 4; i++) {
+    const c = acro.armed ? clamp(C.idle + (1 - C.idle) * (mix[i] + t), C.idle, 1) : 0, tgt = acroRpm(c, vf), r0 = acro.r[i]; acro.c[i] = c;
+    let dr = (tgt - r0) * (1 - Math.exp(-h / (tgt >= r0 ? Q.tau : Q.tau * 1.3))); dr = clamp(dr, -Q.slew * h, Q.slew * h); acro.r[i] = r0 + dr;
+    yawRotor += -ACRO.MOT[i][2] * Q.jr * Q.wmax * dr / h; cube += acro.r[i] * acro.r[i] * acro.r[i];
+  }
+  // the pack
+  if (C.batt) { const I = Q.imax * cube / 4 / Math.max(0.3, vf) + 0.6 * Q.cells / 6; acro.amp = I; acro.mah += I * h / 3.6; acro.soc = Math.max(0, 1 - acro.mah / Q.mah); acro.volt = Q.cells * acroVoc(acro.soc) - I * Q.rint; }
+  else { acro.amp = 0; acro.volt = Q.cells * 4.0; }
+  // the air seen from the body (m/s): x right, y up, z back
+  _acQi.copy(d.quat).invert(); _acB.copy(d.vel).multiplyScalar(u).applyQuaternion(_acQi);
+  const vAx = _acB.y, vPl = Math.hypot(_acB.x, _acB.z);
+  // vortex ring: sinking along her thrust into her own wake, slowly enough across it
+  const vh = Math.sqrt(Math.max(0.01, m * G / 4) / (2 * ACRO.RHO * Math.PI * Q.rp * Q.rp)), sink = -vAx / vh;
+  const washS = acro.washS = C.wash * clamp((sink - 0.3) / 0.5, 0, 1) * clamp((2.4 - sink) / 0.9, 0, 1) * clamp(1 - vPl / (1.6 * vh), 0, 1);
+  const kN = 1 - Math.exp(-2 * Math.PI * 20 * h), ge = Math.min(1.3, 1 / (1 - Math.pow(Q.rp / (4 * Math.max(acro.agl, Q.rp * 0.6)), 2)));     // ground effect (Cheeseman and Bennett)
+  let T = 0; const tq = _acT.set(0, yawRotor, 0);
+  for (let i = 0; i < 4; i++) {
+    const M = ACRO.MOT[i], r = acro.r[i], vp = Math.max(1, r * Q.vps);
+    let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed) k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));
+    if (washS > 0) { if ((acro.wt[i] -= h) <= 0) { acro.wt[i] = 0.02 + Math.random() * 0.05; acro.wh[i] = Math.random(); } acro.wn[i] += (acro.wh[i] - acro.wn[i]) * kN; k *= 1 - washS * (0.1 + 0.45 * acro.wn[i]); } else acro.wn[i] *= 1 - kN;     // gusts of her own wake, a few hundredths of a second each, each prop its own
+    const Ti = Tmax * r * r * k * Math.min(1.25, ge); T += Ti;
+    tq.x += -M[1] * Q.arm * Ti; tq.z += M[0] * Q.arm * Ti; tq.y += -M[2] * Q.kq * Ti;
+  }
+  // the body turns: torques, a little air damping, ω × Iω
+  const I = Q.I; _acW.set(w.x * I[0], w.y * I[1], w.z * I[2]); _acV.crossVectors(w, _acW);
+  w.x += (tq.x - _acV.x - 0.02 * I[0] * w.x) / I[0] * h; w.y += (tq.y - _acV.y - 0.05 * I[1] * w.y) / I[1] * h; w.z += (tq.z - _acV.z - 0.02 * I[2] * w.z) / I[2] * h;
+  const wl = w.length(); if (wl > 1e-9) d.quat.multiply(_acQ.setFromAxisAngle(_acV.copy(w).divideScalar(wl), wl * h)).normalize();
+  // the forces: thrust, the drag of the body per axis, the drag of the props in their plane; then gravity
+  const half = 0.5 * ACRO.RHO * C.drag, rm = (acro.r[0] + acro.r[1] + acro.r[2] + acro.r[3]) / 4;
+  _acF.set(-half * Q.cd[0] * Math.abs(_acB.x) * _acB.x - Q.ch * rm * _acB.x, T - half * Q.cd[1] * Math.abs(_acB.y) * _acB.y, -half * Q.cd[2] * Math.abs(_acB.z) * _acB.z - Q.ch * rm * _acB.z).applyQuaternion(d.quat);
+  d.vel.addScaledVector(_acF, h / (m * u)); d.vel.y -= G * h / u;
+  d.thrust = T / m;
+}
+
+/* a knock in acro (called by the collision of updateDrone): light ones bounce and turn her, a prop strike sets her tumbling, a hard one breaks her */
+function acroHit(n, vn) {
+  const d = drone, C = pro.cfg, Q = acroQuad(), u = acroU(), imp = -vn * u;
+  if (imp > C.solid) { d.vel.addScaledVector(n, -1.3 * vn); crashDrone(); return; }
+  const e = imp < 1.5 ? 0.05 : imp < 4 ? 0.25 : 0.35;
+  d.vel.addScaledVector(n, -(1 + e) * vn);
+  _acT.copy(d.vel).addScaledVector(n, -d.vel.dot(n)); const vt = _acT.length() * u, jt = Math.min(vt, 0.35 * (1 + e) * imp);
+  if (vt > 1e-4) d.vel.addScaledVector(_acT, -jt / vt);
+  // the angular impulse of the rub at the edge of the frame, and of a prop that strikes
+  if (vt > 1e-4) {
+    _acV.copy(n).multiplyScalar(-Q.arm * 1.4); _acB.copy(_acT).multiplyScalar(-Q.m * jt / vt); _acW.crossVectors(_acV, _acB).applyQuaternion(_acQi.copy(d.quat).invert());
+    _acW.set(_acW.x / Q.I[0], _acW.y / Q.I[1], _acW.z / Q.I[2]); const L = _acW.length(); if (L > 25) _acW.multiplyScalar(25 / L);
+    d.pr += _acW.x; d.yawRate += _acW.y; d.rr += _acW.z;
+  }
+  if (imp > 2.5) { const k = Math.min(15, imp * 1.2); d.pr += rand(-1, 1) * k; d.rr += rand(-1, 1) * k; d.yawRate += rand(-1, 1) * k * 0.4; }
+  if (imp > 1.1) { sfx.bump(clamp(imp / 2, 1, 5)); d.shake = Math.max(d.shake, Math.min(1, imp / 8)); }
+}
+
+/* the FPV camera of acro: a fixed lens (no field of view that breathes with speed), tilted up, shaken only by knocks */
+function acroCam() {
+  const C = pro.cfg, d = drone; setFov(clamp(2 * Math.atan(Math.tan(C.fov * DEG / 2) / (16 / 9)) / DEG, 30, 150));
+  camera.quaternion.copy(d.quat).multiply(pro.tiltQ);
+  if (d.shake > 0) camera.quaternion.multiply(_q.setFromEuler(_e.set(rand(-1, 1) * d.shake * 0.03, 0, rand(-1, 1) * d.shake * 0.05)));
+  camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.03); camPos.copy(camera.position);
+  return true;
+}
+/* the lens pass of the acro view: its distortion, no speed streaks or zoom blur, the clean picture of a digital link or the noise of analogue */
+let acroDvrEl = null;
+function acroLens(U, fpv) {
+  const on = fpv && settings.mode === 'acro' && !isCar(), dvr = on && pro.cfg.look === 'dvr';
+  if (on) { U.uK.value = ACRO.LENS[pro.cfg.lens] ?? 0.24; U.uBlur.value = 0; U.uSpeed.value = 0; U.uGrain.value = dvr ? 0.09 : 0.02; U.uCA.value = dvr ? 0.0035 : 0.0006; U.uVig.value = dvr ? 0.46 : 0.3; }
+  if (!acroDvrEl && dvr) { const el = acroDvrEl = document.createElement('div'); el.id = 'acro-dvr'; el.setAttribute('aria-hidden', 'true'); $('view').insertAdjacentElement('afterend', el); }
+  if (acroDvrEl) { if (acroDvrEl.hidden === dvr) acroDvrEl.hidden = !dvr; if (dvr) { acroDvrEl.style.opacity = (0.75 + Math.random() * 0.25).toFixed(2); acroDvrEl.style.backgroundPositionY = `${Math.floor(Math.random() * 3)}px`; } }
+}
+
+/* === 46-radio.js === */
+/* ------------------------------------------------------------------ the radio of the flight settings: travels, switches, DJI radios, what the computer sees
+   - Calibration of the travels (« Calibrer les courses ») : the sticks moved into every corner for five seconds, then let go: the ends of
+     every axis and where each stick rests are read, and the assigned map gets them (a radio whose sticks do not reach ±1, or whose centre
+     sits off the middle, flies true after it).
+   - Switches (« Interrupteurs ») : the arm switch, then turtle, found by flipping them (a button or an axis that jumps). With an arm
+     switch the quad arms only with the gas down, as Betaflight does; without one she is always armed.
+   - DJI RC-N1 / RC231 (the radio of the Mini, Air and Mavic): it is not a joystick for the computer but a serial port (« DJI USB VCOM For
+     Protocol », vendor 0x2ca3). Chrome and Edge open it (WebSerial) once the player picks it: the radio is put in its simulator mode and
+     asked for its sticks 50 times a second over DJI's own protocol (DUML), as the open-source bridges do (github.com/IvanYaky/
+     DJI_RC-N1_SIMULATOR_FLY_DCL, pverhaert/DJI_RCN1_for_drone_simulators). It then shows as one more radio, axes in AETR order, gas sprung.
+   - The DJI FPV Remote Controller 2 and 3 are USB joysticks (HID) for the computer: they come through the browser's gamepads like any
+     radio; their gas stick springs back unless its spring was taken out.
+   - « Diagnostic USB » (WebHID): the browser's list of the USB devices the system presents as HID, and for the one picked whether the
+     system calls it a joystick or a game pad. A radio that shows there as one but never in the gamepads is a browser matter; one that is
+     not there at all is not a joystick for the system (wrong mode, a cable for charging only, DJI's serial radios). */
+const RADIO = { DJI_VID: 0x2ca3, STEPS: [['arm', 'Armement'], ['turtle', 'Turtle']] };
+const radio = { wiz: null, dji: null, djiPad: null, hidText: '' };
+/* a switch's state: null when none is assigned (or its radio is not there), otherwise on or off */
+function radioSw(name) {
+  const w = pro.cfg.sw && pro.cfg.sw[name]; if (!w) return null; const gp = proPad(); if (!gp) return null;
+  if (w.t === 'b') { const b = gp.buttons[w.i]; return b ? (b.pressed || b.value > 0.5) === w.on > 0.5 : null; }
+  const x = gp.axes[w.i]; if (x === undefined) return null; const off = Number.isFinite(w.off) ? w.off : -w.on; return Math.abs(x - w.on) < Math.abs(x - off);
+}
+function radioSwLine() {
+  const S = pro.cfg.sw || {}, say = (k, fr) => { const w = S[k], st = radioSw(k); return `${fr} : ${w ? `${w.t === 'b' ? 'bouton' : 'axe'} ${w.i}${st === null ? '' : st ? ' · ACTIF' : ' · repos'}` : 'aucun'}`; };
+  const extra = settings.mode === 'acro' ? ` · ${acro.armed ? 'armé' : 'désarmé'}${acro.block ? ' (gaz à baisser pour armer)' : ''}` : '';
+  return `Interrupteurs · ${say('arm', 'armement')} · ${say('turtle', 'turtle')}${extra}`;
+}
+/* the travels: five seconds in every corner, then the sticks let go */
+function radioCalibrate() {
+  if (radio.wiz) { radioWizEnd('Calibration annulée'); return; }
+  const gp = proPad(); if (!gp) { toast('Aucune radio vue : branchez-la en USB, allumée, et bougez un manche'); return; }
+  const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio] && PRO.RADIOS[pro.cfg.radio][1]; if (!M) { toast('Assignez d\'abord les manches (ou choisissez un type de radio)'); return; }
+  const W = radio.wiz = { kind: 'cal', dev: gp.id, t: 0, lo: Array.from(gp.axes), hi: Array.from(gp.axes), rest: null, map: JSON.parse(JSON.stringify(M)), last: performance.now() };
+  W.timer = setInterval(() => {
+    const now = performance.now(), h = Math.min(0.5, (now - W.last) / 1000); W.last = now; W.t += h; const g = proPads().find((x) => x.id === W.dev); if (!g) return; const A = g.axes;
+    if (W.t < 5) for (let i = 0; i < A.length; i++) { W.lo[i] = Math.min(W.lo[i], A[i]); W.hi[i] = Math.max(W.hi[i], A[i]); }
+    else if (W.t > 6.5) {
+      for (const k of ['thr', 'yaw', 'pitch', 'roll']) { const m = W.map[k]; if (!m) continue; const i = m[0], lo = W.lo[i], hi = W.hi[i]; if (hi - lo < 0.5) continue; m[2] = +lo.toFixed(3); m[3] = +hi.toFixed(3); m[4] = +clamp(A[i], lo, hi).toFixed(3); }
+      pro.cfg.map = W.map; pro.cfg.radio = 'custom'; pro.cfg.dev = W.dev; proSave(); radioWizEnd('Courses calibrées : les barres doivent aller aux bords et revenir au centre');
+      return;
+    }
+    proUi();
+  }, 50);
+  proUi();
+}
+/* the switches: each one flipped in turn; eight seconds without a move skips it */
+function radioSwitches() {
+  if (radio.wiz) { radioWizEnd('Interrupteurs : fini'); return; }
+  const gp = proPad(); if (!gp) { toast('Aucune radio vue : branchez-la en USB, allumée, et bougez un manche'); return; }
+  const used = new Set(Object.values(pro.cfg.radio === 'custom' && pro.cfg.map ? pro.cfg.map : (PRO.RADIOS[pro.cfg.radio] && PRO.RADIOS[pro.cfg.radio][1]) || {}).map((m) => m[0]));
+  const snap = (g) => ({ a: Array.from(g.axes), b: g.buttons.map((x) => (x.pressed || x.value > 0.5 ? 1 : 0)) });
+  const W = radio.wiz = { kind: 'sw', dev: gp.id, i: 0, t: 0, base: snap(gp), last: performance.now(), sw: { ...(pro.cfg.sw || {}) } };
+  W.timer = setInterval(() => {
+    const now = performance.now(), h = Math.min(0.5, (now - W.last) / 1000); W.last = now; W.t += h; const g = proPads().find((x) => x.id === W.dev); if (!g) return; const S = snap(g), [key] = RADIO.STEPS[W.i];
+    let found = null; for (let i = 0; i < S.b.length && !found; i++) if (S.b[i] !== W.base.b[i]) found = { t: 'b', i, on: S.b[i], off: W.base.b[i] };
+    for (let i = 0; i < S.a.length && !found; i++) if (!used.has(i) && Math.abs(S.a[i] - W.base.a[i]) > 0.6) found = { t: 'a', i, on: +S.a[i].toFixed(3), off: +W.base.a[i].toFixed(3) };
+    if (found || W.t > 8) { W.sw[key] = found; W.i++; W.t = 0; if (found) toast(`${RADIO.STEPS[W.i - 1][1]} : ${found.t === 'b' ? 'bouton' : 'axe'} ${found.i}`); W.base = S;
+      if (W.i >= RADIO.STEPS.length) { pro.cfg.sw = W.sw; proSave(); radioWizEnd(W.sw.arm ? 'Armement assigné : gaz en bas pour armer' : 'Pas d\'interrupteur d\'armement : le quad reste armé'); return; } }
+    proUi();
+  }, 50);
+  proUi();
+}
+function radioWizEnd(msg) { const W = radio.wiz; if (W) clearInterval(W.timer); radio.wiz = null; if (msg) toast(msg); proUi(); }
+function radioWizText() {
+  const W = radio.wiz; if (!W) return '';
+  if (W.kind === 'cal') return W.t < 5 ? `Calibration · manches dans tous les coins, plusieurs tours (${Math.ceil(5 - W.t)} s)` : 'Calibration · relâchez les manches, gaz tout en bas…';
+  return `Interrupteurs ${W.i + 1} sur ${RADIO.STEPS.length} · basculez l'interrupteur « ${RADIO.STEPS[W.i][1]} » (rien en ${Math.ceil(8 - W.t)} s : aucun)`;
+}
+
+/* ---- DJI RC-N1 / RC231 over its serial port: DUML packets (header CRC8 seeded 0x77, CRC16 seeded 0x3692, both reflected tables) */
+const radioCrc8T = (() => { const t = new Uint8Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x8c : c >>> 1; t[i] = c; } return t; })();
+const radioCrc16T = (() => { const t = new Uint16Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x8408 : c >>> 1; t[i] = c; } return t; })();
+function radioDuml(src, tgt, type, set, id, payload = []) {
+  const len = 13 + payload.length, p = [0x55, len & 0xff, (len >> 8) | 0x04]; let c8 = 0x77; for (const b of p) c8 = radioCrc8T[(b ^ c8) & 0xff]; p.push(c8);
+  p.push(src, tgt, 0xeb, 0x34, type, set, id, ...payload); let c = 0x3692; for (const b of p) c = (c >>> 8) ^ radioCrc16T[(b ^ c) & 0xff]; p.push(c & 0xff, c >> 8); return new Uint8Array(p);
+}
+/* a 38-byte answer to « channel values »: four sticks and the camera wheel, 364..1684 round 1024 */
+function radioDjiParse(pk) {
+  if (pk.length !== 38) return false; const v = (o) => clamp(((pk[o] | (pk[o + 1] << 8)) - 1024) / 660, -1, 1);
+  if (!radio.djiPad) radio.djiPad = { id: 'DJI RC-N1 / RC231 (USB série)', index: 90, connected: true, mapping: '', axes: [0, 0, 0, 0, 0, 0], buttons: [0, 1].map(() => ({ pressed: false, value: 0 })), timestamp: 0 };
+  const P = radio.djiPad; P.axes[0] = v(13); P.axes[1] = v(16); P.axes[2] = v(19); P.axes[3] = v(22); P.axes[4] = v(25); P.timestamp = performance.now();
+  P.buttons[0].pressed = P.axes[4] > 0.9; P.buttons[0].value = +P.buttons[0].pressed; P.buttons[1].pressed = P.axes[4] < -0.9; P.buttons[1].value = +P.buttons[1].pressed; return true;
+}
+async function radioDji() {
+  if (radio.dji) { radioDjiStop('Radio DJI déconnectée'); return; }
+  if (!navigator.serial) { toast('Ce navigateur ne parle pas aux ports série : Chrome ou Edge sur un ordinateur'); return; }
+  let port; try { port = await navigator.serial.requestPort({ filters: [{ usbVendorId: RADIO.DJI_VID }] }); } catch { toast('Aucune radio DJI choisie : allumée, câble USB-C sur sa prise du bas, puis réessayez'); return; }
+  try { await port.open({ baudRate: 115200 }); } catch (e) { toast('Le port de la radio DJI est pris (une autre application ?)'); return; }
+  const D = radio.dji = { port, writer: port.writable.getWriter(), reader: port.readable.getReader(), buf: [], n: 0, alive: true, timer: 0 };
+  try { await D.writer.write(radioDuml(0x0a, 0x06, 0x40, 0x06, 0x24, [0x01])); } catch { radioDjiStop('La radio DJI ne répond pas'); return; }   // its simulator mode: otherwise the sticks come slowly
+  D.timer = setInterval(() => { if (D.alive) D.writer.write(radioDuml(0x0a, 0x06, 0x40, 0x06, 0x01)).catch(() => {}); }, 20);
+  toast('Radio DJI reliée : lue dans l\'ordre AETR, gaz à ressort'); pro.cfg.radio = 'aetr'; pro.cfg.spring = 1; pro.cfg.dev = radio.djiPad ? radio.djiPad.id : 'DJI RC-N1 / RC231 (USB série)'; proSave(); proUi();
+  (async () => {
+    try { for (;;) { const { value, done } = await D.reader.read(); if (done || !D.alive) break; for (const b of value) D.buf.push(b);
+      for (;;) { const s = D.buf.indexOf(0x55); if (s < 0) { D.buf.length = 0; break; } if (s > 0) D.buf.splice(0, s); if (D.buf.length < 3) break; const len = (D.buf[1] | (D.buf[2] << 8)) & 0x3ff; if (len < 13) { D.buf.shift(); continue; } if (D.buf.length < len) break; const pk = D.buf.splice(0, len); if (radioDjiParse(pk)) D.n++; }
+      if (D.buf.length > 4096) D.buf.length = 0; } } catch { /* unplugged */ }
+    if (D.alive) radioDjiStop('Radio DJI débranchée');
+  })();
+}
+function radioDjiStop(msg) { const D = radio.dji; if (!D) return; D.alive = false; clearInterval(D.timer); radio.dji = null; radio.djiPad = null; try { D.reader.cancel(); D.reader.releaseLock(); } catch { /* gone */ } try { D.writer.releaseLock(); } catch { /* gone */ } D.port.close().catch(() => {}); if (msg) toast(msg); proUi(); }
+/* the radios that are not the browser's gamepads (a DJI radio over its serial port), read with them */
+const radioExtra = () => (radio.djiPad && performance.now() - radio.djiPad.timestamp < 1000 ? [radio.djiPad] : []);
+
+/* ---- what the system presents: the WebHID chooser lists every HID device; the one picked is described */
+const RADIO_KNOWN = { '1209:4f54': 'EdgeTX / OpenTX (RadioMaster, Jumper, TBS…)', '0483:5710': 'OpenTX ancien (Jumper, FrSky…)', '2ca3': 'DJI', '28de': 'Valve', '054c': 'Sony', '045e': 'Microsoft', '1915': 'BetaFPV / ELRS' };
+async function radioHid() {
+  const U = pro.ui; if (!U) return; U.hid.hidden = false;
+  if (!navigator.hid) { U.hid.textContent = 'Diagnostic USB : ce navigateur n\'a pas WebHID (Chrome ou Edge sur ordinateur). Les manettes restent lues par le navigateur.'; return; }
+  let L; try { L = await navigator.hid.requestDevice({ filters: [] }); } catch { L = []; }
+  if (!L.length) { U.hid.textContent = 'Diagnostic USB : aucun appareil choisi. Si la radio n\'apparaît pas dans la liste du navigateur, le système ne la voit pas comme un appareil HID : câble de charge seulement, radio éteinte, ou pas en mode joystick (EdgeTX : « USB Joystick (HID) » au branchement ; DJI RC-N1 : bouton « DJI RC-N1 / RC231 »).'; return; }
+  const hex = (n) => n.toString(16).padStart(4, '0'), pads = proPads();
+  U.hid.textContent = 'Diagnostic USB · ' + L.map((dv) => {
+    const vp = `${hex(dv.vendorId)}:${hex(dv.productId)}`, who = RADIO_KNOWN[vp] || RADIO_KNOWN[hex(dv.vendorId)] || '', kinds = dv.collections.map((c) => (c.usagePage === 1 ? { 4: 'joystick', 5: 'manette', 8: 'multi-axes', 2: 'souris', 6: 'clavier' }[c.usage] || `usage ${c.usage}` : `page 0x${c.usagePage.toString(16)}`));
+    const joy = dv.collections.some((c) => c.usagePage === 1 && [4, 5, 8].includes(c.usage)), seen = pads.some((g) => g.id.toLowerCase().includes(hex(dv.vendorId)) || (dv.productName && g.id.includes(dv.productName)));
+    return `${dv.productName || 'sans nom'} (${vp}${who ? ' · ' + who : ''}) : ${kinds.join(', ') || 'aucune collection'} · ` + (joy ? (seen ? 'vue aussi comme manette par le navigateur' : 'joystick pour le système mais pas encore vue par le navigateur : bougez un manche à fond, page au premier plan, puis rouvrez cette page') : 'ce n\'est pas un joystick pour le système');
+  }).join('  |  ');
+}
+/* a radio plugged in: an EdgeTX or OpenTX joystick is read AETR at once; a DJI one is told sprung */
+window.addEventListener('gamepadconnected', (e) => {
+  const id = String(e.gamepad.id || '').toLowerCase(); if (e.gamepad.mapping === 'standard') return;
+  if (pro.cfg.radio === 'pad' && !pro.cfg.map && /1209.*4f54|0483.*5710|edgetx|opentx/.test(id)) { pro.cfg.radio = 'aetr'; proSave(); setTimeout(() => toast('Radio EdgeTX vue : lue dans l\'ordre AETR. Autre ordre : « Assigner les manches »'), 3300); }
+  if (/2ca3|dji/.test(id) && !pro.cfg.spring) { pro.cfg.spring = 1; proSave(); setTimeout(() => toast('Radio DJI vue : gaz à ressort. « Assigner les manches » pour la lire'), 3300); }
+});
+/* the handles of the tests, given once window.__game exists (end of 04-game.js; not in a release build) */
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { PRO_PASS, proHas, acro, ACRO, acroFly, acroHit, acroReset, proPidReset, acroHover, acroQuad, acroNewPack, acroU, acroCam, radio, RADIO, radioDuml, radioDjiParse, radioDji, radioSw, radioSwLine, radioCalibrate, radioSwitches, radioHid, radioExtra }); });
+
+/* === 47-accueil.js === */
+/* ------------------------------------------------------------------ the first flight: how to fly, and what to do first
+   A card over the view at the first take-off of a device (never again once read): the controls of whatever the player holds (keyboard,
+   mouse, gamepad or radio, fingers; guessed, and a tab away), then three steps. It does not stop the game: the craft waits on the
+   ground until the first throttle, and the card goes by itself after a few seconds in the air, or on « Compris » / Entrée.
+   From the pause, « Commandes » shows the same card over the menu. Automated browsers (the tests) do not get it unasked (?accueil=1). */
+const BIENV_KEY = 'tarpin-bienvenue';
+const bienv = { open: false, ctx: 'vol', tab: 'clavier', airT: 0 };
+const bienvAuto = !navigator.webdriver || /[?&]accueil=1/.test(location.search);
+function bienvGuess() {
+  try { if ([...(navigator.getGamepads?.() || [])].some((g) => g && g.connected)) return 'manette'; } catch { /* no gamepads here */ }
+  if (touchAxes.active || window.matchMedia?.('(pointer: coarse)').matches) return 'tactile';
+  return !isCar() && settings.mode === 'mouse' ? 'souris' : 'clavier';
+}
+function bienvRows(tab) {
+  const car = isCar(), raw = !car && (settings.mode === 'manual' || settings.mode === 'acro');
+  if (tab === 'souris' && car) tab = 'clavier';
+  if (tab === 'clavier') return car ? [['Flèches', 'Accélérer, freiner (puis reculer), tourner'], ['Espace', 'Saut ; maintenu dans un virage : dérapage, et le turbo se charge'], ['Maj', 'Turbo'], ['R', 'Revenir à la dernière porte'], ['C', 'Vue guidon ou poursuite'], ['Échap', 'Pause, réglages']]
+    : [['Z / S', raw ? 'Gaz : plus, moins (W / S en QWERTY)' : 'Monter, descendre (W / S en QWERTY)'], ['Q / D', 'Pivoter à gauche, à droite (A / D)'], ['Flèches', raw ? 'Incliner : avancer, reculer, glisser. Rien ne freine pour vous' : 'Avancer, reculer, glisser : il freine seul quand on lâche'], ['R', 'Revenir à la dernière porte (au départ en vol libre)'], ['C · M', 'Vue FPV ou suivie · mode de pilotage'], ['Échap', 'Pause, réglages']];
+  if (tab === 'souris') return [['Souris', 'Le drone va où vous regardez'], ['Z / S', 'Avancer, reculer (W / S)'], ['Espace · Maj', 'Monter, descendre'], ['Échap', 'Libère la souris : pause'], ['Mode', settings.mode === 'mouse' ? 'Mode « Souris » choisi' : 'Choisissez « Souris » dans le menu, ou la touche M en vol']];
+  if (tab === 'manette') return car ? [['R2 · L2', 'Accélérer · freiner'], ['Stick gauche', 'Tourner'], ['Croix (A)', 'Saut, dérapage en virage'], ['L1', 'Turbo'], ['Carré (X)', 'Revenir à la dernière porte'], ['Options', 'Pause']]
+    : [['Stick gauche', 'Gaz (haut, bas) et rotation (gauche, droite)'], ['Stick droit', 'Avancer, reculer, glisser'], ['Croix (A)', 'Décoller depuis le menu, reprendre'], ['Carré (X)', 'Revenir à la dernière porte'], ['Triangle (Y)', 'Changer de vue'], ['Options', 'Pause'], ...(pro.on ? [['Radio USB', 'Pilote Pro : assignez vos manches dans « Pilote Pro » du menu']] : [])];
+  return car ? [['Stick gauche', 'Accélérer, freiner, tourner'], ['Saut · Turbo', 'Les boutons ronds à droite'], ['Menu', 'En haut à droite : pause, réglages']]
+    : [['Stick gauche', 'Haut : monter, bas : descendre ; à gauche, à droite : tourner'], ['Stick droit', 'Avancer, reculer, glisser'], ['Menu', 'En haut à droite : pause, réglages']];
+}
+function bienvSteps(tab) {
+  const car = isCar(), touch = tab === 'tactile', gates = !freeRoam() && world.gates.length > 0 && !livOn();
+  const up = car ? (touch ? 'Poussez le stick gauche vers le haut pour partir.' : 'Accélérez, puis sautez et dérapez dans les virages : le turbo se charge.')
+    : tab === 'manette' ? 'Montez de quelques mètres : stick gauche vers le haut.' : touch ? 'Montez de quelques mètres : stick gauche vers le haut.' : tab === 'souris' ? 'Montez de quelques mètres avec Espace, puis regardez où aller.' : 'Montez de quelques mètres avec Z (W), puis avancez avec la flèche du haut.';
+  const go = gates ? 'Suivez la flèche orange jusqu\'à la porte et passez-la par le milieu. Le chrono part au décollage.'
+    : world.city ? 'Vol libre : allez où vous voulez. Le menu fait partir de votre rue (« Choisir sur la carte ») ou d\'un monument.' : 'Vol libre : allez où vous voulez.';
+  const oops = gates ? `Un choc trop fort, c'est le crash : vous repartez de la dernière porte${touch ? '' : ' (une touche pour repartir plus vite)'}.`
+    : touch ? 'Le bouton Photo garde la vue, signée du nom de la rue ; Menu met en pause.' : 'O prend une photo, J filme 12 s à la verticale ; Échap met en pause.';
+  return [up, go, oops];
+}
+function bienvFill() {
+  const k = $('bv-keys'); k.textContent = '';
+  for (const [a, b] of bienvRows(bienv.tab)) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = a; dd.textContent = b; k.append(dt, dd); }
+  const o = $('bv-steps'); o.textContent = ''; for (const t of bienvSteps(bienv.tab)) { const li = document.createElement('li'); li.textContent = t; o.append(li); }
+  for (const b of $('bv-tabs').children) { b.setAttribute('aria-pressed', String(b.dataset.k === bienv.tab)); b.hidden = b.dataset.k === 'souris' && isCar(); }
+}
+/* in flight: the first take-off of this device */
+function bienvFlight() {
+  if (!bienvAuto || store.get(BIENV_KEY) === '1' || cine.on) return;
+  bienvShow('vol');
+}
+function bienvShow(ctx) {
+  bienv.ctx = ctx; bienv.tab = bienvGuess(); bienv.airT = 0; bienv.open = true;
+  const B = $('bienvenue'); B.classList.toggle('bv-menu', ctx === 'menu');
+  $('bv-kicker').textContent = ctx === 'menu' ? 'Aide' : 'Premier vol'; $('bv-t').textContent = ctx === 'menu' ? 'Les commandes' : isCar() ? 'En selle' : 'Pour décoller';
+  $('bv-go').textContent = ctx === 'menu' ? 'Reprendre le vol' : 'Compris'; $('bv-close').hidden = ctx !== 'menu'; $('bv-close').textContent = 'Fermer';
+  bienvFill(); B.hidden = false; if (ctx === 'menu') $('bv-go').focus?.();
+}
+function bienvHide(read) {
+  if (!bienv.open) return; bienv.open = false; $('bienvenue').hidden = true;
+  if (read) store.set(BIENV_KEY, '1');
+}
+/* the « Commandes » button of the pause */
+function bienvOpen() { bienvShow('menu'); }
+/* each frame: a pilot who has stayed in the air for a few seconds has found the controls */
+function bienvTick(dt) {
+  if (!bienv.open) return;
+  if (bienv.ctx === 'vol') {
+    if (game.state !== 'play') { bienvHide(false); return; }
+    const air = drone.state === 'fly' && !drone.landed && (isCar() ? drone.vel.length() > 0.5 : true);
+    if (air && (bienv.airT += dt) > 6) bienvHide(true);
+  } else if (game.state === 'play' || game.state === 'replay') bienvHide(false);
+}
+$('bv-tabs').addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (!b) return; bienv.tab = b.dataset.k; bienvFill(); b.blur?.(); });
+$('bv-go').addEventListener('click', (e) => { e.currentTarget.blur?.(); const ctx = bienv.ctx; bienvHide(true); if (ctx === 'menu' && game.state === 'paused') resumeGame(); });
+$('bv-close').addEventListener('click', () => bienvHide(false));
+window.addEventListener('keydown', (e) => {
+  if (!bienv.open) return;
+  if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); $('bv-go').click(); }
+  else if (e.code === 'Escape' && bienv.ctx === 'menu') { e.preventDefault(); e.stopImmediatePropagation(); bienvHide(false); }
+}, true);
+
+/* === 49-editeur.js === */
+/* ------------------------------------------------------------------ the course editor, and publishing a course
+   « Un outil permettant de créer son parcours et de le publier » (the owner, 2 December 2026). On top of the gates one drops in free roam
+   (32-circuit.js), a screen of its own: the level's aerial map with the gates numbered and the line between them, where a gate is chosen,
+   dragged, turned, raised, made larger, named (the name shows as it is passed, like the gates of the Grand Tour), deleted or doubled; the start
+   placed; undo and redo. In flight the editor keeps its gates in view: X drops one after the gate chosen, H takes the nearest one and carries it
+   (it follows the craft, facing its way) until H again, Suppr deletes it, Y opens the map. « Tester » races the course at once with its timer
+   and comes back; « Vérifier avec l'IA » flies the AI rivals' autopilot (41-ia.js) over it, simulated, and says whether it can finish, in what
+   time (the par time), and which gates it could not pass. « Publier » names it and sends it to the community (window.__tarpin.comm, a module of
+   the server work stream: 42-communaute.js); without a server it gives the link, which carries the whole course as before.
+   The draft is kept per level on the device; it is also the player's own circuit of 32-circuit.js (same gates), which keeps the menu's
+   « Courir mon circuit » and « Partager le lien » working on it. Twelve gates, sixty-four with the Pilote Pro pass (circMax). */
+const EDIT = { NEAR: 3.2, HOLD: 1.3, TURN: 15, RMIN: 0.3, RMAX: 1.2, RSTEP: 0.1, NOM: 40, LAB: 28, UNDO: 80, PICK: 18,
+  LEGAL: 'Parcours virtuel : ne vole pas ici en vrai, le centre de Marseille est réglementé pour les drones.',
+  NIV: { global: 'Marseille global', bb: 'Marseille BB', marseille: 'Rue d\'Italie' } };
+const edit = { on: false, open: false, d: null, sel: -1, held: -1, undo: [], redo: [], test: null, ai: null, aiGen: null, mode: '', from: '',
+  view: { x: 0, z: 0, k: 1 }, fit: 1, ptr: new Map(), drag: null, img: null, imgFor: '', imgFail: false, imgWait: [], dirty: true, group: new THREE.Group(),
+  meshes: [], lastState: '', lastKind: '', pubLink: '', busy: false };
+edit.group.visible = false; scene.add(edit.group);
+const editComm = () => (window.__tarpin && window.__tarpin.comm) || null;
+const editKey = () => 'tarpin-editeur-' + world.cityId;
+const editS = () => (world.city && city.col ? city.col.S : 4);                         // metres in a game unit
+const editR0 = (d) => (d && d.sol ? CIRC.R_SOL : CIRC.R_AIR);
+const editQ = (v) => Math.round(v * 10) / 10, editQa = (a) => Math.round(a / DEG) * DEG;
+function editQg(g) { g.x = editQ(g.x); g.y = editQ(g.y); g.z = editQ(g.z); g.yaw = editQa(Math.atan2(Math.sin(g.yaw), Math.cos(g.yaw))); g.r = g.r ? Math.round(g.r * 100) / 100 : 0; g.label = (g.label || '').slice(0, EDIT.LAB); return g; }
+const editCopy = (d) => JSON.parse(JSON.stringify(d));
+
+/* ---- the draft: kept per level, and mirrored into the player's own circuit */
+function editBlank() { return { niveau: world.cityId, nom: '', sol: isCar(), gates: [], spawn: null, remix: '', pubId: '', enc: '' }; }
+function editCirc(d = edit.d) {                                                     // the draft as a circuit of 32-circuit.js (with name, labels, sizes and start)
+  const c = { sol: !!d.sol, gates: d.gates.map((g) => [g.x, g.y, g.z, g.yaw, g.label || '', g.r || 0]), t: 0 };
+  if (d.nom) c.nom = d.nom; if (d.spawn) c.spawn = d.spawn.slice(); if (d.pubId) c.id = d.pubId; return c;
+}
+function editLoad() {
+  let d = null; try { d = JSON.parse(store.get(editKey()) || 'null'); } catch { /* none */ }
+  if (!d || !Array.isArray(d.gates)) d = editBlank();
+  d.gates = d.gates.filter((g) => g && [g.x, g.y, g.z, g.yaw].every(Number.isFinite)).map(editQg); d.niveau = world.cityId;
+  const m = circ.mine, encM = m.gates.length ? circEnc(m) : '';                       // gates dropped with X outside the editor: they win, the labels stay where the gates did not move
+  if (encM !== (d.gates.length ? circEnc(editCirc(d)) : '')) {
+    const old = d.gates; d.sol = m.sol;
+    d.gates = m.gates.map((g, i) => { const o = old.find((q) => Math.abs(q.x - g[0]) < 0.06 && Math.abs(q.z - g[2]) < 0.06) || (old[i] && Math.hypot(old[i].x - g[0], old[i].z - g[2]) < 0.06 ? old[i] : null);
+      return editQg({ x: g[0], y: g[1], z: g[2], yaw: g[3], label: o ? o.label : '', r: o ? o.r : 0 }); });
+  }
+  edit.d = d; edit.sel = Math.min(edit.sel, d.gates.length - 1); edit.held = -1; edit.dirty = true; edit.ai = editAiKept();
+}
+function editSave() {
+  const d = edit.d; if (!d) return; d.gates.forEach(editQg); d.enc = d.gates.length ? circEnc(editCirc(d)) : '';
+  store.set(editKey(), JSON.stringify(d));
+  if (circIsOn() && circ.cur === circ.mine) circOff();
+  circ.mine = editCirc(d); delete circ.mine.t; delete circ.mine.id; circSave(); circDraft(); circUi();      // names, sizes and start go with it: « Courir mon circuit » and its link keep them
+  edit.dirty = true; edit.ai = editAiKept(); editUi(); editMapDraw();
+}
+function editEnrich() {                                                            // after a level opens (circSync): the player's own circuit gets back what the draft adds to its gates
+  try { const d = JSON.parse(store.get(editKey()) || 'null'), m = circ.mine; if (!d || !Array.isArray(d.gates) || !m.gates.length || d.gates.length !== m.gates.length) return;
+    const c = editCirc(d); if (circEnc(c) !== circEnc(m)) return; m.gates = c.gates; if (c.nom) m.nom = c.nom; if (c.spawn) m.spawn = c.spawn; } catch { /* no draft */ }
+}
+function editSnap() { edit.undo.push(JSON.stringify(edit.d)); if (edit.undo.length > EDIT.UNDO) edit.undo.shift(); edit.redo.length = 0; }
+function editUndo() { if (!edit.undo.length) { editInfo('Rien à annuler'); return; } edit.redo.push(JSON.stringify(edit.d)); edit.d = JSON.parse(edit.undo.pop()); edit.held = -1; edit.sel = Math.min(edit.sel, edit.d.gates.length - 1); editSave(); editInfo('Annulé'); }
+function editRedo() { if (!edit.redo.length) { editInfo('Rien à rétablir'); return; } edit.undo.push(JSON.stringify(edit.d)); edit.d = JSON.parse(edit.redo.pop()); edit.held = -1; edit.sel = Math.min(edit.sel, edit.d.gates.length - 1); editSave(); editInfo('Rétabli'); }
+function editInfo(t) { $('ed-info').textContent = t || ''; if (edit.on && !edit.open && t && game.state === 'play') toast(t); }
+
+/* ---- where things stand: the ground where the active district knows it, the start, the length */
+function editHere(x, z) { const R = dist.list ? districtRects(dist.list[dist.cur], dist.cur) : departRects(); return R.some((r) => x > r[0] + 1 && x < r[2] - 1 && z > r[1] + 1 && z < r[3] - 1); }
+function editGround(x, z, fb) { return world.groundAt && editHere(x, z) ? world.groundAt(x, z) : fb; }
+function editStartPt(d = edit.d) { if (d.spawn) return { x: d.spawn[0], z: d.spawn[1] }; const g = d.gates[0]; return g ? { x: g.x + Math.sin(g.yaw) * CIRC.BACK, z: g.z + Math.cos(g.yaw) * CIRC.BACK } : null; }
+function editLen(d = edit.d) {                                                       // in game units, from the start through every gate
+  const s = editStartPt(d); let L = 0, p = s ? [s.x, d.gates[0] ? d.gates[0].y : 0, s.z] : null;
+  for (const g of d.gates) { if (p) L += Math.hypot(g.x - p[0], g.y - p[1], g.z - p[2]); p = [g.x, g.y, g.z]; }
+  return L;
+}
+const editKm = (d = edit.d) => Math.round(editLen(d) * editS() / 100) / 10;
+const editFmtKm = (km) => (km < 1 ? Math.round(km * 1000) + ' m' : km.toFixed(1).replace('.', ',') + ' km');
+
+/* ---- the operations, each undoable */
+function editAdd(g, at) {
+  const d = edit.d; if (d.gates.length >= circMax()) { editInfo(`${circMax()} portes : le parcours est complet${proHas('longCircuits') ? '' : ' (le Passe Pilote Pro en pose jusqu\'à 64)'}`); return -1; }
+  editSnap(); const i = at === undefined || at < 0 || at > d.gates.length ? d.gates.length : at; d.gates.splice(i, 0, editQg(g)); edit.sel = i; editSave(); return i;
+}
+function editDel(i = edit.sel) { const d = edit.d; if (!d.gates[i]) return; editSnap(); d.gates.splice(i, 1); if (edit.held === i) edit.held = -1; edit.sel = Math.min(i, d.gates.length - 1); editSave(); editInfo(`Porte ${i + 1} supprimée`); }
+function editMove(i, x, z) { const g = edit.d.gates[i]; if (!g) return; const g0 = editGround(g.x, g.z, NaN), g1 = editGround(x, z, NaN); if (Number.isFinite(g0) && Number.isFinite(g1)) g.y = g1 + Math.max(edit.d.sol ? CIRC.R_SOL : (g.r || CIRC.R_AIR) + 0.1, g.y - g0); g.x = x; g.z = z; }
+function editTurn(i, deg) { const g = edit.d.gates[i]; if (!g) return; editSnap(); g.yaw += deg * DEG; editSave(); }
+function editRaise(i, m) { const d = edit.d, g = d.gates[i]; if (!g) return; if (d.sol) { editInfo('Au sol, les portes restent posées sur la chaussée'); return; } const gr = editGround(g.x, g.z, -1e9), lo = gr + (g.r || CIRC.R_AIR) + 0.1; editSnap(); g.y = Math.max(lo, g.y + m / editS()); editSave(); }
+function editSize(i, k) { const d = edit.d, g = d.gates[i]; if (!g) return; const r0 = editR0(d), r = clamp((g.r || r0) + k * EDIT.RSTEP, EDIT.RMIN, EDIT.RMAX); editSnap(); g.r = Math.abs(r - r0) < 0.01 ? 0 : r; if (d.sol) g.y = editGround(g.x, g.z, g.y - (g.r || r0)) + (g.r || r0); editSave(); }
+function editRename(i, s) { const g = edit.d.gates[i]; if (!g) return; const v = (s || '').trim().slice(0, EDIT.LAB); if (v === (g.label || '')) return; editSnap(); g.label = v; editSave(); }
+function editInsert(i = edit.sel) {                                                  // a gate half-way to the next one (or a little beyond the last)
+  const d = edit.d, a = d.gates[i]; if (!a) return; const b = d.gates[i + 1];
+  const g = b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2, yaw: Math.atan2(-(b.x - a.x), -(b.z - a.z)), label: '', r: 0 } : { x: a.x - Math.sin(a.yaw) * 6, y: a.y, z: a.z - Math.cos(a.yaw) * 6, yaw: a.yaw, label: '', r: 0 };
+  if (editAdd(g, i + 1) >= 0) editInfo(`Porte insérée en ${i + 2}`);
+}
+function editSetSpawn(x, z) { editSnap(); edit.d.spawn = [editQ(x), editQ(z)]; editSave(); editInfo('Départ placé'); }
+function editClear() { if (!edit.d.gates.length && !edit.d.spawn) return; editSnap(); Object.assign(edit.d, { gates: [], spawn: null, pubId: '', remix: '' }); edit.sel = -1; edit.held = -1; editSave(); editInfo('Parcours effacé (Annuler le rend)'); }
+
+/* ---- in flight: drop, take and carry, delete */
+function editDropHere() {
+  const dr = drone, d = edit.d; if (game.state !== 'play' || dr.state !== 'fly') return;
+  const sol = isCar(); if (d.gates.length && d.sol !== sol) { editInfo(d.sol ? 'Ce parcours est au sol : posez ses portes en trottinette' : 'Ce parcours est en l\'air : posez ses portes en drone'); return; }
+  const gr = world.groundAt(dr.pos.x, dr.pos.z), y = sol ? gr + CIRC.R_SOL : Math.max(dr.pos.y, gr + CIRC.R_AIR + 0.1);
+  if (d.gates.some((g) => Math.hypot(g.x - dr.pos.x, g.y - y, g.z - dr.pos.z) < 1.2)) { editInfo('Trop près d\'une autre porte : avancez un peu'); return; }
+  if (!d.gates.length) d.sol = sol;
+  const at = edit.sel >= 0 && edit.sel < d.gates.length - 1 ? edit.sel + 1 : d.gates.length;
+  const i = editAdd({ x: dr.pos.x, y, z: dr.pos.z, yaw: dr.yaw, label: '', r: 0 }, at); if (i < 0) return;
+  sfx.gate(); editInfo(`Porte ${i + 1} posée${at < d.gates.length - 1 ? ' (insérée)' : ''} · ${d.gates.length}/${circMax()}`);
+}
+function editNearest() { const d = edit.d, p = drone.pos; let best = EDIT.NEAR, k = -1; d.gates.forEach((g, i) => { const l = Math.hypot(g.x - p.x, g.y - p.y, g.z - p.z); if (l < best) { best = l; k = i; } }); return k; }
+function editGrab() {
+  if (edit.held >= 0) { edit.held = -1; editSave(); sfx.gate(); editInfo('Porte reposée'); return; }
+  const k = editNearest(); if (k < 0) { editInfo('Approchez-vous d\'une porte pour la prendre (H)'); return; }
+  editSnap(); edit.held = k; edit.sel = k; editInfo(`Porte ${k + 1} prise : volez jusqu'à sa nouvelle place, H pour la poser`);
+}
+function editCarry() {                                                               // the gate taken goes with the craft, a little ahead, facing its way
+  const g = edit.d.gates[edit.held], dr = drone; if (!g) { edit.held = -1; return; }
+  g.x = dr.pos.x - Math.sin(dr.yaw) * EDIT.HOLD; g.z = dr.pos.z - Math.cos(dr.yaw) * EDIT.HOLD; g.yaw = dr.yaw;
+  const gr = world.groundAt(g.x, g.z); g.y = edit.d.sol ? gr + (g.r || CIRC.R_SOL) : Math.max(dr.pos.y, gr + (g.r || CIRC.R_AIR) + 0.1);
+}
+
+/* ---- in 3D: the hoops, their numbers and names, the line between them, the start */
+function editSprite(text, col, big) {
+  const c = document.createElement('canvas'), g = c.getContext('2d'), f = big ? 44 : 30; g.font = `700 ${f}px Barlow, sans-serif`;
+  const w = Math.min(1024, Math.ceil(g.measureText(text).width) + 28), h = f + 22; c.width = w; c.height = h;
+  g.font = `700 ${f}px Barlow, sans-serif`; g.fillStyle = 'rgba(8,14,20,.78)'; g.beginPath(); g.roundRect ? g.roundRect(0, 0, w, h, 10) : g.rect(0, 0, w, h); g.fill();
+  g.fillStyle = col; g.textBaseline = 'middle'; g.fillText(text, 14, h / 2 + 1);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true })); s.renderOrder = 9; const k = big ? 0.011 : 0.009; s.scale.set(w * k, h * k, 1); s.userData.noAO = true; return s;
+}
+function editDraw3d() {
+  edit.dirty = false; disposeTree(edit.group); edit.meshes = []; const d = edit.d; if (!d) return; const flags = edit.ai && edit.ai.flags ? edit.ai.flags : [];
+  d.gates.forEach((g, i) => {
+    const r = g.r || editR0(d), col = flags.includes(i) ? 0xff3a2a : i ? 0xdfe9ff : 0xff6410;
+    const m = new THREE.Mesh(new THREE.TorusGeometry(r, 0.04, 8, 48), new THREE.MeshStandardMaterial({ color: 0x111111, emissive: col, emissiveIntensity: i ? 1.6 : 4, roughness: 0.4 }));
+    m.position.set(g.x, g.y, g.z); m.rotation.y = g.yaw; m.userData.noAO = true; edit.group.add(m);
+    const s = editSprite(`${i + 1}${g.label ? ' · ' + g.label : ''}`, flags.includes(i) ? '#ff7a6a' : i ? '#f3efe4' : '#ff9a4a', false); s.position.set(g.x, g.y + r + 0.32, g.z); edit.group.add(s);
+    edit.meshes.push({ m, s, col, r });
+  });
+  const sp = editStartPt(d), pts = [];
+  if (sp) {
+    const gy = editGround(sp.x, sp.z, d.gates[0] ? d.gates[0].y - 1 : 0); pts.push(new V3(sp.x, gy + 0.4, sp.z));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 32), new THREE.MeshBasicMaterial({ color: 0x86dba8, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.set(sp.x, gy + 0.05, sp.z); ring.userData.noAO = true; edit.group.add(ring);
+    const s = editSprite('Départ', '#86dba8', false); s.position.set(sp.x, gy + 0.9, sp.z); edit.group.add(s);
+  }
+  for (const g of d.gates) pts.push(new V3(g.x, g.y, g.z));
+  if (pts.length > 1) {
+    const geo = new THREE.BufferGeometry().setFromPoints(pts), line = new THREE.Line(geo, new THREE.LineDashedMaterial({ color: 0xffb070, dashSize: 0.5, gapSize: 0.35, transparent: true, opacity: 0.85, depthTest: false }));
+    line.computeLineDistances(); line.renderOrder = 8; line.frustumCulled = false; line.userData.noAO = true; edit.group.add(line);
+  }
+}
+function editFrame3d(now) {
+  const show = edit.on && !!edit.d && (game.state === 'play' || game.state === 'paused') && freeRoam(); edit.group.visible = show; if (!show) return;
+  if (circ.group.visible) circ.group.visible = false;                                // the plain hoops of 32-circuit.js would double these
+  if (edit.held >= 0) { editCarry(); const e = edit.meshes[edit.held]; if (e) { const g = edit.d.gates[edit.held]; e.m.position.set(g.x, g.y, g.z); e.m.rotation.y = g.yaw; e.s.position.set(g.x, g.y + e.r + 0.32, g.z); } }
+  else if (game.state === 'play') { const k = editNearest(); if (k >= 0) edit.sel = k; }
+  const pulse = 2.4 + Math.sin(now * 0.008) * 1.4;
+  edit.meshes.forEach((e, i) => { const sel = i === edit.sel, held = i === edit.held; e.m.material.emissive.setHex(held ? 0x27e1ff : sel ? 0xffd23a : e.col); e.m.material.emissiveIntensity = held || sel ? pulse : i ? 1.6 : 4; });
+}
+
+/* ---- the map screen */
+function editBox() { return departBox(); }
+function editImg() {
+  const id = world.cityId, m = MAPS[id]; if (!m) return Promise.resolve(null);
+  if (edit.imgFor === id && (edit.img || edit.imgFail)) return Promise.resolve(edit.img);
+  return new Promise((res) => {
+    edit.imgWait.push(res); if (edit.imgFor === id) return; edit.imgFor = id; edit.img = null; edit.imgFail = false;
+    const im = new Image(); const done = (ok) => { if (edit.imgFor !== id) return; edit.img = ok ? im : null; edit.imgFail = !ok; const w = edit.imgWait.splice(0); for (const f of w) f(edit.img); editMapDraw(); };
+    im.onload = () => done(true); im.onerror = () => done(false); im.src = m.src;
+  });
+}
+function editFitView(pad = 0.18) {
+  const cv = $('ed-canvas'), d = edit.d, B = editBox(), w = Math.max(200, cv.clientWidth - editSideW()), h = Math.max(140, cv.clientHeight - editSideH()), V = edit.view;
+  edit.fit = Math.min(cv.clientWidth / (B[2] - B[0]), h / (B[3] - B[1])) * 0.96;
+  const P = d.gates.map((g) => [g.x, g.z]); const s = editStartPt(d); if (s) P.push([s.x, s.z]);
+  if (!P.length && world.city && (game.state === 'play' || game.state === 'paused')) P.push([drone.pos.x, drone.pos.z]);
+  if (!P.length) P.push([world.spawn.pos.x, world.spawn.pos.z]);
+  const xs = P.map((p) => p[0]), zs = P.map((p) => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+  const m = P.length > 1 ? 90 : 420, sx = Math.max(m, (x1 - x0) * (1 + pad * 2)), sz = Math.max(m, (z1 - z0) * (1 + pad * 2));      // an empty course shows its quarter, not one roof
+  V.k = clamp(Math.min(w / sx, h / sz), edit.fit * 0.85, 40); V.x = (x0 + x1) / 2 + editSideW() / 2 / V.k; V.z = (z0 + z1) / 2 + editSideH() / 2 / V.k;
+}
+function editSideW() { const cv = $('ed-canvas'); return cv.clientWidth > 760 ? 360 : 0; }
+function editSideH() { const cv = $('ed-canvas'); return cv.clientWidth > 760 ? 0 : document.querySelector('.ed-side').offsetHeight; }      // on a phone the panel covers the bottom of the map
+function editClampView() { const V = edit.view, B = editBox(); V.k = clamp(V.k, edit.fit * 0.85, 40); V.x = clamp(V.x, B[0], B[2]); V.z = clamp(V.z, B[1], B[3]); }
+function editMapOpen() {
+  if (!edit.d) editLoad();
+  if (game.state === 'play') { edit.from = 'vol'; openMenu('pause'); } else if (!edit.open) edit.from = game.state === 'paused' ? 'pause' : 'menu';
+  edit.open = true; edit.mode = ''; $('editeur').hidden = false; $('ed-pubbox').hidden = true; editFitView(); editImg(); editUi(); editMapDraw();
+}
+function editMapClose(quiet) {
+  if (!edit.open) return; edit.open = false; edit.ptr.clear(); edit.drag = null; $('editeur').hidden = true; $('ed-pubbox').hidden = true;
+  if (!quiet && edit.from === 'vol' && edit.on && game.state === 'paused') resumeGame();
+  else if (!quiet) { circUi(); }
+}
+function editToScreen() { const cv = $('ed-canvas'), V = edit.view, w = cv.clientWidth, h = cv.clientHeight; return { X: (x) => (x - V.x) * V.k + w / 2, Z: (z) => (z - V.z) * V.k + h / 2, x: (px) => V.x + (px - w / 2) / V.k, z: (py) => V.z + (py - h / 2) / V.k }; }
+function editMapDraw() {
+  if (!edit.open || !edit.d) return; const cv = $('ed-canvas'), dpr = Math.min(2, window.devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const g = cv.getContext('2d'), V = edit.view, B = editBox(), T = editToScreen(), X = T.X, Z = T.Z, R = departRects(), d = edit.d, flags = edit.ai && edit.ai.flags ? edit.ai.flags : [];
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#0b0e12'; g.fillRect(0, 0, w, h);
+  if (edit.img) { g.imageSmoothingQuality = 'high'; g.drawImage(edit.img, X(B[0]), Z(B[1]), (B[2] - B[0]) * V.k, (B[3] - B[1]) * V.k); }
+  else { g.fillStyle = '#16242f'; g.fillRect(X(B[0]), Z(B[1]), (B[2] - B[0]) * V.k, (B[3] - B[1]) * V.k); g.fillStyle = '#9fb2bf'; g.font = '14px Barlow, sans-serif'; g.textAlign = 'center'; g.fillText(edit.imgFail ? 'Photo de la carte indisponible' : 'Chargement de la carte…', (w - editSideW()) / 2, 40); }
+  g.beginPath(); g.rect(0, 0, w, h); for (const r of R) g.rect(X(r[0]), Z(r[1]), (r[2] - r[0]) * V.k, (r[3] - r[1]) * V.k); g.fillStyle = 'rgba(8,14,20,.6)'; g.fill('evenodd');
+  const sp = editStartPt(d), pts = []; if (sp) pts.push([X(sp.x), Z(sp.z)]); for (const q of d.gates) pts.push([X(q.x), Z(q.z)]);
+  if (pts.length > 1) {                                                              // the line of the course: dark under, orange over, dashed from the start to gate 1
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    g.strokeStyle = 'rgba(8,14,20,.8)'; g.lineWidth = 6; g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke();
+    g.strokeStyle = '#ff9a4a'; g.lineWidth = 2.5; g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke();
+  }
+  if (sp) { const px = X(sp.x), pz = Z(sp.z); g.fillStyle = '#86dba8'; g.strokeStyle = '#0b0e12'; g.lineWidth = 2; g.beginPath(); g.moveTo(px, pz - 11); g.lineTo(px + 10, pz + 7); g.lineTo(px - 10, pz + 7); g.closePath(); g.fill(); g.stroke();
+    g.font = '700 12px Barlow, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top'; g.lineWidth = 3; g.strokeText(d.spawn ? 'DÉPART' : 'DÉPART (auto)', px, pz + 10); g.fillText(d.spawn ? 'DÉPART' : 'DÉPART (auto)', px, pz + 10); }
+  d.gates.forEach((q, i) => {
+    const px = X(q.x), pz = Z(q.z), fx = -Math.sin(q.yaw), fz = -Math.cos(q.yaw), half = Math.max(9, (q.r || editR0(d)) * V.k), sel = i === edit.sel, bad = flags.includes(i);
+    g.lineCap = 'round'; g.strokeStyle = '#0b0e12'; g.lineWidth = 7; g.beginPath(); g.moveTo(px - fz * half, pz + fx * half); g.lineTo(px + fz * half, pz - fx * half); g.stroke();
+    g.strokeStyle = bad ? '#ff3a2a' : sel ? '#ffd23a' : i ? '#f3efe4' : '#ff7a1a'; g.lineWidth = 4; g.beginPath(); g.moveTo(px - fz * half, pz + fx * half); g.lineTo(px + fz * half, pz - fx * half); g.stroke();
+    const ax = px + fx * (half + 8), az = pz + fz * (half + 8); g.fillStyle = g.strokeStyle; g.beginPath(); g.moveTo(ax + fx * 7, az + fz * 7); g.lineTo(ax - fz * 5, az + fx * 5); g.lineTo(ax + fz * 5, az - fx * 5); g.closePath(); g.fill();   // the way it is passed
+    const rr = sel ? 12 : 10; g.fillStyle = bad ? '#ff3a2a' : sel ? '#ffd23a' : i ? '#142736' : '#ff7a1a'; g.strokeStyle = sel ? '#0b0e12' : '#f3efe4'; g.lineWidth = 2; g.beginPath(); g.arc(px - fx * (rr + 6), pz - fz * (rr + 6), rr, 0, 6.2832); g.fill(); g.stroke();
+    g.fillStyle = sel || (!i && !bad) ? '#0b0e12' : '#f3efe4'; g.font = `700 ${sel ? 13 : 12}px Barlow, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), px - fx * (rr + 6), pz - fz * (rr + 6) + 0.5);
+    if (q.label && V.k > 1.4) { g.font = '600 12px Barlow, sans-serif'; g.textAlign = 'left'; g.lineWidth = 3; g.strokeStyle = 'rgba(8,14,20,.85)'; g.strokeText(q.label, px + 12, pz + 14); g.fillStyle = '#f3efe4'; g.fillText(q.label, px + 12, pz + 14); }
+  });
+  if ((game.state === 'paused' || game.state === 'play') && world.city) { const px = X(drone.pos.x), pz = Z(drone.pos.z); g.fillStyle = '#27e1ff'; g.strokeStyle = '#0b0e12'; g.lineWidth = 2; g.beginPath(); g.arc(px, pz, 5, 0, 6.2832); g.fill(); g.stroke(); }
+  $('ed-canvas').style.cursor = edit.mode ? 'crosshair' : edit.drag && edit.drag.moved ? 'grabbing' : 'default';
+}
+function editPick(px, py) {                                                          // the gate (or the start) under a point of the map
+  const T = editToScreen(), d = edit.d; let best = EDIT.PICK, k = -1;
+  d.gates.forEach((q, i) => { const fx = -Math.sin(q.yaw), fz = -Math.cos(q.yaw), rr = i === edit.sel ? 12 : 10; for (const [cx, cz] of [[T.X(q.x), T.Z(q.z)], [T.X(q.x) - fx * (rr + 6), T.Z(q.z) - fz * (rr + 6)]]) { const l = Math.hypot(cx - px, cz - py); if (l < best) { best = l; k = i; } } });
+  if (k >= 0) return k; const s = editStartPt(d); if (s && Math.hypot(T.X(s.x) - px, T.Z(s.z) - py) < EDIT.PICK) return 'depart'; return -1;
+}
+function editZoom(f, cx, cy) { const cv = $('ed-canvas'), V = edit.view, w = cv.clientWidth, h = cv.clientHeight, ax = cx === undefined ? (w - editSideW()) / 2 : cx, ay = cy === undefined ? (h - editSideH()) / 2 : cy, wx = V.x + (ax - w / 2) / V.k, wz = V.z + (ay - h / 2) / V.k; V.k *= f; editClampView(); V.x = wx - (ax - w / 2) / V.k; V.z = wz - (ay - h / 2) / V.k; editClampView(); editMapDraw(); }
+function editMapTap(px, py) {
+  const T = editToScreen(), x = T.x(px), z = T.z(py), d = edit.d;
+  if (edit.mode === 'depart') { if (!departIn(x, z)) { editInfo('Hors de la zone jouable'); return; } edit.mode = ''; editSetSpawn(x, z); return; }
+  if (edit.mode === 'ajout') {
+    if (!departIn(x, z)) { editInfo('Hors de la zone jouable : touchez la partie claire de la carte'); return; }
+    const prev = d.gates[edit.sel >= 0 ? edit.sel : d.gates.length - 1], gy = editGround(x, z, NaN), r0 = editR0(d);
+    const y = d.sol ? (Number.isFinite(gy) ? gy : prev ? prev.y - r0 : 0) + r0 : Number.isFinite(gy) ? gy + Math.max(r0 + 0.1, 6 / editS()) : prev ? prev.y : 2;
+    const yaw = prev ? Math.atan2(-(x - prev.x), -(z - prev.z)) : 0, at = edit.sel >= 0 && edit.sel < d.gates.length - 1 ? edit.sel + 1 : d.gates.length;
+    const i = editAdd({ x, y, z, yaw, label: '', r: 0 }, at); if (i >= 0) editInfo(`Porte ${i + 1} ajoutée${Number.isFinite(gy) ? '' : ' (quartier non chargé : hauteur reprise de la porte précédente)'}`); return;
+  }
+  const k = editPick(px, py); edit.sel = typeof k === 'number' ? k : -1; editUi(); editMapDraw();
+}
+{
+  const cv = $('ed-canvas'), P = edit.ptr, at = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }, spread = () => { const [a, b] = [...P.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+  cv.addEventListener('pointerdown', (e) => {
+    cv.setPointerCapture?.(e.pointerId); const p = at(e); P.set(e.pointerId, [p[0], p[1], p[0], p[1]]);
+    if (P.size === 1) { const k = edit.mode ? -1 : editPick(p[0], p[1]); edit.drag = { k, moved: false, snap: false }; if (typeof k === 'number' && k >= 0) { edit.sel = k; editUi(); editMapDraw(); } }
+    else { if (edit.drag) edit.drag.moved = true; edit.pinch = spread(); }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const q = P.get(e.pointerId); if (!q) return; const p = at(e), dx = p[0] - q[0], dy = p[1] - q[1]; q[0] = p[0]; q[1] = p[1]; const D = edit.drag;
+    if (P.size === 1 && D) {
+      if (!D.moved && Math.hypot(p[0] - q[2], p[1] - q[3]) < 6) return; D.moved = true;
+      if (D.k === 'depart' || (typeof D.k === 'number' && D.k >= 0)) {               // a gate or the start dragged along the map
+        if (!D.snap) { editSnap(); D.snap = true; } const T = editToScreen(), x = T.x(p[0]), z = T.z(p[1]);
+        if (D.k === 'depart') edit.d.spawn = [editQ(x), editQ(z)]; else editMove(D.k, x, z);
+        edit.dirty = true; editMapDraw(); return;
+      }
+      edit.view.x -= dx / edit.view.k; edit.view.z -= dy / edit.view.k; editClampView(); editMapDraw();
+    } else if (P.size === 2) { const s = spread(), [a, b] = [...P.values()]; if (edit.pinch > 0 && s > 0) editZoom(s / edit.pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); edit.pinch = s; }
+  });
+  const up = (e) => {
+    const q = P.get(e.pointerId); if (!q) return; P.delete(e.pointerId); const D = edit.drag; if (P.size) return; edit.drag = null;
+    if (e.type === 'pointercancel' || !D) return;
+    if (D.snap) { if (D.k === 'depart') { if (!departIn(edit.d.spawn[0], edit.d.spawn[1])) { editUndo(); editInfo('Hors de la zone jouable : départ remis'); return; } editSave(); editInfo('Départ déplacé'); } else { editSave(); editInfo(`Porte ${D.k + 1} déplacée`); } return; }
+    if (!D.moved) editMapTap(q[0], q[1]);
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); const p = at(e); editZoom(Math.exp(-e.deltaY * 0.0015), p[0], p[1]); }, { passive: false });
+  window.addEventListener('resize', () => { if (edit.open) { editClampView(); editMapDraw(); } });
+}
+
+/* ---- the side panel */
+function editUi() {
+  if (!edit.d) return; const d = edit.d, n = d.gates.length, g = d.gates[edit.sel], S = editS(), show = (id, v) => { $(id).hidden = !v; };
+  $('ed-niv').textContent = EDIT.NIV[world.cityId] || world.cityId;
+  if (document.activeElement !== $('ed-nom')) $('ed-nom').value = d.nom || '';
+  $('ed-sum').textContent = n ? `${n} porte${n > 1 ? 's' : ''} sur ${circMax()} · ${editFmtKm(editKm())} · ${d.sol ? 'en trottinette' : 'en drone'}${d.remix ? ' · remix' : ''}${d.pubId ? ' · publié' : ''}`
+    : 'Aucune porte. « Voler et poser » : en vol, X pose une porte là où vous êtes ; ou « Ajouter sur la carte » puis touchez la carte.';
+  show('ed-sel', !!g);
+  if (g) {
+    $('ed-sel-n').textContent = `${edit.sel + 1} / ${n}`; if (document.activeElement !== $('ed-lab')) $('ed-lab').value = g.label || '';
+    const gr = editGround(g.x, g.z, NaN), r = g.r || editR0(d);
+    $('ed-sel-info').textContent = `${Number.isFinite(gr) ? 'à ' + Math.round((g.y - gr) * S) + ' m du sol' : 'quartier non chargé'} · ${Math.round(2 * r * S * 10) / 10} m de large · cap ${Math.round(((-g.yaw / DEG) % 360 + 540) % 360)}°`;
+    $('ed-sm').disabled = r <= EDIT.RMIN + 0.001; $('ed-bg').disabled = r >= EDIT.RMAX - 0.001; $('ed-up').disabled = $('ed-dn').disabled = !!d.sol;
+  }
+  $('ed-add').setAttribute('aria-pressed', String(edit.mode === 'ajout')); $('ed-dep').setAttribute('aria-pressed', String(edit.mode === 'depart'));
+  $('ed-undo').disabled = !edit.undo.length; $('ed-redo').disabled = !edit.redo.length;
+  $('ed-test').disabled = n < CIRC.MIN; $('ed-ia').disabled = n < CIRC.MIN || !!edit.aiGen; $('ed-publish').disabled = n < CIRC.MIN;
+  const best = n >= CIRC.MIN ? circBest(editCirc(d)) : 0;
+  $('ed-test').textContent = best ? `Tester (record ${fmt(best)})` : 'Tester';
+  const A = edit.ai; show('ed-ai', !!A || !!edit.aiGen); if (A || edit.aiGen) { $('ed-ai').textContent = edit.aiGen ? edit.aiTxt || 'L\'IA essaie le parcours…' : A.txt; $('ed-ai').className = A && !edit.aiGen ? 'ed-ai-' + A.status : ''; }
+  $('ed-fly').textContent = edit.from === 'vol' && edit.on ? 'Reprendre le vol' : n ? 'Voler et poser des portes' : 'Voler et poser la première porte';
+}
+function editBar() {                                                                 // in flight: what the editor does with the keys, and its buttons for fingers
+  const B = $('ed-bar'), on = edit.on && game.state === 'play' && !edit.open && freeRoam(); B.hidden = !on;
+  const back = $('ed-back'); back.hidden = !((edit.on || edit.test) && game.state === 'paused' && !edit.open);
+  if (!on) return; const d = edit.d, n = d.gates.length, k = edit.held >= 0 ? edit.held : edit.sel, near = edit.held < 0 && editNearest() >= 0;
+  const t = edit.held >= 0 ? `Porte ${edit.held + 1} en main · H la pose` : near ? `Porte ${k + 1}${d.gates[k] && d.gates[k].label ? ' · ' + d.gates[k].label : ''} · H la prend · Suppr l'efface` : `${n}/${circMax()} portes · X en pose une ici`;
+  if ($('ed-bar-t').textContent !== t) $('ed-bar-t').textContent = t;
+  $('ed-b-grab').textContent = edit.held >= 0 ? 'Poser' : 'Prendre'; $('ed-b-grab').disabled = edit.held < 0 && !near; $('ed-b-del').disabled = !near && edit.held < 0;
+  $('ed-b-test').disabled = n < CIRC.MIN;
+}
+
+/* ---- leaving for the air, testing, coming back */
+async function editWaitDepart() { for (let i = 0; i < 600 && depart.busy; i++) await new Promise((r) => setTimeout(r, 50)); }
+async function editFly() {
+  if (!edit.d || !circOk()) return; const resume = edit.from === 'vol' && game.state === 'paused';
+  editMapClose(true); edit.held = -1;
+  if (circIsOn()) circOff(); if (!freeRoam()) setPlay('libre', true); edit.on = true; edit.dirty = true;
+  if (resume || game.state === 'paused') { resumeGame(); return; }
+  const d = edit.d, g = d.gates[edit.sel] || d.gates[d.gates.length - 1], pt = g ? { x: g.x + Math.sin(g.yaw) * 3, z: g.z + Math.cos(g.yaw) * 3 } : d.spawn ? { x: d.spawn[0], z: d.spawn[1] } : null;
+  if (pt && departIn(pt.x, pt.z)) await departApply(pt); await editWaitDepart();
+  startGame(); showBanner('Éditeur', 'X pose une porte · H prend la plus proche · Y : la carte', 2.6);
+}
+async function editTest() {
+  const d = edit.d; if (!d || d.gates.length < CIRC.MIN) { editInfo('Il faut au moins deux portes pour tester'); return; }
+  if (game.state === 'play') openMenu('pause'); editMapClose(true); edit.held = -1; await editWaitDepart();
+  const c = editCirc(d); c.test = true; edit.test = { c }; edit.on = false; circRun(c);
+  await editWaitDepart(); if (!circIsOn() || circ.cur !== c) { edit.test = null; editMapOpen(); editInfo('Le test n\'a pas pu partir'); return; }
+  startGame(); showBanner(`Test · ${d.nom || 'votre parcours'}`, `${d.gates.length} portes · le chrono part au décollage · Échap : retour à l'éditeur`, 2.8);
+}
+function editTestBack(msg) {                                                         // the end of a test, or the editor asked from its pause
+  edit.test = null; if (circIsOn()) circOff(); if (!freeRoam()) setPlay('libre', true); edit.on = true; edit.from = 'menu';
+  recClear(); resetRun(); openMenu('menu'); departSync();
+  editMapOpen(); if (msg) editInfo(msg);
+}
+function editBackFromPause() { if (edit.test) editTestBack('Test interrompu'); else editMapOpen(); }
+
+/* ---- the AI check: the rivals' autopilot over the course, simulated, nothing drawn */
+function editAiKey(d = edit.d) { return d && d.gates.length >= CIRC.MIN ? circHash(editCirc(d)) + (d.spawn ? '-' + d.spawn.join('_') : '') + '-' + d.gates.map((g) => g.r || 0).join('_') : ''; }
+function editAiKept() { const k = editAiKey(); if (!k) return null; try { const a = JSON.parse(store.get('tarpin-editeur-ia-' + world.cityId + '-' + k) || 'null'); return a && a.txt ? a : null; } catch { return null; } }
+function editIaRoute(d) {                                                            // iaBuildRoute (41-ia.js) for a course that is not the one being played
+  const s = editStartPt(d), sy = editGround(s.x, s.z, d.gates[0].y - 1), pts = [new V3(s.x, sy + 0.6, s.z)], gateK = [];
+  const gates = d.gates.map((g) => ({ pos: new V3(g.x, g.y, g.z), n: new V3(Math.sin(g.yaw), 0, Math.cos(g.yaw)), r: g.r || CIRC.R_AIR }));
+  for (const g of gates) {
+    const prev = pts[pts.length - 1], t = g.n.clone(); if (t.dot(_iaV.copy(g.pos).sub(prev)) < 0) t.negate();
+    const c = iaSpot(g, t), pre = c.clone().addScaledVector(t, -0.7), post = c.clone().addScaledVector(t, 0.7), useP = iaFree(pre, c, 0.15) && prev.distanceTo(c) > 1.2;
+    pts.push(...iaLeg(prev, useP ? pre : c)); if (useP) pts.push(c); gateK.push(pts.length - 1); if (iaFree(c, post, 0.15)) pts.push(post);
+  }
+  for (let i = pts.length - 1; i > 0; i--) if (pts[i].distanceTo(pts[i - 1]) < 0.05) { pts.splice(i, 1); for (let k = 0; k < gateK.length; k++) if (gateK[k] >= i) gateK[k]--; }
+  const n = pts.length, sArr = new Float32Array(n), dir = [], len = new Float32Array(n), th = new Float32Array(n);
+  for (let i = 0; i < n - 1; i++) { const v = pts[i + 1].clone().sub(pts[i]); len[i] = v.length(); dir.push(v.multiplyScalar(1 / Math.max(1e-6, len[i]))); sArr[i + 1] = sArr[i] + len[i]; }
+  dir.push(dir[n - 2] ? dir[n - 2].clone() : new V3(0, 0, -1)); for (let i = 1; i < n - 1; i++) th[i] = Math.acos(clamp(dir[i - 1].dot(dir[i]), -1, 1));
+  return { pts, s: sArr, dir, len, th, n, gateK, gates, gt: gateK.map((k) => (k > 0 ? dir[k - 1] : dir[k]).clone()), total: sArr[n - 1] };
+}
+function* editAiGen(d) {
+  const N = d.gates.length, far = d.gates.map((g, i) => (editHere(g.x, g.z) ? -1 : i)).filter((i) => i >= 0); let R; yield;
+  try { R = editIaRoute(d); } catch (e) { console.error(e); return { status: 'ko', txt: 'L\'IA n\'a pas pu tracer de route sur ce parcours.', flags: [] }; }
+  const runs = [], lvls = ['fort', 'moyen']; let tries = 0;
+  for (const lv of lvls) {
+    const L = IA.LVL[lv], sets = lv === 'fort' ? [IA.DEF, [0.7, 0.18, 1.1, 5, 3, 0.85], [0.5, 0.14, 1.3, 4, 3.6, 0.75], [0.9, 0.2, 0.9, 7, 3.2, 0.95]] : [IA.DEF, [0.6, 0.15, 1.3, 4, 3.4, 0.7]];
+    for (const p of sets) {
+      const { b, limit } = iaLap(R, p, L), fails = new Array(N).fill(0); let cr = 0, n = 0; tries++;
+      while (b.state !== 'done' && b.t < limit) { iaStep(b, R, STEP); if (b.crashes > cr) { cr = b.crashes; fails[Math.min(N - 1, b.next)]++; if (fails[Math.min(N - 1, b.next)] > 5) break; } if (++n % 400 === 0) { edit.aiTxt = `L'IA essaie le parcours (niveau ${L.fr}) : essai ${tries}, porte ${Math.min(N, b.next + 1)}/${N}…`; yield; } }
+      runs.push({ lv, done: b.state === 'done', t: b.time, next: b.next, crashes: b.crashes, fails });
+    }
+    if (runs.some((r) => r.done && r.lv === lv)) break;
+  }
+  const ok = runs.filter((r) => r.done).sort((a, b) => a.t - b.t + 6 * (a.crashes - b.crashes)), best = ok[0], cleanest = ok.slice().sort((a, b) => a.crashes - b.crashes || a.t - b.t)[0];
+  const note = far.length ? ` Porte${far.length > 1 ? 's' : ''} ${far.map((i) => i + 1).join(', ')} hors du quartier chargé : vérifiée${far.length > 1 ? 's' : ''} sans leurs obstacles.` : '';
+  if (best) {
+    const flags = cleanest.fails.map((f, i) => (f >= 2 ? i : -1)).filter((i) => i >= 0), lv = IA.LVL[best.lv].fr;
+    return { status: flags.length ? 'mi' : 'ok', time: +best.t.toFixed(2), lvl: best.lv, flags,
+      txt: `IA (niveau ${lv}) : parcours bouclé en ${fmt(best.t)}${best.crashes ? ` avec ${best.crashes} crash${best.crashes > 1 ? 's' : ''}` : ' sans un crash'} · temps de référence ${fmt(best.t)}.${flags.length ? ` Porte${flags.length > 1 ? 's' : ''} ${flags.map((i) => i + 1).join(', ')} difficile${flags.length > 1 ? 's' : ''} (en rouge) : l'IA s'y est plantée plusieurs fois.` : ''}${note}` };
+  }
+  const worst = runs.reduce((a, r) => (r.next > a.next ? r : a), runs[0]), stuck = Math.min(N - 1, worst.next), flags = [stuck, ...worst.fails.map((f, i) => (f >= 3 && i !== stuck ? i : -1)).filter((i) => i >= 0)];
+  return { status: 'ko', flags, time: 0, txt: `L'IA n'a pas pu boucler ce parcours : elle bloque à la porte ${stuck + 1} (en rouge). Une porte dans un mur, trop serrée ou passée à l'envers ? Déplacez-la, tournez-la ou agrandissez-la.${note}` };
+}
+function editAiStart() {
+  const d = edit.d; if (!d || d.gates.length < CIRC.MIN || edit.aiGen) return;
+  if (d.sol) { edit.ai = { status: 'ko', flags: [], txt: 'Les rivaux IA sont des drones : pas de vérification pour un parcours au sol.' }; editUi(); return; }
+  edit.aiKey = editAiKey(); edit.aiTxt = 'L\'IA prépare sa route…'; edit.aiGen = editAiGen(editCopy(d)); edit.ai = null; editUi();
+}
+function editAiTick() {
+  if (!edit.aiGen) return; const t0 = performance.now(), budget = game.state === 'play' ? 3 : 14;
+  try {
+    while (performance.now() - t0 < budget) {
+      const r = edit.aiGen.next(); if (!r.done) continue;
+      edit.aiGen = null; const A = r.value; A.at = Date.now();
+      if (edit.aiKey === editAiKey()) { edit.ai = A; store.set('tarpin-editeur-ia-' + world.cityId + '-' + edit.aiKey, JSON.stringify(A)); }
+      edit.dirty = true; editUi(); editMapDraw(); if (!edit.open && edit.on) toast(A.status === 'ko' ? 'L\'IA n\'a pas pu boucler le parcours : voir la carte (Y)' : 'L\'IA a bouclé le parcours en ' + fmt(A.time)); break;
+    }
+  } catch (e) { console.error(e); edit.aiGen = null; edit.ai = { status: 'ko', flags: [], txt: 'La vérification par l\'IA a échoué (' + e.message + ').' }; }
+  if (edit.aiGen && edit.open && $('ed-ai').textContent !== edit.aiTxt) $('ed-ai').textContent = edit.aiTxt;
+}
+
+/* ---- publishing: to the community when a server answers, as a link always */
+const editMiens = () => { try { const L = JSON.parse(store.get('tarpin-commu-miens') || '[]'); return Array.isArray(L) ? L : []; } catch { return []; } };
+function editPubOpen() {
+  const d = edit.d; if (!d || d.gates.length < CIRC.MIN) return; const B = $('ed-pubbox'); B.hidden = false; $('ed-pub-res').hidden = true; $('ed-pub-form').hidden = false;
+  $('ed-pub-nom').value = d.nom || ''; $('ed-pub-pilote').value = (window.__tarpin && window.__tarpin.getState ? window.__tarpin.getState().pilotName : '') || '';
+  $('ed-pub-niv').textContent = `${EDIT.NIV[world.cityId] || world.cityId} · ${d.gates.length} portes · ${editFmtKm(editKm())}`;
+  const best = circBest(editCirc(d)); $('ed-pub-best').textContent = best ? `Votre temps à battre : ${fmt(best)}` : 'Bouclez-le une fois avec « Tester » : votre temps sera celui à battre.';
+  $('ed-pub-go').disabled = !best; $('ed-pub-msg').textContent = ''; editPubWhat(); $('ed-pub-nom').focus?.();
+}
+function editPubWhat() { const p = $('ed-pub-pilote').value.trim(); $('ed-pub-what').textContent = `Seront publics : le nom du parcours, votre nom de pilote${p ? ' (« ' + p + ' »)' : ''}, les portes (place, sens, noms) et votre meilleur temps. Rien d'autre ne part de cet appareil.`; }
+async function editShare(url, text, file) {
+  if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) {
+    try { const data = { title: MARQUE, text, url }; if (file && navigator.canShare && navigator.canShare({ files: [file] })) data.files = [file]; await navigator.share(data); return 'partage'; } catch (e) { if (e && e.name === 'AbortError') return 'annule'; }
+  }
+  try { await navigator.clipboard.writeText(url); return 'copie'; } catch { return 'rien'; }
+}
+async function editPublish(linkOnly) {
+  const d = edit.d; if (!d || edit.busy) return; const nom = $('ed-pub-nom').value.trim().slice(0, EDIT.NOM), pilote = $('ed-pub-pilote').value.trim().slice(0, 24), msg = (t) => { $('ed-pub-msg').textContent = t; };
+  if (!nom) { msg('Donnez un nom au parcours (40 signes au plus).'); $('ed-pub-nom').focus?.(); return; }
+  if (!linkOnly && !pilote) { msg('Un nom de pilote, même un pseudo : il est affiché avec le parcours.'); $('ed-pub-pilote').focus?.(); return; }
+  if (nom !== d.nom) { editSnap(); d.nom = nom; editSave(); }
+  if (pilote && window.__tarpin && window.__tarpin.setPilotName) window.__tarpin.setPilotName(pilote);
+  const c = editCirc(d), best = circBest(c), comm = editComm(); let res = null, statut = '';
+  if (!linkOnly && best && comm && typeof comm.commPublish === 'function') {
+    edit.busy = true; msg('Publication…'); $('ed-pub-go').disabled = true;
+    const st = editStartPt(d), sizes = d.gates.some((g) => g.r) ? d.gates.map((g) => g.r || 0) : undefined;
+    const payload = { niveau: world.cityId, nom, gates: d.gates.map((g) => [g.x, g.y, g.z, +g.yaw.toFixed(4), g.label || '']), spawn: [editQ(st.x), editQ(st.z)], km: editKm(), bestSec: +best.toFixed(2) };
+    if (sizes) payload.sizes = sizes; if (d.sol) payload.sol = true; if (edit.ai && edit.ai.time && edit.ai.status !== 'ko') payload.iaSec = edit.ai.time; if (d.remix) payload.remixDe = d.remix; if (d.pubId) payload.remplace = d.pubId;
+    try { res = await comm.commPublish(payload); } catch (e) { res = { ok: false, reason: 'hors-ligne', message: e && e.message }; }
+    edit.busy = false; $('ed-pub-go').disabled = false;
+    if (res && res.ok && res.data && res.data.id != null) {
+      d.pubId = String(res.data.id); statut = res.data.statut || res.data.status || ''; editSave(); c.id = d.pubId;
+      const L = editMiens().filter((m) => m.id !== d.pubId); L.unshift({ id: d.pubId, slug: res.data.slug || '', nom, niveau: world.cityId, gates: d.gates.length, km: editKm(), created: new Date().toISOString(), statut }); store.set('tarpin-commu-miens', JSON.stringify(L.slice(0, 100)));
+      window.dispatchEvent(new CustomEvent('tarpin:circuit-publie', { detail: { id: d.pubId, niveau: world.cityId } }));
+    } else if (res && res.reason === 'refus') { msg('Publication refusée' + (res.message ? ' : ' + res.message : '.') + ' Le lien, lui, marche toujours.'); }
+  }
+  c.nom = nom; c.auteur = pilote; const { url } = circUrl(c); edit.pubLink = url;
+  $('ed-pub-form').hidden = true; $('ed-pub-res').hidden = false; $('ed-pub-url').value = url;
+  const online = res && res.ok, wait = online && /attente|pending/i.test(statut);
+  $('ed-pub-rt').textContent = online ? (wait ? 'Ton parcours est en ligne par son lien ; il apparaîtra dans la liste après validation.' : 'Publié : il est dans « Circuits de la communauté », et son lien l\'ouvre directement.')
+    : res && res.reason === 'refus' ? $('ed-pub-msg').textContent : linkOnly ? 'Le lien du parcours : qui l\'ouvre le court, avec votre temps à battre.' : 'Pas de serveur des parcours ici : votre parcours voyage par son lien, qui contient toutes ses portes. Envoyez-le à qui vous voulez.';
+  editPreview(c, { auteur: pilote, best }).then((blob) => { if (!blob) return; const u = URL.createObjectURL(blob), im = $('ed-pub-img'); if (im.dataset.u) URL.revokeObjectURL(im.dataset.u); im.dataset.u = u; im.src = u; im.hidden = false; edit.pubBlob = blob; });
+  editUi(); toast(online ? (wait ? 'Parcours envoyé : en attente de validation' : 'Parcours publié') : 'Lien du parcours prêt');
+}
+async function editPubShare() {
+  const d = edit.d, url = edit.pubLink; if (!url) return; const best = circBest(editCirc(d));
+  const text = `« ${d.nom} », un parcours de ${d.gates.length} portes à Marseille sur ${MARQUE}${best ? ' : ' + fmt(best) + ' à battre' : ''}.`;
+  const file = edit.pubBlob ? new File([edit.pubBlob], 'tarpin-haut-parcours.png', { type: 'image/png' }) : null, r = await editShare(url, text, file);
+  $('ed-pub-msg2').textContent = r === 'copie' ? 'Lien copié' : r === 'rien' ? 'Copiez le lien ci-dessus' : '';
+}
+/* the picture that goes with a shared course: the map under its line, its name, its author and its time to beat (1200 × 630) */
+async function editPreview(c, o = {}) {
+  try {
+    const img = await editImg(), W = 1200, H = 630, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d'), B = editBox();
+    const P = c.gates.map((q) => [q[0], q[2]]); const st = c.spawn ? { x: c.spawn[0], z: c.spawn[1] } : c.gates[0] ? { x: c.gates[0][0] + Math.sin(c.gates[0][3]) * CIRC.BACK, z: c.gates[0][2] + Math.cos(c.gates[0][3]) * CIRC.BACK } : null; if (st) P.unshift([st.x, st.z]);
+    const xs = P.map((p) => p[0]), zs = P.map((p) => p[1]), mapH = H - 150, cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+    const k = Math.min(W / Math.max(50, (Math.max(...xs) - Math.min(...xs)) * 1.5), mapH / Math.max(50, (Math.max(...zs) - Math.min(...zs)) * 1.5), 30), X = (x) => (x - cx) * k + W / 2, Z = (z) => (z - cz) * k + mapH / 2;
+    g.fillStyle = '#0b0e12'; g.fillRect(0, 0, W, H);
+    if (img) { g.imageSmoothingQuality = 'high'; g.drawImage(img, X(B[0]), Z(B[1]), (B[2] - B[0]) * k, (B[3] - B[1]) * k); }
+    g.fillStyle = 'rgba(8,14,20,.25)'; g.fillRect(0, 0, W, mapH);
+    g.lineJoin = 'round'; g.lineCap = 'round'; for (const [col, lw] of [['rgba(8,14,20,.85)', 12], ['#ff9a4a', 5]]) { g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); P.forEach((p, i) => (i ? g.lineTo(X(p[0]), Z(p[1])) : g.moveTo(X(p[0]), Z(p[1])))); g.stroke(); }
+    c.gates.forEach((q, i) => { const px = X(q[0]), pz = Z(q[2]); g.fillStyle = i ? '#142736' : '#ff7a1a'; g.strokeStyle = '#f3efe4'; g.lineWidth = 3; g.beginPath(); g.arc(px, pz, 17, 0, 6.2832); g.fill(); g.stroke(); g.fillStyle = i ? '#f3efe4' : '#0b0e12'; g.font = '700 19px Barlow, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), px, pz + 1); });
+    if (st) { g.fillStyle = '#86dba8'; g.strokeStyle = '#0b0e12'; g.lineWidth = 3; const px = X(st.x), pz = Z(st.z); g.beginPath(); g.moveTo(px, pz - 16); g.lineTo(px + 14, pz + 10); g.lineTo(px - 14, pz + 10); g.closePath(); g.fill(); g.stroke(); }
+    g.fillStyle = '#0c1822'; g.fillRect(0, mapH, W, 150); g.fillStyle = '#ff7a1a'; g.fillRect(0, mapH, W, 5);
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic'; g.fillStyle = '#f3efe4'; g.font = '800 54px "Big Shoulders Display", "Arial Narrow", sans-serif'; g.fillText((c.nom || 'Un parcours à Marseille').toUpperCase().slice(0, 40), 36, mapH + 66);
+    const km = (() => { const d = { gates: c.gates.map((q) => ({ x: q[0], y: q[1], z: q[2], yaw: q[3] })), spawn: c.spawn }; return editKm(d); })();
+    g.fillStyle = '#9fb2bf'; g.font = '500 26px Barlow, sans-serif'; g.fillText(`${o.auteur ? 'par ' + o.auteur + ' · ' : ''}${c.gates.length} portes · ${editFmtKm(km)}${o.best ? ' · record ' + fmt(o.best) : ''}`, 36, mapH + 112);
+    g.textAlign = 'right'; g.fillStyle = '#ff7a1a'; g.font = '800 34px "Big Shoulders Display", "Arial Narrow", sans-serif'; g.fillText('TARPIN HAUT', W - 36, mapH + 66); g.fillStyle = '#9fb2bf'; g.font = '500 20px Barlow, sans-serif'; g.fillText(SITE, W - 36, mapH + 108);
+    return await new Promise((r) => cv.toBlob(r, 'image/png'));
+  } catch (e) { console.error(e); return null; }
+}
+
+/* ---- opening the editor, from the menu, the pause, a link or the community screen */
+function editFromComm(cc, remix) {                                                   // a circuit of the community (commGet / commList) as a draft or a raced circuit
+  const gs = Array.isArray(cc.gates) ? cc.gates : [], sizes = Array.isArray(cc.sizes) ? cc.sizes : [];
+  const gates = gs.filter((g) => Array.isArray(g) && g.length >= 4 && g.slice(0, 4).every((v) => Number.isFinite(+v))).map((g, i) => editQg({ x: +g[0], y: +g[1], z: +g[2], yaw: +g[3], label: typeof g[4] === 'string' ? g[4] : '', r: +sizes[i] || 0 }));
+  const spawn = Array.isArray(cc.spawn) && cc.spawn.length === 2 && cc.spawn.every((v) => Number.isFinite(+v)) ? [+cc.spawn[0], +cc.spawn[1]] : null;
+  return { niveau: cc.niveau || world.cityId, nom: remix ? ('Remix · ' + (cc.nom || '')).slice(0, EDIT.NOM) : (cc.nom || '').slice(0, EDIT.NOM), sol: !!cc.sol, gates, spawn, remix: remix ? String(cc.id || '') : '', pubId: remix ? '' : String(cc.id || ''), enc: '' };
+}
+async function editEnsureLevel(niv) {
+  if (!CIRC.LEVELS.includes(niv)) niv = 'global';
+  if (game.state === 'play') openMenu('pause');
+  if (!world.city || world.monde || world.cityId !== niv) await setLevel(niv);
+  return circOk() && world.cityId === niv;
+}
+async function editOpen(o = {}) {
+  if (edit.test) edit.test = null;
+  const niv = o.niveau || (o.circuit && o.circuit.niveau) || (world.city && !world.monde && CIRC.LEVELS.includes(world.cityId) ? world.cityId : LITE ? 'marseille' : 'global');
+  if (!(await editEnsureLevel(niv))) { toast('L\'éditeur s\'ouvre sur un niveau de Marseille : celui-ci n\'a pas pu être chargé'); return false; }
+  editLoad();
+  if (o.circuit) {
+    const nd = editFromComm(o.circuit, !!o.remix);
+    if (nd.gates.length > circMax() && !o.remix) nd.gates.length = circMax();
+    editSnap(); edit.d = nd; edit.sel = nd.gates.length ? 0 : -1; editSave();
+    if (nd.gates.length > circMax()) editInfo(`Ce parcours a ${nd.gates.length} portes : au-delà de ${circMax()}, il se court mais ne se publie pas sans le Passe Pilote Pro`);
+  }
+  editMapOpen(); if (o.circuit) { editFitView(); editMapDraw(); editInfo(o.remix ? 'Copie du parcours : changez-le, puis publiez-le sous votre nom' : ''); }
+  return true;
+}
+/* race a circuit of the community, as a circuit received by link (its record kept by circuit, the rivals free to join) */
+async function editVoler(cc, o = {}) {
+  let full = cc; const comm = editComm();
+  if ((!Array.isArray(cc.gates) || !cc.gates.length) && comm && typeof comm.commGet === 'function' && cc.id != null) { try { const r = await comm.commGet(cc.id); full = r && r.ok ? r.data : r && r.gates ? r : cc; } catch { /* keep what we have */ } }
+  const d = editFromComm(full, false); if (d.gates.length < CIRC.MIN) { toast('Ce parcours n\'a pas pu être ouvert'); return false; }
+  const niv = CIRC.LEVELS.includes(full.niveau) ? full.niveau : 'global', c = editCirc(d); c.t = full.best && full.best.sec > 0 ? +full.best.sec : 0; if (full.auteur) c.auteur = String(full.auteur).slice(0, 24);
+  store.set('drone-bureau-circuit-recu-' + niv, JSON.stringify({ c: circEnc(c), t: c.t, ...circExtraOf(c) }));
+  if (typeof o.rivals === 'number' && typeof ia !== 'undefined') { ia.n = clamp(Math.round(o.rivals), 0, 3); store.set('drone-bureau-ia-n', String(ia.n)); }
+  edit.on = false; edit.test = null; editMapClose(true); if (game.state === 'play') openMenu('pause');
+  if (world.city && !world.monde && world.cityId === niv) { if (circIsOn()) circOff(); circSync(); if (circ.recu) circRun(circ.recu, true); await departSync(); }
+  else { store.set('drone-bureau-circuit-ouvrir', niv); if (!(await editEnsureLevel(niv))) return false; }
+  await editWaitDepart(); if (!circIsOn()) { toast('Ce parcours n\'a pas pu être ouvert'); return false; }
+  if (game.state !== 'play') { recClear(); resetRun(); }
+  if (o.startNow !== false) startGame();
+  return true;
+}
+
+/* ---- every frame (its own loop: nothing to add to the game's) */
+const editFinis = () => { try { const L = JSON.parse(store.get('tarpin-commu-finis') || '[]'); return Array.isArray(L) ? L : []; } catch { return []; } };
+function editCourseId() { return circIsOn() && circ.cur && circ.cur.id ? 'c:' + circ.cur.id : null; }
+function editLoop(now) {
+  requestAnimationFrame(editLoop);
+  try {
+    const st = game.state, kind = game.menuKind;
+    if (edit.on && (!circOk() || (!freeRoam() && !edit.test))) { edit.on = false; edit.held = -1; }
+    if (edit.d && edit.d.niveau !== world.cityId && world.city) { edit.d = null; edit.on = false; if (edit.open) editMapClose(true); }
+    if (st === 'finished' && edit.lastState !== 'finished' && kind === 'finished' && circIsOn()) {          // a course of one's own or of the community just finished
+      const cid = editCourseId(); if (cid) { const L = editFinis(); if (!L.includes(circ.cur.id)) { L.push(circ.cur.id); store.set('tarpin-commu-finis', JSON.stringify(L.slice(-500))); }
+        window.dispatchEvent(new CustomEvent('tarpin:circuit-fini', { detail: { courseId: cid, id: circ.cur.id, sec: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)), crashes: game.crashes, gates: world.gates.length, record: !!game.record } })); }
+      if (edit.test && circ.cur === edit.test.c) { const t = game.time, rec = game.record, cr = game.crashes; setTimeout(() => editTestBack(`Test bouclé en ${fmt(t)}${rec ? ' · votre record' : ' · record ' + fmt(circBest(editCirc()))}${cr ? ` · ${cr} crash${cr > 1 ? 's' : ''}` : ''}. Vous pouvez le publier.`), 900); }
+    }
+    if (edit.test && !circIsOn() && st !== 'play') edit.test = null;
+    edit.lastState = st; edit.lastKind = kind;
+    if (edit.d && edit.dirty) editDraw3d(); if (edit.d) editFrame3d(now);
+    else edit.group.visible = false;
+    editBar(); editAiTick();
+  } catch (e) { console.error(e); }
+}
+requestAnimationFrame(editLoop);
+
+/* ---- keys: in flight while editing, and on the map screen. Typing a name is not flying. */
+window.addEventListener('keydown', (e) => {
+  const tag = e.target && e.target.tagName, typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if (edit.open) {
+    if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (!$('ed-pubbox').hidden) $('ed-pubbox').hidden = true; else if (edit.mode) { edit.mode = ''; editUi(); editMapDraw(); } else editMapClose(); return; }
+    if (typing) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.code === 'KeyZ') { e.preventDefault(); e.stopImmediatePropagation(); if (e.shiftKey) editRedo(); else editUndo(); return; }
+    if (mod && e.code === 'KeyY') { e.preventDefault(); e.stopImmediatePropagation(); editRedo(); return; }
+    if ((e.code === 'Delete' || e.code === 'Backspace') && edit.sel >= 0) { e.preventDefault(); e.stopImmediatePropagation(); editDel(); return; }
+    if (e.code === 'KeyY' && !mod && edit.from === 'vol') { e.preventDefault(); e.stopImmediatePropagation(); editMapClose(); return; }
+    e.stopImmediatePropagation(); return;                                             // the map screen keeps its keys from the craft
+  }
+  if (typing || !edit.on || game.state !== 'play' || !freeRoam() || e.repeat || e.altKey) return;
+  const mod = e.metaKey || e.ctrlKey, stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+  if (e.code === 'KeyX' && !mod) { stop(); editDropHere(); }
+  else if (e.code === 'KeyH' && !mod) { stop(); editGrab(); }
+  else if (e.code === 'Delete' || e.code === 'Backspace') { stop(); const k = edit.held >= 0 ? edit.held : editNearest(); if (k >= 0) { edit.held = -1; editDel(k); } else editInfo('Approchez-vous d\'une porte pour l\'effacer'); }
+  else if (mod && e.code === 'KeyZ') { stop(); edit.held = -1; if (e.shiftKey) editRedo(); else editUndo(); }
+  else if (e.code === 'KeyY' && !mod) { stop(); editMapOpen(); }
+}, true);
+for (const id of ['ed-nom', 'ed-lab', 'ed-pub-nom', 'ed-pub-pilote', 'ed-pub-url']) $(id).addEventListener('keydown', (e) => { if (e.code !== 'Escape') e.stopPropagation(); });
+
+/* ---- the wiring */
+$('ed-nom').addEventListener('change', (e) => { const v = e.target.value.trim().slice(0, EDIT.NOM); if (v !== (edit.d.nom || '')) { editSnap(); edit.d.nom = v; editSave(); } });
+$('ed-lab').addEventListener('change', (e) => editRename(edit.sel, e.target.value));
+$('ed-lab').addEventListener('keydown', (e) => { if (e.code === 'Enter' || e.code === 'NumpadEnter') { editRename(edit.sel, e.target.value); e.target.blur(); } });
+$('ed-nom').addEventListener('keydown', (e) => { if (e.code === 'Enter' || e.code === 'NumpadEnter') e.target.blur(); });
+$('ed-in').addEventListener('click', () => editZoom(1.5)); $('ed-out').addEventListener('click', () => editZoom(1 / 1.5)); $('ed-fit').addEventListener('click', () => { editFitView(); editMapDraw(); });
+$('ed-add').addEventListener('click', () => { edit.mode = edit.mode === 'ajout' ? '' : 'ajout'; editUi(); editMapDraw(); editInfo(edit.mode ? 'Touchez la carte pour ajouter une porte après la porte choisie' : ''); });
+$('ed-dep').addEventListener('click', () => { edit.mode = edit.mode === 'depart' ? '' : 'depart'; editUi(); editMapDraw(); editInfo(edit.mode ? 'Touchez la carte là où le parcours commence' : ''); });
+$('ed-undo').addEventListener('click', editUndo); $('ed-redo').addEventListener('click', editRedo);
+$('ed-l').addEventListener('click', () => editTurn(edit.sel, -EDIT.TURN)); $('ed-r').addEventListener('click', () => editTurn(edit.sel, EDIT.TURN));
+$('ed-up').addEventListener('click', () => editRaise(edit.sel, 2)); $('ed-dn').addEventListener('click', () => editRaise(edit.sel, -2));
+$('ed-sm').addEventListener('click', () => editSize(edit.sel, -1)); $('ed-bg').addEventListener('click', () => editSize(edit.sel, 1));
+$('ed-ins').addEventListener('click', () => editInsert()); $('ed-del').addEventListener('click', () => editDel());
+$('ed-fly').addEventListener('click', editFly); $('ed-test').addEventListener('click', editTest); $('ed-ia').addEventListener('click', editAiStart);
+$('ed-publish').addEventListener('click', editPubOpen); $('ed-clear').addEventListener('click', editClear); $('ed-close').addEventListener('click', () => editMapClose());
+$('ed-pub-pilote').addEventListener('input', editPubWhat);
+$('ed-pub-go').addEventListener('click', () => editPublish(false)); $('ed-pub-link').addEventListener('click', () => editPublish(true)); $('ed-pub-cancel').addEventListener('click', () => { $('ed-pubbox').hidden = true; });
+$('ed-pub-share').addEventListener('click', editPubShare); $('ed-pub-close').addEventListener('click', () => { $('ed-pubbox').hidden = true; });
+$('ed-pub-dl').addEventListener('click', () => { if (!edit.pubBlob) return; const a = document.createElement('a'), u = URL.createObjectURL(edit.pubBlob); a.href = u; a.download = 'tarpin-haut-parcours.png'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); });
+$('ed-b-drop').addEventListener('click', (e) => { e.currentTarget.blur(); editDropHere(); }); $('ed-b-grab').addEventListener('click', (e) => { e.currentTarget.blur(); editGrab(); });
+$('ed-b-del').addEventListener('click', (e) => { e.currentTarget.blur(); const k = edit.held >= 0 ? edit.held : editNearest(); if (k >= 0) { edit.held = -1; editDel(k); } });
+$('ed-b-map').addEventListener('click', (e) => { e.currentTarget.blur(); editMapOpen(); }); $('ed-b-test').addEventListener('click', (e) => { e.currentTarget.blur(); editTest(); });
+$('ed-back').addEventListener('click', editBackFromPause);
+$('circ-edit').addEventListener('click', () => editOpen());
+$('btn-gate').addEventListener('click', (e) => { if (edit.on && game.state === 'play') { e.stopImmediatePropagation(); editDropHere(); } }, true);      // the « Porte » button of the flight drops into the editor's course
+
+/* ---- for the home screen (src/Communaute.tsx): open the editor, race or remix a community circuit, its link and its picture */
+if (window.__tarpin) {
+  const T = window.__tarpin, gs = T.getState;
+  T.getState = function () { const s = gs.call(this); s.courseId = editCourseId(); s.circuitNom = circIsOn() && circ.cur ? circ.cur.nom || '' : ''; s.editeur = edit.on || edit.open; return s; };
+  T.editeur = {
+    ouvrir: (o) => editOpen(o || {}),
+    voler: (cc, o) => editVoler(cc, o || {}),
+    remixer: (cc) => editOpen({ circuit: cc, remix: true }),
+    lien(cc) { const d = editFromComm(cc, false), c = editCirc(d); c.t = cc.best && cc.best.sec > 0 ? +cc.best.sec : 0; if (cc.auteur) c.auteur = cc.auteur; const u = new URL(location.href); u.search = ''; u.hash = ''; const e = circExtraOf(c), q = new URLSearchParams({ niveau: cc.niveau || 'global', circuit: circEnc(c) }); if (c.t) q.set('t', c.t.toFixed(2)); for (const [k, v] of Object.entries({ nom: e.nom, pn: e.pn && e.pn.join('|'), pr: e.pr && e.pr.join('_'), dep: e.dep && e.dep.join(','), c: e.id, par: e.auteur })) if (v) q.set(k, v); return u.toString() + '?' + q.toString().replace(/%2C/g, ','); },
+    async apercu(cc) { if (!world.city || (cc.niveau && cc.niveau !== world.cityId)) return null; const d = editFromComm(cc, false), c = editCirc(d); const b = await editPreview(c, { auteur: cc.auteur, best: cc.best && cc.best.sec }); return b ? URL.createObjectURL(b) : null; },
+    finis: editFinis,
+    miens: editMiens,
+    oublier(id) { store.set('tarpin-commu-miens', JSON.stringify(editMiens().filter((m) => m.id !== String(id)))); },
+    max: () => circMax(),
+    LEGAL: EDIT.LEGAL,
+  };
+}
+if (navigator.webdriver) window.__ed = { edit, editToScreen, editOpen, editVoler, editLoad, editSave, editCirc, editAiStart, editPreview, editNearest, editKm, editStartPt };      // the tests (tools/tests/k58.py) reach the editor's state
+
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
    A Gaussian-splat file is loaded with Spark, then the level is derived from it:
@@ -10629,7 +11706,7 @@ function leaveScan() {
   $('scanbar').hidden = true; scanStatus('');
 }
 const LEDE = {
-  global: "Marseille en sept quartiers d'un seul tenant : le Vieux-Port, le Panier et le MUCEM, la Bonne Mère, la Corniche et le vallon des Auffes, les plages du Prado, la Cité radieuse et le Vélodrome. 51\u00a0000 immeubles et autant d'arbres à l'échelle 1:4, d'après les données ouvertes de l'IGN, d'OpenStreetMap et de Panoramax. Les tramways T1, T2 et T3 roulent sur leurs vraies voies, un paquebot est à quai au J4. En vol libre, cherchez votre rue sur la carte et décollez devant chez vous ; O prend une photo, « Partager ce lieu » donne le lien de l'endroit.",
+  global: "Marseille en douze quartiers d'un seul tenant, d'Arenc et de la tour CMA CGM à la Pointe Rouge : le Vieux-Port, le Panier et le MUCEM, la Bonne Mère, la Corniche et le vallon des Auffes, les plages du Prado, la Cité radieuse, le Vélodrome et le château Borély. Des dizaines de milliers d'immeubles et d'arbres à l'échelle 1:4, d'après les données ouvertes de l'IGN, d'OpenStreetMap et de Panoramax. Les tramways T1, T2 et T3 roulent sur leurs vraies voies, un paquebot est à quai au J4. En vol libre, cherchez votre rue sur la carte et décollez devant chez vous ; O prend une photo, « Partager ce lieu » donne le lien de l'endroit.",
   bureau: "Sept portes à passer dans l'ordre, le plus vite possible. Le chien dort près du canapé et se réveille de temps en temps : au-dessus de 1,5\u00a0m, vous êtes hors de portée.",
   monde: "Le bureau scanné, posé à sa vraie place au deuxième étage du 18 rue d'Italie. Un tour du Carton, puis sortie par la fenêtre à barreaux du couloir, côté cour (les barreaux ont été sciés), par-dessus le toit jusqu'à la rue, et retour par la même fenêtre. En voiture, on reste dedans : l'appui est à un mètre du sol.",
   bb: "Marseille en grand : 2,4\u00a0km de côté, du Vieux-Port à la gare Saint-Charles, des Réformés à la Major, de la Plaine à Castellane et jusqu'à Notre-Dame de la Garde, 24\u00a0000 immeubles, toujours à l'échelle 1:4. Le grand tour part du bureau, remonte la Canebière jusqu'aux Réformés, grimpe l'escalier de Saint-Charles, passe la Porte d'Aix, le Panier et la Major, survole le port, monte à la Bonne Mère et revient par Castellane et la Plaine. Relief et toits d'après le LiDAR de l'IGN, voirie et arbres d'après OpenStreetMap, façades photographiées (Panoramax) là où elles existent ; le nom de la rue et le numéro s'affichent en bas à gauche (Base Adresse Nationale).",
@@ -10675,7 +11752,7 @@ function syncLevelUi() {
   sel.value = lvl || (shipped >= 0 ? 'lvl:' + shipped : cur >= 0 ? 'scan:' + cur : 'scan');
   departUi(); $('btn-dog').hidden = world.city && !world.monde; $('credits').hidden = !world.city; $('btn-street').hidden = !(world.city && streetView.ix); $('btn-liv').hidden = !(world.city && !world.monde && streetView.ix); $('amb-row').hidden = !world.city; ambLabel();
   if (!levelRestore.busy) store.set('drone-bureau-niveau', lvl || (shipped >= 0 ? 'lvl:' + bundled.list[shipped].file : cur >= 0 ? 'scan:' + scan.name : ''));
-  if (lvl) { $('kicker').textContent = { bureau: 'Niveau « Bureau test »', marseille: "Niveau « Marseille, rue d'Italie »", bb: 'Niveau « Marseille BB » · 5,8 km²', global: 'Niveau « Marseille global » · 7 quartiers, 20 km²', monde: 'Niveau « Le Carton → Marseille »' }[lvl]; $('lede').textContent = LEDE[lvl]; }
+  if (lvl) { $('kicker').textContent = { bureau: 'Niveau « Bureau test »', marseille: "Niveau « Marseille, rue d'Italie »", bb: 'Niveau « Marseille BB » · 5,8 km²', global: 'Niveau « Marseille global » · 12 quartiers', monde: 'Niveau « Le Carton → Marseille »' }[lvl]; $('lede').textContent = LEDE[lvl]; }
 }
 function backToOffice() {
   recClear(); buildRoom(LEVEL_BUREAU); syncFx(); syncLevelUi();
@@ -10731,7 +11808,7 @@ function activeMedals() {
 function medalFor(t) { const m = activeMedals(); if (!m) return null; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
 
 function resetRun() {
-  Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0 });
+  Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0, lastDelta: null });
   if (typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race') {
     const D = viral.daily;
     D.timeLeft = D.targetSec; D.elapsed = 0; D.paceDelta = 0; D.stress = 0;
@@ -10742,7 +11819,7 @@ function resetRun() {
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
-  if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${activeOfficialCourse().title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
+  if (!freeRoam() && !isCar() && world.gates[0] && world.gates[0].name) return [`${circIsOn() ? circ.cur.nom || 'Votre circuit' : activeOfficialCourse().title} · ${world.gates.length} portes`, `Cap sur ${world.gates[0].name} — passez la porte orange`];
   const t = freeRoam() ? (isCar() ? 'Balade libre' : 'Vol libre') : isCar() ? 'Zou !' : 'Gaz !';
   if (isCar()) return [t, touchAxes.active ? 'Stick gauche pour rouler, boutons Saut et Turbo à droite' : 'Flèches pour rouler, Espace pour sauter et déraper, Maj pour le turbo'];
   if (settings.mode === 'mouse') return [t, 'Espace pour monter, Z (W) pour avancer'];
@@ -10753,9 +11830,10 @@ function startGame() {
   if (depart.busy) return;                                   // the district of the chosen start is still on its way
   if (world.city && settings.weather && amb.played) { const id = rollAmbiance(); if (id !== amb.id || settings.ambChoice === 'alea') setAmbiance(id); } amb.played = true;      // a new flight, another sky
   showCraft(); resetRun(); recStart(); game.state = 'play';
-  $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks();
+  $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
   initAudio(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);
+  bienvFlight();                                             // the very first flight of this device: the controls and what to do first (47-accueil.js)
 }
 const usesMouse = () => !isCar() && settings.mode === 'mouse';
 function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudio(); if (usesMouse()) lockMouse(); }
@@ -10767,24 +11845,40 @@ function openMenu(kind) {
   $('scanbar').hidden = !world.isScan || world.monde || kind === 'pause'; $('add-label').hidden = !world.isScan || world.monde || kind === 'pause';
   $('btn-play').textContent = kind === 'pause' ? 'Reprendre' : kind === 'finished' ? 'Rejouer' : 'Décoller';
   $('btn-restart').hidden = kind !== 'pause'; departUi();
+  const M = $('menu'), screen = kind === 'pause' ? 'm-pause' : kind === 'finished' ? 'm-done' : 'm-home';           // one sheet, three screens: the home menu, the pause, the result
+  for (const c of ['m-home', 'm-pause', 'm-done']) M.classList.toggle(c, c === screen);
+  const ms = $('menu-state'); ms.hidden = kind !== 'pause' && kind !== 'finished'; ms.textContent = kind === 'pause' ? 'En pause' : 'Arrivée';
+  $('btn-help').hidden = kind !== 'pause'; $('btn-home').hidden = kind === 'menu'; $('btn-share-res').hidden = kind !== 'finished' || freeRoam();
+  if (kind !== 'menu') $('menu-more').open = false;
+  M.scrollTop = 0;
   const res = $('result'), best = freeRoam() ? null : loadBest(), medal = $('res-medal');
-  res.className = ''; medal.textContent = '';
+  res.className = ''; medal.textContent = ''; $('res-delta').textContent = ''; $('res-delta').className = '';
   if (kind === 'finished') {
-    const m = medalFor(game.time);
-    res.hidden = false; $('res-time').textContent = fmt(game.time); if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
-    $('res-detail').textContent = `${game.record ? 'Nouveau record' : `Record ${fmt(best ? best.time : game.time)}`} · attrapé ${game.caught} fois · ${game.crashes} crash${game.crashes > 1 ? 's' : ''}`;
+    const m = medalFor(game.time), mm = activeMedals(), d = game.lastDelta ?? null;
+    res.hidden = false; $('res-time').textContent = fmt(game.time); if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; } else medal.textContent = 'Parcours bouclé';
+    if (game.record) { $('res-delta').textContent = d === null ? 'Premier temps sur ce parcours' : `Nouveau record · ${fmtDelta(d)}`; $('res-delta').className = 'good'; }
+    else if (d !== null && best) { $('res-delta').textContent = `${fmtDelta(d)} sur votre record (${fmt(best.time)})`; $('res-delta').className = 'bad'; }
+    const next = mm && m !== 'or' ? (m === 'argent' ? ['or', mm.or] : m === 'bronze' ? ['argent', mm.argent] : ['bronze', mm.bronze]) : null;
+    const parts = []; if (next) parts.push(`${MEDAL_NAME[next[0]]} à ${(game.time - next[1]).toFixed(1).replace('.', ',')} s`);
+    if (!world.city || world.monde) parts.push(`attrapé ${game.caught} fois`);
+    parts.push(game.crashes ? `${game.crashes} crash${game.crashes > 1 ? 's' : ''}` : 'sans un crash');
+    $('res-detail').textContent = parts.join(' · ');
   } else if (best && kind !== 'pause') {
-    const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Meilleur temps sur ce niveau';
+    const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Votre meilleur temps sur ce parcours';
     if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
   } else res.hidden = true;
   const md = $('medals'), mm = freeRoam() ? null : activeMedals(); md.hidden = !mm; if (mm) { md.innerHTML = `<span class="m-or">Or ${fmt(mm.or)}</span><span class="m-argent">Argent ${fmt(mm.argent)}</span><span class="m-bronze">Bronze ${fmt(mm.bronze)}</span>`; }
   circUi(); quartierUi(); proUi();
 }
+const fmtDelta = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
 function finishRun() {
-  const best = loadBest(); game.record = !best || game.time < best.time;
+  const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
   if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
-  sfx.finish(); recPush(); rec.on = false; openMenu('finished'); iaResult();
+  sfx.finish(); if (game.record && best) fanfare(); recPush(); rec.on = false; openMenu('finished');
+  const medal = $('res-medal').textContent; iaResult(); if (medal && $('res-medal').textContent !== medal) $('res-medal').textContent = medal + ' · ' + $('res-medal').textContent;      // the rivals' verdict after the medal, not instead of it
 }
+/* a new record: three rising notes over the finish */
+function fanfare() { if (!audio.ctx) return; blip(523.25, 0.14, 'triangle', 0.18, 659.25, 0, 0.5); setTimeout(() => blip(783.99, 0.16, 'triangle', 0.18, 1046.5, 0, 0.55), 120); setTimeout(() => blip(1046.5, 0.32, 'triangle', 0.2, 1318.5, 0, 0.6), 250); }
 function checkGate() {
   const g = world.gates[game.next]; if (!g || drone.state !== 'fly' || livOn()) { game.prev.copy(drone.pos); return; }      // on delivery the course is closed
   const s0 = _v.copy(game.prev).sub(g.pos).dot(g.n), s1 = _v.copy(drone.pos).sub(g.pos).dot(g.n);
@@ -10796,7 +11890,7 @@ function checkGate() {
       const isDailyRace = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
       if (game.next >= world.gates.length) {
         if (isDailyRace) {
-          const best = loadBest(); game.record = !best || game.time < best.time;
+          const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
           if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
           sfx.finish(); recPush(); rec.on = false;
           finishDailyRace(true);
@@ -10823,12 +11917,13 @@ function checkGate() {
         const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
         const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
         showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+        if (dlt !== null && audio.ctx) { if (dlt <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }      // ahead of the record: up; behind: down
       }
     }
   }
   game.prev.copy(drone.pos);
 }
-const MODE_LABEL = { assist: 'Assisté', mouse: 'Souris', manual: 'Manuel', ...(pro.on ? { acro: 'Acro' } : {}) };
+const MODE_LABEL = { assist: 'Assisté', mouse: 'Souris', manual: 'Manuel', acro: 'Acro' };          // acro is free since 2 December 2026 (38-pro.js, PRO_PASS)
 function setMode(m) {
   settings.mode = MODE_LABEL[m] ? m : 'assist';
   for (const k of Object.keys(MODE_LABEL)) $('mode-' + k).setAttribute('aria-pressed', String(k === settings.mode));
@@ -10952,6 +12047,7 @@ function updateCamera(dt) {
   }
   const assisted = !proRaw(), lp = assisted ? aim.pitch : 0;
   if (view === 'fpv' && d.state !== 'held') {
+    if (settings.mode === 'acro' && acroCam()) return;                                          // acro: a fixed lens (45-acro.js)
     fpvFov = damp(fpvFov, 96 + Math.min(14, sp * 1.75) + punch, 5, dt); setFov(fpvFov);
     if (assisted) camera.quaternion.setFromEuler(_e.set(lp, d.yaw, d.roll * 0.44));          // stabilised camera: it looks where you look, with crisp bank feel
     else camera.quaternion.copy(d.quat).multiply(settings.mode === 'acro' ? pro.tiltQ : _tilt);
@@ -11063,11 +12159,17 @@ const STEP = 1 / 120; let last = performance.now(), acc = 0;
 function tick(h) {
   if (cine.puppet) return;                     // filming: the craft is posed by hand
   updateDrone(h); checkGate(); updateCannon(h); if (game.state !== 'play') return;
+  if (drone.state === 'crash' && drone.t > 0.6 && crashSkip()) respawnDrone();          // a key, a stick or a finger after the crash: off again, without waiting the whole 1.7 s
   iaTick(h);
   if (!world.city || world.monde) updateDog(h); recTick(h); updateDelivery(h);
   if (!game.running && !drone.landed && world.gates.length) game.running = true;
   if (drone.state === 'fly' && (game.safeT -= h) <= 0 && (isCar() ? drone.grounded : true) && !pointBlocked(drone.pos.x, drone.pos.y, drone.pos.z)) { game.safeT = 1.5; game.safe.copy(drone.pos); game.safeYaw = drone.yaw; game.hasSafe = true; }
   if (game.running) game.time += h;
+}
+function crashSkip() {
+  if (keys.size || touchAxes.lx || touchAxes.ly || touchAxes.rx || touchAxes.ry || touchBtn.hop || touchBtn.boost) return true;
+  try { for (const gp of navigator.getGamepads?.() || []) if (gp && gp.buttons.some((b) => b.pressed)) return true; } catch { /* no gamepads here */ }
+  return false;
 }
 /* ?prof=1 : where the time of a frame goes (window.__prof.t, milliseconds summed by stage; n frames), and a handle on the scene to try things live */
 const PROF = /[?&]prof=1/.test(location.search) ? (window.__prof = { n: 0, t: {}, calls: 0, tris: 0, renderer, scene, city, camera, world, fx, dist, amb }) : null;
@@ -11114,7 +12216,7 @@ function frame(now) {
   pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
-  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); });
+  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV
@@ -11136,7 +12238,9 @@ $('btn-cam').addEventListener('click', toggleCam);
 $('btn-mode').addEventListener('click', nextMode);
 $('mode-mouse').addEventListener('click', () => setMode('mouse'));
 $('btn-snd').addEventListener('click', toggleSound);
-$('btn-quality').addEventListener('click', cycleQuality);
+for (const q of ['auto', 'high', 'medium', 'low']) $('q-' + q).addEventListener('click', () => setQualityChoice(q));
+$('btn-home').addEventListener('click', goHome); $('btn-help').addEventListener('click', () => bienvOpen(null)); $('btn-share-res').addEventListener('click', shareResult);
+$('menu-more').addEventListener('toggle', () => { if (game.state === 'menu') store.set('tarpin-reglages-ouverts', $('menu-more').open ? '1' : ''); });
 $('craft-quad').addEventListener('click', () => setCraft('quad'));
 $('craft-car').addEventListener('click', () => setCraft('car'));
 $('btn-dog').addEventListener('click', () => setDogAsleep(!settings.dogAsleep));
@@ -11161,6 +12265,22 @@ $('level-select').addEventListener('change', (e) => { const v = e.target.value; 
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f && game.state !== 'play') loadScanFile(f); });
 
+/* Accueil: leave the flight (a race, a pause, a result) for the home menu, where the places, the circuits and the challenge are */
+function goHome() {
+  if (clip.on) clipStop(); if (typeof viral !== 'undefined') { viral.daily.active = false; viral.daily.stress = 0; if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false; }
+  resetRun(); openMenu('menu'); if (store.get('tarpin-reglages-ouverts') === '1') $('menu-more').open = true;
+}
+/* the time just made, as a message and a link: a circuit of one's own carries its gates, an official course its start */
+async function shareResult() {
+  if (circIsOn()) { circShare(circ.cur); return; }
+  const official = world.city && world.cityId === 'global' && !world.isScan && !isCar(), c = official ? activeOfficialCourse() : null, u = new URL(location.href); u.search = ''; u.hash = '';
+  if (c) u.searchParams.set('lieu', c.id === CORNICHE_TOUR.id ? 'velodrome' : 'vieux-port'); else if (world.city) u.searchParams.set('niveau', world.cityId);
+  const name = c ? c.title : world.city ? $('kicker').textContent.replace(/^Niveau\s*/, '') : 'le bureau', m = medalFor(game.time), url = u.toString();
+  const text = `${fmt(game.time)} sur ${name} en ${isCar() ? 'trottinette' : 'drone'}${m ? ' (' + MEDAL_NAME[m].toLowerCase() + ')' : ''} : à toi de faire mieux sur Tarpin Haut.`;
+  if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) { try { await navigator.share({ title: MARQUE, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(text + ' ' + url); toast('Temps et lien copiés : collez-les à qui vous voulez'); }
+  catch { scanStatus(text + ' ' + url); }
+}
 function start(saved) {
   if (saved && saved.mode) settings.mode = saved.mode;
   if (saved && saved.cam) settings.cam = saved.cam;
@@ -11168,6 +12288,7 @@ function start(saved) {
   initFx(); buildDrone(); buildDog(); buildRoom(LEVEL_BUREAU);
   const q = store.get('drone-bureau-qualite');
   if (q === 'high' || q === 'medium' || q === 'low') setQuality(q, true); else setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false);
+  if (store.get('tarpin-reglages-ouverts') === '1') $('menu-more').open = true;
   setPlay(settings.play, true); setMode(settings.mode); setDogAsleep(settings.dogAsleep); setCombat(settings.combat); setDelivery(settings.delivery); setCraft(settings.craft); setStreetNames(settings.streetNames); setMini(settings.mini); setAtterr(settings.atterr);
   Promise.all([recentsLoad(), bundledLoad()]).then(restoreLevel);
   requestAnimationFrame(frame);
