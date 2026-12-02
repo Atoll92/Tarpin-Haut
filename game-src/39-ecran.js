@@ -63,7 +63,8 @@ function fosdFrame(dt) {
     if (Math.abs(off) < H * 0.42) { g.save(); g.translate(cx, cy); g.rotate(roll); g.translate(0, off); g.setLineDash([14 * u, 9 * u]); g.lineWidth = 4 * u; g.strokeStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.moveTo(-half * 0.72, 0); g.lineTo(-26 * u, 0); g.moveTo(26 * u, 0); g.lineTo(half * 0.72, 0); g.stroke(); g.lineWidth = 2 * u; g.strokeStyle = 'rgba(255,255,255,.9)'; g.stroke(); g.restore(); }
     g.setLineDash([]); g.lineWidth = 4 * u; g.strokeStyle = 'rgba(0,0,0,.5)'; g.beginPath(); g.arc(cx, cy, 8 * u, 0, 6.2832); g.stroke(); g.lineWidth = 2 * u; g.strokeStyle = '#fff'; g.beginPath(); g.arc(cx, cy, 8 * u, 0, 6.2832); g.moveTo(cx, cy + 8 * u); g.lineTo(cx, cy + 14 * u); g.moveTo(cx - 8 * u, cy); g.lineTo(cx - 14 * u, cy); g.moveTo(cx + 8 * u, cy); g.lineTo(cx + 14 * u, cy); g.stroke(); }
   // bottom: the two sticks, gas and yaw on the left, pitch and roll on the right
-  { const s = 78 * u, gap = 14 * u, y = H - 46 * u - s, radio = pro.radio && pro.thr !== null, L = [input.yaw, radio ? pro.thr * 2 - 1 : input.throttle], R = [input.roll, input.pitch];
+  { const s = 78 * u, gap = 14 * u, y = H - 46 * u - s, radio = pro.radio && pro.thr !== null, inRp = game.state === 'replay';
+    const L = inRp ? [rp.sticks.yaw, rp.sticks.thr] : [input.yaw, radio ? pro.thr * 2 - 1 : input.throttle], R = inRp ? [rp.sticks.roll, rp.sticks.pitch] : [input.roll, input.pitch];
     for (const [k, P] of [[0, L], [1, R]]) { const x = cx + (k ? gap / 2 : -gap / 2 - s); g.fillStyle = 'rgba(10,14,18,.28)'; g.fillRect(x, y, s, s); g.setLineDash([5 * u, 4 * u]); g.lineWidth = 1.5 * u; g.strokeStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.moveTo(x + s / 2, y); g.lineTo(x + s / 2, y + s); g.moveTo(x, y + s / 2); g.lineTo(x + s, y + s / 2); g.stroke(); g.setLineDash([]);
       const px = x + s / 2 + clamp(P[0], -1, 1) * (s / 2 - 5 * u), py = y + s / 2 - clamp(P[1], -1, 1) * (s / 2 - 5 * u); g.lineWidth = 4 * u; g.strokeStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); g.lineWidth = 2 * u; g.strokeStyle = '#fff'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); }
     fosdText(g, `GAZ ${Math.round(thr * 100)} %`, cx, y + s + 15 * u, 13 * u, 'center');
@@ -100,6 +101,7 @@ function miniFrame(dt) {
   if (gates[game.next] && !livOn()) mark(gates[game.next].pos.x, gates[game.next].pos.z, dot('#ff7a1a', 5.5));
   if (livOn() && liv.zone && liv.order) mark(liv.zoneAt.x, liv.zoneAt.z, dot(liv.state === 'drop' ? '#35d07f' : '#ff7a1a', 5.5));
   if (!world.city || world.monde) { if (dog.root.visible) mark(dog.pos.x, dog.pos.z, dot('#ffc629', 3.2)); }
+  if (typeof ia !== 'undefined' && ia.group.visible) { for (const b of ia.bots) if (b.mesh && b.mesh.visible) mark(b.pos.x, b.pos.z, dot(IA.CSS[b.i] || '#27e1ff', 3.8)); }
   // the craft, the north, the scale
   g.fillStyle = '#ff7a1a'; g.strokeStyle = '#0b0e12'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(0, 3.5); g.lineTo(-6, 7); g.closePath(); g.fill(); g.stroke();
   g.restore(); g.lineWidth = 2; g.strokeStyle = 'rgba(243,239,228,.75)'; g.beginPath(); g.arc(R, R, R - 2, 0, 6.2832); g.stroke();

@@ -18,7 +18,7 @@ function ventPush(dt) {
 }
 /* per frame: the gusts (a slow swell, a burst now and then), the trees that follow them, and the line of the display */
 function ventFrame(dt) {
-  const el = $('osd-wind'), on = ventOn() && game.state === 'play';
+  const el = $('osd-wind'), on = ventOn() && hudLive();
   if (ventOn()) { vent.t += dt; const t = vent.t; vent.gust = 0.75 + 0.3 * Math.sin(t * 0.7) * Math.sin(t * 0.23 + 1.3) + 0.6 * Math.max(0, Math.sin(t * 0.31 + 2.1)) ** 6; amb.uni.uWind.value = AMBIANCES[amb.id].wind * (0.55 + 0.45 * vent.gust); }
   if (el.hidden === on) el.hidden = !on; if (!on || (vent.hud -= dt) > 0) return; vent.hud = 0.2;
   const W = amb.uni.uWindDir.value, P = AMBIANCES[amb.id], air = !isCar() && !drone.landed, kmh = Math.round(VENT.KMH * P.wind * vent.gust * (air ? vent.lee : 1) / 5) * 5;

@@ -173,6 +173,9 @@ label.btn{position:relative;cursor:pointer}
 .rp-bar button:hover{border-color:var(--gate);color:var(--gate)}
 .rp-bar select{font:inherit;font-size:12.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--paper);background:rgba(12,24,34,.72);border:1px solid rgba(243,239,228,.4);border-radius:3px;padding:6px 8px}
 #osd.rp-pilot .osd-btns{visibility:hidden}
+#replay.rp-pilot .rp-tag{left:auto;right:18px}
+body:not(.rp-filming) #osd.rp-pilot #sticks{bottom:max(74px,calc(env(safe-area-inset-bottom) + 66px))}
+body:not(.rp-filming) #osd.rp-pilot .bl,body:not(.rp-filming) #osd.rp-pilot .br{bottom:max(54px,calc(env(safe-area-inset-bottom) + 46px))}
 body.rp-filming #replay,body.rp-filming #osd .osd-btns,body.rp-filming #toast{display:none!important}body.rp-filming,body.rp-filming *{cursor:none!important}
 #rp-line{flex:1;min-width:120px;height:18px;display:flex;align-items:center;cursor:pointer;position:relative}
 #rp-line::before{content:"";position:absolute;left:0;right:0;height:3px;background:rgba(243,239,228,.28)}

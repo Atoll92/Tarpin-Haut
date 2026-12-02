@@ -608,13 +608,25 @@ function updateHud(dt) {
     for (let i = 0; i < px.length; i += 4) { const v = Math.random() * 255; px[i] = px[i + 1] = px[i + 2] = v; px[i + 3] = 255; }
     staticCtx.putImageData(staticImg, 0, 0); st.style.opacity = osd.staticLvl.toFixed(2);
   } else if (st.style.opacity !== '0') st.style.opacity = '0';
-  { // manual mode, as in the FPV simulators: both sticks shown live, throttle and yaw on the left, pitch and roll on the right
-    const sk = $('sticks'), show = game.state === 'play' && settings.craft === 'quad' && proRaw() && drone.state !== 'held'; if (sk.hidden === show) sk.hidden = !show;
-    if (show) { const R = 34; $('sb-l').style.transform = `translate(${(input.yaw * R).toFixed(1)}px,${(-input.throttle * R).toFixed(1)}px)`; $('sb-r').style.transform = `translate(${(input.roll * R).toFixed(1)}px,${(-input.pitch * R).toFixed(1)}px)`;
-      $('sb-thr').textContent = `${Math.round(clamp(drone.thrust / (G * 2.2), 0, 1) * 100)} %`; } }
+  { // manual mode & pilot-view replay: both sticks shown live, throttle and yaw on the left, pitch and roll on the right
+    const sk = $('sticks'), inRp = game.state === 'replay' && rp.pilot;
+    const show = ((game.state === 'play' && proRaw()) || inRp) && settings.craft === 'quad' && drone.state !== 'held';
+    if (sk.hidden === show) sk.hidden = !show;
+    if (show) {
+      const R = 34;
+      const sy = inRp ? rp.sticks.yaw : input.yaw;
+      const st = inRp ? rp.sticks.thr : (typeof pro !== 'undefined' && pro.radio && pro.thr !== null ? pro.thr * 2 - 1 : input.throttle);
+      const sr = inRp ? rp.sticks.roll : input.roll;
+      const sp = inRp ? rp.sticks.pitch : input.pitch;
+      $('sb-l').style.transform = `translate(${(clamp(sy, -1, 1) * R).toFixed(1)}px,${(-clamp(st, -1, 1) * R).toFixed(1)}px)`;
+      $('sb-r').style.transform = `translate(${(clamp(sr, -1, 1) * R).toFixed(1)}px,${(-clamp(sp, -1, 1) * R).toFixed(1)}px)`;
+      const thrMax = settings.mode === 'acro' ? G * pro.cfg.twr : G * 2.2;
+      $('sb-thr').textContent = `${Math.round(clamp(drone.thrust / thrMax, 0, 1) * 100)} %`;
+    }
+  }
   if (!hudLive()) return;
   if (game.state === 'play') touchSync();
-  const d = drone, fpv = viewOf() === 'fpv' && d.state !== 'held', h = window.innerHeight, w = window.innerWidth;
+  const d = drone, fpv = (game.state === 'replay' ? rp.onboard : viewOf() === 'fpv') && d.state !== 'held', h = window.innerHeight, w = window.innerWidth;
   const car = isCar();
   $('reticle').style.display = $('fpvmark').style.display = fpv && !car ? '' : 'none';      // the cannon's cross, and the dot and horizon of the FPV view (they shared an id, and the second sat in the corner of the screen)
   if (fpv && !car) {                                            // artificial horizon, read from the camera itself
@@ -691,10 +703,10 @@ function frame(now) {
     if (isCar()) setMotorSound(fly ? 0.08 + 0.3 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) : 0, fly ? loud * 0.7 : 0, true, rate);
     else setMotorSound(fly ? clamp(drone.thrust / (G * 2.2), 0, 1) : 0, fly ? loud : 0, false, rate);
   }
-  pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); }); pf('ia', () => iaFrame(dt));
+  pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
-  pf('camera', () => updateCamera(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); });
+  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV

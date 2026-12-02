@@ -209,11 +209,12 @@ function ensureGhostMesh() {
 
 function updateDailyGhost(dt) {
   const D = viral.daily;
-  if (!D.active || game.state !== 'play') {
+  const inReplay = game.state === 'replay';
+  if (!D.active || (game.state !== 'play' && !inReplay)) {
     if (D.ghostMesh) D.ghostMesh.visible = false;
     return;
   }
-  if (!D.finished) {
+  if (!inReplay && !D.finished) {
     D.elapsed += dt;
     D.timeLeft = Math.max(0, D.timeLeft - dt);
     D.recTimer += dt;
@@ -241,7 +242,7 @@ function updateDailyGhost(dt) {
     return;
   }
   const mesh = ensureGhostMesh();
-  const t = D.elapsed;
+  const t = inReplay ? rp.t : D.elapsed;
   let idx = 0;
   while (idx < frames.length - 2 && frames[idx + 1][0] < t) idx++;
   const f0 = frames[idx];

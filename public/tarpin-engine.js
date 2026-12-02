@@ -1875,7 +1875,7 @@ function renderFrame(dt, now) {
    Thirty times a second the craft, the dog, the course progress, the race clock and the pilot's own camera are written to a buffer
    (the camera so that « Vue pilote » can show the flight again exactly as it was seen).
    Sounds are logged as events so the replay can play them back at the right moment. */
-const REC_HZ = 30, RS = 26, DOG_STATES = ['rest', 'alert', 'chase', 'crouch', 'jump', 'fall', 'land', 'hold', 'return'], CRAFT_STATES = ['fly', 'crash', 'held'];
+const REC_HZ = 30, RS = 30, DOG_STATES = ['rest', 'alert', 'chase', 'crouch', 'jump', 'fall', 'land', 'hold', 'return'], CRAFT_STATES = ['fly', 'crash', 'held'];
 const rec = { data: new Float32Array(RS * REC_HZ * 90), n: 0, t: 0, acc: 0, on: false, events: [], craft: '', world: '' };
 function recPush() {
   if ((rec.n + 1) * RS > rec.data.length) {
@@ -1888,11 +1888,13 @@ function recPush() {
   a[o + 10] = dog.pos.x; a[o + 11] = dog.pos.y; a[o + 12] = dog.pos.z; a[o + 13] = dog.heading; a[o + 14] = DOG_STATES.indexOf(dog.state); a[o + 15] = dog.speed;
   const c = camera.position, q = camera.quaternion; a[o + 16] = c.x; a[o + 17] = c.y; a[o + 18] = c.z; a[o + 19] = q.x; a[o + 20] = q.y; a[o + 21] = q.z; a[o + 22] = q.w;
   a[o + 23] = camera.fov; a[o + 24] = game.time; a[o + 25] = viewOf() === 'fpv' && d.state !== 'held' ? 1 : 0;
+  a[o + 26] = input.yaw; a[o + 27] = (typeof pro !== 'undefined' && pro.radio && pro.thr !== null) ? pro.thr * 2 - 1 : input.throttle; a[o + 28] = input.roll; a[o + 29] = input.pitch;
   rec.n++;
+  if (typeof iaRecPush === 'function') iaRecPush();
 }
-function recStart() { rec.n = 0; rec.t = 0; rec.acc = 0; rec.on = true; rec.events.length = 0; rec.craft = settings.craft; rec.world = world.name; recPush(); }
+function recStart() { rec.n = 0; rec.t = 0; rec.acc = 0; rec.on = true; rec.events.length = 0; rec.craft = settings.craft; rec.world = world.name; if (typeof iaRecStart === 'function') iaRecStart(); recPush(); }
 function recTick(h) { if (!rec.on) return; rec.t += h; rec.acc += h; if (rec.acc >= 1 / REC_HZ) { rec.acc -= 1 / REC_HZ; recPush(); } }
-function recClear() { rec.n = 0; rec.on = false; }
+function recClear() { rec.n = 0; rec.on = false; if (typeof iaRecClear === 'function') iaRecClear(); }
 const hasReplay = () => rec.n > REC_HZ * 1.5 && rec.craft === settings.craft && rec.world === world.name;
 for (const k of Object.keys(sfx)) {
   if (k === 'ui') continue;
@@ -1906,12 +1908,13 @@ const rp = {
   pilot: false, film: null, view: 'auto',          // cam: 'auto' (the director cuts between shots), 'pilot' (the pilot's own camera) or one kind of shot kept
   t: 0, dur: 0, speed: 1, slow: 1, paused: false, from: 'finished', live: null, passes: [], evI: 0, shot: null, cuts: 0, lastKind: '', lost: 0, onboard: false,
   cam: new V3(), look: new V3(), dir: new V3(1, 0, 0), fov: 50, lastNext: -1, lastDog: -1, dogT: 0, crashT: -9, wasCrash: false,
+  sticks: { yaw: 0, thr: 0, roll: 0, pitch: 0 },
 };
 const SHOT_NAME = { start: 'Ouverture', flyby: 'Trépied', crane: 'Grue', gate: 'Porte', chase: 'Poursuite', lead: 'Face', side: 'Travelling', orbit: 'Orbite', corner: 'Plongée', dog: 'Chien', onboard: 'Embarquée', impact: 'Ralenti' };
 const SPEEDS = [1, 0.5, 0.25];
 const small = () => isCar();
 const rigScale = () => (isCar() ? 0.5 : 1);   // cameras sit closer to the small craft
-const _ra = new V3(), _rb = new V3(), _rc = new V3(), _rd = new V3(), _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion();
+const _ra = new V3(), _rb = new V3(), _rc = new V3(), _rd = new V3(), _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion(), _re = new THREE.Euler(0, 0, 0, 'YXZ');
 function recPos(t, out) {
   const f = clamp(t * REC_HZ, 0, rec.n - 1), i = Math.min(rec.n - 2, Math.floor(f)), k = f - i, a = rec.data, o = i * RS, p = o + RS;
   return out.set(lerp(a[o], a[p], k), lerp(a[o + 1], a[p + 1], k), lerp(a[o + 2], a[p + 2], k));
@@ -1924,12 +1927,14 @@ function snapLive() {
     dv: [d.pos.clone(), d.vel.clone(), d.quat.clone(), d.omega.clone(), d.spin.clone()],
     g: pick(g, ['heading', 'speed', 'state', 't', 'restFor', 'chaseT', 'repath', 'barkT', 'jumpCd', 'held']), gv: [g.pos.clone(), g.vel.clone()],
     game: pick(game, ['next', 'time', 'running', 'caught', 'crashes', 'record']), splits: game.splits.slice(), prev: game.prev.clone(), aim: { ...aim },
+    ia: typeof iaSnapLive === 'function' ? iaSnapLive() : null,
   };
 }
 function restoreLive(s) {
   const d = drone, g = dog; Object.assign(d, s.d); d.pos.copy(s.dv[0]); d.vel.copy(s.dv[1]); d.quat.copy(s.dv[2]); d.omega.copy(s.dv[3]); d.spin.copy(s.dv[4]);
   Object.assign(g, s.g); g.pos.copy(s.gv[0]); g.vel.copy(s.gv[1]); g.path = null;
   Object.assign(game, s.game); game.splits = s.splits; game.prev.copy(s.prev); Object.assign(aim, s.aim); paintGates(game.next); updatePips();
+  if (s.ia && typeof iaRestoreLive === 'function') iaRestoreLive(s.ia);
 }
 function startReplay() {
   if (!hasReplay()) return;
@@ -1964,11 +1969,14 @@ function updateReplay(dt) {
   d.pos.set(lerp(a[o], a[p], k), lerp(a[o + 1], a[p + 1], k), lerp(a[o + 2], a[p + 2], k));
   d.quat.copy(_rq.set(a[o + 3], a[o + 4], a[o + 5], a[o + 6])).slerp(_rq2.set(a[p + 3], a[p + 4], a[p + 5], a[p + 6]), k);
   const code = a[k < 0.5 ? o + 8 : p + 8], pw = lerp(a[o + 7], a[p + 7], k); d.state = CRAFT_STATES[code & 3]; d.landed = code >= 4;
-  if (isCar()) { d.thrust = pw * 8; d.yaw = Math.atan2(2 * (d.quat.x * d.quat.z + d.quat.w * d.quat.y), 1 - 2 * (d.quat.x * d.quat.x + d.quat.y * d.quat.y)); } else d.thrust = pw * G * 2.2;
+  _re.setFromQuaternion(d.quat, 'YXZ'); d.pitch = _re.x; d.yaw = _re.y; d.roll = _re.z;
+  d.thrust = isCar() ? pw * 8 : pw * G * 2.2;
+  rp.sticks.yaw = lerp(a[o + 26], a[p + 26], k); rp.sticks.thr = lerp(a[o + 27], a[p + 27], k);
+  rp.sticks.roll = lerp(a[o + 28], a[p + 28], k); rp.sticks.pitch = lerp(a[o + 29], a[p + 29], k);
   recVel(rp.t, d.vel);
   if (d.state === 'crash' && !rp.wasCrash) rp.crashT = rp.t; rp.wasCrash = d.state === 'crash';
   const next = a[o + 9];
-  if (next !== rp.lastNext) { if (playing && next === rp.lastNext + 1 && world.gates[next - 1]) world.gates[next - 1].flash = 1; game.next = next; paintGates(next); rp.lastNext = next; }
+  if (next !== rp.lastNext) { if (playing && next === rp.lastNext + 1 && world.gates[next - 1]) world.gates[next - 1].flash = 1; game.next = next; paintGates(next); updatePips(); rp.lastNext = next; }
   dog.pos.set(lerp(a[o + 10], a[p + 10], k), lerp(a[o + 11], a[p + 11], k), lerp(a[o + 12], a[p + 12], k));
   let dh = a[p + 13] - a[o + 13]; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); dog.heading = a[o + 13] + dh * k; dog.speed = playing ? lerp(a[o + 15], a[p + 15], k) * rp.slow * rp.speed : 0;
   const ds = a[o + 14]; if (ds !== rp.lastDog) { dog.state = DOG_STATES[ds] || 'rest'; rp.dogT = 0; rp.lastDog = ds; } else rp.dogT += dt * rp.slow; dog.t = rp.dogT;
@@ -2139,7 +2147,8 @@ const RP_CAMS = [['auto', 'Montage auto'], ['pilot', 'Vue pilote'], ['chase', 'P
 const RP_HOLD = new Set(['chase', 'lead', 'side', 'orbit', 'onboard']);
 function rpPilotUi() {
   const on = game.state === 'replay' && rp.pilot, sel = $('rp-camsel'); if (sel.value !== rp.view) sel.value = rp.view;
-  $('osd').hidden = !(on || game.state === 'play'); $('osd').classList.toggle('rp-pilot', on); if (on) { $('rp-cam').textContent = 'Vue pilote'; osd.t = 0; }
+  $('osd').hidden = !(on || game.state === 'play'); $('osd').classList.toggle('rp-pilot', on); $('replay').classList.toggle('rp-pilot', on);
+  if (on) { $('rp-cam').textContent = 'Vue pilote'; osd.t = 0; }
   $('rp-film').hidden = !(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 }
 function rpSetCam(v) {
@@ -7155,7 +7164,7 @@ function ventPush(dt) {
 }
 /* per frame: the gusts (a slow swell, a burst now and then), the trees that follow them, and the line of the display */
 function ventFrame(dt) {
-  const el = $('osd-wind'), on = ventOn() && game.state === 'play';
+  const el = $('osd-wind'), on = ventOn() && hudLive();
   if (ventOn()) { vent.t += dt; const t = vent.t; vent.gust = 0.75 + 0.3 * Math.sin(t * 0.7) * Math.sin(t * 0.23 + 1.3) + 0.6 * Math.max(0, Math.sin(t * 0.31 + 2.1)) ** 6; amb.uni.uWind.value = AMBIANCES[amb.id].wind * (0.55 + 0.45 * vent.gust); }
   if (el.hidden === on) el.hidden = !on; if (!on || (vent.hud -= dt) > 0) return; vent.hud = 0.2;
   const W = amb.uni.uWindDir.value, P = AMBIANCES[amb.id], air = !isCar() && !drone.landed, kmh = Math.round(VENT.KMH * P.wind * vent.gust * (air ? vent.lee : 1) / 5) * 5;
@@ -7563,6 +7572,134 @@ $('proset').addEventListener('keydown', (e) => { if (e.code === 'Escape') { e.st
    the replay is stepped a thirtieth of a second at a time however long each frame takes to draw, and every frame goes through WebCodecs
    into an MP4 (vendor/mp4-muxer, MIT). Written straight to a file the pilot chooses where the browser allows it, otherwise kept in
    memory and downloaded. No sound. A second press stops it and keeps what is done. */
+function proDrawPilotHud(g, W, H) {
+  const u = H / 1080, d = drone, car = isCar(), acro = typeof fosd !== 'undefined' && fosd.on && fosd.cv;
+  const txt = (s, x, y, sz, align = 'left', col = '#f3efe4') => {
+    if (!s) return;
+    g.font = `400 ${sz.toFixed(1)}px "Share Tech Mono", ui-monospace, Menlo, Consolas, monospace`;
+    g.textAlign = align; g.textBaseline = 'middle';
+    g.lineWidth = Math.max(2, sz * 0.17); g.strokeStyle = 'rgba(0,0,0,.78)'; g.lineJoin = 'round';
+    g.strokeText(s, x, y); g.fillStyle = col; g.fillText(s, x, y);
+  };
+  const rrect = (x, y, w, h, r) => {
+    g.beginPath();
+    if (g.roundRect) g.roundRect(x, y, w, h, r);
+    else g.rect(x, y, w, h);
+  };
+
+  if (acro) {
+    g.drawImage(fosd.cv, 0, 0, W, H);
+  } else {
+    // Top-left: race clock, gates & progress pips
+    const pad = 24 * u, total = world.gates.length, lvOn = livOn();
+    const clk = lvOn ? mmss(liv.clock) : total ? fmt(game.time) : '';
+    if (clk) txt(clk, pad, pad + 22 * u, 46 * u, 'left', '#f3efe4');
+    const gTxt = lvOn ? `SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}` : total ? `PORTE ${Math.min(game.next + 1, total)}/${total}` : car ? 'BALADE LIBRE' : 'VOL LIBRE';
+    txt(gTxt, pad, pad + (clk ? 62 : 22) * u, 21 * u, 'left', '#f3efe4');
+    if (total && !lvOn) {
+      const pw = Math.min(22 * u, Math.max(8 * u, (420 * u) / Math.max(1, total) - 5 * u)), ph = 7 * u, gap = 5 * u, py = pad + 84 * u;
+      for (let i = 0; i < total; i++) {
+        const px = pad + i * (pw + gap);
+        g.fillStyle = 'rgba(0,0,0,.78)'; g.fillRect(px - u, py - u, pw + 2 * u, ph + 2 * u);
+        g.fillStyle = i < game.next ? '#35d07f' : i === game.next ? '#ff7a1a' : 'rgba(243,239,228,.32)';
+        g.fillRect(px, py, pw, ph);
+      }
+    }
+    // Center FPV horizon & dot
+    if (rp.onboard && !car && d.state !== 'held') {
+      camera.matrixWorld.extractBasis(_cr, _cu, _cf);
+      const roll = Math.atan2(_cr.y, _cu.y), off = Math.asin(clamp(-_cf.y, -1, 1)) * H / (camera.fov * DEG);
+      if (Math.abs(off) < H * 0.45) {
+        g.save(); g.translate(W / 2, H / 2); g.rotate(roll); g.translate(0, off);
+        g.lineWidth = 3.5 * u; g.strokeStyle = 'rgba(0,0,0,.65)';
+        g.beginPath(); g.moveTo(-125 * u, 0); g.lineTo(-32 * u, 0); g.moveTo(32 * u, 0); g.lineTo(125 * u, 0); g.stroke();
+        g.lineWidth = 1.8 * u; g.strokeStyle = 'rgba(243,239,228,.9)'; g.stroke();
+        g.restore();
+      }
+      g.lineWidth = 3 * u; g.strokeStyle = '#000'; g.beginPath(); g.arc(W / 2, H / 2, 4.5 * u, 0, 6.2832); g.stroke();
+      g.lineWidth = 1.6 * u; g.strokeStyle = '#f3efe4'; g.beginPath(); g.arc(W / 2, H / 2, 4.5 * u, 0, 6.2832); g.stroke();
+    }
+    // Next-gate directional pointer
+    const gt = world.gates[game.next];
+    if (gt && !lvOn) {
+      const unit = world.city && city.col ? city.col.S : 1, dist = gt.pos.distanceTo(d.pos) * unit;
+      const p = _t.copy(gt.pos).project(camera);
+      const behind = p.z > 1, onScreen = !behind && Math.abs(p.x) < 0.88 && Math.abs(p.y) < 0.88;
+      if (!onScreen || dist > (world.city ? 12 : 2.5)) {
+        let nx = behind ? -p.x : p.x, ny = behind ? -p.y : p.y;
+        const m = Math.max(Math.abs(nx), Math.abs(ny), 1e-4);
+        if (behind || m > 0.84) { nx = nx / m * 0.84; ny = ny / m * 0.84; }
+        const ax = (nx * 0.5 + 0.5) * W, ay = (-ny * 0.5 + 0.5) * H;
+        const ang = Math.atan2(ay - H / 2, ax - W / 2) + Math.PI / 2;
+        g.save(); g.translate(ax, ay); g.rotate(ang);
+        g.fillStyle = '#ff7a1a'; g.strokeStyle = 'rgba(0,0,0,.75)'; g.lineWidth = 2.5 * u;
+        g.beginPath(); g.moveTo(0, -18 * u); g.lineTo(13 * u, 13 * u); g.lineTo(-13 * u, 13 * u); g.closePath(); g.fill(); g.stroke();
+        g.restore();
+        txt(dist < 100 ? `${dist.toFixed(1)} M` : `${dist.toFixed(0)} M`, ax, ay + 28 * u, 16 * u, 'center', '#ff7a1a');
+      }
+    }
+    // Bottom-center: Mode Manuel live joysticks
+    if (settings.craft === 'quad' && d.state !== 'held') {
+      const box = 114 * u, gap = 92 * u, by = H - 46 * u - box, cx = W / 2, R = box * 0.41;
+      const drawStick = (bx, sx, sy, label) => {
+        rrect(bx, by, box, box, 7 * u); g.fillStyle = 'rgba(8,16,24,.46)'; g.fill();
+        g.lineWidth = 2 * u; g.strokeStyle = 'rgba(255,255,255,.88)'; g.stroke();
+        g.lineWidth = 1.2 * u; g.strokeStyle = 'rgba(255,255,255,.35)';
+        g.beginPath(); g.moveTo(bx + box / 2, by + 2 * u); g.lineTo(bx + box / 2, by + box - 2 * u);
+        g.moveTo(bx + 2 * u, by + box / 2); g.lineTo(bx + box - 2 * u, by + box / 2); g.stroke();
+        const dx = bx + box / 2 + clamp(sx, -1, 1) * R, dy = by + box / 2 - clamp(sy, -1, 1) * R;
+        g.beginPath(); g.arc(dx, dy, 8.5 * u, 0, 6.2832); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill();
+        g.beginPath(); g.arc(dx, dy, 6.8 * u, 0, 6.2832); g.fillStyle = '#ff7a1a'; g.fill();
+        txt(label, bx + box / 2, by + box + 16 * u, 13.5 * u, 'center', 'rgba(243,239,228,.9)');
+      };
+      drawStick(cx - gap / 2 - box, rp.sticks.yaw, rp.sticks.thr, 'GAZ · LACET');
+      drawStick(cx + gap / 2, rp.sticks.roll, rp.sticks.pitch, 'TANGAGE · ROULIS');
+      const thrMax = settings.mode === 'acro' ? G * pro.cfg.twr : G * 2.2;
+      txt(`${Math.round(clamp(d.thrust / thrMax, 0, 1) * 100)} %`, cx, by + box / 2, 18 * u, 'center', '#f3efe4');
+    }
+  }
+
+  // Mini-map (when enabled)
+  if (settings.mini && typeof mini !== 'undefined' && mini.cv && mini.cv.width > 0 && d.state !== 'held') {
+    const md = 216 * u, mx = 24 * u, my = (acro ? 96 : 138) * u;
+    g.save(); g.beginPath(); g.arc(mx + md / 2, my + md / 2, md / 2, 0, 6.2832); g.clip();
+    g.drawImage(mini.cv, mx, my, md, md); g.restore();
+  }
+
+  // Bottom-left stack: Wind, Street, Dog, Rival Ranking
+  const pad = 24 * u; let ly = H - pad - 10 * u;
+  const rowH = 26 * u;
+  if (typeof vent !== 'undefined' && ventOn() && vent.shown) {
+    txt(vent.shown.toUpperCase(), pad, ly, 19 * u, 'left', vent.gust > 1.2 ? '#ff7a1a' : '#f3efe4'); ly -= rowH;
+  }
+  if (settings.streetNames && world.city && typeof streetView !== 'undefined' && streetView.text) {
+    txt(streetView.text.toUpperCase(), pad, ly, 19 * u, 'left', '#f3efe4'); ly -= rowH;
+  }
+  if (!world.city || world.monde) {
+    const dd = Math.hypot(d.pos.x - dog.pos.x, d.pos.z - dog.pos.z);
+    const dTxt = settings.dogAsleep ? 'CHIEN · DORT POUR DE BON' : `CHIEN · ${(DOG_LABEL[dog.state] || '').toUpperCase()} · ${dd.toFixed(1)} M`;
+    txt(dTxt, pad, ly, 19 * u, 'left', '#ffc629'); ly -= rowH;
+  }
+  if (typeof ia !== 'undefined' && ia.group.visible && ia.rec.bots > 0) {
+    const [k, n] = iaPlace1(), label = `POSITION ${k}/${n}`;
+    txt(label, pad, ly, 21 * u, 'left', '#ff7a1a');
+    g.font = `400 ${(21 * u).toFixed(1)}px "Share Tech Mono", ui-monospace, Menlo, Consolas, monospace`;
+    let dx = pad + g.measureText(label).width + 16 * u;
+    for (let bi = 0; bi < Math.min(ia.rec.bots, ia.bots.length); bi++) {
+      const b = ia.bots[bi], sym = b.state === 'done' ? '✓' : b.state === 'crash' ? '✕' : '●';
+      txt(sym, dx, ly, 20 * u, 'center', IA.CSS[b.i] || '#27e1ff'); dx += 20 * u;
+    }
+  }
+
+  // Bottom-right stack: Speed, Altitude, Mode
+  let ry = H - pad - 10 * u;
+  const spd = car ? `${Math.round(Math.abs(d.vF || 0) * (world.city && city.col ? city.col.S : 1) * 3.6)} KM/H` : `VIT ${d.vel.length().toFixed(1)} M/S`;
+  const alt = car ? (d.drift ? 'DÉRAPAGE' : d.turbo ? 'TURBO' : '') : (world.city && city.col ? `ALT ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * city.col.S).toFixed(0)} M` : `ALT ${Math.max(0, d.pos.y - craftR()).toFixed(1)} M`);
+  const mod = (car ? 'TROTTINETTE' : (MODE_LABEL[settings.mode] || settings.mode)).toUpperCase();
+  txt(spd, W - pad, ry, 20 * u, 'right', '#f3efe4'); ry -= rowH;
+  if (alt) { txt(alt, W - pad, ry, 20 * u, 'right', '#f3efe4'); ry -= rowH; }
+  txt(mod, W - pad, ry, 20 * u, 'right', '#f3efe4');
+}
 async function proExport(opt = {}) {
   if (pro.exp) { pro.exp.stop = true; return null; }
   if (game.state !== 'replay') return null;
@@ -7577,13 +7714,18 @@ async function proExport(opt = {}) {
   const stream = handle ? await handle.createWritable() : null, target = stream ? new MX.FileSystemWritableFileStreamTarget(stream) : new MX.ArrayBufferTarget();
   const muxer = new MX.Muxer({ target, video: { codec: cfg.codec.startsWith('avc') ? 'avc' : 'vp9', width: W, height: H, frameRate: fps }, fastStart: stream ? false : 'in-memory' });
   let err = null; const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { err = e; } }); enc.configure(cfg);
-  const X = pro.exp = { stop: false, now: 0, n: 0 }, pr = renderer.getPixelRatio(), max = Math.min(opt.sec || 90, rp.dur), btn = $('rp-4k'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const X = pro.exp = { stop: false, now: 0, n: 0 }, pr = renderer.getPixelRatio(), max = Math.min(opt.sec || 600, rp.dur), btn = $('rp-4k'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const withHud = !!rp.pilot;
+  const comp = withHud ? Object.assign(document.createElement('canvas'), { width: W, height: H }) : null;
+  const compG = comp ? comp.getContext('2d') : null;
   renderer.setPixelRatio(1); renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix(); if (fx.composer) { fx.composer.setPixelRatio(1); fx.composer.setSize(W, H); }
   seekReplay(0, false); rp.paused = false; rp.speed = 1; X.now = last = performance.now();
   try {
     for (let i = 0; i < max * fps * 4 && !X.stop && !err && game.state === 'replay'; i++) {
       X.now += 1000 / fps; frame(X.now);
-      const vf = new VideoFrame(renderer.domElement, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) }); enc.encode(vf, { keyFrame: i % (fps * 2) === 0 }); vf.close(); X.n = i + 1;
+      let src = renderer.domElement;
+      if (compG) { compG.drawImage(renderer.domElement, 0, 0, W, H); proDrawPilotHud(compG, W, H); src = comp; }
+      const vf = new VideoFrame(src, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) }); enc.encode(vf, { keyFrame: i % (fps * 2) === 0 }); vf.close(); X.n = i + 1;
       if (i % 3 === 0) btn.textContent = `Export ${Math.min(99, Math.round(rp.t / max * 100))} % · arrêter`;
       while (enc.encodeQueueSize > 3) await wait(4); await wait(0);
       if (rp.t >= max - 1.5 / fps) break;
@@ -7664,7 +7806,8 @@ function fosdFrame(dt) {
     if (Math.abs(off) < H * 0.42) { g.save(); g.translate(cx, cy); g.rotate(roll); g.translate(0, off); g.setLineDash([14 * u, 9 * u]); g.lineWidth = 4 * u; g.strokeStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.moveTo(-half * 0.72, 0); g.lineTo(-26 * u, 0); g.moveTo(26 * u, 0); g.lineTo(half * 0.72, 0); g.stroke(); g.lineWidth = 2 * u; g.strokeStyle = 'rgba(255,255,255,.9)'; g.stroke(); g.restore(); }
     g.setLineDash([]); g.lineWidth = 4 * u; g.strokeStyle = 'rgba(0,0,0,.5)'; g.beginPath(); g.arc(cx, cy, 8 * u, 0, 6.2832); g.stroke(); g.lineWidth = 2 * u; g.strokeStyle = '#fff'; g.beginPath(); g.arc(cx, cy, 8 * u, 0, 6.2832); g.moveTo(cx, cy + 8 * u); g.lineTo(cx, cy + 14 * u); g.moveTo(cx - 8 * u, cy); g.lineTo(cx - 14 * u, cy); g.moveTo(cx + 8 * u, cy); g.lineTo(cx + 14 * u, cy); g.stroke(); }
   // bottom: the two sticks, gas and yaw on the left, pitch and roll on the right
-  { const s = 78 * u, gap = 14 * u, y = H - 46 * u - s, radio = pro.radio && pro.thr !== null, L = [input.yaw, radio ? pro.thr * 2 - 1 : input.throttle], R = [input.roll, input.pitch];
+  { const s = 78 * u, gap = 14 * u, y = H - 46 * u - s, radio = pro.radio && pro.thr !== null, inRp = game.state === 'replay';
+    const L = inRp ? [rp.sticks.yaw, rp.sticks.thr] : [input.yaw, radio ? pro.thr * 2 - 1 : input.throttle], R = inRp ? [rp.sticks.roll, rp.sticks.pitch] : [input.roll, input.pitch];
     for (const [k, P] of [[0, L], [1, R]]) { const x = cx + (k ? gap / 2 : -gap / 2 - s); g.fillStyle = 'rgba(10,14,18,.28)'; g.fillRect(x, y, s, s); g.setLineDash([5 * u, 4 * u]); g.lineWidth = 1.5 * u; g.strokeStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.moveTo(x + s / 2, y); g.lineTo(x + s / 2, y + s); g.moveTo(x, y + s / 2); g.lineTo(x + s, y + s / 2); g.stroke(); g.setLineDash([]);
       const px = x + s / 2 + clamp(P[0], -1, 1) * (s / 2 - 5 * u), py = y + s / 2 - clamp(P[1], -1, 1) * (s / 2 - 5 * u); g.lineWidth = 4 * u; g.strokeStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); g.lineWidth = 2 * u; g.strokeStyle = '#fff'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); }
     fosdText(g, `GAZ ${Math.round(thr * 100)} %`, cx, y + s + 15 * u, 13 * u, 'center');
@@ -7701,6 +7844,7 @@ function miniFrame(dt) {
   if (gates[game.next] && !livOn()) mark(gates[game.next].pos.x, gates[game.next].pos.z, dot('#ff7a1a', 5.5));
   if (livOn() && liv.zone && liv.order) mark(liv.zoneAt.x, liv.zoneAt.z, dot(liv.state === 'drop' ? '#35d07f' : '#ff7a1a', 5.5));
   if (!world.city || world.monde) { if (dog.root.visible) mark(dog.pos.x, dog.pos.z, dot('#ffc629', 3.2)); }
+  if (typeof ia !== 'undefined' && ia.group.visible) { for (const b of ia.bots) if (b.mesh && b.mesh.visible) mark(b.pos.x, b.pos.z, dot(IA.CSS[b.i] || '#27e1ff', 3.8)); }
   // the craft, the north, the scale
   g.fillStyle = '#ff7a1a'; g.strokeStyle = '#0b0e12'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(0, 3.5); g.lineTo(-6, 7); g.closePath(); g.fill(); g.stroke();
   g.restore(); g.lineWidth = 2; g.strokeStyle = 'rgba(243,239,228,.75)'; g.beginPath(); g.arc(R, R, R - 2, 0, 6.2832); g.stroke();
@@ -7961,9 +8105,12 @@ const IA = {
   GENS: 10, POP: 10,
 };
 const ia = { n: clamp(+store.get('drone-bureau-ia-n') || 0, 0, 3), lvl: IA.LVL[store.get('drone-bureau-ia-niveau')] ? store.get('drone-bureau-ia-niveau') : 'moyen',
-  bots: [], route: null, key: '', train: null, trainTxt: '', started: false, group: new THREE.Group(), trails: [], me: null };
+  bots: [], route: null, key: '', train: null, trainTxt: '', started: false, group: new THREE.Group(), trails: [], me: null,
+  rec: { data: null, n: 0, bots: 0 } };
 scene.add(ia.group);
+const IA_STATES = ['fly', 'crash', 'done'], IA_RS = 11;
 const _iaE = new THREE.Euler(0, 0, 0, 'YXZ'), _iaU = new V3(), _iaT = new V3(), _iaD = new V3(), _iaA = new V3(), _iaV = new V3(), _iaW = new V3();
+const _iaQ1 = new THREE.Quaternion(), _iaQ2 = new THREE.Quaternion();
 const iaWrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const iaOn = () => ia.n > 0 && !!world.city && circOk() && !freeRoam() && !livOn() && settings.craft === 'quad' && world.gates.length > 0;
 const iaStoreKey = () => `drone-bureau-ia-${world.cityId}-${ia.key}-${ia.lvl}`;
@@ -8143,7 +8290,8 @@ function iaTrail(col) {
     vertexShader: 'attribute float aA; attribute float aS; varying float vA; varying float vS; void main(){ vA = aA; vS = aS; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: 'uniform vec3 uCol; varying float vA; varying float vS; void main(){ float e = 1.0 - vS * vS; float a = vA * e; gl_FragColor = vec4(uCol * (0.6 + 1.6 * a) + vec3(0.7) * a * a * e, a); }' });
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 5; mesh.userData.noAO = true; ia.group.add(mesh);
-  return { mesh, N, pts: [], ts: [] };
+  const pool = Array.from({ length: N }, () => new V3());
+  return { mesh, N, pts: [], ts: [], pool };
 }
 function iaTrailPush(T, p, now) { const L = T.pts.length; if (!L || T.pts[L - 1].distanceToSquared(p) > 0.0009) { T.pts.push(p.clone()); T.ts.push(now); } while (T.pts.length > T.N || (T.ts.length && now - T.ts[0] > IA.TRAIL_S)) { T.pts.shift(); T.ts.shift(); } }
 function iaTrailDraw(T, now) {
@@ -8185,18 +8333,150 @@ function iaTick(h) {
   for (const b of ia.bots) iaStep(b, ia.route, h);
 }
 function iaPlace1() {                                                      // the pilot's place: gates passed, then the distance to the next one
-  const R = ia.route; if (!R) return [1, 1];
-  const me = game.next * 1e4 - (world.gates[game.next] ? drone.pos.distanceTo(world.gates[game.next].pos) : 0);
-  let ahead = 0; for (const b of ia.bots) { const v = b.state === 'done' ? 1e9 - b.time : b.next * 1e4 - (R.gates[b.next] ? b.pos.distanceTo(R.gates[b.next].pos) : 0); if (v > me) ahead++; }
-  return [ahead + 1, ia.bots.length + 1];
+  const gates = (ia.route && ia.route.gates) || world.gates; if (!gates || !gates.length) return [1, 1];
+  const nBots = game.state === 'replay' && ia.rec.bots > 0 ? Math.min(ia.rec.bots, ia.bots.length) : ia.bots.length;
+  const me = game.next * 1e4 - (gates[game.next] ? drone.pos.distanceTo(gates[game.next].pos) : 0);
+  let ahead = 0; for (let i = 0; i < nBots; i++) { const b = ia.bots[i]; const v = b.state === 'done' ? 1e9 - b.time : b.next * 1e4 - (gates[b.next] ? b.pos.distanceTo(gates[b.next].pos) : 0); if (v > me) ahead++; }
+  return [ahead + 1, nBots + 1];
+}
+/* ---- rival flight recorder & replay playback (so Replay, Filmer & Export 4K show every rival and its trail) */
+function iaRecStart() {
+  const R = ia.rec;
+  if (iaOn() && ia.bots.length > 0) {
+    R.bots = ia.bots.length; R.n = 0;
+    R.data = new Float32Array(R.bots * IA_RS * REC_HZ * 90);
+  } else { R.bots = 0; R.n = 0; R.data = null; }
+}
+function iaRecPush() {
+  const R = ia.rec; if (!R.bots || !R.data) return;
+  const stride = R.bots * IA_RS;
+  if ((R.n + 1) * stride > R.data.length) {
+    const nd = new Float32Array(R.data.length * 2); nd.set(R.data); R.data = nd;
+  }
+  const a = R.data, base = R.n * stride;
+  for (let i = 0; i < R.bots; i++) {
+    const b = ia.bots[i]; if (!b) continue;
+    const o = base + i * IA_RS;
+    a[o] = b.pos.x; a[o + 1] = b.pos.y; a[o + 2] = b.pos.z;
+    a[o + 3] = b.quat.x; a[o + 4] = b.quat.y; a[o + 5] = b.quat.z; a[o + 6] = b.quat.w;
+    a[o + 7] = clamp(b.thrust / 27, 0, 1);
+    a[o + 8] = Math.max(0, IA_STATES.indexOf(b.state)) + (b.landed ? 4 : 0) + (ia.started ? 8 : 0);
+    a[o + 9] = b.next; a[o + 10] = b.time;
+  }
+  R.n++;
+}
+function iaRecClear() { ia.rec.bots = 0; ia.rec.n = 0; ia.rec.data = null; }
+function iaSnapLive() {
+  return {
+    started: ia.started, clock: ia.clock || 0,
+    bots: ia.bots.map((b) => ({
+      pos: b.pos.clone(), vel: b.vel.clone(), prev: b.prev.clone(), quat: b.quat.clone(),
+      pitch: b.pitch, roll: b.roll, pr: b.pr, rr: b.rr, yaw: b.yaw, yawRate: b.yawRate, thrust: b.thrust,
+      state: b.state, landed: b.landed, next: b.next, time: b.time, s: b.s, seg: b.seg,
+      crashes: b.crashes, t: b.t, gT: b.gT, rpm: b.rpm, ct: b.ct, stuck: b.stuck,
+    })),
+  };
+}
+function iaRestoreLive(snap) {
+  if (!snap) return;
+  ia.started = snap.started; ia.clock = snap.clock;
+  ia.bots.forEach((b, i) => {
+    const s = snap.bots[i]; if (!s) return;
+    b.pos.copy(s.pos); b.vel.copy(s.vel); b.prev.copy(s.prev); b.quat.copy(s.quat);
+    b.pitch = s.pitch; b.roll = s.roll; b.pr = s.pr; b.rr = s.rr; b.yaw = s.yaw; b.yawRate = s.yawRate; b.thrust = s.thrust;
+    b.state = s.state; b.landed = s.landed; b.next = s.next; b.time = s.time; b.s = s.s; b.seg = s.seg;
+    b.crashes = s.crashes; b.t = s.t; b.gT = s.gT; b.rpm = s.rpm; b.ct = s.ct; b.stuck = s.stuck;
+    iaTrailClear(b.trail);
+  });
+  iaTrailClear(ia.me);
+}
+function iaEnsureReplayMeshes(count) {
+  while (ia.bots.length < count) {
+    const i = ia.bots.length, b = iaBot(i, false);
+    b.mesh = iaMesh(i); ia.group.add(b.mesh);
+    b.trail = iaTrail(IA.COL[i]); ia.trails.push(b.trail);
+    ia.bots.push(b);
+  }
+  if (!ia.me) ia.me = iaTrail(IA.ME);
+}
+function iaTrailFromRec(T, tEnd, headPos, nFrames, stride, offset, isValid) {
+  T.pts.length = 0; T.ts.length = 0;
+  const maxIdx = Math.min(nFrames - 1, Math.floor(tEnd * REC_HZ));
+  const minIdx = Math.max(0, Math.floor((tEnd - IA.TRAIL_S) * REC_HZ));
+  let start = maxIdx + 1, px = headPos.x, py = headPos.y, pz = headPos.z;
+  for (let idx = maxIdx; idx >= minIdx; idx--) {
+    const o = idx * stride + offset;
+    if (!isValid(idx, o)) break;
+    const x = isValid.arr[o], y = isValid.arr[o + 1], z = isValid.arr[o + 2];
+    const dx = x - px, dy = y - py, dz = z - pz;
+    if (dx * dx + dy * dy + dz * dz > 0.36) break;
+    start = idx; px = x; py = y; pz = z;
+  }
+  let cnt = 0;
+  const arr = isValid.arr, lim = T.N - 1;
+  for (let idx = start; idx <= maxIdx && cnt < lim; idx++) {
+    const o = idx * stride + offset;
+    const x = arr[o], y = arr[o + 1], z = arr[o + 2];
+    if (cnt > 0) {
+      const prev = T.pool[cnt - 1];
+      if ((x - prev.x) * (x - prev.x) + (y - prev.y) * (y - prev.y) + (z - prev.z) * (z - prev.z) < 0.0009) continue;
+    }
+    T.pool[cnt].set(x, y, z); T.pts.push(T.pool[cnt]); T.ts.push(idx / REC_HZ); cnt++;
+  }
+  if (cnt < T.N) { T.pool[cnt].copy(headPos); T.pts.push(T.pool[cnt]); T.ts.push(tEnd); }
+  iaTrailDraw(T, tEnd);
 }
 function iaFrame(dt) {
   if (!ia.started && ia.route && ia.nCol !== world.colliders.length && game.state !== 'replay') iaPrepare();          // landmarks (the Ombrière, the arches) bring their obstacles after the level: the route is planned again before the start
   if (ia.train) { const t0 = performance.now(), budget = game.state === 'play' ? 2 : 8; while (performance.now() - t0 < budget) { if (ia.train.next().done) { ia.train = null; iaUi(); break; } } }
+  const R = ia.rec, replayIa = game.state === 'replay' && R.bots > 0 && R.n >= 2 && R.data;
+  if (replayIa) {
+    iaEnsureReplayMeshes(R.bots);
+    ia.group.visible = true;
+    const t = rp.t, f = clamp(t * REC_HZ, 0, R.n - 1), i = Math.min(R.n - 2, Math.floor(f)), stride = R.bots * IA_RS, a = R.data;
+    const effDt = rp.paused ? 0 : dt * rp.speed * rp.slow;
+    let anyStarted = false;
+    const botValid = (idx, o) => { const fl = a[o + 8]; return !!(fl & 8) && (fl & 3) !== 1; };
+    botValid.arr = a;
+    for (let bi = 0; bi < ia.bots.length; bi++) {
+      const b = ia.bots[bi];
+      if (bi >= R.bots) { b.mesh.visible = false; iaTrailClear(b.trail); continue; }
+      const o = i * stride + bi * IA_RS, p = o + stride;
+      let k = f - i; if (Math.hypot(a[p] - a[o], a[p + 1] - a[o + 1], a[p + 2] - a[o + 2]) > 0.6) k = k < 0.5 ? 0 : 1;
+      b.pos.set(lerp(a[o], a[p], k), lerp(a[o + 1], a[p + 1], k), lerp(a[o + 2], a[p + 2], k));
+      b.quat.copy(_iaQ1.set(a[o + 3], a[o + 4], a[o + 5], a[o + 6])).slerp(_iaQ2.set(a[p + 3], a[p + 4], a[p + 5], a[p + 6]), k);
+      b.thrust = lerp(a[o + 7], a[p + 7], k) * 27;
+      const fl = a[k < 0.5 ? o + 8 : p + 8];
+      b.state = IA_STATES[fl & 3] || 'fly'; b.landed = !!(fl & 4); if (fl & 8) anyStarted = true;
+      b.next = a[k < 0.5 ? o + 9 : p + 9]; b.time = a[k < 0.5 ? o + 10 : p + 10];
+      b.mesh.visible = true; b.mesh.position.copy(b.pos); b.mesh.quaternion.copy(b.quat);
+      b.rpm = damp(b.rpm, b.state === 'fly' ? (b.landed ? 14 : 34 + b.thrust * 5) : 6, 6, dt);
+      for (const pr of b.mesh.userData.props) if (pr.blade) pr.blade.rotation.y += pr.dir * b.rpm * effDt;
+      if ((fl & 8) && b.state !== 'crash') iaTrailFromRec(b.trail, t, b.pos, R.n, stride, bi * IA_RS, botValid);
+      else iaTrailClear(b.trail);
+    }
+    ia.started = anyStarted;
+    if (ia.me) {
+      if (anyStarted && !rp.onboard && drone.state === 'fly') {
+        const meValid = (idx, o) => {
+          const rIdx = Math.min(R.n - 1, idx), fl = a[rIdx * stride + 8];
+          return !!(fl & 8) && (rec.data[o + 8] & 3) === 0;
+        };
+        meValid.arr = rec.data;
+        iaTrailFromRec(ia.me, t, drone.pos, rec.n, RS, 0, meValid);
+      } else iaTrailClear(ia.me);
+    }
+    const el = $('osd-ia'); el.hidden = !hudLive();
+    if (!el.hidden && (osd.iaT = (osd.iaT || 0) - dt) <= 0) {
+      osd.iaT = 0.2; const [k, n] = iaPlace1();
+      el.innerHTML = `Position <b>${k}</b>/${n} ` + ia.bots.slice(0, R.bots).map((b) => `<i style="color:${IA.CSS[b.i]}">${b.state === 'done' ? '✓' : b.state === 'crash' ? '✕' : '●'}</i>`).join('');
+    }
+    return;
+  }
   const show = !!ia.route && ia.bots.length > 0 && game.state !== 'replay' && iaOn(); ia.group.visible = show; if (!show) { $('osd-ia').hidden = true; return; }
   if (game.state === 'play') ia.clock = (ia.clock || 0) + dt; const now = ia.clock || 0;                // the trails age with the race: a pause freezes them
   for (const b of ia.bots) {
-    b.mesh.position.copy(b.pos); b.mesh.quaternion.copy(b.quat);
+    b.mesh.visible = true; b.mesh.position.copy(b.pos); b.mesh.quaternion.copy(b.quat);
     b.rpm = damp(b.rpm, b.state === 'fly' ? (b.landed ? 14 : 34 + b.thrust * 5) : 6, 6, dt); for (const p of b.mesh.userData.props) if (p.blade) p.blade.rotation.y += p.dir * b.rpm * dt;
     if (game.state === 'play' && ia.started && b.state !== 'crash') iaTrailPush(b.trail, b.pos, now); iaTrailDraw(b.trail, now);
   }
@@ -8438,11 +8718,12 @@ function ensureGhostMesh() {
 
 function updateDailyGhost(dt) {
   const D = viral.daily;
-  if (!D.active || game.state !== 'play') {
+  const inReplay = game.state === 'replay';
+  if (!D.active || (game.state !== 'play' && !inReplay)) {
     if (D.ghostMesh) D.ghostMesh.visible = false;
     return;
   }
-  if (!D.finished) {
+  if (!inReplay && !D.finished) {
     D.elapsed += dt;
     D.timeLeft = Math.max(0, D.timeLeft - dt);
     D.recTimer += dt;
@@ -8470,7 +8751,7 @@ function updateDailyGhost(dt) {
     return;
   }
   const mesh = ensureGhostMesh();
-  const t = D.elapsed;
+  const t = inReplay ? rp.t : D.elapsed;
   let idx = 0;
   while (idx < frames.length - 2 && frames[idx + 1][0] < t) idx++;
   const f0 = frames[idx];
@@ -9434,13 +9715,25 @@ function updateHud(dt) {
     for (let i = 0; i < px.length; i += 4) { const v = Math.random() * 255; px[i] = px[i + 1] = px[i + 2] = v; px[i + 3] = 255; }
     staticCtx.putImageData(staticImg, 0, 0); st.style.opacity = osd.staticLvl.toFixed(2);
   } else if (st.style.opacity !== '0') st.style.opacity = '0';
-  { // manual mode, as in the FPV simulators: both sticks shown live, throttle and yaw on the left, pitch and roll on the right
-    const sk = $('sticks'), show = game.state === 'play' && settings.craft === 'quad' && proRaw() && drone.state !== 'held'; if (sk.hidden === show) sk.hidden = !show;
-    if (show) { const R = 34; $('sb-l').style.transform = `translate(${(input.yaw * R).toFixed(1)}px,${(-input.throttle * R).toFixed(1)}px)`; $('sb-r').style.transform = `translate(${(input.roll * R).toFixed(1)}px,${(-input.pitch * R).toFixed(1)}px)`;
-      $('sb-thr').textContent = `${Math.round(clamp(drone.thrust / (G * 2.2), 0, 1) * 100)} %`; } }
+  { // manual mode & pilot-view replay: both sticks shown live, throttle and yaw on the left, pitch and roll on the right
+    const sk = $('sticks'), inRp = game.state === 'replay' && rp.pilot;
+    const show = ((game.state === 'play' && proRaw()) || inRp) && settings.craft === 'quad' && drone.state !== 'held';
+    if (sk.hidden === show) sk.hidden = !show;
+    if (show) {
+      const R = 34;
+      const sy = inRp ? rp.sticks.yaw : input.yaw;
+      const st = inRp ? rp.sticks.thr : (typeof pro !== 'undefined' && pro.radio && pro.thr !== null ? pro.thr * 2 - 1 : input.throttle);
+      const sr = inRp ? rp.sticks.roll : input.roll;
+      const sp = inRp ? rp.sticks.pitch : input.pitch;
+      $('sb-l').style.transform = `translate(${(clamp(sy, -1, 1) * R).toFixed(1)}px,${(-clamp(st, -1, 1) * R).toFixed(1)}px)`;
+      $('sb-r').style.transform = `translate(${(clamp(sr, -1, 1) * R).toFixed(1)}px,${(-clamp(sp, -1, 1) * R).toFixed(1)}px)`;
+      const thrMax = settings.mode === 'acro' ? G * pro.cfg.twr : G * 2.2;
+      $('sb-thr').textContent = `${Math.round(clamp(drone.thrust / thrMax, 0, 1) * 100)} %`;
+    }
+  }
   if (!hudLive()) return;
   if (game.state === 'play') touchSync();
-  const d = drone, fpv = viewOf() === 'fpv' && d.state !== 'held', h = window.innerHeight, w = window.innerWidth;
+  const d = drone, fpv = (game.state === 'replay' ? rp.onboard : viewOf() === 'fpv') && d.state !== 'held', h = window.innerHeight, w = window.innerWidth;
   const car = isCar();
   $('reticle').style.display = $('fpvmark').style.display = fpv && !car ? '' : 'none';      // the cannon's cross, and the dot and horizon of the FPV view (they shared an id, and the second sat in the corner of the screen)
   if (fpv && !car) {                                            // artificial horizon, read from the camera itself
@@ -9517,10 +9810,10 @@ function frame(now) {
     if (isCar()) setMotorSound(fly ? 0.08 + 0.3 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) : 0, fly ? loud * 0.7 : 0, true, rate);
     else setMotorSound(fly ? clamp(drone.thrust / (G * 2.2), 0, 1) : 0, fly ? loud : 0, false, rate);
   }
-  pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); }); pf('ia', () => iaFrame(dt));
+  pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
-  pf('camera', () => updateCamera(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); });
+  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV

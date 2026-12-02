@@ -14,9 +14,12 @@ const IA = {
   GENS: 10, POP: 10,
 };
 const ia = { n: clamp(+store.get('drone-bureau-ia-n') || 0, 0, 3), lvl: IA.LVL[store.get('drone-bureau-ia-niveau')] ? store.get('drone-bureau-ia-niveau') : 'moyen',
-  bots: [], route: null, key: '', train: null, trainTxt: '', started: false, group: new THREE.Group(), trails: [], me: null };
+  bots: [], route: null, key: '', train: null, trainTxt: '', started: false, group: new THREE.Group(), trails: [], me: null,
+  rec: { data: null, n: 0, bots: 0 } };
 scene.add(ia.group);
+const IA_STATES = ['fly', 'crash', 'done'], IA_RS = 11;
 const _iaE = new THREE.Euler(0, 0, 0, 'YXZ'), _iaU = new V3(), _iaT = new V3(), _iaD = new V3(), _iaA = new V3(), _iaV = new V3(), _iaW = new V3();
+const _iaQ1 = new THREE.Quaternion(), _iaQ2 = new THREE.Quaternion();
 const iaWrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const iaOn = () => ia.n > 0 && !!world.city && circOk() && !freeRoam() && !livOn() && settings.craft === 'quad' && world.gates.length > 0;
 const iaStoreKey = () => `drone-bureau-ia-${world.cityId}-${ia.key}-${ia.lvl}`;
@@ -196,7 +199,8 @@ function iaTrail(col) {
     vertexShader: 'attribute float aA; attribute float aS; varying float vA; varying float vS; void main(){ vA = aA; vS = aS; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: 'uniform vec3 uCol; varying float vA; varying float vS; void main(){ float e = 1.0 - vS * vS; float a = vA * e; gl_FragColor = vec4(uCol * (0.6 + 1.6 * a) + vec3(0.7) * a * a * e, a); }' });
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 5; mesh.userData.noAO = true; ia.group.add(mesh);
-  return { mesh, N, pts: [], ts: [] };
+  const pool = Array.from({ length: N }, () => new V3());
+  return { mesh, N, pts: [], ts: [], pool };
 }
 function iaTrailPush(T, p, now) { const L = T.pts.length; if (!L || T.pts[L - 1].distanceToSquared(p) > 0.0009) { T.pts.push(p.clone()); T.ts.push(now); } while (T.pts.length > T.N || (T.ts.length && now - T.ts[0] > IA.TRAIL_S)) { T.pts.shift(); T.ts.shift(); } }
 function iaTrailDraw(T, now) {
@@ -238,18 +242,150 @@ function iaTick(h) {
   for (const b of ia.bots) iaStep(b, ia.route, h);
 }
 function iaPlace1() {                                                      // the pilot's place: gates passed, then the distance to the next one
-  const R = ia.route; if (!R) return [1, 1];
-  const me = game.next * 1e4 - (world.gates[game.next] ? drone.pos.distanceTo(world.gates[game.next].pos) : 0);
-  let ahead = 0; for (const b of ia.bots) { const v = b.state === 'done' ? 1e9 - b.time : b.next * 1e4 - (R.gates[b.next] ? b.pos.distanceTo(R.gates[b.next].pos) : 0); if (v > me) ahead++; }
-  return [ahead + 1, ia.bots.length + 1];
+  const gates = (ia.route && ia.route.gates) || world.gates; if (!gates || !gates.length) return [1, 1];
+  const nBots = game.state === 'replay' && ia.rec.bots > 0 ? Math.min(ia.rec.bots, ia.bots.length) : ia.bots.length;
+  const me = game.next * 1e4 - (gates[game.next] ? drone.pos.distanceTo(gates[game.next].pos) : 0);
+  let ahead = 0; for (let i = 0; i < nBots; i++) { const b = ia.bots[i]; const v = b.state === 'done' ? 1e9 - b.time : b.next * 1e4 - (gates[b.next] ? b.pos.distanceTo(gates[b.next].pos) : 0); if (v > me) ahead++; }
+  return [ahead + 1, nBots + 1];
+}
+/* ---- rival flight recorder & replay playback (so Replay, Filmer & Export 4K show every rival and its trail) */
+function iaRecStart() {
+  const R = ia.rec;
+  if (iaOn() && ia.bots.length > 0) {
+    R.bots = ia.bots.length; R.n = 0;
+    R.data = new Float32Array(R.bots * IA_RS * REC_HZ * 90);
+  } else { R.bots = 0; R.n = 0; R.data = null; }
+}
+function iaRecPush() {
+  const R = ia.rec; if (!R.bots || !R.data) return;
+  const stride = R.bots * IA_RS;
+  if ((R.n + 1) * stride > R.data.length) {
+    const nd = new Float32Array(R.data.length * 2); nd.set(R.data); R.data = nd;
+  }
+  const a = R.data, base = R.n * stride;
+  for (let i = 0; i < R.bots; i++) {
+    const b = ia.bots[i]; if (!b) continue;
+    const o = base + i * IA_RS;
+    a[o] = b.pos.x; a[o + 1] = b.pos.y; a[o + 2] = b.pos.z;
+    a[o + 3] = b.quat.x; a[o + 4] = b.quat.y; a[o + 5] = b.quat.z; a[o + 6] = b.quat.w;
+    a[o + 7] = clamp(b.thrust / 27, 0, 1);
+    a[o + 8] = Math.max(0, IA_STATES.indexOf(b.state)) + (b.landed ? 4 : 0) + (ia.started ? 8 : 0);
+    a[o + 9] = b.next; a[o + 10] = b.time;
+  }
+  R.n++;
+}
+function iaRecClear() { ia.rec.bots = 0; ia.rec.n = 0; ia.rec.data = null; }
+function iaSnapLive() {
+  return {
+    started: ia.started, clock: ia.clock || 0,
+    bots: ia.bots.map((b) => ({
+      pos: b.pos.clone(), vel: b.vel.clone(), prev: b.prev.clone(), quat: b.quat.clone(),
+      pitch: b.pitch, roll: b.roll, pr: b.pr, rr: b.rr, yaw: b.yaw, yawRate: b.yawRate, thrust: b.thrust,
+      state: b.state, landed: b.landed, next: b.next, time: b.time, s: b.s, seg: b.seg,
+      crashes: b.crashes, t: b.t, gT: b.gT, rpm: b.rpm, ct: b.ct, stuck: b.stuck,
+    })),
+  };
+}
+function iaRestoreLive(snap) {
+  if (!snap) return;
+  ia.started = snap.started; ia.clock = snap.clock;
+  ia.bots.forEach((b, i) => {
+    const s = snap.bots[i]; if (!s) return;
+    b.pos.copy(s.pos); b.vel.copy(s.vel); b.prev.copy(s.prev); b.quat.copy(s.quat);
+    b.pitch = s.pitch; b.roll = s.roll; b.pr = s.pr; b.rr = s.rr; b.yaw = s.yaw; b.yawRate = s.yawRate; b.thrust = s.thrust;
+    b.state = s.state; b.landed = s.landed; b.next = s.next; b.time = s.time; b.s = s.s; b.seg = s.seg;
+    b.crashes = s.crashes; b.t = s.t; b.gT = s.gT; b.rpm = s.rpm; b.ct = s.ct; b.stuck = s.stuck;
+    iaTrailClear(b.trail);
+  });
+  iaTrailClear(ia.me);
+}
+function iaEnsureReplayMeshes(count) {
+  while (ia.bots.length < count) {
+    const i = ia.bots.length, b = iaBot(i, false);
+    b.mesh = iaMesh(i); ia.group.add(b.mesh);
+    b.trail = iaTrail(IA.COL[i]); ia.trails.push(b.trail);
+    ia.bots.push(b);
+  }
+  if (!ia.me) ia.me = iaTrail(IA.ME);
+}
+function iaTrailFromRec(T, tEnd, headPos, nFrames, stride, offset, isValid) {
+  T.pts.length = 0; T.ts.length = 0;
+  const maxIdx = Math.min(nFrames - 1, Math.floor(tEnd * REC_HZ));
+  const minIdx = Math.max(0, Math.floor((tEnd - IA.TRAIL_S) * REC_HZ));
+  let start = maxIdx + 1, px = headPos.x, py = headPos.y, pz = headPos.z;
+  for (let idx = maxIdx; idx >= minIdx; idx--) {
+    const o = idx * stride + offset;
+    if (!isValid(idx, o)) break;
+    const x = isValid.arr[o], y = isValid.arr[o + 1], z = isValid.arr[o + 2];
+    const dx = x - px, dy = y - py, dz = z - pz;
+    if (dx * dx + dy * dy + dz * dz > 0.36) break;
+    start = idx; px = x; py = y; pz = z;
+  }
+  let cnt = 0;
+  const arr = isValid.arr, lim = T.N - 1;
+  for (let idx = start; idx <= maxIdx && cnt < lim; idx++) {
+    const o = idx * stride + offset;
+    const x = arr[o], y = arr[o + 1], z = arr[o + 2];
+    if (cnt > 0) {
+      const prev = T.pool[cnt - 1];
+      if ((x - prev.x) * (x - prev.x) + (y - prev.y) * (y - prev.y) + (z - prev.z) * (z - prev.z) < 0.0009) continue;
+    }
+    T.pool[cnt].set(x, y, z); T.pts.push(T.pool[cnt]); T.ts.push(idx / REC_HZ); cnt++;
+  }
+  if (cnt < T.N) { T.pool[cnt].copy(headPos); T.pts.push(T.pool[cnt]); T.ts.push(tEnd); }
+  iaTrailDraw(T, tEnd);
 }
 function iaFrame(dt) {
   if (!ia.started && ia.route && ia.nCol !== world.colliders.length && game.state !== 'replay') iaPrepare();          // landmarks (the Ombrière, the arches) bring their obstacles after the level: the route is planned again before the start
   if (ia.train) { const t0 = performance.now(), budget = game.state === 'play' ? 2 : 8; while (performance.now() - t0 < budget) { if (ia.train.next().done) { ia.train = null; iaUi(); break; } } }
+  const R = ia.rec, replayIa = game.state === 'replay' && R.bots > 0 && R.n >= 2 && R.data;
+  if (replayIa) {
+    iaEnsureReplayMeshes(R.bots);
+    ia.group.visible = true;
+    const t = rp.t, f = clamp(t * REC_HZ, 0, R.n - 1), i = Math.min(R.n - 2, Math.floor(f)), stride = R.bots * IA_RS, a = R.data;
+    const effDt = rp.paused ? 0 : dt * rp.speed * rp.slow;
+    let anyStarted = false;
+    const botValid = (idx, o) => { const fl = a[o + 8]; return !!(fl & 8) && (fl & 3) !== 1; };
+    botValid.arr = a;
+    for (let bi = 0; bi < ia.bots.length; bi++) {
+      const b = ia.bots[bi];
+      if (bi >= R.bots) { b.mesh.visible = false; iaTrailClear(b.trail); continue; }
+      const o = i * stride + bi * IA_RS, p = o + stride;
+      let k = f - i; if (Math.hypot(a[p] - a[o], a[p + 1] - a[o + 1], a[p + 2] - a[o + 2]) > 0.6) k = k < 0.5 ? 0 : 1;
+      b.pos.set(lerp(a[o], a[p], k), lerp(a[o + 1], a[p + 1], k), lerp(a[o + 2], a[p + 2], k));
+      b.quat.copy(_iaQ1.set(a[o + 3], a[o + 4], a[o + 5], a[o + 6])).slerp(_iaQ2.set(a[p + 3], a[p + 4], a[p + 5], a[p + 6]), k);
+      b.thrust = lerp(a[o + 7], a[p + 7], k) * 27;
+      const fl = a[k < 0.5 ? o + 8 : p + 8];
+      b.state = IA_STATES[fl & 3] || 'fly'; b.landed = !!(fl & 4); if (fl & 8) anyStarted = true;
+      b.next = a[k < 0.5 ? o + 9 : p + 9]; b.time = a[k < 0.5 ? o + 10 : p + 10];
+      b.mesh.visible = true; b.mesh.position.copy(b.pos); b.mesh.quaternion.copy(b.quat);
+      b.rpm = damp(b.rpm, b.state === 'fly' ? (b.landed ? 14 : 34 + b.thrust * 5) : 6, 6, dt);
+      for (const pr of b.mesh.userData.props) if (pr.blade) pr.blade.rotation.y += pr.dir * b.rpm * effDt;
+      if ((fl & 8) && b.state !== 'crash') iaTrailFromRec(b.trail, t, b.pos, R.n, stride, bi * IA_RS, botValid);
+      else iaTrailClear(b.trail);
+    }
+    ia.started = anyStarted;
+    if (ia.me) {
+      if (anyStarted && !rp.onboard && drone.state === 'fly') {
+        const meValid = (idx, o) => {
+          const rIdx = Math.min(R.n - 1, idx), fl = a[rIdx * stride + 8];
+          return !!(fl & 8) && (rec.data[o + 8] & 3) === 0;
+        };
+        meValid.arr = rec.data;
+        iaTrailFromRec(ia.me, t, drone.pos, rec.n, RS, 0, meValid);
+      } else iaTrailClear(ia.me);
+    }
+    const el = $('osd-ia'); el.hidden = !hudLive();
+    if (!el.hidden && (osd.iaT = (osd.iaT || 0) - dt) <= 0) {
+      osd.iaT = 0.2; const [k, n] = iaPlace1();
+      el.innerHTML = `Position <b>${k}</b>/${n} ` + ia.bots.slice(0, R.bots).map((b) => `<i style="color:${IA.CSS[b.i]}">${b.state === 'done' ? '✓' : b.state === 'crash' ? '✕' : '●'}</i>`).join('');
+    }
+    return;
+  }
   const show = !!ia.route && ia.bots.length > 0 && game.state !== 'replay' && iaOn(); ia.group.visible = show; if (!show) { $('osd-ia').hidden = true; return; }
   if (game.state === 'play') ia.clock = (ia.clock || 0) + dt; const now = ia.clock || 0;                // the trails age with the race: a pause freezes them
   for (const b of ia.bots) {
-    b.mesh.position.copy(b.pos); b.mesh.quaternion.copy(b.quat);
+    b.mesh.visible = true; b.mesh.position.copy(b.pos); b.mesh.quaternion.copy(b.quat);
     b.rpm = damp(b.rpm, b.state === 'fly' ? (b.landed ? 14 : 34 + b.thrust * 5) : 6, 6, dt); for (const p of b.mesh.userData.props) if (p.blade) p.blade.rotation.y += p.dir * b.rpm * dt;
     if (game.state === 'play' && ia.started && b.state !== 'crash') iaTrailPush(b.trail, b.pos, now); iaTrailDraw(b.trail, now);
   }
