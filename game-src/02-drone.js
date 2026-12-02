@@ -516,6 +516,7 @@ function updateDrone(dt) {
       if (floorish && d.airT > 0.34) { trottLand(d.airT, impact); d.airT = 0; }
       return;
     }
+    if (settings.mode === 'acro') { acroHit(n, vn); return; }                                // acro: bounces, tumbles and breaks by the metre (45-acro.js)
     d.vel.addScaledVector(n, -(1 + (floorish && impact < 2.2 ? 0 : 0.3)) * vn);
     _t.copy(d.vel).addScaledVector(n, -d.vel.dot(n)); d.vel.addScaledVector(_t, -0.12);
     if (impact > 5.0) { crashDrone(); return; }
