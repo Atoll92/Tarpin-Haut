@@ -102,6 +102,7 @@ function cosquerSign(wM, hM) {                                               // 
 function buildVillaMed(M, g, K) {                                            // the Villa Méditerranée: a white C, its top floor thrown 36 m out over a basin, towards the open sea (north-north-west); +X is that way
   const { std, mk, box, obb } = K, H = M.top - M.base, L = M.len, W = M.wid, back = Math.min(24, L * 0.4), th = 5.6;
   const white = std(0xf1f0ea, 0.55), gl = mucemGlass(L - 6, 1.9, 1, { base: '#18222b' }), tip = mucemGlass(W - 5, 3.4, 1, { base: '#1d2a34' }), hall = mucemGlass(W - 8, 6.5, 1, { base: '#1f2b33' });
+  for (const [m, c, v] of [[gl, 0xf2f6ff, 1.25], [tip, 0xf2f6ff, 1.1], [hall, 0xffe2b8, 0.7]]) { m.emissive = new THREE.Color(c); m.emissiveIntensity = 0; amb.night.push({ mat: m, key: 'emissiveIntensity', day: 0, night: v }); }      // at dusk the flying floor glows a cold white from inside, the hall warmer (Matthieu Colin's picture)
   box(g, back, H, W, -L / 2 + back / 2, 0, 0, white);                                                                 // the upright part, landward
   box(g, L, th, W, 0, H - th, 0, white);                                                                              // the flying floor
   box(g, L - 6, 1.9, W + 0.16, 0, H - th + 1.9, 0, [white, white, white, white, gl, gl]); box(g, 0.2, 3.4, W - 5, L / 2 + 0.02, H - th + 1.1, 0, [tip, tip, white, white, white, white]);
