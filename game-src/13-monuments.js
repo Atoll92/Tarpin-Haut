@@ -116,15 +116,52 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       obb(M, 0, 0, Wa, Dp, oy + ow / 2, body + 0.7); obb(M, 0, 0, Wa - 1.4, Dp - 1, body + 0.7, H);
       place(g, { ...M, ax: M.ax });
     } else if (M.type === 'cantini') {
-      // Fontaine Cantini: a white marble column carrying a statue, over a pedestal with four groups, in a round basin
-      const k = H / 25, marble = std(0xf0ede4, 0.55), wm = water();
-      cyl(g, 9.6, 9.6, 1.3, 0, -0.6, 0, std(0xd8d2c4), 32); mk(g, new THREE.CircleGeometry(9.1, 32).rotateX(-Math.PI / 2), wm, 0, 0.55, 0);
-      cyl(g, 4.6, 4.3, 2.6 * k, 0, 0, 0, marble, 8); cyl(g, 3.3, 3.0, 3.6 * k, 0, 2.6 * k, 0, marble, 8); cyl(g, 2.2, 1.6, 1.4 * k, 0, 6.2 * k, 0, marble, 8);
-      for (let a = 0; a < 4; a++) { const cx = Math.cos(a * Math.PI / 2 + 0.785) * 3.9, cz = Math.sin(a * Math.PI / 2 + 0.785) * 3.9; cyl(g, 1.2, 0.7, 2.6 * k, cx, 2.4 * k, cz, marble, 7); mk(g, new THREE.SphereGeometry(0.75, 8, 6), marble, cx, 5.5 * k, cz); mk(g, new THREE.SphereGeometry(1.5, 10, 6, 0, 6.2832, 0, 1.5708), marble, cx * 1.55, 0.6, cz * 1.55); }
-      cyl(g, 1.0, 0.85, 10.4 * k, 0, 7.6 * k, 0, marble, 14); box(g, 2.5, 0.9 * k, 2.5, 0, 18 * k, 0, marble); cyl(g, 1.0, 0.45, 4.3 * k, 0, 18.9 * k, 0, marble, 10); mk(g, new THREE.SphereGeometry(0.55, 10, 8), marble, 0, 23.6 * k, 0);
-      const arm = box(g, 0.3, 2.2 * k, 0.3, 0.55, 21.4 * k, 0, marble); arm.rotation.z = -0.5;
-      capsule(M, 0, 0, 0, 0, -0.6, 0.7, 9.6); capsule(M, 0, 0, 0, 0, 0, 2.6 * k, 4.5); capsule(M, 0, 0, 0, 0, 2.6 * k, 6.2 * k, 3.3);
-      capsule(M, 0, 0, 0, 0, 6.2 * k, 7.6 * k, 2.0); capsule(M, 0, 0, 0, 0, 7.6 * k, 18.9 * k, 1.05); capsule(M, 0, 0, 0, 0, 18.9 * k, H, 0.75);
+      // Fontaine Cantini (1911), place Castellane, after Street View (October 2025, looked at): a low round basin inside an iron railing; in it an
+      // octagonal plinth, a massif carrying four sculpted groups (a reclining colossal figure against the stone, a child beside it) over four
+      // great shells that spill into the basin; above, a round pedestal hung with garlands, then a tall white column in three drums parted by
+      // rings, a leafy capital and the standing statue of Marseille on top. Proportions from the photograph, height from the LiDAR (25 m).
+      const k = H / 25, marble = std(0xf2eee5, 0.5), shade = std(0xe2dccf, 0.65), wm = water(), iron = std(0x1f2a24, 0.5, 0.5);
+      const veil = new THREE.MeshStandardMaterial({ color: 0xdff1f4, roughness: 0.15, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+      const lathe = (pts, mat, y, seg = 24) => mk(g, new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(r, h * k)), seg), mat, 0, y, 0);
+      const ring = (r, t, y, mat = marble) => { const m = mk(g, new THREE.TorusGeometry(r, t, 6, 32), mat, 0, y, 0); m.rotation.x = Math.PI / 2; return m; };
+      // the basin, its rim, the railing round it
+      lathe([[0, 0], [9.9, 0], [9.9, 0.75 / k], [9.45, 0.75 / k], [9.45, 0.35 / k], [0, 0.35 / k]], shade, -0.3, 48); mk(g, new THREE.CircleGeometry(9.45, 48).rotateX(-Math.PI / 2), wm, 0, 0.3, 0);
+      { const n = 90, im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 1.05, 0.05), iron, n), m4 = new THREE.Matrix4(); for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; m4.makeTranslation(Math.cos(a) * 12, 0.5, Math.sin(a) * 12); im.setMatrixAt(i, m4); } g.add(im);
+        for (const y of [0.15, 1.0]) ring(12, 0.035, y, iron); }
+      // the plinth and the massif
+      cyl(g, 6.2, 6.0, 0.6, 0, 0, 0, shade, 8); cyl(g, 5.3, 5.1, 0.8, 0, 0.6, 0, marble, 8);
+      lathe([[3.7, 0], [3.5, 0.5], [3.2, 1.2], [3.1, 4.6], [3.4, 5.0], [3.4, 5.3], [2.6, 5.5], [0, 5.5]], marble, 1.4, 8);
+      for (let q = 0; q < 4; q++) {                                                                                         // the four groups, each over its shell
+        const a = q * Math.PI / 2 + Math.PI / 4, ca = Math.cos(a), sa = Math.sin(a), grp = new THREE.Group(); grp.position.set(ca * 2.7, 1.3, sa * 2.7); grp.rotation.y = -a + Math.PI / 2; grp.scale.setScalar(1.5); g.add(grp);
+        const part = (geo, mat, x, y, z, rx = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); m.castShadow = m.receiveShadow = true; grp.add(m); return m; };
+        part(new THREE.BoxGeometry(2.6, 1.1 * k, 1.8), marble, 0, 0.55 * k, 0.5);                                         // the rock the figure lies on
+        part(new THREE.CapsuleGeometry(0.55, 1.6 * k, 4, 8), marble, -0.2, 2.3 * k, 0.55, -0.35, 0.25);                  // the torso, leaning back on the stone
+        part(new THREE.SphereGeometry(0.38, 10, 8), marble, -0.05, 3.6 * k, 0.95);                                         // the head
+        part(new THREE.CapsuleGeometry(0.32, 1.7, 4, 8), marble, 0.35, 1.35 * k, 1.25, 1.35, -0.2);                       // the legs, drawn up
+        part(new THREE.CapsuleGeometry(0.3, 1.5, 4, 8), marble, -0.35, 1.45 * k, 1.35, 1.2, 0.25);
+        part(new THREE.CapsuleGeometry(0.2, 1.3, 4, 6), marble, 0.75, 2.6 * k, 0.75, 0.2, -0.9);                         // an arm on an urn
+        part(new THREE.CylinderGeometry(0.42, 0.3, 0.8, 10), marble, 1.15, 1.6 * k, 0.9);
+        part(new THREE.SphereGeometry(0.85, 10, 6, 0, 6.28, 0, 1.4), shade, -0.1, 2.0 * k, 0.15);                        // the drapery behind
+        part(new THREE.CapsuleGeometry(0.3, 0.6, 4, 8), marble, -1.0, 1.5 * k, 1.2, 0, 0.2); part(new THREE.SphereGeometry(0.25, 8, 6), marble, -1.0, 2.15 * k, 1.25);      // the child
+        const shell = new THREE.Mesh(new THREE.SphereGeometry(1.5, 14, 6, 0, Math.PI, 0, Math.PI / 2), marble); shell.scale.set(1, 0.45, 1); shell.rotation.set(Math.PI, 0, 0); shell.position.set(0, 0.55, 2.35); shell.castShadow = true; grp.add(shell);   // the shell under it
+        for (let f = 0; f < 7; f++) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 1.5), shade); m.position.set(0, 0.6, 2.35); m.rotation.y = (f - 3) * 0.42; m.translateZ(0.72); grp.add(m); }
+        const v = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.75, 1.0, 16, 1, true, -Math.PI / 2, Math.PI), veil); v.position.set(0, 0.05, 2.35); v.rotation.y = Math.PI; grp.add(v);       // its water falling into the basin
+      }
+      // the pedestal with its garlands, the column, the capital, the statue
+      lathe([[2.5, 0], [2.5, 0.35], [2.15, 0.6], [2.05, 2.4], [2.4, 2.65], [2.4, 2.95], [1.6, 3.2], [0, 3.2]], marble, 6.9 * k, 16);
+      for (let q = 0; q < 8; q++) { const a = q * Math.PI / 4, m = mk(g, new THREE.TorusGeometry(0.82, 0.16, 5, 12, Math.PI), shade, Math.cos(a + Math.PI / 8) * 2.1, 6.9 * k + 2.4 * k, Math.sin(a + Math.PI / 8) * 2.1); m.rotation.set(Math.PI, -(a + Math.PI / 8) + Math.PI / 2, 0); }
+      const shaft = []; for (let i = 0; i <= 12; i++) { const t = i / 12; shaft.push([0.98 - 0.12 * t + 0.03 * Math.sin(t * Math.PI), t * 10.2]); }
+      const y0c = 6.9 * k + 3.2 * k; ring(1.15, 0.22, y0c + 0.15); ring(1.05, 0.16, y0c + 0.45);
+      lathe([[0, 0], ...shaft, [0, 10.2]], marble, y0c + 0.5, 28);
+      for (const f of [0.33, 0.66]) { ring(0.98 - 0.12 * f + 0.05, 0.16, y0c + 0.5 + 10.2 * k * f); ring(0.98 - 0.12 * f + 0.02, 0.08, y0c + 0.5 + 10.2 * k * f + 0.3); }
+      const yc = y0c + 0.5 + 10.2 * k; lathe([[0.85, 0], [0.95, 0.4], [1.25, 1.0], [1.4, 1.3], [0, 1.3]], marble, yc, 20);
+      for (let q = 0; q < 8; q++) { const a = q * Math.PI / 4, m = mk(g, new THREE.ConeGeometry(0.22, 0.9 * k, 5), shade, Math.cos(a) * 1.12, yc + 0.75 * k, Math.sin(a) * 1.12); m.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5); }      // acanthus leaves
+      box(g, 2.9, 0.35 * k, 2.9, 0, yc + 1.3 * k, 0, marble); cyl(g, 0.95, 0.85, 0.6 * k, 0, yc + 1.65 * k, 0, marble, 12);
+      const ys = yc + 2.25 * k; lathe([[0.75, 0], [0.62, 0.6], [0.5, 1.5], [0.42, 2.1], [0.3, 2.35], [0, 2.4]], marble, ys, 14);      // the statue: robe to the shoulders
+      mk(g, new THREE.SphereGeometry(0.27, 10, 8), marble, 0, ys + 2.62 * k, 0);
+      const arm = box(g, 0.22, 1.3 * k, 0.22, 0.38, ys + 2.6 * k, 0, marble); arm.rotation.z = -0.45; mk(g, new THREE.SphereGeometry(0.18, 8, 6), marble, 0.65, ys + 3.15 * k, 0);
+      capsule(M, 0, 0, 0, 0, -0.3, 0.75, 9.9); capsule(M, 0, 0, 0, 0, 0, 1.4, 6.2); capsule(M, 0, 0, 0, 0, 1.4, 6.9 * k, 4.6);
+      capsule(M, 0, 0, 0, 0, 6.9 * k, y0c, 2.5); capsule(M, 0, 0, 0, 0, y0c, yc, 1.1); capsule(M, 0, 0, 0, 0, yc, H, 1.45);
       const [bx0, bz0] = world(M, 0, 0);
       g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g);
     } else if (M.type === 'mobiles') {

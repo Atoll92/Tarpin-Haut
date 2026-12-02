@@ -9,7 +9,7 @@
      roof were read on a satellite view (looked at, not copied): from the north end, the stage wall, the gymnasium some 45 m in, the lifts and
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
-const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815] }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] } };
+const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
   for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
@@ -24,6 +24,7 @@ function colinExtras(D, G, S, Bs, segs) {
   if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); }
   if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); }
   if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); }
+  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) colinVictor(G, S, b, segs); }
   if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
@@ -314,4 +315,45 @@ function colinPorteBleue(G, S, y0, segs) {
   const roof = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ color: 0xbdb8ae, roughness: 0.9 })); roof.position.y = y0 + hW; roof.receiveShadow = true; G.add(roof);
   const ca = Math.cos(th), sa = Math.sin(th); let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9; for (const [x, z] of R) { const p = x * ca + z * sa, w = -x * sa + z * ca; a0 = Math.min(a0, p); a1 = Math.max(a1, p); b0 = Math.min(b0, w); b1 = Math.max(b1, w); }
   const pm = (a0 + a1) / 2, wm = (b0 + b1) / 2; segs.push(['obb', pm * ca - wm * sa, pm * sa + wm * ca, y0, y0 + hW + CROWN * u, (a1 - a0) / 2 + 1.6 * u, (b1 - b0) / 2 + 1.6 * u, ca, sa]);
+}
+
+/* ------------------------------------------------------------------ the abbey of Saint-Victor (rive neuve), 2 December 2026
+   The pack holds the church as one block of 10.8 m (building 21337 of the centre); its two square towers are in the LiDAR but not in the
+   block: the tower of Isarn at the west end, some 23 m over the street, and the higher tower of the choir crossing, 25 m (their places and
+   heights read on the pack's own surface model). After Street View (October 2025, from rue Neuve Sainte-Catherine, looked at): bare pale
+   limestone in courses, crenellations all round the roofs, the towers with two tall round-headed openings near their tops and battlements,
+   a few narrow slits, the door at the foot of the west tower. Here: crenellations along the outline, the two towers, an ashlar skin on the
+   block's walls. The towers collide. */
+function colinVictor(G, S, b, segs) {
+  const u = 1 / S, th = 10 * DEG, ca = Math.cos(th), sa = Math.sin(th), R = b.rings[0], n = R.length;
+  const c = newCanvas(512, 512), x = c.getContext('2d'); x.fillStyle = '#b8a582'; x.fillRect(0, 0, 512, 512);           // pale limestone in courses of 40 cm, each block its own shade
+  for (let r = 0; r < 512; r += 20) for (let k = -((r / 20) % 2) * 28; k < 512; k += 56) { const v = Math.random(); x.fillStyle = `rgb(${206 + v * 18 | 0},${190 + v * 16 | 0},${156 + v * 16 | 0})`; x.fillRect(k + 1, r + 1, 55, 19); }
+  for (let i = 0; i < 6000; i++) { const v = 120 + Math.random() * 80 | 0; x.fillStyle = `rgba(${v},${v - 8},${v - 24},0.25)`; x.fillRect(Math.random() * 512, Math.random() * 512, 1.5, 1.5); }
+  const stoneTex = (w, h) => { const t = toTex(c, true, true); t.repeat.set(w / 10, h / 10); t.anisotropy = ANISO; return t; };
+  const stone = new THREE.MeshStandardMaterial({ map: stoneTex(10, 10), roughness: 0.92 }), dark = new THREE.MeshStandardMaterial({ color: 0x1b1714, roughness: 0.9 });
+  const M = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p3 = new V3(), sc = new V3();
+  const merlon = (px, pz, y, yaw, w = 0.9, h = 1.2, d = 0.7) => { p3.set(px, y + h * u / 2, pz); e.set(0, yaw, 0); q.setFromEuler(e); sc.set(w * u, h * u, d * u); m4.compose(p3, q, sc); M.push(m4.clone()); };
+  // the skin of the block's walls and its crenellations
+  for (let i = 0; i < n; i++) {
+    const a = R[i], cc = R[(i + 1) % n], dx = cc[0] - a[0], dz = cc[1] - a[1], len = Math.hypot(dx, dz), lenM = len * S; if (lenM < 1.2) continue;
+    const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + cc[0]) / 2 + nx * 0.6 * u, (a[1] + cc[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
+    const yaw = Math.atan2(nx, nz), hW = b.eave - b.base, mat = new THREE.MeshStandardMaterial({ map: stoneTex(lenM, hW * S), roughness: 0.92 });
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(len, hW), mat); wall.position.set((a[0] + cc[0]) / 2 + nx * 0.06 * u, b.base + hW / 2, (a[1] + cc[1]) / 2 + nz * 0.06 * u); wall.rotation.y = yaw; wall.receiveShadow = true; G.add(wall);
+    const k = Math.max(1, Math.round(lenM / 1.8)); for (let j = 0; j < k; j++) { const t = (j + 0.5) / k; merlon(a[0] + dx * t - nx * 0.3 * u, a[1] + dz * t - nz * 0.3 * u, b.eave, yaw); }
+  }
+  // the two towers: centres in metres of the level (x east, y north), half side, height over the street
+  const g0 = b.base;
+  for (const [mx, my, hs, ht, door] of [[-1052, -854, 5.6, 23.5, true], [-1037, -855.5, 5.8, 25.5, false]]) {
+    const cx = mx * u, cz = -my * u, top = g0 + ht * u, sideMat = (() => { const k2 = newCanvas(256, 1024), y2 = k2.getContext('2d'); y2.drawImage(c, 0, 0, 256, 512); y2.drawImage(c, 0, 512, 256, 512);
+      const ppm = 1024 / ht, win = (x0, w, y0, h) => { y2.fillStyle = '#1b1714'; y2.beginPath(); y2.moveTo(x0, 1024 - y0 * ppm); y2.lineTo(x0, 1024 - (y0 + h - w / 2) * ppm); y2.arc(x0 + w / 2 * 256 / (hs * 2), 1024 - (y0 + h - w / 2) * ppm, w / 2 * 256 / (hs * 2), Math.PI, 0); y2.lineTo(x0 + w * 256 / (hs * 2), 1024 - y0 * ppm); y2.fill(); };
+      for (const f of [0.32, 0.58]) win(256 * f - 14, 1.3, ht - 6.2, 3.4);                                           // the two openings near the top
+      y2.fillStyle = '#2a241f'; y2.fillRect(126, 1024 - (ht * 0.55) * ppm, 5, 1.6 * ppm); y2.fillRect(126, 1024 - (ht * 0.32) * ppm, 5, 1.6 * ppm);       // slits
+      if (door) win(128 - 18, 2.6, 0, 4.4);
+      return new THREE.MeshStandardMaterial({ map: toTex(k2, true, false), roughness: 0.92 }); })();
+    const t = new THREE.Mesh(new THREE.BoxGeometry(hs * 2 * u, ht * u, hs * 2 * u), [sideMat, sideMat, stone, stone, sideMat, sideMat]); t.position.set(cx, g0 + ht * u / 2, cz); t.rotation.y = th; t.castShadow = t.receiveShadow = true; G.add(t);
+    const k = Math.round(hs * 2 / 1.6); for (let s2 = 0; s2 < 4; s2++) { const yaw = th + s2 * Math.PI / 2, fx = Math.cos(yaw), fz = -Math.sin(yaw), ox = -fz, oz = fx;              // battlements on all four sides
+      for (let j = 0; j < k; j++) { const tt = ((j + 0.5) / k - 0.5) * hs * 2; merlon(cx + (fx * (hs - 0.35) + ox * tt) * u, cz + (fz * (hs - 0.35) + oz * tt) * u, top, yaw + Math.PI / 2, 0.85, 1.3, 0.7); } }
+    segs.push(['obb', cx, cz, g0, top + 1.3 * u, hs * u, hs * u, ca, -sa]);
+  }
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), stone, M.length); M.forEach((m, k) => im.setMatrixAt(k, m)); im.castShadow = true; im.receiveShadow = true; G.add(im);
 }
