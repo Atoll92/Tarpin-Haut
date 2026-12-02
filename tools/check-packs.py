@@ -9,6 +9,7 @@ import glob, gzip, hashlib, json, os, sys
 args = [a for a in sys.argv[1:] if not a.startswith('--')]; ROOT = args[0] if args else '.'
 LOCK = os.path.join(ROOT, 'levels', 'packs.lock.json')
 packs = {os.path.relpath(f, ROOT): hashlib.sha256(open(f, 'rb').read()).hexdigest()[:16] for f in sorted(glob.glob(os.path.join(ROOT, 'levels', '*', 'city.pack')))}
+packs.update({os.path.relpath(f, ROOT): json.load(open(f)).get('v') for f in sorted(glob.glob(os.path.join(ROOT, 'levels', '*', 'city.pack.parts.json')))})      # a level cut in parts is locked by its manifest's version
 if '--lock' in sys.argv: json.dump(packs, open(LOCK, 'w'), indent=1); print('locked', len(packs), 'packs'); sys.exit(0)
 bad = 0
 lock = json.load(open(LOCK)) if os.path.exists(LOCK) else {}
