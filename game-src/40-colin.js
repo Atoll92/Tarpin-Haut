@@ -9,7 +9,7 @@
      roof were read on a satellite view (looked at, not copied): from the north end, the stage wall, the gymnasium some 45 m in, the lifts and
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
-const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782] }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] } };
+const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
   for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
@@ -30,6 +30,7 @@ function colinExtras(D, G, S, Bs, segs) {
   if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) colinBourse(G, S, b, segs); }
   if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); }
   if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); }
+  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); }
   if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
@@ -637,4 +638,48 @@ function colinCharite(G, S, b, ch, segs) {
   for (let k = 0; k < 4; k++) { const xx = -PW / 2 + 1 + (PW - 2) * k / 3; K.box(1.4, 0.6, 1.4, xx, 0, ZP, stone); K.col(0.55, CH - 1.6, xx, 0.6, ZP, stone); K.box(1.3, 1.0, 1.3, xx, CH - 1.0, ZP, stone); K.solid(xx, ZP, 0.7, 0.7, 0, CH); }
   K.box(PW + 0.8, 1.6, 3.6, 0, CH, F.hv + 1.4, stone);
   const sh = new THREE.Shape(); sh.moveTo(-PW / 2 - 0.4, 0); sh.lineTo(PW / 2 + 0.4, 0); sh.lineTo(0, 3.2); sh.closePath(); const pd = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 3.6, bevelEnabled: false }), stone); pd.position.set(0, CH + 1.6, F.hv - 0.4); pd.castShadow = true; K.g.add(pd);
+}
+
+/* ------------------------------------------------------------------ the Silo d'Arenc (quai du Lazaret), 2 December 2026
+   The grain silo of 1927, a concert hall and offices since 2011. The pack has only its low plinth (building 28673 of the centre, 8.5 m:
+   the outline took the annexes); the LiDAR's surface model has the rest, and this follows it: a body 104 m long and 28 wide turned
+   80.7° (along the quay, towards the north), 33.5 m to the roof of its top gallery, the row of round cells along the east side (27 m),
+   the head at the north end (48 m), the tower of the elevators on the west side (46 m). After Street View from the A55 (October 2024,
+   looked at): pale cream concrete, the cells as round bulges between the posts of a black steel frame with its walkways on the east
+   front, the gallery's band of windows on top, the head with small square windows, and the rusted steel box of the stairs at the
+   south-east corner with the hall's sign. Everything collides. */
+function colinSilo(G, S, b, segs) {
+  const th = 80.7 * DEG, F = { th, cx: -1034.1 / S, cz: -1389.9 / S }, K = colinKit(G, S, F, b.base, segs);
+  const cc = newCanvas(512, 512), x = cc.getContext('2d'); x.fillStyle = '#e4ddcc'; x.fillRect(0, 0, 512, 512);              // pale concrete, its pours and stains
+  for (let r = 0; r < 512; r += 16) { x.fillStyle = `rgba(120,110,90,${0.04 + Math.random() * 0.05})`; x.fillRect(0, r, 512, 2); }
+  for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(110,100,85,${0.03 + Math.random() * 0.05})`; x.fillRect(Math.random() * 512, Math.random() * 200, 6 + Math.random() * 20, 200 + Math.random() * 300); }
+  const conc = (w, h) => { const t = toTex(cc, true, true); t.repeat.set(w / 12, h / 12); t.anisotropy = ANISO; return new THREE.MeshStandardMaterial({ map: t, roughness: 0.9 }); };
+  const winTex = (w, h, rows, cols, y0, y1, ww, wh) => {                            // a concrete front with a grid of windows between heights y0 and y1 (metres)
+    const ppm = 8, W = Math.min(1024, Math.round(w * ppm)), Hh = Math.round(h * ppm), k = W / w, cv = newCanvas(W, Hh), g = cv.getContext('2d'); g.drawImage(cc, 0, 0, W, Hh);
+    for (let c = 0; c <= Math.round(w / 4); c++) { g.fillStyle = 'rgba(255,255,250,0.35)'; g.fillRect(c * W / Math.round(w / 4) - 3, 0, 6, Hh); }
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const cx = (c + 0.5) * W / cols, cy = Hh - (y0 + (r + 0.5) * (y1 - y0) / rows) * k; g.fillStyle = '#3b4248'; g.fillRect(cx - ww * k / 2, cy - wh * k / 2, ww * k, wh * k); g.fillStyle = 'rgba(200,215,225,0.35)'; g.fillRect(cx - ww * k / 2, cy - wh * k / 2, ww * k, 2); }
+    const m = new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.88 }); return m; };
+  const slab = (x0, x1, z0, z1, y0, y1, mats) => { const o = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mats); o.position.set((x0 + x1) / 2, y0 + (y1 - y0) / 2, (z0 + z1) / 2); o.castShadow = o.receiveShadow = true; K.g.add(o); K.solid((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2, y0, y1); return o; };
+  // the body (X along the quay to the north, Z towards the east), its top gallery, the head, the elevators' tower
+  const side = winTex(95, 33.5, 1, 24, 29, 33, 2.2, 1.5), end = winTex(24, 33.5, 1, 6, 29, 33, 2.2, 1.5), top = conc(95, 24);
+  slab(-51, 44, -14, 10, 0, 33.5, [end, end, top, top, side, side]);
+  K.box(95, 1.2, 25, -3.5, 33.5, -2, conc(95, 3));
+  const head = winTex(28, 48, 9, 6, 30, 46.5, 1.2, 1.2), headE = winTex(8, 48, 9, 2, 30, 46.5, 1.2, 1.2);
+  slab(44, 52, -14, 14, 0, 48, [headE, headE, conc(8, 28), conc(8, 28), head, head]);
+  const tw = winTex(20, 46, 4, 5, 36, 45, 1.4, 1.2), twe = winTex(8, 46, 4, 2, 36, 45, 1.4, 1.2);
+  slab(5, 25, -14.5, -6, 0, 46, [twe, twe, conc(20, 8), conc(20, 8), tw, tw]);
+  // the cells along the east front, and the steel frame before them
+  const cellM = conc(6, 27); for (let i = 0; i < 13; i++) { const xx = -47 + i * 7.2, o = K.col(3.5, 27, xx, 0, 10.6, cellM); o.geometry = new THREE.CylinderGeometry(1, 1, 1, 20); }
+  K.solid(-3.5, 12.5, 47.5, 3, 0, 27);
+  const steel = new THREE.MeshStandardMaterial({ color: 0x1d1f21, roughness: 0.6, metalness: 0.5 }), Zs = 16.2;
+  for (let i = 0; i <= 12; i++) { const xx = -43.4 + i * 7.2; K.box(0.45, 30, 0.45, xx, 0, Zs, steel); }
+  for (const y of [5.5, 11, 16.5, 22, 27.5]) { K.box(86.4, 0.35, 2.4, -0.2, y, Zs - 1.0, steel); K.box(86.4, 0.08, 0.08, -0.2, y + 1.05, Zs + 0.15, steel); }
+  for (let i = 0; i < 12; i++) for (const [y0, s] of [[0, 1], [5.5, -1], [11, 1], [16.5, -1], [22, 1]]) { const xx = -43.4 + (i + 0.5) * 7.2, d = new THREE.Mesh(new THREE.BoxGeometry(0.22, Math.hypot(7.2, 5.5), 0.22), steel); d.position.set(xx, y0 + 2.75, Zs); d.rotation.z = s * Math.atan2(7.2, 5.5); K.g.add(d); }
+  K.solid(-0.2, Zs - 0.8, 43.6, 1.6, 0, 30);
+  // the rusted stair box at the south-east corner, and its sign
+  const rc = newCanvas(256, 256), r = rc.getContext('2d'); r.fillStyle = '#8a3b1e'; r.fillRect(0, 0, 256, 256); for (let i = 0; i < 256; i += 8) { r.fillStyle = `rgba(${60 + Math.random() * 40 | 0},20,10,0.35)`; r.fillRect(i, 0, 3, 256); }
+  const rust = new THREE.MeshStandardMaterial({ map: toTex(rc, true, true), roughness: 0.85, metalness: 0.2 });
+  slab(-50, -38, 14, 24, 0, 15, rust);
+  const sc = newCanvas(256, 256), s2 = sc.getContext('2d'); s2.fillStyle = '#f4f2ee'; s2.fillRect(0, 0, 256, 256); s2.fillStyle = '#c8202f'; s2.fillRect(28, 60, 60, 60); s2.fillStyle = '#c8202f'; s2.font = 'bold 92px sans-serif'; s2.fillText('silo', 96, 150); s2.fillStyle = '#555'; s2.font = '22px sans-serif'; s2.fillText('VILLE DE MARSEILLE', 30, 210);
+  K.plane(6, 6, -44, 7.5, 24.08, 0, new THREE.MeshStandardMaterial({ map: toTex(sc, true, false), roughness: 0.6 }));
 }
