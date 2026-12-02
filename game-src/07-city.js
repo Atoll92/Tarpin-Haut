@@ -124,45 +124,57 @@ function roofTiles(mat, span) {
    also lies under the land that the far relief does not reach: there it keeps that pale blue, a plain in the haze (`land`, seaLand).
    Near its rim it takes the colour the sky has just under the horizon (the sky's own uniforms: `sky`): the rim is never seen as a
    line, from any height. col: the water's colour, sRGB 0..255; R: the disc's radius. */
-function seaMaterial(col, R, sky, land) {
+/* The waves both seas share (the open sea's disc and the water of a district's own photograph): eight trains of waves in directions
+   about a golden angle apart, from a swell of 48 m to a chop of 3 m, over a slow warp, each faster the longer it is (deep water: c = sqrt(g / k)); the short
+   ones fade out where a pixel covers a good part of their length (pw: the pixel's size in metres, from fwidth) before they can shimmer. Returns the slope (dh/dx, dh/dz) at p, metres. A few cosines a
+   pixel, no texture. */
+const SEA_WAVES = `vec2 seaSlope(vec2 p, float t, float w, float pw) {
+  vec2 s = vec2(0.0); float k = 0.13, a = 0.42 + 0.6 * w;
+  p += 4.0 * vec2(sin(p.y * 0.021 + t * 0.05), sin(p.x * 0.017 - t * 0.04));                // a slow warp: no train runs straight for long
+  for (int i = 0; i < 8; i++) { float ang = float(i) * 2.39996 + 0.7 + 0.35 * sin(float(i) * 7.1); vec2 d = vec2(cos(ang), sin(ang));
+    float f = exp(-k * k * pw * pw * 0.5); s += d * cos(dot(d, p) * k + t * sqrt(9.8 * k) + float(i) * 1.7) * a * k * f; k *= 1.5; a *= 0.7; }
+  return s; }
+float seaCrest(vec2 p, float t) { return sin(p.x * 0.31 + t * 0.9) * sin(p.y * 0.27 - t * 0.7) * sin((p.x + p.y) * 0.53 + t * 1.3); }`;
+function seaMaterial(col, R, sky, land, S = 4) {
   const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(col[0] / 255, col[1] / 255, col[2] / 255, THREE.SRGBColorSpace), roughness: 0.34, metalness: 0.08 }), U = sky.uniforms;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uSeaR: { value: R }, uSeaLand: { value: land }, uSeaPlain: { value: new THREE.Color(0x56708a) }, uSun: U.uSun, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uDisc: U.uDisc, uTime: amb.uni.uTime, uWind: amb.uni.uWind });
+    Object.assign(sh.uniforms, { uSeaR: { value: R }, uSeaLand: { value: land }, uSeaPlain: { value: new THREE.Color(0x56708a) }, uSun: U.uSun, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uDisc: U.uDisc, uTime: amb.uni.uTime, uWind: amb.uni.uWind, uSeaS: { value: S } });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSeaW; varying vec2 vSeaL;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeaW = (modelMatrix * vec4(position, 1.0)).xyz; vSeaL = position.xy;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uSeaLand; uniform float uSeaR, uDisc, uTime, uWind; uniform vec3 uSeaPlain, uSun, uSunCol, uHorizon, uZenith; varying vec3 vSeaW; varying vec2 vSeaL; float gSeaLand = 0.0;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uSeaLand; uniform float uSeaR, uDisc, uTime, uWind, uSeaS; uniform vec3 uSeaPlain, uSun, uSunCol, uHorizon, uZenith; varying vec3 vSeaW; varying vec2 vSeaL; float gSeaLand = 0.0;\n' + SEA_WAVES)
       .replace('#include <map_fragment>', `#include <map_fragment>
       gSeaLand = texture2D(uSeaLand, vSeaL / (2.0 * uSeaR) + 0.5).r;
       vec3 deepMed = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.76, 0.96, 1.12), 0.45);
       diffuseColor.rgb = mix(deepMed, uSeaPlain, gSeaLand);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.22 + 0.14 * uWind, 0.72, gSeaLand);')
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
-      { vec3 viewVec = vSeaW - cameraPosition; float vDist = length(viewVec); vec3 d = viewVec / max(vDist, 1e-4);
+      { vec3 viewVec = vSeaW - cameraPosition; float vDist = length(viewVec); vec3 d = viewVec / max(vDist, 1e-4); vec2 wp = vSeaW.xz * uSeaS; float pw = length(fwidth(wp));
         float seaMask = 1.0 - gSeaLand;
         if (seaMask > 0.01) {
-          float wScale = 0.24 + 0.12 * uWind;
-          vec2 wp = vSeaW.xz * 0.42;
-          float t1 = uTime * (1.1 + 0.6 * uWind);
-          float wx = sin(wp.x * 1.7 + t1) * 0.45 + sin(wp.y * 2.9 - t1 * 1.3 + wp.x * 0.9) * 0.35 + sin(wp.x * 5.7 - wp.y * 4.3 + t1 * 2.1) * 0.20;
-          float wz = cos(wp.y * 1.9 + t1 * 0.9) * 0.45 + cos(wp.x * 3.1 + t1 * 1.2 - wp.y * 0.8) * 0.35 + cos(wp.y * 5.3 + wp.x * 4.1 - t1 * 1.9) * 0.20;
           float dampFar = 1.0 / (1.0 + vDist * 0.0018);
-          vec3 N = normalize(vec3(wx * 0.055 * wScale * dampFar, 1.0, wz * 0.055 * wScale * dampFar));
+          vec2 sl = seaSlope(wp, uTime, uWind, pw);
+          vec3 N = normalize(vec3(-sl.x, 1.0, -sl.y));
           vec3 V = -d;
           float ndv = clamp(dot(N, V), 0.0, 1.0);
-          float fres = 0.04 + 0.96 * pow(1.0 - ndv, 4.2);
-          vec3 skyRef = mix(uZenith * 0.95, uHorizon * 1.08, pow(1.0 - ndv, 1.6));
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, skyRef, fres * 0.52 * seaMask);
+          float fres = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
+          vec3 Rf = reflect(d, N); float up = clamp(Rf.y, 0.0, 1.0);
+          vec3 skyRef = mix(uHorizon * 1.05, uZenith * 0.95, pow(up, 0.55));                       // the sky the wave's face mirrors
+          float sss = clamp(dot(normalize(vec3(sl.x, 0.0, sl.y) + 1e-4), -normalize(vec3(uSun.x, 0.0, uSun.z))), 0.0, 1.0) * length(sl) * 3.0;
+          gl_FragColor.rgb += vec3(0.02, 0.09, 0.085) * sss * uDisc * seaMask * dampFar;            // light through the backs of the waves, a green-blue
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, skyRef, fres * 0.62 * seaMask);
           vec3 H = normalize(uSun + V);
           float ndh = max(dot(N, H), 0.0);
-          float glint = pow(ndh, 240.0) * 2.4 + pow(ndh, 36.0) * 0.32;
+          float glint = pow(ndh, 420.0) * 3.2 + pow(ndh, 48.0) * 0.28;
           gl_FragColor.rgb += uSunCol * glint * uDisc * seaMask * (0.45 + 0.55 * dampFar);
+          float foam = smoothstep(0.86, 0.98, seaCrest(wp, uTime) * 0.5 + 0.5 + length(sl) * 0.6) * smoothstep(0.45, 0.9, uWind) * dampFar;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.85, 0.88, 0.9) * (0.5 + 0.5 * uDisc), foam * 0.55 * seaMask);   // whitecaps when the wind is up
         }
         float s = max(dot(d, uSun), 0.0);
         vec3 c = uHorizon + uSunCol * (pow(s, 5.0) * 0.22 + pow(s, 900.0) * 30.0 + pow(s, 40.0) * 0.5 + pow(s, 6.0) * 0.16) * uDisc;
         c = mix(c, uHorizon * 0.92, smoothstep(0.0, -0.06, d.y)) * 1.15;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, c, smoothstep(0.58, 0.96, length(vSeaL) / uSeaR)); }`);
   };
-  mat.customProgramCacheKey = () => 'open-sea3'; mat.addEventListener('dispose', () => land.dispose());
+  mat.customProgramCacheKey = () => 'open-sea4'; mat.addEventListener('dispose', () => land.dispose());
   return mat;
 }
 /* Where the disc of the sea lies under land: a small picture of the disc, north at the top, white for land. Inside the square of the
@@ -207,16 +219,25 @@ function farSea(D, C) {
     const seen = new Uint8Array(m * m);
     for (let i0 = 0; i0 < m * m; i0++) { if (sea[i0] || seen[i0]) continue; const part = [i0]; let wet = true; seen[i0] = 1;
       for (let k = 0; k < part.length; k++) { const i = part[k], c = i % m; if (wet && !blue(i)) wet = false; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) if (j >= 0 && j < m * m && !sea[j] && !seen[j]) { seen[j] = 1; part.push(j); } }
-      if (wet) for (const i of part) sea[i] = 1; } }
+      if (wet) for (const i of part) sea[i] = 1; }
+    // and a patch that is water in the photograph, higher than FAR_SEA_TOP, and mostly surrounded by sea: the ground model drawn
+    // over a moored ferry or cruise ship, a hump of 10 to 28 m in the basins of the port (it stood in the harbour as a blue swell)
+    const own = new Int32Array(m * m).fill(-1);
+    for (let i0 = 0; i0 < m * m; i0++) { if (sea[i0] || own[i0] >= 0 || !blue(i0)) continue; const part = [i0]; own[i0] = i0; let rim = 0, wetRim = 0;
+      for (let k = 0; k < part.length; k++) { const i = part[k], c = i % m; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) { if (j < 0 || j >= m * m || own[j] === i0) continue;
+        if (!sea[j] && blue(j)) { own[j] = i0; part.push(j); } else { rim++; if (sea[j]) wetRim++; } } }
+      if (wetRim * 2 >= rim && rim) for (const i of part) sea[i] = 1; } }
   return { sea, col: n > 200 ? col.map((v) => v / n) : FAR_SEA_COL, box };
 }
-function groundLayers(mat, mask, span, paint) {
+function groundLayers(mat, mask, span, paint, seaY = -1e9) {
   groundTextures();
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight;
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uSpan, uWet, uTime, uNight; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0;')
+    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight; sh.uniforms.uWind = amb.uni.uWind; sh.uniforms.uSeaY = { value: seaY };
+    const U = city.sky && city.sky.material.uniforms; sh.uniforms.uHorizon = U ? U.uHorizon : { value: new THREE.Color(0.7, 0.8, 0.9) }; sh.uniforms.uZenith = U ? U.uZenith : { value: new THREE.Color(0.3, 0.5, 0.8) };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGW = (modelMatrix * vec4(position, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uSpan, uWet, uTime, uNight, uWind, uSeaY; uniform vec3 uHorizon, uZenith; varying vec3 vGW; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0, gSea = 0.0;\n' + SEA_WAVES)
       .replace('#include <map_fragment>', `#include <map_fragment>
-      { vec3 lay = texture2D(uRoad, vMapUv).rgb; vec2 m = vMapUv * uSpan; float water = 0.0; ${paint ? 'water = lay.g; lay.g = texture2D(uPaint, vMapUv).r;' : ''}
+      { vec3 photo = sqrt(max(diffuseColor.rgb, 0.0)); vec3 lay = texture2D(uRoad, vMapUv).rgb; vec2 m = vMapUv * uSpan; float water = 0.0; ${paint ? 'water = lay.g; lay.g = texture2D(uPaint, vMapUv).r;' : ''}
         float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), shade = clamp(0.74 + lum * 1.2, 0.74, 1.15);
         vec3 big = texture2D(uAsphalt, m / 23.0 + 0.37).rgb;
         vec3 asp = texture2D(uAsphalt, m / 3.3).rgb * (0.95 + 1.5 * big.g) * shade;
@@ -226,16 +247,25 @@ function groundLayers(mat, mask, span, paint) {
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.82, 0.78) * min(shade, 1.0), lay.g * (0.6 + 1.6 * big.b));
         gWater = water * (1.0 - smoothstep(0.34, 0.55, lum));                                    // the harbour: dark, glossy water; boats and pontoons (bright in the photo) stay
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.10, 0.125) * (0.75 + 0.9 * big.r), gWater);
+        gSea = smoothstep(0.015, 0.06, photo.b - photo.r) * smoothstep(-0.02, 0.01, photo.g - photo.r) * (1.0 - smoothstep(1.05, 1.3, photo.r + photo.g + photo.b))       // the sea in the photograph: dark and blue, at sea level, not a street
+          * (1.0 - smoothstep(uSeaY, uSeaY + 0.5, vGW.y)) * (1.0 - max(lay.r, lay.b)) * (1.0 - gWater);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.8, 0.95, 1.08), gSea * 0.6);
         gPuddle = uWet * (0.45 + 0.55 * smoothstep(0.35, 0.6, big.g + 0.25 * big.r)) * max(lay.r, lay.b * 0.8);          // rain: streets darken and shine, more where the water gathers
         gPool = (0.25 + smoothstep(0.38, 0.7, texture2D(uAsphalt, m / 37.0 + 0.11).g)) * max(lay.r, lay.b) * (1.0 - gWater);                 // where the street lamps reach
         diffuseColor.rgb *= 1.0 - 0.38 * uWet * (1.0 - gWater); }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.6, 0.28) * gPool * uNight * 0.75;')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, 0.1, gPuddle), 0.07, gWater);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(mix(roughnessFactor, 0.1, gPuddle), 0.07, gWater), 0.1 + 0.12 * uWind, gSea);')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if (gWater > 0.01) { vec2 w = vMapUv * uSpan; vec2 rp = vec2(sin(w.x * 2.3 + uTime * 1.7) + sin(w.y * 3.1 - uTime * 1.3 + w.x) + sin(w.x * 7.1 - uTime * 2.6), sin(w.y * 2.7 + uTime * 1.9) + sin(w.x * 3.7 + uTime * 1.1 - w.y) + sin(w.y * 6.3 + uTime * 2.2)) * 0.022;
-        normal = normalize(normal + (viewMatrix * vec4(rp.x, 0.0, rp.y, 0.0)).xyz * gWater); }`);
+        normal = normalize(normal + (viewMatrix * vec4(rp.x, 0.0, rp.y, 0.0)).xyz * gWater); }
+      vec2 seaP = vMapUv * uSpan; float seaPw = length(fwidth(seaP));
+      if (gSea > 0.01) { vec2 sl = seaSlope(seaP, uTime, uWind, seaPw) * gSea;
+        normal = normalize(normal + (viewMatrix * vec4(-sl.x, 0.0, -sl.y, 0.0)).xyz); }`)
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+      if (gSea > 0.01) { vec3 d = normalize(vGW - cameraPosition), Nw = normalize((vec4(normal, 0.0) * viewMatrix).xyz); float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(Nw, -d), 0.0, 1.0), 5.0);
+        vec3 Rf = reflect(d, Nw); gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uHorizon * 1.05, uZenith * 0.95, pow(clamp(Rf.y, 0.0, 1.0), 0.55)) * (1.0 - 0.85 * uNight), f * 0.6 * gSea); }`);
   };
-  mat.customProgramCacheKey = () => 'ground-layers3' + (paint ? '-p' : '');
+  mat.customProgramCacheKey = () => 'ground-layers4' + (paint ? '-p' : '');
 }
 
 /* Real facades: street-level photos (Panoramax, open licence) projected on the walls the cameras saw, in a few atlas pages kept
@@ -521,7 +551,7 @@ function buildCity(D, opt = {}) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(new THREE.BufferAttribute(trim ? idx.slice(0, k) : idx, 1)); geo.computeVertexNormals();
     const tar = surfaceMaterial('beton', 0x8f8f8f, 2 * hg * S, 2 * hg * S);                // fine grain under the photo, which is only 5 cm per texel at this scale
     const mat = new THREE.MeshStandardMaterial({ map: D.ortho, normalMap: tar.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.93, metalness: 0 });
-    if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint);
+    if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint, (2.5 - Hd.alt0) / S);
     if (AR) archDeck(AR, G, mat, uvOf, D);
     const cs4 = gs === 4 ? 2 : 4, ci = []; for (let r = 0; r + cs4 < m; r += cs4) for (let c = 0; c + cs4 < m; c += cs4) { const a = r * m + c; ci.push(a, a + cs4 * m, a + cs4, a + cs4, a + cs4 * m, a + cs4 * m + cs4); }
     const far = new THREE.BufferGeometry(); for (const nm of ['position', 'uv', 'normal']) far.setAttribute(nm, geo.attributes[nm]); far.setIndex(trim ? geo.index : new THREE.BufferAttribute(new Uint32Array(ci), 1));
@@ -803,7 +833,7 @@ function buildCity(D, opt = {}) {
   { const a = Hd.sun.az * DEG, e = Hd.sun.el * DEG; city.toSun.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
     city.sky = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 16), ambSkyMaterial()); amb.sky = city.sky.material;
     city.sky.userData.noAO = true; city.sky.frustumCulled = false; city.sky.renderOrder = -10; G.add(city.sky);
-    const sea = new THREE.Mesh(new THREE.CircleGeometry(3900, 96), seaMaterial(wet.col, 3900, city.sky.material, seaLand(Hd, D.head.id, 3900, wet.box))); sea.rotation.x = -Math.PI / 2; sea.position.y = (-0.5 - Hd.alt0) / S; G.add(sea); city.sea = sea; }      // the open sea, built after the sky whose colours its rim takes
+    const sea = new THREE.Mesh(new THREE.CircleGeometry(3900, 96), seaMaterial(wet.col, 3900, city.sky.material, seaLand(Hd, D.head.id, 3900, wet.box), S)); sea.rotation.x = -Math.PI / 2; sea.position.y = (-0.5 - Hd.alt0) / S; G.add(sea); city.sea = sea; }      // the open sea, built after the sky whose colours its rim takes
 
   // ---- collision data
   const CELL = 4 / S, gw = Math.ceil(2 * hg / CELL);

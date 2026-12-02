@@ -2,8 +2,8 @@
 
    The game is the same page as on the web (dist/ of the root build, with levels/, vendor/, data/, landing/ beside it), served from
    disk through a private scheme, app://tarpin/, which Chromium treats as a secure origin (WebCodecs, gamepads, pointer lock,
-   localStorage all work as on https). Nothing is fetched from the network: /api/* answers 404 and the home screen keeps its scores
-   on the machine, as on GitHub Pages.
+   localStorage all work as on https). Only /api/* goes to the network, forwarded to the scores server (apiProxy below); without
+   one the home screen keeps its scores on the machine, as on GitHub Pages.
 
    The page knows it runs here by `window.tarpinDesktop` (preload.cjs): it then offers the « Ultra » quality and never the light build. */
 const { app, BrowserWindow, protocol, net, session, shell, ipcMain, Menu, desktopCapturer, screen } = require('electron');
@@ -50,12 +50,35 @@ function gameRoot() {
   return path.join(__dirname, '..', 'dist');                            // straight from the root build (GITHUB_PAGES=true npm run build)
 }
 
+/* The scores server (server.ts, hosted on the owner's machine): the page calls /api/* on its own origin, as on the web, and this
+   shell forwards the call there, so no CORS and the same client code. Its address comes from TARPIN_API, or api_base.txt beside
+   the app (written at packaging time), e.g. https://tarpin.example.org. None, or no network: 404, and the home screen keeps its
+   scores on the machine as on GitHub Pages. */
+const API_BASE = (() => {
+  if (process.env.TARPIN_API) return process.env.TARPIN_API.replace(/\/+$/, '');
+  const f = [path.join(process.resourcesPath || '', 'api_base.txt'), path.join(__dirname, 'api_base.txt')].find((x) => fs.existsSync(x));
+  const v = f ? fs.readFileSync(f, 'utf8').trim().replace(/\/+$/, '') : '';
+  return /^https:\/\/[^/\s]+$/.test(v) ? v : '';
+})();
+const offline = () => new Response('{"error":"hors ligne"}', { status: 404, headers: { 'content-type': 'application/json' } });
+async function apiProxy(req, u) {
+  if (!API_BASE) return offline();
+  try {
+    const h = new Headers(); for (const k of ['content-type', 'accept', 'authorization']) { const v = req.headers.get(k); if (v) h.set(k, v); }
+    h.set('x-tarpin-client', 'desktop/' + app.getVersion());
+    const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer();
+    const res = await net.fetch(API_BASE + u.pathname + u.search, { method: req.method, headers: h, body, redirect: 'error' });
+    const out = new Headers(); const ct = res.headers.get('content-type'); if (ct) out.set('content-type', ct);
+    return new Response(res.body, { status: res.status, headers: out });
+  } catch { return offline(); }
+}
+
 function serve(root) {
   protocol.handle(SCHEME, async (req) => {
     const u = new URL(req.url);
     if (u.host !== HOST) return new Response('', { status: 404 });
     let rel = decodeURIComponent(u.pathname);
-    if (rel.startsWith('/api/')) return new Response('{"error":"hors ligne"}', { status: 404, headers: { 'content-type': 'application/json' } });
+    if (rel.startsWith('/api/')) return apiProxy(req, u);
     if (rel === '/' || rel === '') rel = '/play.html';
     const file = path.normalize(path.join(root, rel));
     if (!file.startsWith(root + path.sep) && file !== root) return new Response('', { status: 403 });
@@ -116,9 +139,16 @@ app.whenReady().then(() => {
 
   const ses = session.defaultSession;
   // gamepads, pointer lock, full screen, clipboard (links copied), sound: yes; camera, microphone, location: no
-  const allowed = new Set(['pointerLock', 'fullscreen', 'clipboard-sanitized-write', 'clipboard-read', 'display-capture', 'speaker-selection']);
+  const allowed = new Set(['pointerLock', 'fullscreen', 'clipboard-sanitized-write', 'clipboard-read', 'display-capture', 'speaker-selection', 'serial', 'hid']);
   ses.setPermissionRequestHandler((_wc, perm, cb) => cb(allowed.has(perm)));
   ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
+  // USB radios (46-radio.js): the DJI link goes through WebSerial, the « Diagnostic USB » through WebHID. Electron has no chooser of
+  // its own: the page's filters have already narrowed the list (DJI's vendor id for the serial port), so take the first port; for HID
+  // prefer a device of a known radio maker, else the first. Gamepads need none of this (the Gamepad API asks no permission).
+  ses.setDevicePermissionHandler((d) => d.deviceType === 'serial' || d.deviceType === 'hid');
+  ses.on('select-serial-port', (e, ports, _wc, cb) => { e.preventDefault(); cb(ports.length ? ports[0].portId : ''); });
+  const RADIO_VIDS = new Set([0x2ca3, 0x1209, 0x0483, 0x16d0, 0x1915, 0x28de].map(String));      // DJI, pid.codes (EdgeTX / RadioMaster), STM32 (OpenTX), MCS (some Jumper), BetaFPV / ELRS, Valve (Steam controllers)
+  ses.on('select-hid-device', (e, details, cb) => { e.preventDefault(); const L = details.deviceList || []; const d = L.find((x) => RADIO_VIDS.has(String(x.vendorId))) || L[0]; cb(d ? d.deviceId : ''); });
   // « Filmer » in the replay asks the browser to capture the tab: here, the game's own window, with its sound on Windows
   ses.setDisplayMediaRequestHandler(async (_req, cb) => {
     try {

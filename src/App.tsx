@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import VersionNotice from './VersionNotice';
 import {
   Camera,
   Check,
@@ -265,7 +267,13 @@ async function fetchJsonSafe<T>(url: string, init?: RequestInit): Promise<T | nu
 let engineBootPromise: Promise<unknown> | null = null;
 function bootGameEngine(): Promise<unknown> {
   if (!engineBootPromise) {
-    const engineUrl = new URL('tarpin-engine.js', document.baseURI).href;
+    // the engine and its stylesheet have fixed names: the build's version in their address makes a reload after a deploy fetch the new ones
+    const v = __TARPIN_BUILD__.id && __TARPIN_BUILD__.id !== 'dev' ? `?v=${encodeURIComponent(__TARPIN_BUILD__.id)}` : '';
+    if (v) {
+      const css = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"][href*="tarpin-engine.css"]');
+      if (css && !css.href.includes('?v=')) css.href = new URL('tarpin-engine.css' + v, document.baseURI).href;
+    }
+    const engineUrl = new URL('tarpin-engine.js' + v, document.baseURI).href;
     engineBootPromise = import(/* @vite-ignore */ engineUrl);
   }
   return engineBootPromise;
@@ -488,6 +496,19 @@ export default function App() {
     };
   }, [refreshDaily, refreshLeaderboard]);
 
+  // Échap closes any window of the shell, wherever the focus is (and the engine does not also take it for « resume »)
+  useEffect(() => {
+    if (modal === 'none') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setModal('none');
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [modal]);
+
   useEffect(() => {
     if (modal === 'spots' || streetQuery.trim().length > 0) {
       loadStreets();
@@ -698,7 +719,10 @@ export default function App() {
   };
 
   const inFlight = gameState?.state === 'play' || gameState?.state === 'replay';
-  const showMenuWidgets = !inFlight;
+  const inPlay = gameState?.state === 'play';
+  // the launchers sit in the engine's own menu sheet (#menu-quick), on its home screen only: not in the pause, not on a result
+  const quickSlot = useMemo(() => (typeof document !== 'undefined' ? document.getElementById('menu-quick') : null), []);
+  const showQuick = !!quickSlot && gameState?.state === 'menu';
   const isRaceCountdown = inFlight && !!gameState?.dailyActive && gameState?.dailyMode === 'race';
   const stress = isRaceCountdown ? (gameState?.dailyStress ?? 0) : 0;
   const cdLeft = gameState?.dailyTimeLeft ?? 0;
@@ -725,8 +749,8 @@ export default function App() {
       )}
 
       {/* High-Stakes AI Countdown HUD Strip (New Défi du Jour) */}
-      {isRaceCountdown && gameState && (
-        <div className="pointer-events-none fixed top-3 left-1/2 z-30 w-[min(94vw,680px)] -translate-x-1/2">
+      {isRaceCountdown && inPlay && gameState && (
+        <div className="pointer-events-none fixed top-14 left-1/2 z-30 w-[min(94vw,680px)] -translate-x-1/2 md:top-3">
           <div
             className={`pointer-events-auto overflow-hidden rounded border bg-[#091118]/94 text-[#f3efe4] shadow-2xl transition-colors ${
               cdCritical
@@ -752,7 +776,7 @@ export default function App() {
                 </div>
                 {!gameState.dailyRunning ? (
                   <span className="rounded bg-[#ff7a1a] px-2 py-0.5 font-osd text-[10px] font-bold uppercase tracking-wider text-[#091118]">
-                    Décollez · Chrono armé
+                    Décollez : le compte à rebours part
                   </span>
                 ) : (
                   <span
@@ -787,8 +811,9 @@ export default function App() {
                   type="button"
                   onClick={() => window.__tarpin?.finishDailyEarly()}
                   className="rounded border border-[#2b4558] bg-[#142736] px-2 py-0.5 text-[11px] uppercase tracking-wider text-[#9fb2bf] hover:border-[#ff7a1a] hover:text-[#f3efe4]"
+                  title="Arrêter le défi ici et voir le résultat"
                 >
-                  Stop
+                  Abandonner
                 </button>
               </div>
             </div>
@@ -816,7 +841,7 @@ export default function App() {
       )}
 
       {/* Legacy Style Daily HUD Strip (fallback if style mode) */}
-      {inFlight && gameState?.dailyActive && gameState?.dailyMode !== 'race' && (
+      {inPlay && gameState?.dailyActive && gameState?.dailyMode !== 'race' && (
         <div className="pointer-events-none fixed top-3 left-1/2 z-30 -translate-x-1/2">
           <div className="pointer-events-auto flex items-center gap-4 rounded border border-[#ff7a1a]/60 bg-[#091118]/92 px-4 py-1.5 text-[#f3efe4] shadow-lg">
             <div className="flex items-center gap-2">
@@ -846,8 +871,8 @@ export default function App() {
       )}
 
       {/* Live Official Course Checkpoint Strip during normal race flight */}
-      {inFlight && !gameState?.dailyActive && gameState?.play === 'course' && gameState?.nextGateName && (
-        <div className="pointer-events-none fixed top-3 left-1/2 z-30 -translate-x-1/2">
+      {inPlay && !gameState?.dailyActive && gameState?.play === 'course' && gameState?.nextGateName && (
+        <div className="pointer-events-none fixed top-3 left-1/2 z-30 hidden -translate-x-1/2 md:block">
           <div className="flex items-center gap-3 rounded border border-[#86dba8]/60 bg-[#091118]/90 px-4 py-1.5 text-[#f3efe4] shadow-lg">
             <Flag className="h-4 w-4 text-[#86dba8]" />
             <div className="font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
@@ -864,114 +889,89 @@ export default function App() {
         </div>
       )}
 
-      {/* Sleek Single-Row Studio Top-Right Dock (leaves 3D viewport unobstructed) */}
-      {showMenuWidgets && (
-        <div className="pointer-events-none fixed top-4 right-4 z-30 hidden md:flex items-center gap-1.5 rounded border border-[#2b4558]/90 bg-[#080f16]/94 p-1.5 shadow-xl">
-          <button
-            type="button"
-            onClick={() => {
-              refreshDaily();
-              setModal('daily');
-            }}
-            title="Nouveau Défi du Jour : Contre-la-montre IA sur La Corniche (Vélodrome → Tour CMA CGM)"
-            className="pointer-events-auto flex items-center gap-1.5 rounded bg-[#ff7a1a] px-3 py-1.5 font-osd text-xs font-bold uppercase tracking-wider text-[#080f16] transition hover:bg-[#ff9447]"
-          >
-            <Flame className="h-3.5 w-3.5 shrink-0" />
-            <span>Défi du Jour · {formatClock(dailyAiTargetSec)}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setModal('grand-tour')}
-            title="Circuits officiels : La Corniche (Vélodrome → CMA CGM) & Grand Tour de Marseille"
-            className="pointer-events-auto flex items-center gap-1.5 rounded bg-[#142736] px-3 py-1.5 font-osd text-xs uppercase tracking-wider text-[#86dba8] transition hover:bg-[#86dba8] hover:text-[#080f16]"
-          >
-            <Flag className="h-3.5 w-3.5 shrink-0" />
-            <span>Circuits{gameState?.cornicheBest ? ` · ${formatRaceTime(gameState.cornicheBest)}` : gameState?.grandTourBest ? ` · ${formatRaceTime(gameState.grandTourBest)}` : ''}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setModal('spots')}
-            title="Décollage express vers les monuments et rues de Marseille"
-            className="pointer-events-auto flex items-center gap-1.5 rounded px-3 py-1.5 font-osd text-xs uppercase tracking-wider text-[#f3efe4] transition hover:bg-[#142736] hover:text-[#ff7a1a]"
-          >
-            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#86dba8]" />
-            <span>Marseille &amp; Rues</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              refreshLeaderboard();
-              setModal('players');
-            }}
-            title="Classement des pilotes"
-            className="pointer-events-auto flex items-center gap-1.5 rounded px-3 py-1.5 font-osd text-xs uppercase tracking-wider text-[#f3efe4] transition hover:bg-[#142736] hover:text-[#ffd23a]"
-          >
-            <Trophy className="h-3.5 w-3.5 shrink-0 text-[#ffd23a]" />
-            <span>Scores</span>
-          </button>
-
-          <div className="h-4 w-px bg-[#2b4558]" />
-
-          <button
-            type="button"
-            onClick={() => window.__tarpin?.exportPostcard()}
-            title="Exporter une carte postale Marseille 1200×630 PNG"
-            className="pointer-events-auto flex items-center gap-1.5 rounded px-2.5 py-1.5 font-osd text-xs uppercase tracking-wider text-[#9fb2bf] transition hover:bg-[#142736] hover:text-[#ff7a1a]"
-          >
-            <Camera className="h-3.5 w-3.5 shrink-0" />
-            <span>Carte</span>
-          </button>
-        </div>
+      {/* The launchers, at the top of the engine's menu sheet (its home screen): one menu, on a computer as on a phone */}
+      {showQuick && quickSlot && createPortal(
+        <div className="font-body text-[#f3efe4]">
+          <div className="mb-1.5 font-osd text-[11px] uppercase tracking-[0.14em] text-[#9fb2bf]">Jouer dans Marseille</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                refreshDaily();
+                setModal('daily');
+              }}
+              title="Le défi du jour : battre le temps des rivaux IA sur La Corniche, du Vélodrome à la tour CMA CGM"
+              className="flex flex-col items-start rounded border border-[#ff9447] bg-[#ff7a1a] px-2.5 py-2 text-left text-[#140a01] transition hover:brightness-110"
+            >
+              <span className="flex items-center gap-1.5 font-display text-[19px] font-extrabold uppercase leading-none tracking-wide">
+                <Flame className="h-4 w-4 shrink-0" />
+                Défi du jour
+              </span>
+              <span className="mt-1 font-osd text-[11px] uppercase tracking-wider">Battre l’IA · {formatClock(dailyAiTargetSec)}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setModal('grand-tour')}
+              title="Les circuits officiels : La Corniche et le Grand Tour de Marseille, seul ou contre des rivaux IA"
+              className="flex flex-col items-start rounded border border-[#86dba8]/70 bg-[#142736] px-2.5 py-2 text-left transition hover:border-[#86dba8] hover:bg-[#183246]"
+            >
+              <span className="flex items-center gap-1.5 font-display text-[19px] font-extrabold uppercase leading-none tracking-wide text-[#86dba8]">
+                <Flag className="h-4 w-4 shrink-0" />
+                Circuits
+              </span>
+              <span className="mt-1 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
+                {gameState?.cornicheBest
+                  ? `Record ${formatRaceTime(gameState.cornicheBest)}`
+                  : gameState?.grandTourBest
+                    ? `Record ${formatRaceTime(gameState.grandTourBest)}`
+                    : 'Corniche · Grand Tour'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setModal('spots')}
+              title="Décoller d'un monument ou de n'importe quelle rue de Marseille"
+              className="flex flex-col items-start rounded border border-[#2b4558] bg-[#142736] px-2.5 py-2 text-left transition hover:border-[#ff7a1a]"
+            >
+              <span className="flex items-center gap-1.5 font-display text-[19px] font-extrabold uppercase leading-none tracking-wide">
+                <MapPin className="h-4 w-4 shrink-0 text-[#86dba8]" />
+                Lieux & rues
+              </span>
+              <span className="mt-1 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">Vol libre où vous voulez</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                refreshLeaderboard();
+                setModal('players');
+              }}
+              title="Le classement des pilotes"
+              className="flex flex-col items-start rounded border border-[#2b4558] bg-[#142736] px-2.5 py-2 text-left transition hover:border-[#ffd23a]"
+            >
+              <span className="flex items-center gap-1.5 font-display text-[19px] font-extrabold uppercase leading-none tracking-wide">
+                <Trophy className="h-4 w-4 shrink-0 text-[#ffd23a]" />
+                Scores
+              </span>
+              <span className="mt-1 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">Classement des pilotes</span>
+            </button>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#2b4558]/70 pt-2">
+            <span className="font-osd text-[11px] uppercase tracking-[0.14em] text-[#9fb2bf]">Ou à votre façon :</span>
+            <button
+              type="button"
+              onClick={() => window.__tarpin?.exportPostcard()}
+              title="Une carte postale de la vue, 1200 × 630, à partager"
+              className="flex shrink-0 items-center gap-1 whitespace-nowrap font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf] hover:text-[#ff7a1a]"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              Carte postale
+            </button>
+          </div>
+        </div>,
+        quickSlot,
       )}
 
-      {/* Mobile Floating Marseille Launcher */}
-      {showMenuWidgets && modal === 'none' && (
-        <div className="fixed right-3 bottom-3 z-30 flex items-center gap-2 md:hidden">
-          <button
-            type="button"
-            onClick={() => setModal('grand-tour')}
-            className="flex items-center gap-1.5 rounded border border-[#86dba8] bg-[#091118]/95 px-3 py-2 font-osd text-xs uppercase tracking-wider text-[#86dba8] shadow-lg"
-          >
-            <Flag className="h-3.5 w-3.5" />
-            <span>Circuit</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              refreshLeaderboard();
-              setModal('players');
-            }}
-            className="flex items-center gap-1.5 rounded border border-[#2b4558] bg-[#091118]/95 px-3 py-2 font-osd text-xs uppercase tracking-wider text-[#ffd23a] shadow-lg"
-          >
-            <Trophy className="h-3.5 w-3.5" />
-            <span>Scores</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              refreshDaily();
-              setModal('daily');
-            }}
-            className="flex items-center gap-1.5 rounded border border-[#ff7a1a] bg-[#091118]/95 px-3 py-2 font-osd text-xs uppercase tracking-wider text-[#ff7a1a] shadow-lg"
-          >
-            <Flame className="h-3.5 w-3.5" />
-            <span>Défi</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setModal('spots')}
-            className="flex items-center gap-1.5 rounded border border-[#2b4558] bg-[#091118]/95 px-3 py-2 font-osd text-xs uppercase tracking-wider text-[#f3efe4] shadow-lg"
-          >
-            <MapPin className="h-3.5 w-3.5 text-[#86dba8]" />
-            <span>Rues</span>
-          </button>
-        </div>
-      )}
-
-
+      <VersionNotice quiet={inFlight} />
 
       {/* MODAL 1: SPOTS MARSEILLE & RECHERCHE DE RUE */}
       {modal === 'spots' && (
@@ -986,15 +986,16 @@ export default function App() {
             <div className="flex items-center justify-between border-b border-[#2b4558] px-5 py-4">
               <div>
                 <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#ff7a1a]">
-                  Décollage Express · Marseille 3D
+                  Vol libre · Marseille 3D
                 </div>
                 <h2 className="font-display text-3xl font-black uppercase">
-                  Choisissez votre rue ou monument
+                  D’où décoller ?
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setModal('none')}
+                aria-label="Fermer"
                 className="rounded border border-[#2b4558] p-2 text-[#9fb2bf] hover:border-[#ff7a1a] hover:text-[#f3efe4]"
               >
                 <X className="h-5 w-5" />
@@ -1012,7 +1013,7 @@ export default function App() {
                       onChange={(e) => setStreetQuery(e.target.value)}
                       onKeyDown={(e) => e.stopPropagation()}
                       onKeyUp={(e) => e.stopPropagation()}
-                      placeholder="Rechercher n'importe quelle rue de Marseille (ex: Rue de Rome, Corniche, Prado…)"
+                      placeholder="Une rue de Marseille : rue de Rome, Corniche, Prado…"
                       className="w-full bg-transparent font-body text-sm text-[#f3efe4] placeholder-[#9fb2bf] focus:outline-none"
                     />
                   </div>
@@ -1132,7 +1133,7 @@ export default function App() {
             <div className="flex items-center justify-between border-b border-[#2b4558] px-5 py-4">
               <div>
                 <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#ffd23a]">
-                  Score Cumulé · En direct
+                  Score cumulé
                 </div>
                 <h2 className="font-display text-3xl font-black uppercase">
                   Classement des Pilotes
@@ -1141,6 +1142,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setModal('none')}
+                aria-label="Fermer"
                 className="rounded border border-[#2b4558] p-2 text-[#9fb2bf] hover:border-[#ff7a1a] hover:text-[#f3efe4]"
               >
                 <X className="h-5 w-5" />
@@ -1168,14 +1170,14 @@ export default function App() {
                 type="submit"
                 className="rounded bg-[#ff7a1a] px-3.5 py-1.5 font-osd text-xs font-bold uppercase tracking-wider text-[#091118] hover:bg-[#ff9447]"
               >
-                {nameSaved ? 'Enregistré' : 'Valider pseudo'}
+                {nameSaved ? 'Enregistré' : 'Enregistrer'}
               </button>
             </form>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b4558] bg-[#0c1822] px-5 py-2 font-osd text-[11px] uppercase text-[#9fb2bf]">
-              <span>Barème : points de style + 120 pts/km volé + 15 pts/€ livré + 40 pts/sardine</span>
+              <span>Barème : points de style, + 120 par km volé, + 15 par euro livré, + 40 par sardine</span>
               {isStaticMode && (
-                <span className="text-[#ffd23a]">Mode autonome · scores enregistrés sur cet appareil</span>
+                <span className="text-[#ffd23a]">Scores gardés sur cet appareil seulement</span>
               )}
             </div>
 
@@ -1258,7 +1260,7 @@ export default function App() {
             <div className="flex items-start justify-between border-b border-[#2b4558] bg-[#142736] px-5 py-4">
               <div>
                 <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#ff7a1a]">
-                  Défi du Jour · Contre-la-montre IA · {dailyData.challenge.date}
+                  Défi du jour · contre la montre · {new Date(dailyData.challenge.date + 'T12:00:00Z').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}
                 </div>
                 <h2 className="font-display text-3xl font-black uppercase">
                   {dailyData.challenge.title}
@@ -1270,6 +1272,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setModal('none')}
+                aria-label="Fermer"
                 className="rounded border border-[#2b4558] p-2 text-[#9fb2bf] hover:border-[#ff7a1a] hover:text-[#f3efe4]"
               >
                 <X className="h-5 w-5" />
@@ -1293,14 +1296,14 @@ export default function App() {
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
                   <div className="text-[11px] uppercase text-[#9fb2bf]">Rivaux IA</div>
                   <div className="mt-0.5 truncate text-sm text-[#35d4ff]">
-                    {dailyData.ghostPilot ? `Fantôme ${dailyData.ghostPilot}` : `${dailyData.challenge.rivals ?? 2} IA Fort en live`}
+                    {dailyData.ghostPilot ? `Fantôme de ${dailyData.ghostPilot}` : `${dailyData.challenge.rivals ?? 2} rivaux, niveau fort`}
                   </div>
                 </div>
               </div>
 
               <div className="rounded border border-[#ff7a1a]/40 bg-[#141a22] p-3.5 text-xs text-[#d6dfe5] leading-relaxed">
-                <strong className="font-osd uppercase tracking-wider text-[#ff7a1a]">Règle haute tension : </strong>
-                Le compte à rebours se déclenche dès votre décollage du Stade Vélodrome, calibré sur le meilleur temps IA. Enchaînez les 24 portes au ras de la <b>route de la Corniche Kennedy</b> — Roucas-Blanc, Prophète, banc de la Corniche, viaduc du Vallon des Auffes, Catalans, Pharo, MUCEM, paquebot &amp; La Major — jusqu’au sommet de la <b>Tour CMA CGM</b> avant <b>00:00.00</b> !
+                <strong className="font-osd uppercase tracking-wider text-[#ff7a1a]">La règle : </strong>
+                le compte à rebours part au décollage du Stade Vélodrome, réglé sur le meilleur temps des rivaux IA. Passez les 24 portes le long de la <b>Corniche Kennedy</b> (Roucas-Blanc, Prophète, viaduc du Vallon des Auffes, Catalans, Pharo, MUCEM, La Major) jusqu’au sommet de la <b>tour CMA CGM</b> avant qu’il n’arrive à zéro.
               </div>
 
               <div>
@@ -1321,11 +1324,11 @@ export default function App() {
 
               <div>
                 <div className="mb-2 font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
-                  Top 10 du Jour
+                  Les 10 meilleurs du jour
                 </div>
                 {dailyData.leaderboard.length === 0 ? (
                   <div className="rounded border border-[#2b4558] bg-[#0c1822] p-4 text-center text-sm text-[#9fb2bf]">
-                    Personne n’a encore battu le chrono IA aujourd’hui. Soyez le premier à franchir la Tour CMA CGM avant 00:00 !
+                    Personne n’a encore battu l’IA aujourd’hui. À vous d’être le premier au sommet de la tour CMA CGM.
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -1343,7 +1346,7 @@ export default function App() {
                           </span>
                           {run.won && (
                             <span className="rounded bg-[#123326] px-1.5 py-0.5 text-[10px] uppercase text-[#86dba8]">
-                              IA Battue
+                              IA battue
                             </span>
                           )}
                         </div>
@@ -1410,19 +1413,20 @@ export default function App() {
                     ? dailyFinish.won
                       ? `CHRONO IA BATTU · ${dailyFinish.challenge.title}`
                       : `TEMPS ÉCOULÉ · ${dailyFinish.challenge.title}`
-                    : `Run Terminé · ${dailyFinish.challenge.title}`}
+                    : `Défi terminé · ${dailyFinish.challenge.title}`}
                 </div>
                 <h2 className="font-display text-4xl font-black uppercase">
                   {dailyFinish.mode === 'race'
                     ? dailyFinish.won
-                      ? `IA Battue ! −${(dailyFinish.timeLeft ?? 0).toFixed(2)} s`
-                      : `Stoppé à ${dailyFinish.gatesPassed ?? 0}/${dailyFinish.gatesTotal ?? 24} portes`
-                    : `${dailyFinish.score} Points de Style`}
+                      ? `IA battue de ${(dailyFinish.timeLeft ?? 0).toFixed(2).replace('.', ',')} s`
+                      : `Arrêté à ${dailyFinish.gatesPassed ?? 0}/${dailyFinish.gatesTotal ?? 24} portes`
+                    : `${dailyFinish.score} points de style`}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setModal('none')}
+                aria-label="Fermer"
                 className="rounded border border-[#2b4558] p-2 text-[#9fb2bf] hover:text-[#f3efe4]"
               >
                 <X className="h-4 w-4" />
@@ -1432,7 +1436,7 @@ export default function App() {
             <div className="mt-4 grid grid-cols-3 gap-2.5 text-center font-osd tabular-nums">
               <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
                 <div className="text-[11px] uppercase text-[#9fb2bf]">
-                  {dailyFinish.mode === 'race' ? 'Votre Chrono' : 'Combo Max'}
+                  {dailyFinish.mode === 'race' ? 'Votre temps' : 'Meilleur combo'}
                 </div>
                 <div className="mt-0.5 text-2xl text-[#ffd23a]">
                   {dailyFinish.mode === 'race'
@@ -1441,12 +1445,12 @@ export default function App() {
                 </div>
               </div>
               <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                <div className="text-[11px] uppercase text-[#9fb2bf]">Pointe</div>
+                <div className="text-[11px] uppercase text-[#9fb2bf]">Vitesse max.</div>
                 <div className="mt-0.5 text-2xl text-[#86dba8]">{dailyFinish.maxKmh} km/h</div>
               </div>
               <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
                 <div className="text-[11px] uppercase text-[#9fb2bf]">
-                  {dailyFinish.mode === 'race' ? 'Chrono IA' : 'Objectif'}
+                  {dailyFinish.mode === 'race' ? 'Temps IA' : 'Objectif'}
                 </div>
                 <div className="mt-0.5 text-xl text-[#f3efe4]">
                   {dailyFinish.mode === 'race'
@@ -1481,14 +1485,14 @@ export default function App() {
                   className="flex w-full items-center justify-center gap-2 rounded bg-[#ff7a1a] py-2.5 font-osd text-sm font-bold uppercase tracking-wider text-[#091118] hover:bg-[#ff9447] disabled:opacity-50"
                 >
                   <Flag className="h-4 w-4" />
-                  <span>{submitting ? 'Publication…' : dailyFinish.won ? 'Publier Chrono & Fantôme' : 'Enregistrer ma tentative'}</span>
+                  <span>{submitting ? 'Publication…' : dailyFinish.won ? 'Publier mon temps et mon fantôme' : 'Enregistrer ma tentative'}</span>
                 </button>
               </form>
             ) : (
               <div className="mt-4 rounded border border-[#86dba8] bg-[#142736] p-3 text-center font-osd text-sm text-[#86dba8]">
                 {submitResult.isNewRecord
-                  ? 'NOUVEAU RECORD ! Votre vol est maintenant le Drone Fantôme #1 à battre.'
-                  : 'Résultat publié au classement du jour et ajouté à votre profil pilote !'}
+                  ? 'Nouveau record : votre vol devient le drone fantôme à battre.'
+                  : 'Résultat ajouté au classement du jour et à votre profil de pilote.'}
               </div>
             )}
 
@@ -1508,7 +1512,7 @@ export default function App() {
                 className="flex items-center justify-center gap-1.5 rounded border border-[#2b4558] bg-[#142736] px-3 py-2 font-osd text-xs uppercase text-[#f3efe4] hover:border-[#ff7a1a]"
               >
                 <Camera className="h-3.5 w-3.5" />
-                <span>Carte PNG</span>
+                <span>Carte postale</span>
               </button>
               <button
                 type="button"
@@ -1565,6 +1569,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setModal('none')}
+                  aria-label="Fermer"
                   className="rounded border border-[#2b4558] p-2 text-[#9fb2bf] hover:border-[#86dba8] hover:text-[#f3efe4]"
                 >
                   <X className="h-5 w-5" />
@@ -1584,7 +1589,7 @@ export default function App() {
                     }`}
                   >
                     <div className="flex items-center justify-between font-osd text-[10px] uppercase tracking-wider">
-                      <span className="text-[#ff7a1a]">Nouveau · Défi du Jour</span>
+                      <span className="text-[#ff7a1a]">Littoral · défi du jour</span>
                       <span className="text-[#9fb2bf]">9,2 km</span>
                     </div>
                     <div className="mt-0.5 font-display text-xl font-bold uppercase text-[#f3efe4]">
@@ -1612,19 +1617,19 @@ export default function App() {
 
                 <div className="grid grid-cols-3 gap-2.5 text-center font-osd tabular-nums">
                   <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                    <div className="text-[11px] uppercase text-[#ffd23a]">Médaille d’Or</div>
+                    <div className="text-[11px] uppercase text-[#ffd23a]">Médaille d’or</div>
                     <div className="mt-0.5 text-xl text-[#ffd23a]">
                       {isCorniche ? '05:55' : '06:00'}
                     </div>
                   </div>
                   <div className="rounded border border-[#ff3b3b]/50 bg-[#1e1217] p-3">
-                    <div className="text-[11px] uppercase text-[#ff7a7a]">Meilleur IA</div>
+                    <div className="text-[11px] uppercase text-[#ff7a7a]">Meilleur temps IA</div>
                     <div className="mt-0.5 text-xl text-[#ff7a1a]">
                       {formatRaceTime(aiSec)}
                     </div>
                   </div>
                   <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
-                    <div className="text-[11px] uppercase text-[#9fb2bf]">Votre Record</div>
+                    <div className="text-[11px] uppercase text-[#9fb2bf]">Votre record</div>
                     <div className="mt-0.5 text-xl text-[#86dba8]">
                       {bestSec ? formatRaceTime(bestSec) : '—'}
                     </div>
@@ -1633,7 +1638,7 @@ export default function App() {
 
                 <div>
                   <div className="mb-2 font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
-                    Tracé des 24 portes · sans coupure
+                    Les 24 portes, dans l’ordre
                   </div>
                   <div className="grid gap-1.5 sm:grid-cols-2">
                     {stages.map((stage) => (
@@ -1650,7 +1655,7 @@ export default function App() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <div className="mb-1.5 font-osd text-[11px] uppercase tracking-wider text-[#9fb2bf]">
-                      Rivaux IA (Drone)
+                      Rivaux IA
                     </div>
                     <div className="flex overflow-hidden rounded border border-[#2b4558] bg-[#142736]">
                       {[0, 1, 2, 3].map((n) => (
@@ -1714,7 +1719,7 @@ export default function App() {
                     className="flex items-center gap-2 rounded border border-[#86dba8] bg-[#142736] px-4 py-2.5 font-osd text-xs font-bold uppercase tracking-wider text-[#86dba8] hover:bg-[#86dba8] hover:text-[#091118]"
                   >
                     <Flag className="h-4 w-4" />
-                    <span>Course au Chrono</span>
+                    <span>Course</span>
                   </button>
                   <button
                     type="button"
@@ -1723,7 +1728,7 @@ export default function App() {
                     className="flex items-center gap-2 rounded bg-[#ff7a1a] px-5 py-2.5 font-osd text-sm font-bold uppercase tracking-wider text-[#091118] hover:bg-[#ff9447]"
                   >
                     <Flame className="h-4 w-4 fill-current" />
-                    <span>Défi Chrono IA ({formatClock(aiSec)})</span>
+                    <span>Contre la montre IA · {formatClock(aiSec)}</span>
                   </button>
                 </div>
               </div>

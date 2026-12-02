@@ -62,3 +62,10 @@ Pour la fiche Steam : jeu en français, configuration conseillée = un GPU dédi
 - `preload.cjs` : `window.tarpinDesktop` (plein écran, quitter, Steam). Le moteur s'en sert pour `DESKTOP` (game-src/01-core.js).
 - `?desktop=1` dans un navigateur imite la version desktop (qualité ultra) ; `?gl=force` dessine tout même sur le rendu logiciel des tests.
 - `TARPIN_DEVTOOLS=1` ouvre les outils de développement (F12) dans une version empaquetée ; `TARPIN_QUERY="lieu=mucem"` ouvre le jeu sur un lieu.
+
+## Scores en ligne et radios USB (ajouté à la fusion, nuit du 2 au 3 décembre 2026)
+
+- **Scores, parcours publiés, classements** : l'appli transmet les appels `/api/…` du jeu au serveur des scores. Son adresse se donne au moment d'empaqueter, dans `desktop/api_base.txt` (une ligne, `https://…`, sans `/` final), ou par la variable `TARPIN_API`. Sans adresse ou sans réseau, le jeu marche hors ligne et garde les scores sur la machine.
+- **Radios USB** : le lien DJI (port série) et le « Diagnostic USB » (HID) sont autorisés. Electron n'a pas de fenêtre de choix d'appareil : l'appli prend la radio DJI si elle est branchée, sinon un appareil d'un fabricant de radios connu. Pas encore essayé avec une vraie radio.
+- **`deploy/installer.sh` n'a pas été gardé** : il installait Caddy, qui aurait pris les ports 80 et 443 au nginx de ton serveur (turbogazette). Le serveur s'installe avec `deploy/` (nginx, SQLite).
+

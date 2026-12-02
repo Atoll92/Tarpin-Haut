@@ -46,6 +46,7 @@ jobs:
       - name: Verify Pages bundle assets
         run: |
           test -f dist/tarpin-engine.js
+          test -f dist/version.json
           test -f dist/vendor/three/build/three.module.min.js
           test -f dist/vendor/three/build/three.core.min.js
           test -f dist/levels/global/city.pack.parts.json

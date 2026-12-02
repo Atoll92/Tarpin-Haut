@@ -46,7 +46,8 @@
         "from": ".",
         "to": ".",
         "filter": [
-          "steam_appid.txt"
+          "steam_appid.txt",
+          "api_base.txt"
         ]
       }
     ],

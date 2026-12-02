@@ -109,7 +109,18 @@ function setQuality(q, manual) {
   }
   if (world.city && typeof cityShadowBox === 'function') { setShadowBox(cityShadowBox()); cityRangeApply(); }
   syncFx(); resize(); fx.acc = 0; fx.frames = 0; if (amb.on && world.city) applyAmbiance(false);
-  const el = $('btn-quality'); if (el) el.textContent = `Qualité : ${fx.auto ? 'auto (' + QUALITY_LABEL[q] + ')' : QUALITY_LABEL[q]}`;
+  qualityUi();
+}
+/* the buttons « Qualité d'image » of the settings: Auto (it says which level it chose), Ultra (desktop build only), Haute, Moyenne, Basse */
+function qualityUi() {
+  const cur = fx.auto ? 'auto' : fx.quality;
+  for (const k of ['auto', 'ultra', 'high', 'medium', 'low']) { const b = $('q-' + k); if (b) b.setAttribute('aria-pressed', String(k === cur)); }
+  const a = $('q-auto'); if (a && a.lastElementChild) a.lastElementChild.textContent = fx.auto ? `Ici : ${QUALITY_LABEL[fx.quality]}` : "S'adapte à l'appareil";
+}
+function setQualityChoice(nx) {
+  fx.trial = null; fx.hold = false; fx.drs = 1; store.set('drone-bureau-qualite', nx);
+  if (nx === 'auto') setQuality(qualityAuto(), false); else setQuality(nx, true);
+  toast(`Qualité d'image : ${nx === 'auto' ? 'automatique (' + QUALITY_LABEL[fx.quality] + ')' : QUALITY_LABEL[nx]}`);
 }
 function syncFx() { const Q = QUALITY[fx.quality];
   if (fx.gtao) { fx.gtao.enabled = !IS_SOFTWARE_GL && Q.ao && !world.isScan && (!world.city || !!Q.cityAo);
@@ -128,11 +139,7 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 function qualityAuto() { return DESKTOP && !IS_SOFTWARE_GL ? 'ultra' : LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high'; }
-function cycleQuality() {
-  fx.trial = null; fx.hold = false; fx.drs = 1; const order = DESKTOP ? ['auto', 'ultra', 'high', 'medium', 'low'] : ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
-  store.set('drone-bureau-qualite', nx);
-  if (nx === 'auto') setQuality(qualityAuto(), false); else setQuality(nx, true);
-}
+function cycleQuality() { const order = DESKTOP ? ['auto', 'ultra', 'high', 'medium', 'low'] : ['auto', 'high', 'medium', 'low']; setQualityChoice(order[(order.indexOf(fx.auto ? 'auto' : fx.quality) + 1) % order.length]); }
 /* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
   if (!fx.auto || IS_SOFTWARE_GL || rawDt > 0.25 || document.visibilityState !== 'visible' || game.state !== 'play') return;
@@ -173,5 +180,6 @@ function renderFrame(dt, now) {
   u.uCA.value = reduceMotion ? 0.0005 : 0.0009 + fx.speed * 0.0022;
   u.uLetter.value = fx.letter; u.uDanger.value = fx.danger; u.uFade.value = fx.fade; u.uTime.value = now * 0.001;
   u.uGrain.value = fpv ? 0.034 : 0.024; u.uVig.value = (fpv ? 0.34 : 0.24) + fx.speed * 0.12;
+  if (typeof acroLens === 'function') acroLens(u, fpv);                                          // acro: its own lens and picture (45-acro.js)
   if (fx.composer) fx.composer.render(dt); else renderer.render(scene, camera);
 }

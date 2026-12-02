@@ -147,16 +147,37 @@ const COMPTEUR = '';
 if (/^https:\/\/[a-z0-9-]+\.goatcounter\.com\/count$/.test(COMPTEUR)) { const s = document.createElement('script'); s.async = true; s.src = 'https://gc.zgo.at/count.js'; s.dataset.goatcounter = COMPTEUR; document.head.append(s); }
 
 /* ---- a level being fetched: a real bar (the big levels weigh tens of megabytes) and the controls to read meanwhile */
-const loadUi = { on: 0, which: '' };
+const loadUi = { on: 0, which: '', tip: 0, tipT: null };
+/* what to know while the city comes: one at a time, a new one every few seconds */
+const LOAD_TIPS = [
+  ['Départ', "Dans le menu, « Choisir sur la carte » : cherchez votre rue et décollez devant chez vous."],
+  ['Course', 'Suivez la flèche orange : elle montre la prochaine porte, même cachée derrière un immeuble.'],
+  ['Crash', 'Après un crash, une touche ou un stick vous fait repartir tout de suite de la dernière porte.'],
+  ['Photo', 'O prend une photo de la vue, signée du nom de la rue ; J filme 12 secondes à la verticale.'],
+  ['Replay', "À l'arrivée, « Revoir le vol » : montage automatique, vue pilote, ou la caméra de votre choix."],
+  ['Style', 'En ville, raser le sol, frôler un mur ou passer sous l’Ombrière rapporte des points de style.'],
+  ['Mistral', 'Par mistral, le vent pousse le drone par rafales : à l’abri des immeubles, c’est plus calme.'],
+  ['Circuit', 'En vol libre, X pose une porte où vous êtes : votre circuit, puis un lien pour défier vos amis.'],
+  ['Vue', 'C passe de la vue FPV à la vue suivie ; R ramène à la dernière porte.'],
+  ['Ciel', 'L change d’heure et de météo en vol : heure dorée, nuit, orage…'],
+];
+function loadTip() {
+  const el = $('ld-tip'); if (!el) return; const [k, t] = LOAD_TIPS[loadUi.tip++ % LOAD_TIPS.length];
+  el.textContent = ''; const b = document.createElement('b'); b.textContent = k; el.append(b, t);
+}
 const mo = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',');
 function loadBegin(title) {
   loadUi.on++; loadUi.which = ''; $('ld-title').textContent = title; $('ld-fill').style.width = '0'; $('ld-bar').classList.add('busy'); $('ld-sub').textContent = 'Connexion…';
-  const k = $('ld-keys'); k.textContent = ''; for (const n of $('keys').children) { if (k.children.length >= 12) break; k.append(n.cloneNode(true)); } $('loading').hidden = false;
+  const k = $('ld-keys'); k.textContent = ''; let rows = 0;                        // the first group of the controls, whole pairs only (a key without its line was left at the end)
+  for (const n of $('keys').children) { if (n.className === 'grp') { if (rows) break; k.append(n.cloneNode(true)); continue; } if (n.tagName === 'DT' && rows >= 6) break; k.append(n.cloneNode(true)); if (n.tagName === 'DD') rows++; }
+  $('ld-keys').hidden = $('ld-h').hidden = LITE || touchAxes.active;                  // on a phone the keys mean nothing: the tips say enough
+  loadUi.tip = Math.floor(Math.random() * LOAD_TIPS.length); loadTip(); clearInterval(loadUi.tipT); loadUi.tipT = setInterval(loadTip, 5200);
+  $('loading').hidden = false;
 }
 function loadBytes(which, got, total) {
   if (!loadUi.on || (loadUi.which && loadUi.which !== which)) return; loadUi.which = which; const known = total > 0 && got <= total;
   $('ld-bar').classList.toggle('busy', !known); if (known) $('ld-fill').style.width = (got / total * 100).toFixed(1) + '%';
-  $('ld-sub').textContent = known ? `${mo(got)} / ${mo(total)} Mo` : `${mo(got)} Mo reçus`;
+  $('ld-sub').textContent = known ? `${Math.round(got / total * 100)} % · ${mo(got)} / ${mo(total)} Mo` : `${mo(got)} Mo reçus`;
 }
 function loadSay(text) { if (!loadUi.on) return; loadUi.which = ''; $('ld-bar').classList.add('busy'); $('ld-sub').textContent = text; }
-function loadEnd() { loadUi.on = Math.max(0, loadUi.on - 1); if (!loadUi.on) $('loading').hidden = true; }
+function loadEnd() { loadUi.on = Math.max(0, loadUi.on - 1); if (!loadUi.on) { $('loading').hidden = true; clearInterval(loadUi.tipT); } }

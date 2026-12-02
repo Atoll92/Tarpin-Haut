@@ -1,7 +1,7 @@
-/* ------------------------------------------------------------------ « Pilote Pro »: a real radio, an acro mode with rates and a PID loop, the drone's tune
+/* ------------------------------------------------------------------ flight settings: a real radio, an acro mode with rates and a PID loop, the quad's tune
    For pilots who fly with a radio (RadioMaster, TBS, DJI… plugged in by USB, seen by the browser as a joystick) and want the sticks to do
-   what they do on a real quad. Off by default: `?pro=1` in the address turns it on for this browser (`?pro=0` off again), then the menu
-   has a button « Pilote Pro » that opens a page of flight settings, and a fourth way of flying, « Acro ».
+   what they do on a real quad. Free for everyone since 2 December 2026: the menu's button « Réglages de vol » opens the page, and the
+   fourth way of flying, « Acro », is in the list of modes. Only the tools of the paid « Passe Pilote Pro » ask for `pro.on` (PRO_PASS below).
    - Radio: which axis of the joystick is which stick. Two presets follow the channel order of EdgeTX/OpenTX radios (AETR, TAER); any other
      radio is assigned by hand, stick after stick (the browser does not say what an axis is). The gas stick does not spring back on most
      radios: its travel is the whole throttle, bottom = motors idle. A sprung gas stick (DJI) is assigned the same way.
@@ -19,7 +19,13 @@ const PRO = { AXES: ['roll', 'pitch', 'yaw'], AXIS_FR: { roll: 'Roulis', pitch: 
   STEPS: [['thr', 'Gaz : manche tout en bas, puis tout en haut'], ['yaw', 'Lacet : manche à fond à droite'], ['pitch', 'Tangage : manche à fond vers l\'avant'], ['roll', 'Roulis : manche à fond à droite']],
   PID: { KP: { roll: 0.9, pitch: 0.9, yaw: 0.35 }, KI: { roll: 0.12, pitch: 0.12, yaw: 0.06 }, KD: 0.02, LIM: { roll: 180, pitch: 180, yaw: 50 }, TAU: 0.02 } };
 const proDefaults = () => ({ radio: 'pad', map: null, dev: '', model: 'bf', bf: { roll: [1.15, 0.7, 0], pitch: [1.15, 0.7, 0], yaw: [1.15, 0.7, 0] }, act: { roll: [70, 670, 0], pitch: [70, 670, 0], yaw: [70, 670, 0] },
-  pid: { roll: [58, 50, 22], pitch: [44, 40, 20], yaw: [70, 45, 0] }, thr: [0, 100, 50, 0], idle: 0.04, angle: 55, tilt: 25, twr: 3.2, drag: 1, wash: 1 });
+  pid: { roll: [58, 50, 22], pitch: [44, 40, 20], yaw: [70, 45, 0] }, thr: [0, 100, 50, 0], idle: 0.04, angle: 55, tilt: 25, twr: 8.8, drag: 1, wash: 1,
+  // the acro model of 45-acro.js (fm 2): the quad, feedforward, TPA, air mode, the pack, real scale, how hard a knock breaks her, turtle by itself
+  fm: 2, quad: '5', ff: { roll: 120, pitch: 125, yaw: 120 }, tpa: [65, 1350], air: 1, batt: 1, reel: 1, solid: 11, turtle: 1,
+  // the camera: field of view across a 16:9 picture, lens, a digital or an analogue picture
+  fov: 126, lens: 'fpv', look: 'hd',
+  // the radio: a sprung gas stick (DJI), the dead band round the centre, axes turned round, switches (46-radio.js)
+  spring: 0, dead: 0.02, inv: { roll: 0, pitch: 0, yaw: 0, thr: 0 }, sw: { arm: null, turtle: null } });
 const pro = { on: false, cfg: proDefaults(), thr: null, radio: false, wiz: null, tiltQ: new THREE.Quaternion(), ui: null, seen: '', profs: {},
   pid: { i: { roll: 0, pitch: 0, yaw: 0 }, m: { roll: 0, pitch: 0, yaw: 0 }, lp: { roll: 0, pitch: 0, yaw: 0 }, n: { roll: 0, pitch: 0, yaw: 0 } } };
 /* a saved value is taken only where it has the shape of the default it replaces */
@@ -30,9 +36,19 @@ function proTake(def, v) {
   if (def && typeof def === 'object') { const o = {}; for (const k of Object.keys(def)) o[k] = proTake(def[k], v ? v[k] : undefined); return o; }
   return def;
 }
+/* ---- what is free and what needs the « Passe Pilote Pro » (decided 2 December 2026)
+   Free for everyone: the acro mode, a USB radio and its assignment, calibration and switches, rates, PID, the throttle curve, the quads,
+   the camera: the whole page of flight settings. The pass (`pro.on`: localStorage `drone-bureau-pro`, `?pro=1` / `?pro=0`) holds the tools
+   only, one key each below; a feature asks `proHas(key)`. Later: strong AI rivals, cosmetics. */
+const PRO_PASS = { export4k: 'Export 4K d\'un replay, image par image', longCircuits: 'Circuits de plus de 12 portes', circuitLibrary: 'Bibliothèque de circuits par niveau' };
+const proHas = (feature) => !!PRO_PASS[feature] && pro.on;
+const proSwOk = (w) => (w && typeof w === 'object' && (w.t === 'b' || w.t === 'a') && Number.isInteger(w.i) && w.i >= 0 && w.i < 64 && Number.isFinite(w.on) ? { t: w.t, i: w.i, on: w.on } : null);
 const proMapOk = (m) => !!m && typeof m === 'object' && ['thr', 'yaw', 'pitch', 'roll'].every((k) => Array.isArray(m[k]) && m[k].length >= 2 && m[k].every((x) => typeof x === 'number' && Number.isFinite(x)));
-(() => { try { const q = new URLSearchParams(location.search).get('pro'); if (q === '1' || q === '0') store.set('drone-bureau-pro', q); pro.on = store.get('drone-bureau-pro') !== '0';
-  const c = JSON.parse(store.get('drone-bureau-pro-reglages') || 'null'); if (c && typeof c === 'object') { pro.cfg = proTake(proDefaults(), c); pro.cfg.map = proMapOk(c.map) ? c.map : null; }
+(() => { try { const q = new URLSearchParams(location.search).get('pro'); if (q === '1' || q === '0') store.set('drone-bureau-pro', q); pro.on = store.get('drone-bureau-pro') === '1';
+  const c = JSON.parse(store.get('drone-bureau-pro-reglages') || 'null'); if (c && typeof c === 'object') { pro.cfg = proTake(proDefaults(), c); pro.cfg.map = proMapOk(c.map) ? c.map : null;
+    pro.cfg.sw = { arm: proSwOk(c.sw && c.sw.arm), turtle: proSwOk(c.sw && c.sw.turtle) };
+    if (c.fm !== 2) { pro.cfg.twr = proDefaults().twr; pro.cfg.fm = 2; } }                       // settings of the first acro model: its thrust ratio meant another thing
+  if (!['5', '3', '65'].includes(pro.cfg.quad)) pro.cfg.quad = '5'; if (!['rect', 'fpv', 'fish'].includes(pro.cfg.lens)) pro.cfg.lens = 'fpv'; if (!['hd', 'dvr'].includes(pro.cfg.look)) pro.cfg.look = 'hd';
   if (!PRO.RADIOS[pro.cfg.radio] || (pro.cfg.radio === 'custom' && !pro.cfg.map)) pro.cfg.radio = 'pad'; if (pro.cfg.model !== 'act') pro.cfg.model = 'bf';
   const p = JSON.parse(store.get('drone-bureau-pro-profils') || 'null'); if (p && typeof p === 'object') for (const k of Object.keys(p).slice(0, 24)) { const v = p[k]; if (v && (v.model === 'bf' || v.model === 'act') && Array.isArray(v.r) && v.r.length === 3 && v.r.every((a) => Array.isArray(a) && a.length === 3 && a.every((x) => Number.isFinite(x)))) pro.profs[k.slice(0, 28)] = v; } } catch { /* defaults */ } })();
 function proSave() { store.set('drone-bureau-pro-reglages', JSON.stringify(pro.cfg)); pro.tiltQ.setFromAxisAngle(_rt.set(1, 0, 0), pro.cfg.tilt * DEG); }
@@ -44,14 +60,21 @@ function proRate(x, axis) { const C = pro.cfg; return C.model === 'act' ? proAct
 /* the throttle curve: the stick's travel 0..1 -> the share of the thrust asked for (start, end, middle and expo as in Betaflight) */
 function proThr(t) { const [s, e, mid, ex] = pro.cfg.thr, m = clamp(mid / 100, 0.01, 0.99), x = ex / 100, d = t - m, y = d > 0 ? 1 - m : m, c = m + d * (1 - x + x * d * d / (y * y)); return clamp((s + (e - s) * c) / 100, 0, 1); }
 /* the radio to read: the one the sticks were assigned on when it is plugged in, otherwise the first device with four axes */
-function proPads() { try { return Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter((g) => g && g.connected); } catch { return []; } }
-function proPad() { const L = proPads().filter((g) => g.axes.length >= 4); return (pro.on && pro.cfg.dev && L.find((g) => g.id === pro.cfg.dev)) || L.find((g) => g.mapping !== 'standard' && pro.on && pro.cfg.radio !== 'pad') || L[0] || null; }
+function proPads() { let L = []; try { L = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter((g) => g && g.connected); } catch { /* blocked in a frame */ } return typeof radioExtra === 'function' ? L.concat(radioExtra()) : L; }
+/* with several devices plugged in (a radio, a pad, a 3D mouse, a virtual device), the one that moved last is the one in the hands */
+const proAct = new Map();
+function proPad() { const L = proPads().filter((g) => g.axes.length >= 4); if (!L.length) return null;
+  const now = performance.now(); for (const g of L) { const k = g.index + '|' + g.id, prev = proAct.get(k), a = Array.from(g.axes); if (!prev) proAct.set(k, { a, t: 0 }); else { if (a.some((v, i) => Math.abs(v - (prev.a[i] ?? v)) > 0.08)) { prev.t = now; prev.a = a; } } }
+  const last = L.slice().sort((x, y) => (proAct.get(y.index + '|' + y.id)?.t || 0) - (proAct.get(x.index + '|' + x.id)?.t || 0))[0];
+  return (pro.cfg.dev && L.find((g) => g.id === pro.cfg.dev)) || L.find((g) => g.mapping !== 'standard' && pro.cfg.radio !== 'pad' && proAct.get(g.index + '|' + g.id)?.t) || (proAct.get(last.index + '|' + last.id)?.t ? last : null) || L.find((g) => g.mapping !== 'standard' && pro.cfg.radio !== 'pad') || L[0]; }
 /* the four sticks read from a radio: null when the radio is a plain game pad, or not there */
 function proRadio(gp) {
-  if (!pro.on || pro.cfg.radio === 'pad') return null; const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio][1]; if (!M) return null;
-  const A = gp.axes, get = (k) => { const m = M[k]; if (!m || m[0] >= A.length) return null; const lo = m[2] ?? -1, hi = m[3] ?? 1, v = clamp((A[m[0]] - (lo + hi) / 2) / Math.max(0.05, (hi - lo) / 2), -1, 1) * m[1]; return v; };
+  if (pro.cfg.radio === 'pad') return null; const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio][1]; if (!M) return null;
+  // each axis: [index, sign, low end, high end, centre]; the centre (where the stick rests) may sit off the middle of the travel
+  const A = gp.axes, C = pro.cfg, get = (k) => { const m = M[k]; if (!m || m[0] >= A.length) return null; const lo = m[2] ?? -1, hi = m[3] ?? 1, mid = k !== 'thr' && Number.isFinite(m[4]) ? clamp(m[4], lo + 0.05, hi - 0.05) : (lo + hi) / 2, x = A[m[0]];
+    const v = clamp(x >= mid ? (x - mid) / Math.max(0.05, hi - mid) : (x - mid) / Math.max(0.05, mid - lo), -1, 1) * m[1]; return C.inv[k] ? -v : v; };
   const t = get('thr'), y = get('yaw'), p = get('pitch'), r = get('roll'); if (t === null || y === null || p === null || r === null) return null;
-  const c = (v) => (Math.abs(v) < 0.02 ? 0 : v); return { thr: (t + 1) / 2, yaw: c(y), pitch: c(p), roll: c(r) };
+  const db = clamp(C.dead, 0, 0.2), c = (v) => (Math.abs(v) <= db ? 0 : Math.sign(v) * (Math.abs(v) - db) / (1 - db)); return { thr: (t + 1) / 2, yaw: c(y), pitch: c(p), roll: c(r) };
 }
 /* the rate loop: for each axis the gap between the rate asked for and the rate she has becomes a torque (P), with what the gap has
    added up to (I, held back while the stick moves) and against her own angular acceleration (D); the motors follow with a lag and a limit.
@@ -71,27 +94,17 @@ function proPid(dt, sp) {
   }
   d.pr = w.pitch; d.rr = w.roll; d.yawRate = w.yaw;
 }
-function proPidReset() { const S = pro.pid; for (const a of PRO.AXES) S.i[a] = S.m[a] = S.lp[a] = S.n[a] = 0; }
-/* acro: body rates from the sticks through the rate loop, attitude kept as a quaternion, thrust straight from the gas */
-function flyAcro(dt) {
-  const d = drone, C = pro.cfg, air = d.grounded && d.thrust < G * 0.9 ? 0.15 : 1;
-  _up.set(0, 1, 0).applyQuaternion(d.quat);
-  if (d.landed) { d.quat.slerp(_q.setFromEuler(_e.set(0, d.yaw, 0)), 1 - Math.exp(-8 * dt)); d.pr = d.rr = 0; d.yawRate = damp(d.yawRate, -proRate(input.yaw, 'yaw') * DEG, 12, dt); proPidReset(); d.quat.multiply(_q.setFromEuler(_e.set(0, d.yawRate * dt, 0))).normalize(); }      // on the ground she sits level, ready to leave
-  else { proPid(dt, { pitch: -proRate(input.pitch, 'pitch') * DEG * air, roll: -proRate(input.roll, 'roll') * DEG * air, yaw: -proRate(input.yaw, 'yaw') * DEG }); d.quat.multiply(_q.setFromEuler(_e.set(d.pr * dt, d.yawRate * dt, d.rr * dt))).normalize(); }
-  _e.setFromQuaternion(d.quat, 'YXZ'); d.pitch = _e.x; d.yaw = _e.y; d.roll = _e.z; _up.set(0, 1, 0).applyQuaternion(d.quat);
-  // a radio gives the whole travel of its gas stick, through the throttle curve; keys, pads and touch sticks spring back to the middle, which is made the hover
-  const radio = pro.radio && pro.thr !== null, it = input.throttle, t = radio ? C.idle + (1 - C.idle) * proThr(pro.thr) : clamp(it >= 0 ? (1 + (C.twr - 1) * it) / C.twr : (1 + it) / C.twr, 0, 1);
-  d.thrust = damp(d.thrust, d.landed && (radio ? pro.thr < 0.04 : it < 0.08) ? 0 : G * C.twr * t, 24, dt);
-  const sp = d.vel.length(); d.vel.addScaledVector(_up, d.thrust * dt); d.vel.y -= G * dt; d.vel.addScaledVector(d.vel, -(0.3 + 0.1 * sp) * C.drag * dt);
-}
+function proPidReset() { const S = pro.pid; for (const a of PRO.AXES) S.i[a] = S.m[a] = S.lp[a] = S.n[a] = 0; if (typeof acroReset === 'function') acroReset(); }
+/* acro: the quad of 45-acro.js (motors, mixer, Betaflight's rate loop, the air, the pack) */
+function flyAcro(dt) { acroFly(dt); }
 const proRaw = () => settings.mode === 'manual' || settings.mode === 'acro';                      // the two ways of flying where nothing levels or aims for the pilot
-const proAngle = () => (pro.on ? pro.cfg.angle * DEG : 0.86);                                     // how far the manual mode lets her lean
+const proAngle = () => pro.cfg.angle * DEG;                                     // how far the manual mode lets her lean
 
 /* ---- a radio plugged in: said at once, so that a pilot knows the browser has seen it (it shows a device only once a stick has moved) */
 const proShort = (id) => String(id || 'sans nom').replace(/\s*\((STANDARD GAMEPAD )?Vendor:.*$/i, '').slice(0, 38) || 'sans nom';
 window.addEventListener('gamepadconnected', (e) => {
   const g = e.gamepad, radio = g.mapping !== 'standard' && g.axes.length >= 4; pro.seen = g.id;
-  if (pro.on && radio && (pro.cfg.radio === 'pad' || (pro.cfg.radio === 'custom' && pro.cfg.dev && pro.cfg.dev !== g.id))) toast(`Radio vue : ${proShort(g.id)} · menu, « Pilote Pro », « Assigner les manches »`);
+  if (radio && (pro.cfg.radio === 'pad' || (pro.cfg.radio === 'custom' && pro.cfg.dev && pro.cfg.dev !== g.id))) toast(`Radio vue : ${proShort(g.id)} · menu, « Réglages de vol », « Assigner les manches »`);
   else toast(`${radio ? 'Radio' : 'Manette'} vue : ${proShort(g.id)}`);
   proUi();
 });
@@ -112,7 +125,7 @@ function proWizard() {
     const atEnd = best >= 0 && (W.hi[best] - A[best] < 0.12 || A[best] - W.lo[best] < 0.12), ok = key === 'thr' ? span > 1.2 && atEnd : span > 0.6; W.hold = best >= 0 && ok ? W.hold + h : 0;
     if (W.hold >= 0.5) {
       if (key === 'thr') W.map.thr = [best, W.hi[best] - A[best] < A[best] - W.lo[best] ? 1 : -1, +W.lo[best].toFixed(3), +W.hi[best].toFixed(3)];
-      else { const s = Math.sign(A[best] - W.base[best]) || 1, half = Math.abs(A[best] - W.base[best]); W.map[key] = [best, s, +(W.base[best] - half).toFixed(3), +(W.base[best] + half).toFixed(3)]; }
+      else { const s = Math.sign(A[best] - W.base[best]) || 1, half = Math.abs(A[best] - W.base[best]); W.map[key] = [best, s, +(W.base[best] - half).toFixed(3), +(W.base[best] + half).toFixed(3), +W.base[best].toFixed(3)]; }
       W.i++; W.hold = 0; W.rest = 1.2;
       if (W.i >= PRO.STEPS.length) { clearInterval(W.timer); pro.cfg.map = W.map; pro.cfg.dev = W.dev; pro.cfg.radio = 'custom'; pro.wiz = null; proSave(); toast('Radio assignée : essayez les manches, les barres doivent suivre'); } }
     proUi();
@@ -120,7 +133,7 @@ function proWizard() {
   proUi();
 }
 
-/* ---- the page of flight settings (the button « Pilote Pro » of the menu): one card per subject, numbers typed or stepped */
+/* ---- the page of flight settings (the button « Réglages de vol » of the menu): one card per subject, numbers typed or stepped */
 function proBuild() {
   const B = $('pro-body'), U = pro.ui = { sync: [], max: {} }, C = () => pro.cfg, el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props || {}); e.append(...kids); return e; };
   const sel = (id, opts) => { const s = el('select', { id }); for (const [v, t] of opts) s.append(el('option', { value: v, textContent: t })); return s; };
@@ -149,20 +162,35 @@ function proBuild() {
   U.psave = btn('Sauvegarder le profil', () => { const name = U.pname.value.trim().slice(0, 28); if (!name) { U.pname.focus(); toast('Donnez un nom au profil'); return; } if (!pro.profs[name] && Object.keys(pro.profs).length >= 24) { toast('24 profils au plus : supprimez-en un'); return; } const m = C().model; pro.profs[name] = { model: m, r: PRO.AXES.map((a) => C()[m][a].slice()) }; keepProfs(); U.profs(); U.prof.value = 'u:' + name; U.pdel.disabled = false; U.pname.value = ''; toast(`Profil « ${name} » gardé`); });
   U.pdel = btn('Supprimer le profil', () => { const v = U.prof.value; if (!v.startsWith('u:')) return; delete pro.profs[v.slice(2)]; keepProfs(); U.profs(); });
   U.prof.addEventListener('change', () => { U.pdel.disabled = !U.prof.value.startsWith('u:'); }); U.profs();
-  // the rate loop
-  const pid = el('div', { className: 'pro-grid g4' }, el('span'), ...head('P', 'I', 'D'));
-  for (const a of PRO.AXES) pid.append(el('span', { textContent: PRO.AXIS_FR[a] }), ...[0, 1, 2].map((k) => num(`${PRO.AXIS_FR[a]} · ${'PID'[k]}`, 0, 250, 1, () => C().pid[a][k], (v) => { C().pid[a][k] = Math.round(v); })));
+  // the rate loop: P, I, D and feedforward per axis, TPA
+  const pid = el('div', { className: 'pro-grid g5' }, el('span'), ...head('P', 'I', 'D', 'F'));
+  for (const a of PRO.AXES) pid.append(el('span', { textContent: PRO.AXIS_FR[a] }), ...[0, 1, 2].map((k) => num(`${PRO.AXIS_FR[a]} · ${'PID'[k]}`, 0, 250, 1, () => C().pid[a][k], (v) => { C().pid[a][k] = Math.round(v); })), num(`${PRO.AXIS_FR[a]} · F`, 0, 500, 1, () => C().ff[a], (v) => { C().ff[a] = Math.round(v); }));
+  const tpa = el('div', { className: 'pro-grid g4' }, el('b', { textContent: 'TPA %' }), num('TPA, part du D retirée à plein gaz', 0, 100, 1, () => C().tpa[0], (v) => { C().tpa[0] = Math.round(v); }), el('b', { textContent: 'Seuil gaz' }), num('TPA, seuil des gaz', 1000, 2000, 10, () => C().tpa[1], (v) => { C().tpa[1] = Math.round(v); }));
+  // small helpers of the new cards: a box to tick, a list to choose from
+  const chk = (label, get, set, title) => { const i = el('input', { type: 'checkbox', checked: !!get() }); i.addEventListener('change', () => { set(i.checked ? 1 : 0); proSave(); proUi(); }); U.sync.push(() => { i.checked = !!get(); }); return el('label', { className: 'pro-chk', title: title || '' }, i, el('span', { textContent: label })); };
+  const pick = (label, opts, get, set) => { const s = sel('', opts); s.value = get(); s.addEventListener('change', () => { set(s.value); proSave(); proUi(); }); U.sync.push(() => { s.value = get(); }); return el('label', { className: 'pro-row' }, el('span', { textContent: label }), s); };
+  // the quad: which one, and what can be changed of it
+  U.hover = el('p', { className: 'pro-note pro-live' });
+  const quad = pick('Quad', Object.entries(ACRO.QUADS).map(([k, q]) => [k, q.name]), () => C().quad, (v) => { C().quad = v; C().twr = ACRO.QUADS[v].twr; acroNewPack(); toast(`${ACRO.QUADS[v].name} : poussée ${ACRO.QUADS[v].twr} × son poids`); });
+  // the radio: its travels, its switches, a DJI radio over USB, what the computer says of a device
+  const radioBtns = el('div', { className: 'circ-btns' }, U.assign, btn('Calibrer les courses…', () => radioCalibrate()), btn('Interrupteurs…', () => radioSwitches()), btn('DJI RC-N1 / RC231 (USB)…', () => radioDji()), btn('Diagnostic USB…', () => radioHid()));
+  const inv = el('div', { className: 'pro-chks' }, el('span', { textContent: 'Inverser :' }), ...['thr', 'yaw', 'pitch', 'roll'].map((k) => chk({ thr: 'Gaz', yaw: 'Lacet', pitch: 'Tangage', roll: 'Roulis' }[k], () => C().inv[k], (v) => { C().inv[k] = v; })));
+  U.sw = el('p', { className: 'pro-live' }); U.hid = el('p', { className: 'pro-live', hidden: true });
   // gas
   const TH = ['Début', 'Fin', 'Mid', 'Expo'], gas = el('div', { className: 'pro-grid g4' }, ...TH.flatMap((n, k) => [el('b', { textContent: n }), num('Gaz · ' + n, 0, 100, 1, () => C().thr[k], (v) => { C().thr[k] = Math.round(v); })]));
   U.gcurve = el('canvas', { width: 300, height: 130, className: 'pro-curve' });
-  U.reset = btn('Paramètres par défaut', () => { const keep = { radio: C().radio, map: C().map, dev: C().dev }; pro.cfg = Object.assign(proDefaults(), keep); proSave(); rates(); proUi(); toast('Rates, PID, gaz et drone remis aux valeurs par défaut'); });
+  U.reset = btn('Paramètres par défaut', () => { const keep = { radio: C().radio, map: C().map, dev: C().dev, sw: C().sw, inv: C().inv, spring: C().spring, dead: C().dead }; pro.cfg = Object.assign(proDefaults(), keep); proSave(); rates(); proUi(); toast('Rates, PID, gaz et drone remis aux valeurs par défaut'); });
   U.close = btn('Fermer', proClose);
   B.append(
-    card('Radio', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Type' }), U.radio), el('div', { className: 'circ-btns' }, U.assign), U.step, U.sticks, U.live),
-    card('Drone (mode Acro)', '', slide('Caméra FPV, inclinaison', 0, 60, 1, () => C().tilt, (v) => { C().tilt = v; }, '°'), slide('Poussée pour le poids', 1.8, 8, 0.1, () => C().twr, (v) => { C().twr = v; }, ' ×'), slide('Traînée', 0.4, 1.6, 0.05, () => C().drag, (v) => { C().drag = v; }, ' ×'), slide('Turbulences en descente', 0, 2, 0.1, () => C().wash, (v) => { C().wash = v; }, ' ×')),
+    card('Radio', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Type' }), U.radio), radioBtns, U.step, U.sticks, U.live, U.sw, U.hid,
+      el('div', { className: 'pro-chks' }, chk('Gaz à ressort (revient au centre : DJI…)', () => C().spring, (v) => { C().spring = v; }, 'Le centre du manche de gaz tient le quad en l\'air, comme au clavier'), el('label', { className: 'pro-chk' }, el('span', { textContent: 'Zone morte' }), num('Zone morte des manches', 0, 0.2, 0.01, () => C().dead, (v) => { C().dead = v; }))), inv),
+    card('Quad (mode Acro)', '', quad, U.hover, slide('Poussée pour le poids', 1.5, 14, 0.1, () => C().twr, (v) => { C().twr = v; }, ' ×'), slide('Traînée', 0.4, 1.6, 0.05, () => C().drag, (v) => { C().drag = v; }, ' ×'), slide('Turbulences en descente', 0, 2, 0.1, () => C().wash, (v) => { C().wash = v; }, ' ×'), slide('Résiste aux chocs jusqu\'à', 4, 30, 1, () => C().solid, (v) => { C().solid = v; }, ' m/s'),
+      el('div', { className: 'pro-chks' }, chk('Échelle réelle', () => C().reel, (v) => { C().reel = v; }, 'La ville est à 1:4 : en acro, le quad y vole en mètres réels (gravité, poussée, traînée)'), chk('Air mode', () => C().air, (v) => { C().air = v; }, 'Toute l\'autorité des moteurs gardée à gaz coupés'), chk('Batterie (chute de tension)', () => C().batt, (v) => { C().batt = v; acroNewPack(); }), chk('Turtle sans interrupteur', () => C().turtle, (v) => { C().turtle = v; }, 'Sur le dos au sol : le manche de roulis ou de tangage la retourne'))),
+    card('Caméra FPV', '', slide('Inclinaison', 0, 60, 1, () => C().tilt, (v) => { C().tilt = v; }, '°'), slide('Champ de vision (16:9)', 80, 160, 1, () => C().fov, (v) => { C().fov = v; }, '°'),
+      pick('Objectif', [['rect', 'Rectiligne'], ['fpv', 'Grand-angle FPV'], ['fish', 'Fisheye']], () => C().lens, (v) => { C().lens = v; }), pick('Image', [['hd', 'Numérique HD'], ['dvr', 'Analogique (DVR)']], () => C().look, (v) => { C().look = v; })),
     card('Rates', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Modèle sélectionné' }), U.model), U.rates, U.curve),
     card('Profils de rates', '', U.prof, el('div', { className: 'circ-btns' }, U.papply), U.pname, el('div', { className: 'circ-btns' }, U.psave, U.pdel)),
-    card('PID', '', pid, el('p', { className: 'pro-note', textContent: 'Une boucle de vitesse par axe. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre les turbulences.' })),
+    card('PID', '', pid, tpa, el('p', { className: 'pro-note', textContent: 'La boucle de Betaflight, mêmes échelles. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre le vent et les turbulences ; F donne d\'avance le couple que demande le manche. TPA retire du D à plein gaz.' })),
     card('Mode stabilisé (Manuel)', '', el('label', { className: 'pro-row' }, el('span', { textContent: 'Angle limite' }), num('Angle limite', 20, 80, 1, () => C().angle, (v) => { C().angle = Math.round(v); }), el('output', { textContent: '°' }))),
     card('Gaz', '', gas, U.gcurve, el('label', { className: 'pro-row' }, el('span', { textContent: 'Ralenti des moteurs en vol' }), num('Ralenti des moteurs', 0, 0.2, 0.01, () => C().idle, (v) => { C().idle = v; }), el('output'))),
   );
@@ -176,6 +204,7 @@ function proDraw() {
     x.strokeStyle = ink; x.lineWidth = 1; x.beginPath(); x.moveTo(W / 2 + 0.5, 0); x.lineTo(W / 2 + 0.5, H); x.moveTo(0, H / 2 + 0.5); x.lineTo(W, H / 2 + 0.5); x.stroke(); x.font = '11px ui-monospace, monospace'; x.fillStyle = 'rgba(243,239,228,.75)'; x.textAlign = 'right'; x.fillText(`${Math.round(top)} deg/s`, W / 2 - 5, 12);
     PRO.AXES.forEach((a, k) => { x.strokeStyle = PRO.AXIS_COL[a]; x.lineWidth = 2; x.globalAlpha = 0.9; x.beginPath(); for (let i = 0; i <= 80; i++) { const s = i / 40 - 1, y = H / 2 - proRate(s, a) / top * (H / 2 - 6) + (k - 1) * 0.8; i ? x.lineTo(i / 80 * (W - 4) + 2, y) : x.moveTo(2, y); } x.stroke(); }); x.globalAlpha = 1;
     for (const a of PRO.AXES) if (U.max[a]) U.max[a].textContent = String(Math.round(Math.abs(proRate(1, a)))); }
+  if (U.hover) { const Q = acroQuad(), C = pro.cfg; U.hover.textContent = `${Math.round(Q.m * 1000)} g · ${(C.twr * Q.m * G / 4 / G * 1000).toFixed(0)} g de poussée par moteur · vol stationnaire vers ${Math.round(acroHover() * 100)} % de gaz · ${Q.cells}S ${Q.mah} mAh`; }
   { const c = U.gcurve, x = c.getContext('2d'), W = c.width, H = c.height; x.clearRect(0, 0, W, H); x.strokeStyle = ink; x.lineWidth = 1; x.strokeRect(0.5, 0.5, W - 1, H - 1); x.beginPath(); x.moveTo(W / 2 + 0.5, 0); x.lineTo(W / 2 + 0.5, H); x.moveTo(0, H / 2 + 0.5); x.lineTo(W, H / 2 + 0.5); x.stroke();
     x.strokeStyle = '#ff7a1a'; x.lineWidth = 2; x.beginPath(); for (let i = 0; i <= 60; i++) { const y = H - 3 - proThr(i / 60) * (H - 6); i ? x.lineTo(i / 60 * (W - 4) + 2, y) : x.moveTo(2, y); } x.stroke(); }
 }
@@ -190,14 +219,14 @@ function proLive() {
   const line = (g) => `${proShort(g.id)} · ${g.axes.length} axes, ${g.buttons.length} boutons` + (g.axes.length < 4 ? ' (pas assez d\'axes pour une radio)' : '');
   let t = all.map(line).join('  |  ');
   if (gp) { t += ` · axes ${Array.from(gp.axes, (v, i) => `${i}:${v >= 0 ? '+' : ''}${v.toFixed(2)}`).join(' ')}`; t += R ? ` · gaz ${Math.round(R.thr * 100)} %` : pro.cfg.radio === 'pad' ? (gp.mapping !== 'standard' ? ' · pas encore assignée : « Assigner les manches »' : ' · lue comme une manette de jeu') : ' · pas assez d\'axes pour ce réglage'; }
-  U.live.textContent = t;
+  U.live.textContent = t; if (U.sw) U.sw.textContent = radioSwLine();
 }
-function proOpen() { if (!pro.on) return; $('proset').hidden = false; proUi(); pro.ui.close.focus?.(); $('proset').scrollTop = 0; }
+function proOpen() { $('proset').hidden = false; proUi(); pro.ui.close.focus?.(); $('proset').scrollTop = 0; }
 function proClose() { if (pro.wiz) proWizard(); $('proset').hidden = true; $('btn-pro').focus?.(); }
 function proUi() {
-  $('btn-pro').hidden = !pro.on; $('mode-acro').hidden = !pro.on; $('rp-4k').hidden = !pro.on; if (!pro.on || $('proset').hidden) return; if (!pro.ui) proBuild(); const U = pro.ui, W = pro.wiz;
+  $('btn-pro').hidden = false; $('mode-acro').hidden = false; $('rp-4k').hidden = !proHas('export4k'); if ($('proset').hidden) return; if (!pro.ui) proBuild(); const U = pro.ui, W = pro.wiz;
   U.radio.value = pro.cfg.radio; U.model.value = pro.cfg.model; U.sync.forEach((f) => f()); U.rs.forEach((f) => f()); U.assign.textContent = W ? 'Annuler l\'assignation' : 'Assigner les manches…';
-  U.step.hidden = !W; if (W) U.step.textContent = W.rest > 0 ? `${W.i} sur 4 · relâchez les manches…` : `${W.i + 1} sur 4 · ${PRO.STEPS[W.i][1]}, et tenez-le une demi-seconde`;
+  const RW = typeof radioWizText === 'function' ? radioWizText() : ''; U.step.hidden = !W && !RW; if (RW) U.step.textContent = RW; if (W) U.step.textContent = W.rest > 0 ? `${W.i} sur 4 · relâchez les manches…` : `${W.i + 1} sur 4 · ${PRO.STEPS[W.i][1]}, et tenez-le une demi-seconde`;
   proDraw();
 }
 $('btn-pro').addEventListener('click', proOpen);
@@ -463,6 +492,7 @@ function proDrawPilotHud(g, W, H) {
 }
 async function proExport(opt = {}) {
   if (pro.exp) { pro.exp.stop = true; return null; }
+  if (!proHas('export4k')) return null;
   if (game.state !== 'replay') return null;
   if (!window.VideoEncoder || !window.VideoFrame) { toast('Ce navigateur ne sait pas encoder un film image par image : il faut Chrome ou Edge sur ordinateur'); return null; }
   const fps = opt.fps || 30, sizes = opt.w ? [[opt.w, opt.h]] : [[3840, 2160], [2560, 1440], [1920, 1080]]; let cfg = null;

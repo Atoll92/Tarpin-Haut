@@ -1518,6 +1518,7 @@ function updateDrone(dt) {
       if (floorish && d.airT > 0.34) { trottLand(d.airT, impact); d.airT = 0; }
       return;
     }
+    if (settings.mode === 'acro') { acroHit(n, vn); return; }                                // acro: bounces, tumbles and breaks by the metre (45-acro.js)
     d.vel.addScaledVector(n, -(1 + (floorish && impact < 2.2 ? 0 : 0.3)) * vn);
     _t.copy(d.vel).addScaledVector(n, -d.vel.dot(n)); d.vel.addScaledVector(_t, -0.12);
     if (impact > 5.0) { crashDrone(); return; }
@@ -1870,7 +1871,18 @@ function setQuality(q, manual) {
   }
   if (world.city && typeof cityShadowBox === 'function') { setShadowBox(cityShadowBox()); cityRangeApply(); }
   syncFx(); resize(); fx.acc = 0; fx.frames = 0; if (amb.on && world.city) applyAmbiance(false);
-  const el = $('btn-quality'); if (el) el.textContent = `Qualité : ${fx.auto ? 'auto (' + QUALITY_LABEL[q] + ')' : QUALITY_LABEL[q]}`;
+  qualityUi();
+}
+/* the buttons « Qualité d'image » of the settings: Auto (it says which level it chose), Ultra (desktop build only), Haute, Moyenne, Basse */
+function qualityUi() {
+  const cur = fx.auto ? 'auto' : fx.quality;
+  for (const k of ['auto', 'ultra', 'high', 'medium', 'low']) { const b = $('q-' + k); if (b) b.setAttribute('aria-pressed', String(k === cur)); }
+  const a = $('q-auto'); if (a && a.lastElementChild) a.lastElementChild.textContent = fx.auto ? `Ici : ${QUALITY_LABEL[fx.quality]}` : "S'adapte à l'appareil";
+}
+function setQualityChoice(nx) {
+  fx.trial = null; fx.hold = false; fx.drs = 1; store.set('drone-bureau-qualite', nx);
+  if (nx === 'auto') setQuality(qualityAuto(), false); else setQuality(nx, true);
+  toast(`Qualité d'image : ${nx === 'auto' ? 'automatique (' + QUALITY_LABEL[fx.quality] + ')' : QUALITY_LABEL[nx]}`);
 }
 function syncFx() { const Q = QUALITY[fx.quality];
   if (fx.gtao) { fx.gtao.enabled = !IS_SOFTWARE_GL && Q.ao && !world.isScan && (!world.city || !!Q.cityAo);
@@ -1889,11 +1901,7 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 function qualityAuto() { return DESKTOP && !IS_SOFTWARE_GL ? 'ultra' : LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high'; }
-function cycleQuality() {
-  fx.trial = null; fx.hold = false; fx.drs = 1; const order = DESKTOP ? ['auto', 'ultra', 'high', 'medium', 'low'] : ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
-  store.set('drone-bureau-qualite', nx);
-  if (nx === 'auto') setQuality(qualityAuto(), false); else setQuality(nx, true);
-}
+function cycleQuality() { const order = DESKTOP ? ['auto', 'ultra', 'high', 'medium', 'low'] : ['auto', 'high', 'medium', 'low']; setQualityChoice(order[(order.indexOf(fx.auto ? 'auto' : fx.quality) + 1) % order.length]); }
 /* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
   if (!fx.auto || IS_SOFTWARE_GL || rawDt > 0.25 || document.visibilityState !== 'visible' || game.state !== 'play') return;
@@ -1934,6 +1942,7 @@ function renderFrame(dt, now) {
   u.uCA.value = reduceMotion ? 0.0005 : 0.0009 + fx.speed * 0.0022;
   u.uLetter.value = fx.letter; u.uDanger.value = fx.danger; u.uFade.value = fx.fade; u.uTime.value = now * 0.001;
   u.uGrain.value = fpv ? 0.034 : 0.024; u.uVig.value = (fpv ? 0.34 : 0.24) + fx.speed * 0.12;
+  if (typeof acroLens === 'function') acroLens(u, fpv);                                          // acro: its own lens and picture (45-acro.js)
   if (fx.composer) fx.composer.render(dt); else renderer.render(scene, camera);
 }
 
@@ -2454,45 +2463,57 @@ function roofTiles(mat, span) {
    also lies under the land that the far relief does not reach: there it keeps that pale blue, a plain in the haze (`land`, seaLand).
    Near its rim it takes the colour the sky has just under the horizon (the sky's own uniforms: `sky`): the rim is never seen as a
    line, from any height. col: the water's colour, sRGB 0..255; R: the disc's radius. */
-function seaMaterial(col, R, sky, land) {
+/* The waves both seas share (the open sea's disc and the water of a district's own photograph): eight trains of waves in directions
+   about a golden angle apart, from a swell of 48 m to a chop of 3 m, over a slow warp, each faster the longer it is (deep water: c = sqrt(g / k)); the short
+   ones fade out where a pixel covers a good part of their length (pw: the pixel's size in metres, from fwidth) before they can shimmer. Returns the slope (dh/dx, dh/dz) at p, metres. A few cosines a
+   pixel, no texture. */
+const SEA_WAVES = `vec2 seaSlope(vec2 p, float t, float w, float pw) {
+  vec2 s = vec2(0.0); float k = 0.13, a = 0.42 + 0.6 * w;
+  p += 4.0 * vec2(sin(p.y * 0.021 + t * 0.05), sin(p.x * 0.017 - t * 0.04));                // a slow warp: no train runs straight for long
+  for (int i = 0; i < 8; i++) { float ang = float(i) * 2.39996 + 0.7 + 0.35 * sin(float(i) * 7.1); vec2 d = vec2(cos(ang), sin(ang));
+    float f = exp(-k * k * pw * pw * 0.5); s += d * cos(dot(d, p) * k + t * sqrt(9.8 * k) + float(i) * 1.7) * a * k * f; k *= 1.5; a *= 0.7; }
+  return s; }
+float seaCrest(vec2 p, float t) { return sin(p.x * 0.31 + t * 0.9) * sin(p.y * 0.27 - t * 0.7) * sin((p.x + p.y) * 0.53 + t * 1.3); }`;
+function seaMaterial(col, R, sky, land, S = 4) {
   const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(col[0] / 255, col[1] / 255, col[2] / 255, THREE.SRGBColorSpace), roughness: 0.34, metalness: 0.08 }), U = sky.uniforms;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uSeaR: { value: R }, uSeaLand: { value: land }, uSeaPlain: { value: new THREE.Color(0x56708a) }, uSun: U.uSun, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uDisc: U.uDisc, uTime: amb.uni.uTime, uWind: amb.uni.uWind });
+    Object.assign(sh.uniforms, { uSeaR: { value: R }, uSeaLand: { value: land }, uSeaPlain: { value: new THREE.Color(0x56708a) }, uSun: U.uSun, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uDisc: U.uDisc, uTime: amb.uni.uTime, uWind: amb.uni.uWind, uSeaS: { value: S } });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSeaW; varying vec2 vSeaL;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeaW = (modelMatrix * vec4(position, 1.0)).xyz; vSeaL = position.xy;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uSeaLand; uniform float uSeaR, uDisc, uTime, uWind; uniform vec3 uSeaPlain, uSun, uSunCol, uHorizon, uZenith; varying vec3 vSeaW; varying vec2 vSeaL; float gSeaLand = 0.0;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uSeaLand; uniform float uSeaR, uDisc, uTime, uWind, uSeaS; uniform vec3 uSeaPlain, uSun, uSunCol, uHorizon, uZenith; varying vec3 vSeaW; varying vec2 vSeaL; float gSeaLand = 0.0;\n' + SEA_WAVES)
       .replace('#include <map_fragment>', `#include <map_fragment>
       gSeaLand = texture2D(uSeaLand, vSeaL / (2.0 * uSeaR) + 0.5).r;
       vec3 deepMed = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.76, 0.96, 1.12), 0.45);
       diffuseColor.rgb = mix(deepMed, uSeaPlain, gSeaLand);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.22 + 0.14 * uWind, 0.72, gSeaLand);')
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
-      { vec3 viewVec = vSeaW - cameraPosition; float vDist = length(viewVec); vec3 d = viewVec / max(vDist, 1e-4);
+      { vec3 viewVec = vSeaW - cameraPosition; float vDist = length(viewVec); vec3 d = viewVec / max(vDist, 1e-4); vec2 wp = vSeaW.xz * uSeaS; float pw = length(fwidth(wp));
         float seaMask = 1.0 - gSeaLand;
         if (seaMask > 0.01) {
-          float wScale = 0.24 + 0.12 * uWind;
-          vec2 wp = vSeaW.xz * 0.42;
-          float t1 = uTime * (1.1 + 0.6 * uWind);
-          float wx = sin(wp.x * 1.7 + t1) * 0.45 + sin(wp.y * 2.9 - t1 * 1.3 + wp.x * 0.9) * 0.35 + sin(wp.x * 5.7 - wp.y * 4.3 + t1 * 2.1) * 0.20;
-          float wz = cos(wp.y * 1.9 + t1 * 0.9) * 0.45 + cos(wp.x * 3.1 + t1 * 1.2 - wp.y * 0.8) * 0.35 + cos(wp.y * 5.3 + wp.x * 4.1 - t1 * 1.9) * 0.20;
           float dampFar = 1.0 / (1.0 + vDist * 0.0018);
-          vec3 N = normalize(vec3(wx * 0.055 * wScale * dampFar, 1.0, wz * 0.055 * wScale * dampFar));
+          vec2 sl = seaSlope(wp, uTime, uWind, pw);
+          vec3 N = normalize(vec3(-sl.x, 1.0, -sl.y));
           vec3 V = -d;
           float ndv = clamp(dot(N, V), 0.0, 1.0);
-          float fres = 0.04 + 0.96 * pow(1.0 - ndv, 4.2);
-          vec3 skyRef = mix(uZenith * 0.95, uHorizon * 1.08, pow(1.0 - ndv, 1.6));
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, skyRef, fres * 0.52 * seaMask);
+          float fres = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
+          vec3 Rf = reflect(d, N); float up = clamp(Rf.y, 0.0, 1.0);
+          vec3 skyRef = mix(uHorizon * 1.05, uZenith * 0.95, pow(up, 0.55));                       // the sky the wave's face mirrors
+          float sss = clamp(dot(normalize(vec3(sl.x, 0.0, sl.y) + 1e-4), -normalize(vec3(uSun.x, 0.0, uSun.z))), 0.0, 1.0) * length(sl) * 3.0;
+          gl_FragColor.rgb += vec3(0.02, 0.09, 0.085) * sss * uDisc * seaMask * dampFar;            // light through the backs of the waves, a green-blue
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, skyRef, fres * 0.62 * seaMask);
           vec3 H = normalize(uSun + V);
           float ndh = max(dot(N, H), 0.0);
-          float glint = pow(ndh, 240.0) * 2.4 + pow(ndh, 36.0) * 0.32;
+          float glint = pow(ndh, 420.0) * 3.2 + pow(ndh, 48.0) * 0.28;
           gl_FragColor.rgb += uSunCol * glint * uDisc * seaMask * (0.45 + 0.55 * dampFar);
+          float foam = smoothstep(0.86, 0.98, seaCrest(wp, uTime) * 0.5 + 0.5 + length(sl) * 0.6) * smoothstep(0.45, 0.9, uWind) * dampFar;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.85, 0.88, 0.9) * (0.5 + 0.5 * uDisc), foam * 0.55 * seaMask);   // whitecaps when the wind is up
         }
         float s = max(dot(d, uSun), 0.0);
         vec3 c = uHorizon + uSunCol * (pow(s, 5.0) * 0.22 + pow(s, 900.0) * 30.0 + pow(s, 40.0) * 0.5 + pow(s, 6.0) * 0.16) * uDisc;
         c = mix(c, uHorizon * 0.92, smoothstep(0.0, -0.06, d.y)) * 1.15;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, c, smoothstep(0.58, 0.96, length(vSeaL) / uSeaR)); }`);
   };
-  mat.customProgramCacheKey = () => 'open-sea3'; mat.addEventListener('dispose', () => land.dispose());
+  mat.customProgramCacheKey = () => 'open-sea4'; mat.addEventListener('dispose', () => land.dispose());
   return mat;
 }
 /* Where the disc of the sea lies under land: a small picture of the disc, north at the top, white for land. Inside the square of the
@@ -2537,16 +2558,25 @@ function farSea(D, C) {
     const seen = new Uint8Array(m * m);
     for (let i0 = 0; i0 < m * m; i0++) { if (sea[i0] || seen[i0]) continue; const part = [i0]; let wet = true; seen[i0] = 1;
       for (let k = 0; k < part.length; k++) { const i = part[k], c = i % m; if (wet && !blue(i)) wet = false; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) if (j >= 0 && j < m * m && !sea[j] && !seen[j]) { seen[j] = 1; part.push(j); } }
-      if (wet) for (const i of part) sea[i] = 1; } }
+      if (wet) for (const i of part) sea[i] = 1; }
+    // and a patch that is water in the photograph, higher than FAR_SEA_TOP, and mostly surrounded by sea: the ground model drawn
+    // over a moored ferry or cruise ship, a hump of 10 to 28 m in the basins of the port (it stood in the harbour as a blue swell)
+    const own = new Int32Array(m * m).fill(-1);
+    for (let i0 = 0; i0 < m * m; i0++) { if (sea[i0] || own[i0] >= 0 || !blue(i0)) continue; const part = [i0]; own[i0] = i0; let rim = 0, wetRim = 0;
+      for (let k = 0; k < part.length; k++) { const i = part[k], c = i % m; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) { if (j < 0 || j >= m * m || own[j] === i0) continue;
+        if (!sea[j] && blue(j)) { own[j] = i0; part.push(j); } else { rim++; if (sea[j]) wetRim++; } } }
+      if (wetRim * 2 >= rim && rim) for (const i of part) sea[i] = 1; } }
   return { sea, col: n > 200 ? col.map((v) => v / n) : FAR_SEA_COL, box };
 }
-function groundLayers(mat, mask, span, paint) {
+function groundLayers(mat, mask, span, paint, seaY = -1e9) {
   groundTextures();
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight;
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uSpan, uWet, uTime, uNight; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0;')
+    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight; sh.uniforms.uWind = amb.uni.uWind; sh.uniforms.uSeaY = { value: seaY };
+    const U = city.sky && city.sky.material.uniforms; sh.uniforms.uHorizon = U ? U.uHorizon : { value: new THREE.Color(0.7, 0.8, 0.9) }; sh.uniforms.uZenith = U ? U.uZenith : { value: new THREE.Color(0.3, 0.5, 0.8) };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGW = (modelMatrix * vec4(position, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uSpan, uWet, uTime, uNight, uWind, uSeaY; uniform vec3 uHorizon, uZenith; varying vec3 vGW; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0, gSea = 0.0;\n' + SEA_WAVES)
       .replace('#include <map_fragment>', `#include <map_fragment>
-      { vec3 lay = texture2D(uRoad, vMapUv).rgb; vec2 m = vMapUv * uSpan; float water = 0.0; ${paint ? 'water = lay.g; lay.g = texture2D(uPaint, vMapUv).r;' : ''}
+      { vec3 photo = sqrt(max(diffuseColor.rgb, 0.0)); vec3 lay = texture2D(uRoad, vMapUv).rgb; vec2 m = vMapUv * uSpan; float water = 0.0; ${paint ? 'water = lay.g; lay.g = texture2D(uPaint, vMapUv).r;' : ''}
         float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), shade = clamp(0.74 + lum * 1.2, 0.74, 1.15);
         vec3 big = texture2D(uAsphalt, m / 23.0 + 0.37).rgb;
         vec3 asp = texture2D(uAsphalt, m / 3.3).rgb * (0.95 + 1.5 * big.g) * shade;
@@ -2556,16 +2586,25 @@ function groundLayers(mat, mask, span, paint) {
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.82, 0.78) * min(shade, 1.0), lay.g * (0.6 + 1.6 * big.b));
         gWater = water * (1.0 - smoothstep(0.34, 0.55, lum));                                    // the harbour: dark, glossy water; boats and pontoons (bright in the photo) stay
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.10, 0.125) * (0.75 + 0.9 * big.r), gWater);
+        gSea = smoothstep(0.015, 0.06, photo.b - photo.r) * smoothstep(-0.02, 0.01, photo.g - photo.r) * (1.0 - smoothstep(1.05, 1.3, photo.r + photo.g + photo.b))       // the sea in the photograph: dark and blue, at sea level, not a street
+          * (1.0 - smoothstep(uSeaY, uSeaY + 0.5, vGW.y)) * (1.0 - max(lay.r, lay.b)) * (1.0 - gWater);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.8, 0.95, 1.08), gSea * 0.6);
         gPuddle = uWet * (0.45 + 0.55 * smoothstep(0.35, 0.6, big.g + 0.25 * big.r)) * max(lay.r, lay.b * 0.8);          // rain: streets darken and shine, more where the water gathers
         gPool = (0.25 + smoothstep(0.38, 0.7, texture2D(uAsphalt, m / 37.0 + 0.11).g)) * max(lay.r, lay.b) * (1.0 - gWater);                 // where the street lamps reach
         diffuseColor.rgb *= 1.0 - 0.38 * uWet * (1.0 - gWater); }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.6, 0.28) * gPool * uNight * 0.75;')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, 0.1, gPuddle), 0.07, gWater);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(mix(roughnessFactor, 0.1, gPuddle), 0.07, gWater), 0.1 + 0.12 * uWind, gSea);')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if (gWater > 0.01) { vec2 w = vMapUv * uSpan; vec2 rp = vec2(sin(w.x * 2.3 + uTime * 1.7) + sin(w.y * 3.1 - uTime * 1.3 + w.x) + sin(w.x * 7.1 - uTime * 2.6), sin(w.y * 2.7 + uTime * 1.9) + sin(w.x * 3.7 + uTime * 1.1 - w.y) + sin(w.y * 6.3 + uTime * 2.2)) * 0.022;
-        normal = normalize(normal + (viewMatrix * vec4(rp.x, 0.0, rp.y, 0.0)).xyz * gWater); }`);
+        normal = normalize(normal + (viewMatrix * vec4(rp.x, 0.0, rp.y, 0.0)).xyz * gWater); }
+      vec2 seaP = vMapUv * uSpan; float seaPw = length(fwidth(seaP));
+      if (gSea > 0.01) { vec2 sl = seaSlope(seaP, uTime, uWind, seaPw) * gSea;
+        normal = normalize(normal + (viewMatrix * vec4(-sl.x, 0.0, -sl.y, 0.0)).xyz); }`)
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+      if (gSea > 0.01) { vec3 d = normalize(vGW - cameraPosition), Nw = normalize((vec4(normal, 0.0) * viewMatrix).xyz); float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(Nw, -d), 0.0, 1.0), 5.0);
+        vec3 Rf = reflect(d, Nw); gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uHorizon * 1.05, uZenith * 0.95, pow(clamp(Rf.y, 0.0, 1.0), 0.55)) * (1.0 - 0.85 * uNight), f * 0.6 * gSea); }`);
   };
-  mat.customProgramCacheKey = () => 'ground-layers3' + (paint ? '-p' : '');
+  mat.customProgramCacheKey = () => 'ground-layers4' + (paint ? '-p' : '');
 }
 
 /* Real facades: street-level photos (Panoramax, open licence) projected on the walls the cameras saw, in a few atlas pages kept
@@ -2851,7 +2890,7 @@ function buildCity(D, opt = {}) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(new THREE.BufferAttribute(trim ? idx.slice(0, k) : idx, 1)); geo.computeVertexNormals();
     const tar = surfaceMaterial('beton', 0x8f8f8f, 2 * hg * S, 2 * hg * S);                // fine grain under the photo, which is only 5 cm per texel at this scale
     const mat = new THREE.MeshStandardMaterial({ map: D.ortho, normalMap: tar.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.93, metalness: 0 });
-    if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint);
+    if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint, (2.5 - Hd.alt0) / S);
     if (AR) archDeck(AR, G, mat, uvOf, D);
     const cs4 = gs === 4 ? 2 : 4, ci = []; for (let r = 0; r + cs4 < m; r += cs4) for (let c = 0; c + cs4 < m; c += cs4) { const a = r * m + c; ci.push(a, a + cs4 * m, a + cs4, a + cs4, a + cs4 * m, a + cs4 * m + cs4); }
     const far = new THREE.BufferGeometry(); for (const nm of ['position', 'uv', 'normal']) far.setAttribute(nm, geo.attributes[nm]); far.setIndex(trim ? geo.index : new THREE.BufferAttribute(new Uint32Array(ci), 1));
@@ -3133,7 +3172,7 @@ function buildCity(D, opt = {}) {
   { const a = Hd.sun.az * DEG, e = Hd.sun.el * DEG; city.toSun.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
     city.sky = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 16), ambSkyMaterial()); amb.sky = city.sky.material;
     city.sky.userData.noAO = true; city.sky.frustumCulled = false; city.sky.renderOrder = -10; G.add(city.sky);
-    const sea = new THREE.Mesh(new THREE.CircleGeometry(3900, 96), seaMaterial(wet.col, 3900, city.sky.material, seaLand(Hd, D.head.id, 3900, wet.box))); sea.rotation.x = -Math.PI / 2; sea.position.y = (-0.5 - Hd.alt0) / S; G.add(sea); city.sea = sea; }      // the open sea, built after the sky whose colours its rim takes
+    const sea = new THREE.Mesh(new THREE.CircleGeometry(3900, 96), seaMaterial(wet.col, 3900, city.sky.material, seaLand(Hd, D.head.id, 3900, wet.box), S)); sea.rotation.x = -Math.PI / 2; sea.position.y = (-0.5 - Hd.alt0) / S; G.add(sea); city.sea = sea; }      // the open sea, built after the sky whose colours its rim takes
 
   // ---- collision data
   const CELL = 4 / S, gw = Math.ceil(2 * hg / CELL);
@@ -6618,19 +6657,40 @@ const COMPTEUR = '';
 if (/^https:\/\/[a-z0-9-]+\.goatcounter\.com\/count$/.test(COMPTEUR)) { const s = document.createElement('script'); s.async = true; s.src = 'https://gc.zgo.at/count.js'; s.dataset.goatcounter = COMPTEUR; document.head.append(s); }
 
 /* ---- a level being fetched: a real bar (the big levels weigh tens of megabytes) and the controls to read meanwhile */
-const loadUi = { on: 0, which: '' };
+const loadUi = { on: 0, which: '', tip: 0, tipT: null };
+/* what to know while the city comes: one at a time, a new one every few seconds */
+const LOAD_TIPS = [
+  ['Départ', "Dans le menu, « Choisir sur la carte » : cherchez votre rue et décollez devant chez vous."],
+  ['Course', 'Suivez la flèche orange : elle montre la prochaine porte, même cachée derrière un immeuble.'],
+  ['Crash', 'Après un crash, une touche ou un stick vous fait repartir tout de suite de la dernière porte.'],
+  ['Photo', 'O prend une photo de la vue, signée du nom de la rue ; J filme 12 secondes à la verticale.'],
+  ['Replay', "À l'arrivée, « Revoir le vol » : montage automatique, vue pilote, ou la caméra de votre choix."],
+  ['Style', 'En ville, raser le sol, frôler un mur ou passer sous l’Ombrière rapporte des points de style.'],
+  ['Mistral', 'Par mistral, le vent pousse le drone par rafales : à l’abri des immeubles, c’est plus calme.'],
+  ['Circuit', 'En vol libre, X pose une porte où vous êtes : votre circuit, puis un lien pour défier vos amis.'],
+  ['Vue', 'C passe de la vue FPV à la vue suivie ; R ramène à la dernière porte.'],
+  ['Ciel', 'L change d’heure et de météo en vol : heure dorée, nuit, orage…'],
+];
+function loadTip() {
+  const el = $('ld-tip'); if (!el) return; const [k, t] = LOAD_TIPS[loadUi.tip++ % LOAD_TIPS.length];
+  el.textContent = ''; const b = document.createElement('b'); b.textContent = k; el.append(b, t);
+}
 const mo = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',');
 function loadBegin(title) {
   loadUi.on++; loadUi.which = ''; $('ld-title').textContent = title; $('ld-fill').style.width = '0'; $('ld-bar').classList.add('busy'); $('ld-sub').textContent = 'Connexion…';
-  const k = $('ld-keys'); k.textContent = ''; for (const n of $('keys').children) { if (k.children.length >= 12) break; k.append(n.cloneNode(true)); } $('loading').hidden = false;
+  const k = $('ld-keys'); k.textContent = ''; let rows = 0;                        // the first group of the controls, whole pairs only (a key without its line was left at the end)
+  for (const n of $('keys').children) { if (n.className === 'grp') { if (rows) break; k.append(n.cloneNode(true)); continue; } if (n.tagName === 'DT' && rows >= 6) break; k.append(n.cloneNode(true)); if (n.tagName === 'DD') rows++; }
+  $('ld-keys').hidden = $('ld-h').hidden = LITE || touchAxes.active;                  // on a phone the keys mean nothing: the tips say enough
+  loadUi.tip = Math.floor(Math.random() * LOAD_TIPS.length); loadTip(); clearInterval(loadUi.tipT); loadUi.tipT = setInterval(loadTip, 5200);
+  $('loading').hidden = false;
 }
 function loadBytes(which, got, total) {
   if (!loadUi.on || (loadUi.which && loadUi.which !== which)) return; loadUi.which = which; const known = total > 0 && got <= total;
   $('ld-bar').classList.toggle('busy', !known); if (known) $('ld-fill').style.width = (got / total * 100).toFixed(1) + '%';
-  $('ld-sub').textContent = known ? `${mo(got)} / ${mo(total)} Mo` : `${mo(got)} Mo reçus`;
+  $('ld-sub').textContent = known ? `${Math.round(got / total * 100)} % · ${mo(got)} / ${mo(total)} Mo` : `${mo(got)} Mo reçus`;
 }
 function loadSay(text) { if (!loadUi.on) return; loadUi.which = ''; $('ld-bar').classList.add('busy'); $('ld-sub').textContent = text; }
-function loadEnd() { loadUi.on = Math.max(0, loadUi.on - 1); if (!loadUi.on) $('loading').hidden = true; }
+function loadEnd() { loadUi.on = Math.max(0, loadUi.on - 1); if (!loadUi.on) { $('loading').hidden = true; clearInterval(loadUi.tipT); } }
 
 /* === 26-port.js === */
 /* ------------------------------------------------------------------ a cruise ship at the quay of the J4
@@ -7359,7 +7419,7 @@ async function selectOfficialCourse(courseId, quiet = false) {
 }
 const circ = { mine: { sol: false, gates: [] }, recu: null, cur: null, course: null, keep: null, group: new THREE.Group() };
 scene.add(circ.group); GAME_KEYS.add('KeyX'); GAME_KEYS.add('Backspace'); GAME_KEYS.add('KeyV');
-const circMax = () => (pro.on ? CIRC.MAXPRO : CIRC.MAX);                            // Pilote Pro lays long circuits; anyone can race one that came by a link
+const circMax = () => (proHas('longCircuits') ? CIRC.MAXPRO : CIRC.MAX);                            // Pilote Pro lays long circuits; anyone can race one that came by a link
 const circOk = () => departOk() && CIRC.LEVELS.includes(world.cityId);
 const circIsOn = () => !!circ.course && world.courses === circ.course;
 const circEnc = (c) => (c.sol ? 's' : 'a') + c.gates.map((g) => [g[0] * 10, g[1] * 10, g[2] * 10, g[3] / DEG].map((v) => Math.round(v) || 0).join('.')).join('_');
@@ -7400,7 +7460,7 @@ function circDrop() {
   if (!freeRoam()) { toast('Les portes de votre circuit se posent en mode Libre'); return; }
   const d = drone, sol = isCar(), m = circ.mine; if (d.state !== 'fly') return;
   if (m.gates.length && m.sol !== sol) { toast(m.sol ? 'Votre circuit est au sol : continuez en trottinette, ou effacez-le dans le menu' : 'Votre circuit est en l\'air : continuez en vol, ou effacez-le dans le menu'); return; }
-  if (m.gates.length >= circMax()) { toast(`${circMax()} portes : le circuit est complet${pro.on ? '' : ' (Pilote Pro en pose davantage)'}`); return; }
+  if (m.gates.length >= circMax()) { toast(`${circMax()} portes : le circuit est complet${proHas('longCircuits') ? '' : ' (le Passe Pilote Pro en pose davantage)'}`); return; }
   const gr = world.groundAt(d.pos.x, d.pos.z), y = sol ? gr + CIRC.R_SOL : Math.max(d.pos.y, gr + CIRC.R_AIR + 0.1), q = (v) => Math.round(v * 10) / 10, last = m.gates[m.gates.length - 1];
   if (last && Math.hypot(last[0] - d.pos.x, last[1] - y, last[2] - d.pos.z) < 1.5) { toast('Trop près de la porte précédente : avancez un peu'); return; }
   m.sol = sol; m.gates.push([q(d.pos.x), q(y), q(d.pos.z), Math.round(d.yaw / DEG) * DEG]); circSave(); circDraft(); sfx.gate();
@@ -7468,13 +7528,13 @@ function circUi() {
     : 'Votre circuit : en mode Libre, la touche X (ou le bouton « Porte ») pose une porte là où vous êtes, dans votre rue ou ailleurs. De 2 à ' + circMax() + ' portes, puis un lien à envoyer : qui l\'ouvre court votre circuit.';
   show('circ-run', n >= CIRC.MIN); show('circ-share', n >= CIRC.MIN); show('circ-undo', n); show('circ-clear', n); show('circ-off', on);
   $('circ-run').setAttribute('aria-pressed', String(on && circ.cur === m));
-  show('circ-lib', pro.on); if (pro.on) { const L = circLib(), s = $('circ-list'), was = s.value; s.textContent = ''; for (const c of L) { const o = document.createElement('option'); o.value = c.n; o.textContent = `${c.n} · ${(circDec(c.c, 1) || { gates: [] }).gates.length} portes`; s.append(o); } if (L.some((c) => c.n === was)) s.value = was; show('circ-list', L.length); show('circ-load', L.length); show('circ-del', L.length); show('circ-keep', n >= CIRC.MIN); show('circ-name', n >= CIRC.MIN); }
+  show('circ-lib', proHas('circuitLibrary')); if (proHas('circuitLibrary')) { const L = circLib(), s = $('circ-list'), was = s.value; s.textContent = ''; for (const c of L) { const o = document.createElement('option'); o.value = c.n; o.textContent = `${c.n} · ${(circDec(c.c, 1) || { gates: [] }).gates.length} portes`; s.append(o); } if (L.some((c) => c.n === was)) s.value = was; show('circ-list', L.length); show('circ-load', L.length); show('circ-del', L.length); show('circ-keep', n >= CIRC.MIN); show('circ-name', n >= CIRC.MIN); }
   iaUi();
 }
 /* Pilote Pro: as many circuits as one likes, kept by name for each level */
 function circLib() { try { const L = JSON.parse(store.get(circStoreKey('s-')) || '[]'); return Array.isArray(L) ? L.filter((c) => c && typeof c.n === 'string' && circDec(c.c, 1)) : []; } catch { return []; } }
 function circLibSave(L) { store.set(circStoreKey('s-'), JSON.stringify(L)); circUi(); }
-function circKeep() { const m = circ.mine; if (!pro.on || m.gates.length < CIRC.MIN) return; const L = circLib(), name = ($('circ-name').value.trim() || `Circuit ${L.length + 1}`).slice(0, 40), i = L.findIndex((c) => c.n === name), e = { n: name, c: circEnc(m) }; if (i >= 0) L[i] = e; else L.push(e); $('circ-name').value = ''; circLibSave(L); $('circ-list').value = name; toast(`« ${name} » gardé`); }
+function circKeep() { const m = circ.mine; if (!proHas('circuitLibrary') || m.gates.length < CIRC.MIN) return; const L = circLib(), name = ($('circ-name').value.trim() || `Circuit ${L.length + 1}`).slice(0, 40), i = L.findIndex((c) => c.n === name), e = { n: name, c: circEnc(m) }; if (i >= 0) L[i] = e; else L.push(e); $('circ-name').value = ''; circLibSave(L); $('circ-list').value = name; toast(`« ${name} » gardé`); }
 function circLoad() { const c = circLib().find((q) => q.n === $('circ-list').value), m = c && circDec(c.c, 1); if (!m) return; if (circIsOn() && circ.cur === circ.mine) circLeave(); circ.mine = m; circSave(); circDraft(); circUi(); toast(`« ${c.n} » repris : ${m.gates.length} portes`); }
 function circDel() { const n = $('circ-list').value; circLibSave(circLib().filter((c) => c.n !== n)); }
 $('circ-name').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.code === 'Enter' || e.code === 'NumpadEnter') circKeep(); });      // typing a name is not flying
@@ -7742,10 +7802,10 @@ function voitKit(u, alongX) {
 const voitPaint = (col) => Math.max(0, CAR_COLORS.indexOf(col));
 
 /* === 38-pro.js === */
-/* ------------------------------------------------------------------ « Pilote Pro »: a real radio, an acro mode with rates and a PID loop, the drone's tune
+/* ------------------------------------------------------------------ flight settings: a real radio, an acro mode with rates and a PID loop, the quad's tune
    For pilots who fly with a radio (RadioMaster, TBS, DJI… plugged in by USB, seen by the browser as a joystick) and want the sticks to do
-   what they do on a real quad. Off by default: `?pro=1` in the address turns it on for this browser (`?pro=0` off again), then the menu
-   has a button « Pilote Pro » that opens a page of flight settings, and a fourth way of flying, « Acro ».
+   what they do on a real quad. Free for everyone since 2 December 2026: the menu's button « Réglages de vol » opens the page, and the
+   fourth way of flying, « Acro », is in the list of modes. Only the tools of the paid « Passe Pilote Pro » ask for `pro.on` (PRO_PASS below).
    - Radio: which axis of the joystick is which stick. Two presets follow the channel order of EdgeTX/OpenTX radios (AETR, TAER); any other
      radio is assigned by hand, stick after stick (the browser does not say what an axis is). The gas stick does not spring back on most
      radios: its travel is the whole throttle, bottom = motors idle. A sprung gas stick (DJI) is assigned the same way.
@@ -7763,7 +7823,13 @@ const PRO = { AXES: ['roll', 'pitch', 'yaw'], AXIS_FR: { roll: 'Roulis', pitch: 
   STEPS: [['thr', 'Gaz : manche tout en bas, puis tout en haut'], ['yaw', 'Lacet : manche à fond à droite'], ['pitch', 'Tangage : manche à fond vers l\'avant'], ['roll', 'Roulis : manche à fond à droite']],
   PID: { KP: { roll: 0.9, pitch: 0.9, yaw: 0.35 }, KI: { roll: 0.12, pitch: 0.12, yaw: 0.06 }, KD: 0.02, LIM: { roll: 180, pitch: 180, yaw: 50 }, TAU: 0.02 } };
 const proDefaults = () => ({ radio: 'pad', map: null, dev: '', model: 'bf', bf: { roll: [1.15, 0.7, 0], pitch: [1.15, 0.7, 0], yaw: [1.15, 0.7, 0] }, act: { roll: [70, 670, 0], pitch: [70, 670, 0], yaw: [70, 670, 0] },
-  pid: { roll: [58, 50, 22], pitch: [44, 40, 20], yaw: [70, 45, 0] }, thr: [0, 100, 50, 0], idle: 0.04, angle: 55, tilt: 25, twr: 3.2, drag: 1, wash: 1 });
+  pid: { roll: [58, 50, 22], pitch: [44, 40, 20], yaw: [70, 45, 0] }, thr: [0, 100, 50, 0], idle: 0.04, angle: 55, tilt: 25, twr: 8.8, drag: 1, wash: 1,
+  // the acro model of 45-acro.js (fm 2): the quad, feedforward, TPA, air mode, the pack, real scale, how hard a knock breaks her, turtle by itself
+  fm: 2, quad: '5', ff: { roll: 120, pitch: 125, yaw: 120 }, tpa: [65, 1350], air: 1, batt: 1, reel: 1, solid: 11, turtle: 1,
+  // the camera: field of view across a 16:9 picture, lens, a digital or an analogue picture
+  fov: 126, lens: 'fpv', look: 'hd',
+  // the radio: a sprung gas stick (DJI), the dead band round the centre, axes turned round, switches (46-radio.js)
+  spring: 0, dead: 0.02, inv: { roll: 0, pitch: 0, yaw: 0, thr: 0 }, sw: { arm: null, turtle: null } });
 const pro = { on: false, cfg: proDefaults(), thr: null, radio: false, wiz: null, tiltQ: new THREE.Quaternion(), ui: null, seen: '', profs: {},
   pid: { i: { roll: 0, pitch: 0, yaw: 0 }, m: { roll: 0, pitch: 0, yaw: 0 }, lp: { roll: 0, pitch: 0, yaw: 0 }, n: { roll: 0, pitch: 0, yaw: 0 } } };
 /* a saved value is taken only where it has the shape of the default it replaces */
@@ -7774,9 +7840,19 @@ function proTake(def, v) {
   if (def && typeof def === 'object') { const o = {}; for (const k of Object.keys(def)) o[k] = proTake(def[k], v ? v[k] : undefined); return o; }
   return def;
 }
+/* ---- what is free and what needs the « Passe Pilote Pro » (decided 2 December 2026)
+   Free for everyone: the acro mode, a USB radio and its assignment, calibration and switches, rates, PID, the throttle curve, the quads,
+   the camera: the whole page of flight settings. The pass (`pro.on`: localStorage `drone-bureau-pro`, `?pro=1` / `?pro=0`) holds the tools
+   only, one key each below; a feature asks `proHas(key)`. Later: strong AI rivals, cosmetics. */
+const PRO_PASS = { export4k: 'Export 4K d\'un replay, image par image', longCircuits: 'Circuits de plus de 12 portes', circuitLibrary: 'Bibliothèque de circuits par niveau' };
+const proHas = (feature) => !!PRO_PASS[feature] && pro.on;
+const proSwOk = (w) => (w && typeof w === 'object' && (w.t === 'b' || w.t === 'a') && Number.isInteger(w.i) && w.i >= 0 && w.i < 64 && Number.isFinite(w.on) ? { t: w.t, i: w.i, on: w.on } : null);
 const proMapOk = (m) => !!m && typeof m === 'object' && ['thr', 'yaw', 'pitch', 'roll'].every((k) => Array.isArray(m[k]) && m[k].length >= 2 && m[k].every((x) => typeof x === 'number' && Number.isFinite(x)));
-(() => { try { const q = new URLSearchParams(location.search).get('pro'); if (q === '1' || q === '0') store.set('drone-bureau-pro', q); pro.on = store.get('drone-bureau-pro') !== '0';
-  const c = JSON.parse(store.get('drone-bureau-pro-reglages') || 'null'); if (c && typeof c === 'object') { pro.cfg = proTake(proDefaults(), c); pro.cfg.map = proMapOk(c.map) ? c.map : null; }
+(() => { try { const q = new URLSearchParams(location.search).get('pro'); if (q === '1' || q === '0') store.set('drone-bureau-pro', q); pro.on = store.get('drone-bureau-pro') === '1';
+  const c = JSON.parse(store.get('drone-bureau-pro-reglages') || 'null'); if (c && typeof c === 'object') { pro.cfg = proTake(proDefaults(), c); pro.cfg.map = proMapOk(c.map) ? c.map : null;
+    pro.cfg.sw = { arm: proSwOk(c.sw && c.sw.arm), turtle: proSwOk(c.sw && c.sw.turtle) };
+    if (c.fm !== 2) { pro.cfg.twr = proDefaults().twr; pro.cfg.fm = 2; } }                       // settings of the first acro model: its thrust ratio meant another thing
+  if (!['5', '3', '65'].includes(pro.cfg.quad)) pro.cfg.quad = '5'; if (!['rect', 'fpv', 'fish'].includes(pro.cfg.lens)) pro.cfg.lens = 'fpv'; if (!['hd', 'dvr'].includes(pro.cfg.look)) pro.cfg.look = 'hd';
   if (!PRO.RADIOS[pro.cfg.radio] || (pro.cfg.radio === 'custom' && !pro.cfg.map)) pro.cfg.radio = 'pad'; if (pro.cfg.model !== 'act') pro.cfg.model = 'bf';
   const p = JSON.parse(store.get('drone-bureau-pro-profils') || 'null'); if (p && typeof p === 'object') for (const k of Object.keys(p).slice(0, 24)) { const v = p[k]; if (v && (v.model === 'bf' || v.model === 'act') && Array.isArray(v.r) && v.r.length === 3 && v.r.every((a) => Array.isArray(a) && a.length === 3 && a.every((x) => Number.isFinite(x)))) pro.profs[k.slice(0, 28)] = v; } } catch { /* defaults */ } })();
 function proSave() { store.set('drone-bureau-pro-reglages', JSON.stringify(pro.cfg)); pro.tiltQ.setFromAxisAngle(_rt.set(1, 0, 0), pro.cfg.tilt * DEG); }
@@ -7788,14 +7864,21 @@ function proRate(x, axis) { const C = pro.cfg; return C.model === 'act' ? proAct
 /* the throttle curve: the stick's travel 0..1 -> the share of the thrust asked for (start, end, middle and expo as in Betaflight) */
 function proThr(t) { const [s, e, mid, ex] = pro.cfg.thr, m = clamp(mid / 100, 0.01, 0.99), x = ex / 100, d = t - m, y = d > 0 ? 1 - m : m, c = m + d * (1 - x + x * d * d / (y * y)); return clamp((s + (e - s) * c) / 100, 0, 1); }
 /* the radio to read: the one the sticks were assigned on when it is plugged in, otherwise the first device with four axes */
-function proPads() { try { return Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter((g) => g && g.connected); } catch { return []; } }
-function proPad() { const L = proPads().filter((g) => g.axes.length >= 4); return (pro.on && pro.cfg.dev && L.find((g) => g.id === pro.cfg.dev)) || L.find((g) => g.mapping !== 'standard' && pro.on && pro.cfg.radio !== 'pad') || L[0] || null; }
+function proPads() { let L = []; try { L = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter((g) => g && g.connected); } catch { /* blocked in a frame */ } return typeof radioExtra === 'function' ? L.concat(radioExtra()) : L; }
+/* with several devices plugged in (a radio, a pad, a 3D mouse, a virtual device), the one that moved last is the one in the hands */
+const proAct = new Map();
+function proPad() { const L = proPads().filter((g) => g.axes.length >= 4); if (!L.length) return null;
+  const now = performance.now(); for (const g of L) { const k = g.index + '|' + g.id, prev = proAct.get(k), a = Array.from(g.axes); if (!prev) proAct.set(k, { a, t: 0 }); else { if (a.some((v, i) => Math.abs(v - (prev.a[i] ?? v)) > 0.08)) { prev.t = now; prev.a = a; } } }
+  const last = L.slice().sort((x, y) => (proAct.get(y.index + '|' + y.id)?.t || 0) - (proAct.get(x.index + '|' + x.id)?.t || 0))[0];
+  return (pro.cfg.dev && L.find((g) => g.id === pro.cfg.dev)) || L.find((g) => g.mapping !== 'standard' && pro.cfg.radio !== 'pad' && proAct.get(g.index + '|' + g.id)?.t) || (proAct.get(last.index + '|' + last.id)?.t ? last : null) || L.find((g) => g.mapping !== 'standard' && pro.cfg.radio !== 'pad') || L[0]; }
 /* the four sticks read from a radio: null when the radio is a plain game pad, or not there */
 function proRadio(gp) {
-  if (!pro.on || pro.cfg.radio === 'pad') return null; const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio][1]; if (!M) return null;
-  const A = gp.axes, get = (k) => { const m = M[k]; if (!m || m[0] >= A.length) return null; const lo = m[2] ?? -1, hi = m[3] ?? 1, v = clamp((A[m[0]] - (lo + hi) / 2) / Math.max(0.05, (hi - lo) / 2), -1, 1) * m[1]; return v; };
+  if (pro.cfg.radio === 'pad') return null; const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio][1]; if (!M) return null;
+  // each axis: [index, sign, low end, high end, centre]; the centre (where the stick rests) may sit off the middle of the travel
+  const A = gp.axes, C = pro.cfg, get = (k) => { const m = M[k]; if (!m || m[0] >= A.length) return null; const lo = m[2] ?? -1, hi = m[3] ?? 1, mid = k !== 'thr' && Number.isFinite(m[4]) ? clamp(m[4], lo + 0.05, hi - 0.05) : (lo + hi) / 2, x = A[m[0]];
+    const v = clamp(x >= mid ? (x - mid) / Math.max(0.05, hi - mid) : (x - mid) / Math.max(0.05, mid - lo), -1, 1) * m[1]; return C.inv[k] ? -v : v; };
   const t = get('thr'), y = get('yaw'), p = get('pitch'), r = get('roll'); if (t === null || y === null || p === null || r === null) return null;
-  const c = (v) => (Math.abs(v) < 0.02 ? 0 : v); return { thr: (t + 1) / 2, yaw: c(y), pitch: c(p), roll: c(r) };
+  const db = clamp(C.dead, 0, 0.2), c = (v) => (Math.abs(v) <= db ? 0 : Math.sign(v) * (Math.abs(v) - db) / (1 - db)); return { thr: (t + 1) / 2, yaw: c(y), pitch: c(p), roll: c(r) };
 }
 /* the rate loop: for each axis the gap between the rate asked for and the rate she has becomes a torque (P), with what the gap has
    added up to (I, held back while the stick moves) and against her own angular acceleration (D); the motors follow with a lag and a limit.
@@ -7815,27 +7898,17 @@ function proPid(dt, sp) {
   }
   d.pr = w.pitch; d.rr = w.roll; d.yawRate = w.yaw;
 }
-function proPidReset() { const S = pro.pid; for (const a of PRO.AXES) S.i[a] = S.m[a] = S.lp[a] = S.n[a] = 0; }
-/* acro: body rates from the sticks through the rate loop, attitude kept as a quaternion, thrust straight from the gas */
-function flyAcro(dt) {
-  const d = drone, C = pro.cfg, air = d.grounded && d.thrust < G * 0.9 ? 0.15 : 1;
-  _up.set(0, 1, 0).applyQuaternion(d.quat);
-  if (d.landed) { d.quat.slerp(_q.setFromEuler(_e.set(0, d.yaw, 0)), 1 - Math.exp(-8 * dt)); d.pr = d.rr = 0; d.yawRate = damp(d.yawRate, -proRate(input.yaw, 'yaw') * DEG, 12, dt); proPidReset(); d.quat.multiply(_q.setFromEuler(_e.set(0, d.yawRate * dt, 0))).normalize(); }      // on the ground she sits level, ready to leave
-  else { proPid(dt, { pitch: -proRate(input.pitch, 'pitch') * DEG * air, roll: -proRate(input.roll, 'roll') * DEG * air, yaw: -proRate(input.yaw, 'yaw') * DEG }); d.quat.multiply(_q.setFromEuler(_e.set(d.pr * dt, d.yawRate * dt, d.rr * dt))).normalize(); }
-  _e.setFromQuaternion(d.quat, 'YXZ'); d.pitch = _e.x; d.yaw = _e.y; d.roll = _e.z; _up.set(0, 1, 0).applyQuaternion(d.quat);
-  // a radio gives the whole travel of its gas stick, through the throttle curve; keys, pads and touch sticks spring back to the middle, which is made the hover
-  const radio = pro.radio && pro.thr !== null, it = input.throttle, t = radio ? C.idle + (1 - C.idle) * proThr(pro.thr) : clamp(it >= 0 ? (1 + (C.twr - 1) * it) / C.twr : (1 + it) / C.twr, 0, 1);
-  d.thrust = damp(d.thrust, d.landed && (radio ? pro.thr < 0.04 : it < 0.08) ? 0 : G * C.twr * t, 24, dt);
-  const sp = d.vel.length(); d.vel.addScaledVector(_up, d.thrust * dt); d.vel.y -= G * dt; d.vel.addScaledVector(d.vel, -(0.3 + 0.1 * sp) * C.drag * dt);
-}
+function proPidReset() { const S = pro.pid; for (const a of PRO.AXES) S.i[a] = S.m[a] = S.lp[a] = S.n[a] = 0; if (typeof acroReset === 'function') acroReset(); }
+/* acro: the quad of 45-acro.js (motors, mixer, Betaflight's rate loop, the air, the pack) */
+function flyAcro(dt) { acroFly(dt); }
 const proRaw = () => settings.mode === 'manual' || settings.mode === 'acro';                      // the two ways of flying where nothing levels or aims for the pilot
-const proAngle = () => (pro.on ? pro.cfg.angle * DEG : 0.86);                                     // how far the manual mode lets her lean
+const proAngle = () => pro.cfg.angle * DEG;                                     // how far the manual mode lets her lean
 
 /* ---- a radio plugged in: said at once, so that a pilot knows the browser has seen it (it shows a device only once a stick has moved) */
 const proShort = (id) => String(id || 'sans nom').replace(/\s*\((STANDARD GAMEPAD )?Vendor:.*$/i, '').slice(0, 38) || 'sans nom';
 window.addEventListener('gamepadconnected', (e) => {
   const g = e.gamepad, radio = g.mapping !== 'standard' && g.axes.length >= 4; pro.seen = g.id;
-  if (pro.on && radio && (pro.cfg.radio === 'pad' || (pro.cfg.radio === 'custom' && pro.cfg.dev && pro.cfg.dev !== g.id))) toast(`Radio vue : ${proShort(g.id)} · menu, « Pilote Pro », « Assigner les manches »`);
+  if (radio && (pro.cfg.radio === 'pad' || (pro.cfg.radio === 'custom' && pro.cfg.dev && pro.cfg.dev !== g.id))) toast(`Radio vue : ${proShort(g.id)} · menu, « Réglages de vol », « Assigner les manches »`);
   else toast(`${radio ? 'Radio' : 'Manette'} vue : ${proShort(g.id)}`);
   proUi();
 });
@@ -7856,7 +7929,7 @@ function proWizard() {
     const atEnd = best >= 0 && (W.hi[best] - A[best] < 0.12 || A[best] - W.lo[best] < 0.12), ok = key === 'thr' ? span > 1.2 && atEnd : span > 0.6; W.hold = best >= 0 && ok ? W.hold + h : 0;
     if (W.hold >= 0.5) {
       if (key === 'thr') W.map.thr = [best, W.hi[best] - A[best] < A[best] - W.lo[best] ? 1 : -1, +W.lo[best].toFixed(3), +W.hi[best].toFixed(3)];
-      else { const s = Math.sign(A[best] - W.base[best]) || 1, half = Math.abs(A[best] - W.base[best]); W.map[key] = [best, s, +(W.base[best] - half).toFixed(3), +(W.base[best] + half).toFixed(3)]; }
+      else { const s = Math.sign(A[best] - W.base[best]) || 1, half = Math.abs(A[best] - W.base[best]); W.map[key] = [best, s, +(W.base[best] - half).toFixed(3), +(W.base[best] + half).toFixed(3), +W.base[best].toFixed(3)]; }
       W.i++; W.hold = 0; W.rest = 1.2;
       if (W.i >= PRO.STEPS.length) { clearInterval(W.timer); pro.cfg.map = W.map; pro.cfg.dev = W.dev; pro.cfg.radio = 'custom'; pro.wiz = null; proSave(); toast('Radio assignée : essayez les manches, les barres doivent suivre'); } }
     proUi();
@@ -7864,7 +7937,7 @@ function proWizard() {
   proUi();
 }
 
-/* ---- the page of flight settings (the button « Pilote Pro » of the menu): one card per subject, numbers typed or stepped */
+/* ---- the page of flight settings (the button « Réglages de vol » of the menu): one card per subject, numbers typed or stepped */
 function proBuild() {
   const B = $('pro-body'), U = pro.ui = { sync: [], max: {} }, C = () => pro.cfg, el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props || {}); e.append(...kids); return e; };
   const sel = (id, opts) => { const s = el('select', { id }); for (const [v, t] of opts) s.append(el('option', { value: v, textContent: t })); return s; };
@@ -7893,20 +7966,35 @@ function proBuild() {
   U.psave = btn('Sauvegarder le profil', () => { const name = U.pname.value.trim().slice(0, 28); if (!name) { U.pname.focus(); toast('Donnez un nom au profil'); return; } if (!pro.profs[name] && Object.keys(pro.profs).length >= 24) { toast('24 profils au plus : supprimez-en un'); return; } const m = C().model; pro.profs[name] = { model: m, r: PRO.AXES.map((a) => C()[m][a].slice()) }; keepProfs(); U.profs(); U.prof.value = 'u:' + name; U.pdel.disabled = false; U.pname.value = ''; toast(`Profil « ${name} » gardé`); });
   U.pdel = btn('Supprimer le profil', () => { const v = U.prof.value; if (!v.startsWith('u:')) return; delete pro.profs[v.slice(2)]; keepProfs(); U.profs(); });
   U.prof.addEventListener('change', () => { U.pdel.disabled = !U.prof.value.startsWith('u:'); }); U.profs();
-  // the rate loop
-  const pid = el('div', { className: 'pro-grid g4' }, el('span'), ...head('P', 'I', 'D'));
-  for (const a of PRO.AXES) pid.append(el('span', { textContent: PRO.AXIS_FR[a] }), ...[0, 1, 2].map((k) => num(`${PRO.AXIS_FR[a]} · ${'PID'[k]}`, 0, 250, 1, () => C().pid[a][k], (v) => { C().pid[a][k] = Math.round(v); })));
+  // the rate loop: P, I, D and feedforward per axis, TPA
+  const pid = el('div', { className: 'pro-grid g5' }, el('span'), ...head('P', 'I', 'D', 'F'));
+  for (const a of PRO.AXES) pid.append(el('span', { textContent: PRO.AXIS_FR[a] }), ...[0, 1, 2].map((k) => num(`${PRO.AXIS_FR[a]} · ${'PID'[k]}`, 0, 250, 1, () => C().pid[a][k], (v) => { C().pid[a][k] = Math.round(v); })), num(`${PRO.AXIS_FR[a]} · F`, 0, 500, 1, () => C().ff[a], (v) => { C().ff[a] = Math.round(v); }));
+  const tpa = el('div', { className: 'pro-grid g4' }, el('b', { textContent: 'TPA %' }), num('TPA, part du D retirée à plein gaz', 0, 100, 1, () => C().tpa[0], (v) => { C().tpa[0] = Math.round(v); }), el('b', { textContent: 'Seuil gaz' }), num('TPA, seuil des gaz', 1000, 2000, 10, () => C().tpa[1], (v) => { C().tpa[1] = Math.round(v); }));
+  // small helpers of the new cards: a box to tick, a list to choose from
+  const chk = (label, get, set, title) => { const i = el('input', { type: 'checkbox', checked: !!get() }); i.addEventListener('change', () => { set(i.checked ? 1 : 0); proSave(); proUi(); }); U.sync.push(() => { i.checked = !!get(); }); return el('label', { className: 'pro-chk', title: title || '' }, i, el('span', { textContent: label })); };
+  const pick = (label, opts, get, set) => { const s = sel('', opts); s.value = get(); s.addEventListener('change', () => { set(s.value); proSave(); proUi(); }); U.sync.push(() => { s.value = get(); }); return el('label', { className: 'pro-row' }, el('span', { textContent: label }), s); };
+  // the quad: which one, and what can be changed of it
+  U.hover = el('p', { className: 'pro-note pro-live' });
+  const quad = pick('Quad', Object.entries(ACRO.QUADS).map(([k, q]) => [k, q.name]), () => C().quad, (v) => { C().quad = v; C().twr = ACRO.QUADS[v].twr; acroNewPack(); toast(`${ACRO.QUADS[v].name} : poussée ${ACRO.QUADS[v].twr} × son poids`); });
+  // the radio: its travels, its switches, a DJI radio over USB, what the computer says of a device
+  const radioBtns = el('div', { className: 'circ-btns' }, U.assign, btn('Calibrer les courses…', () => radioCalibrate()), btn('Interrupteurs…', () => radioSwitches()), btn('DJI RC-N1 / RC231 (USB)…', () => radioDji()), btn('Diagnostic USB…', () => radioHid()));
+  const inv = el('div', { className: 'pro-chks' }, el('span', { textContent: 'Inverser :' }), ...['thr', 'yaw', 'pitch', 'roll'].map((k) => chk({ thr: 'Gaz', yaw: 'Lacet', pitch: 'Tangage', roll: 'Roulis' }[k], () => C().inv[k], (v) => { C().inv[k] = v; })));
+  U.sw = el('p', { className: 'pro-live' }); U.hid = el('p', { className: 'pro-live', hidden: true });
   // gas
   const TH = ['Début', 'Fin', 'Mid', 'Expo'], gas = el('div', { className: 'pro-grid g4' }, ...TH.flatMap((n, k) => [el('b', { textContent: n }), num('Gaz · ' + n, 0, 100, 1, () => C().thr[k], (v) => { C().thr[k] = Math.round(v); })]));
   U.gcurve = el('canvas', { width: 300, height: 130, className: 'pro-curve' });
-  U.reset = btn('Paramètres par défaut', () => { const keep = { radio: C().radio, map: C().map, dev: C().dev }; pro.cfg = Object.assign(proDefaults(), keep); proSave(); rates(); proUi(); toast('Rates, PID, gaz et drone remis aux valeurs par défaut'); });
+  U.reset = btn('Paramètres par défaut', () => { const keep = { radio: C().radio, map: C().map, dev: C().dev, sw: C().sw, inv: C().inv, spring: C().spring, dead: C().dead }; pro.cfg = Object.assign(proDefaults(), keep); proSave(); rates(); proUi(); toast('Rates, PID, gaz et drone remis aux valeurs par défaut'); });
   U.close = btn('Fermer', proClose);
   B.append(
-    card('Radio', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Type' }), U.radio), el('div', { className: 'circ-btns' }, U.assign), U.step, U.sticks, U.live),
-    card('Drone (mode Acro)', '', slide('Caméra FPV, inclinaison', 0, 60, 1, () => C().tilt, (v) => { C().tilt = v; }, '°'), slide('Poussée pour le poids', 1.8, 8, 0.1, () => C().twr, (v) => { C().twr = v; }, ' ×'), slide('Traînée', 0.4, 1.6, 0.05, () => C().drag, (v) => { C().drag = v; }, ' ×'), slide('Turbulences en descente', 0, 2, 0.1, () => C().wash, (v) => { C().wash = v; }, ' ×')),
+    card('Radio', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Type' }), U.radio), radioBtns, U.step, U.sticks, U.live, U.sw, U.hid,
+      el('div', { className: 'pro-chks' }, chk('Gaz à ressort (revient au centre : DJI…)', () => C().spring, (v) => { C().spring = v; }, 'Le centre du manche de gaz tient le quad en l\'air, comme au clavier'), el('label', { className: 'pro-chk' }, el('span', { textContent: 'Zone morte' }), num('Zone morte des manches', 0, 0.2, 0.01, () => C().dead, (v) => { C().dead = v; }))), inv),
+    card('Quad (mode Acro)', '', quad, U.hover, slide('Poussée pour le poids', 1.5, 14, 0.1, () => C().twr, (v) => { C().twr = v; }, ' ×'), slide('Traînée', 0.4, 1.6, 0.05, () => C().drag, (v) => { C().drag = v; }, ' ×'), slide('Turbulences en descente', 0, 2, 0.1, () => C().wash, (v) => { C().wash = v; }, ' ×'), slide('Résiste aux chocs jusqu\'à', 4, 30, 1, () => C().solid, (v) => { C().solid = v; }, ' m/s'),
+      el('div', { className: 'pro-chks' }, chk('Échelle réelle', () => C().reel, (v) => { C().reel = v; }, 'La ville est à 1:4 : en acro, le quad y vole en mètres réels (gravité, poussée, traînée)'), chk('Air mode', () => C().air, (v) => { C().air = v; }, 'Toute l\'autorité des moteurs gardée à gaz coupés'), chk('Batterie (chute de tension)', () => C().batt, (v) => { C().batt = v; acroNewPack(); }), chk('Turtle sans interrupteur', () => C().turtle, (v) => { C().turtle = v; }, 'Sur le dos au sol : le manche de roulis ou de tangage la retourne'))),
+    card('Caméra FPV', '', slide('Inclinaison', 0, 60, 1, () => C().tilt, (v) => { C().tilt = v; }, '°'), slide('Champ de vision (16:9)', 80, 160, 1, () => C().fov, (v) => { C().fov = v; }, '°'),
+      pick('Objectif', [['rect', 'Rectiligne'], ['fpv', 'Grand-angle FPV'], ['fish', 'Fisheye']], () => C().lens, (v) => { C().lens = v; }), pick('Image', [['hd', 'Numérique HD'], ['dvr', 'Analogique (DVR)']], () => C().look, (v) => { C().look = v; })),
     card('Rates', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Modèle sélectionné' }), U.model), U.rates, U.curve),
     card('Profils de rates', '', U.prof, el('div', { className: 'circ-btns' }, U.papply), U.pname, el('div', { className: 'circ-btns' }, U.psave, U.pdel)),
-    card('PID', '', pid, el('p', { className: 'pro-note', textContent: 'Une boucle de vitesse par axe. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre les turbulences.' })),
+    card('PID', '', pid, tpa, el('p', { className: 'pro-note', textContent: 'La boucle de Betaflight, mêmes échelles. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre le vent et les turbulences ; F donne d\'avance le couple que demande le manche. TPA retire du D à plein gaz.' })),
     card('Mode stabilisé (Manuel)', '', el('label', { className: 'pro-row' }, el('span', { textContent: 'Angle limite' }), num('Angle limite', 20, 80, 1, () => C().angle, (v) => { C().angle = Math.round(v); }), el('output', { textContent: '°' }))),
     card('Gaz', '', gas, U.gcurve, el('label', { className: 'pro-row' }, el('span', { textContent: 'Ralenti des moteurs en vol' }), num('Ralenti des moteurs', 0, 0.2, 0.01, () => C().idle, (v) => { C().idle = v; }), el('output'))),
   );
@@ -7920,6 +8008,7 @@ function proDraw() {
     x.strokeStyle = ink; x.lineWidth = 1; x.beginPath(); x.moveTo(W / 2 + 0.5, 0); x.lineTo(W / 2 + 0.5, H); x.moveTo(0, H / 2 + 0.5); x.lineTo(W, H / 2 + 0.5); x.stroke(); x.font = '11px ui-monospace, monospace'; x.fillStyle = 'rgba(243,239,228,.75)'; x.textAlign = 'right'; x.fillText(`${Math.round(top)} deg/s`, W / 2 - 5, 12);
     PRO.AXES.forEach((a, k) => { x.strokeStyle = PRO.AXIS_COL[a]; x.lineWidth = 2; x.globalAlpha = 0.9; x.beginPath(); for (let i = 0; i <= 80; i++) { const s = i / 40 - 1, y = H / 2 - proRate(s, a) / top * (H / 2 - 6) + (k - 1) * 0.8; i ? x.lineTo(i / 80 * (W - 4) + 2, y) : x.moveTo(2, y); } x.stroke(); }); x.globalAlpha = 1;
     for (const a of PRO.AXES) if (U.max[a]) U.max[a].textContent = String(Math.round(Math.abs(proRate(1, a)))); }
+  if (U.hover) { const Q = acroQuad(), C = pro.cfg; U.hover.textContent = `${Math.round(Q.m * 1000)} g · ${(C.twr * Q.m * G / 4 / G * 1000).toFixed(0)} g de poussée par moteur · vol stationnaire vers ${Math.round(acroHover() * 100)} % de gaz · ${Q.cells}S ${Q.mah} mAh`; }
   { const c = U.gcurve, x = c.getContext('2d'), W = c.width, H = c.height; x.clearRect(0, 0, W, H); x.strokeStyle = ink; x.lineWidth = 1; x.strokeRect(0.5, 0.5, W - 1, H - 1); x.beginPath(); x.moveTo(W / 2 + 0.5, 0); x.lineTo(W / 2 + 0.5, H); x.moveTo(0, H / 2 + 0.5); x.lineTo(W, H / 2 + 0.5); x.stroke();
     x.strokeStyle = '#ff7a1a'; x.lineWidth = 2; x.beginPath(); for (let i = 0; i <= 60; i++) { const y = H - 3 - proThr(i / 60) * (H - 6); i ? x.lineTo(i / 60 * (W - 4) + 2, y) : x.moveTo(2, y); } x.stroke(); }
 }
@@ -7934,14 +8023,14 @@ function proLive() {
   const line = (g) => `${proShort(g.id)} · ${g.axes.length} axes, ${g.buttons.length} boutons` + (g.axes.length < 4 ? ' (pas assez d\'axes pour une radio)' : '');
   let t = all.map(line).join('  |  ');
   if (gp) { t += ` · axes ${Array.from(gp.axes, (v, i) => `${i}:${v >= 0 ? '+' : ''}${v.toFixed(2)}`).join(' ')}`; t += R ? ` · gaz ${Math.round(R.thr * 100)} %` : pro.cfg.radio === 'pad' ? (gp.mapping !== 'standard' ? ' · pas encore assignée : « Assigner les manches »' : ' · lue comme une manette de jeu') : ' · pas assez d\'axes pour ce réglage'; }
-  U.live.textContent = t;
+  U.live.textContent = t; if (U.sw) U.sw.textContent = radioSwLine();
 }
-function proOpen() { if (!pro.on) return; $('proset').hidden = false; proUi(); pro.ui.close.focus?.(); $('proset').scrollTop = 0; }
+function proOpen() { $('proset').hidden = false; proUi(); pro.ui.close.focus?.(); $('proset').scrollTop = 0; }
 function proClose() { if (pro.wiz) proWizard(); $('proset').hidden = true; $('btn-pro').focus?.(); }
 function proUi() {
-  $('btn-pro').hidden = !pro.on; $('mode-acro').hidden = !pro.on; $('rp-4k').hidden = !pro.on; if (!pro.on || $('proset').hidden) return; if (!pro.ui) proBuild(); const U = pro.ui, W = pro.wiz;
+  $('btn-pro').hidden = false; $('mode-acro').hidden = false; $('rp-4k').hidden = !proHas('export4k'); if ($('proset').hidden) return; if (!pro.ui) proBuild(); const U = pro.ui, W = pro.wiz;
   U.radio.value = pro.cfg.radio; U.model.value = pro.cfg.model; U.sync.forEach((f) => f()); U.rs.forEach((f) => f()); U.assign.textContent = W ? 'Annuler l\'assignation' : 'Assigner les manches…';
-  U.step.hidden = !W; if (W) U.step.textContent = W.rest > 0 ? `${W.i} sur 4 · relâchez les manches…` : `${W.i + 1} sur 4 · ${PRO.STEPS[W.i][1]}, et tenez-le une demi-seconde`;
+  const RW = typeof radioWizText === 'function' ? radioWizText() : ''; U.step.hidden = !W && !RW; if (RW) U.step.textContent = RW; if (W) U.step.textContent = W.rest > 0 ? `${W.i} sur 4 · relâchez les manches…` : `${W.i + 1} sur 4 · ${PRO.STEPS[W.i][1]}, et tenez-le une demi-seconde`;
   proDraw();
 }
 $('btn-pro').addEventListener('click', proOpen);
@@ -8207,6 +8296,7 @@ function proDrawPilotHud(g, W, H) {
 }
 async function proExport(opt = {}) {
   if (pro.exp) { pro.exp.stop = true; return null; }
+  if (!proHas('export4k')) return null;
   if (game.state !== 'replay') return null;
   if (!window.VideoEncoder || !window.VideoFrame) { toast('Ce navigateur ne sait pas encoder un film image par image : il faut Chrome ou Edge sur ordinateur'); return null; }
   const fps = opt.fps || 30, sizes = opt.w ? [[opt.w, opt.h]] : [[3840, 2160], [2560, 1440], [1920, 1080]]; let cfg = null;
@@ -8288,17 +8378,21 @@ function fosdFrame(dt) {
   if (fosd.w !== Math.round(W * dpr) || fosd.h !== Math.round(H * dpr)) { fosd.w = cv.width = Math.round(W * dpr); fosd.h = cv.height = Math.round(H * dpr); fosd.g = cv.getContext('2d'); }
   const g = fosd.g, u = clamp(Math.min(H / 720, W / 900), 0.62, 1.7), cx = W / 2, cy = H / 2, unit = ecranUnit();
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  // the battery of the flight: four cells that sag with the gas and empty over some six minutes; a pack costs nothing here, it is only read
-  const thr = clamp(d.thrust / (G * pro.cfg.twr), 0, 1); if (d.landed && d.thrust < 0.5) { if (fosd.air > 20) { fosd.used = 0; fosd.air = 0; } } else { fosd.air += dt; fosd.used = Math.min(1, fosd.used + dt * (0.12 + 0.88 * thr * thr) / 150); }
-  fosd.volt = damp(fosd.volt, 16.8 - 2.4 * fosd.used - 1.1 * thr, 3, dt);
+  // the battery: the pack of the acro model (45-acro.js) when it is on, its voltage under load, what has been drawn; otherwise a gauge only read
+  const thr = clamp(d.thrust / (G * pro.cfg.twr), 0, 1), batt = pro.cfg.batt && game.state !== 'replay', Q = acroQuad(); if (d.landed && d.thrust < 0.5) { if (fosd.air > 20) { fosd.used = 0; fosd.air = 0; } } else fosd.air += dt;
+  if (batt) { fosd.used = 1 - acro.soc; fosd.volt = damp(fosd.volt, acro.volt, 12, dt); } else { fosd.used = Math.min(1, fosd.used + (d.landed && d.thrust < 0.5 ? 0 : dt * (0.12 + 0.88 * thr * thr) / 150)); fosd.volt = damp(fosd.volt, Q.cells * (4.2 - 0.6 * fosd.used) - Q.cells * 0.27 * thr, 3, dt); }
   // top left: the mode in its box, the battery
   { const x = 22 * u, y = 34 * u, bw = 78 * u, bh = 30 * u; g.lineWidth = 2 * u; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeRect(x - 1, y - bh / 2 - 1, bw + 2, bh + 2); g.strokeStyle = '#fff'; g.beginPath(); g.roundRect(x, y - bh / 2, bw, bh, 9 * u); g.stroke();
-    fosdText(g, 'ACRO', x + bw / 2, y + u, 20 * u, 'center'); const low = fosd.volt < 14.2; fosdText(g, `${fosd.volt.toFixed(1)}V`, x + bw + 18 * u, y + u, 17 * u, 'left', low ? '#ff5a4a' : '#fff');
+    fosdText(g, 'ACRO', x + bw / 2, y + u, 20 * u, 'center'); const low = fosd.volt < Q.cells * 3.5; fosdText(g, `${fosd.volt.toFixed(1)}V`, x + bw + 18 * u, y + u, 17 * u, 'left', low ? '#ff5a4a' : '#fff');
+    if (batt) fosdText(g, `${Math.round(acro.mah)} mAh  ${acro.amp.toFixed(1)} A`, x, y + 30 * u, 14 * u, 'left');
     const bx = x + bw + 76 * u; g.strokeStyle = '#fff'; g.lineWidth = 1.5 * u; g.strokeRect(bx, y - 7 * u, 26 * u, 14 * u); g.fillStyle = low ? '#ff5a4a' : '#fff'; g.fillRect(bx + 26 * u, y - 3 * u, 2.5 * u, 6 * u); g.fillRect(bx + 2 * u, y - 5 * u, 22 * u * clamp(1 - fosd.used, 0.04, 1), 10 * u); }
   // top centre: the clock of the course (or of the flight), the gate and the time since the last one
   { const gates = world.gates.length, lv = livOn(), t = lv ? liv.clock : gates ? game.time : fosd.air, lap = gates ? game.time - (game.splits[game.splits.length - 1] || 0) : 0;
     fosdText(g, fosdClock(Math.max(0, t)), cx, 34 * u, 26 * u, 'center');
     fosdText(g, lv ? `SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}` : gates ? `PORTE ${Math.min(game.next + 1, gates)}/${gates}   ${fosdClock(lap)}` : 'VOL LIBRE', cx, 62 * u, 15 * u, 'center'); }
+  // what Betaflight's OSD says in the middle: disarmed, the arming refused for the gas, turtle, a pack at its end
+  { const warn = game.state === 'replay' ? '' : acro.turtle ? 'TURTLE' : acro.block ? 'ARMEMENT : GAZ EN BAS' : !acro.armed ? 'DÉSARMÉ' : batt && fosd.volt < Q.cells * 3.3 ? 'BATTERIE FAIBLE' : '';
+    if (warn) fosdText(g, warn, cx, H * 0.33, 24 * u, 'center', acro.armed ? '#ffd23a' : '#fff'); }
   // the compass tape: the heading at its middle, a mark every 15 degrees, the four winds named
   { const hd = ((-d.yaw / DEG) % 360 + 360) % 360, y = Math.max(104 * u, H * 0.17), half = 150 * u, pxDeg = half / 67.5, N = { 0: 'N', 90: 'E', 180: 'S', 270: 'O' };
     for (let a = Math.ceil((hd - 67.5) / 15) * 15; a <= hd + 67.5; a += 15) { const x = cx + (a - hd) * pxDeg, n = ((a % 360) + 360) % 360, big = n % 90 === 0;
@@ -8315,7 +8409,7 @@ function fosdFrame(dt) {
     const L = inRp ? [rp.sticks.yaw, rp.sticks.thr] : [input.yaw, radio ? pro.thr * 2 - 1 : input.throttle], R = inRp ? [rp.sticks.roll, rp.sticks.pitch] : [input.roll, input.pitch];
     for (const [k, P] of [[0, L], [1, R]]) { const x = cx + (k ? gap / 2 : -gap / 2 - s); g.fillStyle = 'rgba(10,14,18,.28)'; g.fillRect(x, y, s, s); g.setLineDash([5 * u, 4 * u]); g.lineWidth = 1.5 * u; g.strokeStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.moveTo(x + s / 2, y); g.lineTo(x + s / 2, y + s); g.moveTo(x, y + s / 2); g.lineTo(x + s, y + s / 2); g.stroke(); g.setLineDash([]);
       const px = x + s / 2 + clamp(P[0], -1, 1) * (s / 2 - 5 * u), py = y + s / 2 - clamp(P[1], -1, 1) * (s / 2 - 5 * u); g.lineWidth = 4 * u; g.strokeStyle = 'rgba(0,0,0,.55)'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); g.lineWidth = 2 * u; g.strokeStyle = '#fff'; g.beginPath(); g.arc(px, py, 5 * u, 0, 6.2832); g.stroke(); }
-    fosdText(g, `GAZ ${Math.round(thr * 100)} %`, cx, y + s + 15 * u, 13 * u, 'center');
+    fosdText(g, `GAZ ${Math.round((game.state === 'replay' ? thr : acro.thr) * 100)} %`, cx, y + s + 15 * u, 13 * u, 'center');
     if (rec.on) { const ry = H * 0.8; g.fillStyle = '#ff3b30'; g.beginPath(); g.arc(30 * u, ry, 6 * u, 0, 6.2832); g.fill(); fosdText(g, 'Rec.', 42 * u, ry + u, 16 * u, 'left', '#ff5a4a'); } }
 }
 
@@ -8389,7 +8483,7 @@ function ecranFrame(dt) { fosdFrame(dt); miniFrame(dt); }
      roof were read on a satellite view (looked at, not copied): from the north end, the stage wall, the gymnasium some 45 m in, the lifts and
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
-const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] } };
+const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
   for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
@@ -8407,6 +8501,10 @@ function colinExtras(D, G, S, Bs, segs) {
   if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) colinVictor(G, S, b, segs); }
   if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) colinBorely(G, S, b); }
   for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) colinCallelongue(G, S, b, i); }
+  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) colinBourse(G, S, b, segs); }
+  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); }
+  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); }
+  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); }
   if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
@@ -8856,6 +8954,208 @@ function colinCallelongue(G, S, b, seed) {
       const band = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.5 * u), white); band.position.set((a[0] + c[0]) / 2, y - 0.1 * u, (a[1] + c[1]) / 2); band.rotation.y = Math.atan2(-(c[1] - a[1]), c[0] - a[0]); band.material.side = THREE.DoubleSide; G.add(band);
       if (f < FL + 1) { const k = Math.max(1, Math.round(len * S / 2.4)); for (let j = 0; j < k; j++) { const t = j / k; m4.makeTranslation(a[0] + (c[0] - a[0]) * t, y - fh * u / 2, a[1] + (c[1] - a[1]) * t); P.push(m4.clone()); } } } }
   const im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12 * u, fh * u, 0.12 * u), white, P.length); P.forEach((m, k) => im.setMatrixAt(k, m)); im.castShadow = true; G.add(im);
+}
+
+/* ------------------------------------------------------------------ the Palais de la Bourse, the Opéra, the Vieille Charité (centre), 2 December 2026
+   Three landmarks of the centre the pack drew as plain blocks, dressed after Street View (looked at, nothing copied):
+   - the Bourse (building 347, on the Canebière, front facing SSE): rusticated ground floor with five great arches, above them a
+     loggia behind ten Corinthian columns, the entablature with its inscription, the attic with the clock and the sculpted crest;
+     the two side pavilions with an aedicule over a niche; the other fronts in the same order of bays;
+   - the Opéra (building 21817, front on place Ernest-Reyer, facing NNW): six giant Ionic columns before two tiers of tall windows
+     with red frames, « OPÉRA MUNICIPAL » on the frieze, the attic with three square windows between Art Deco reliefs, two plain
+     ashlar pylons, the steps;
+   - the Vieille Charité (buildings 1693 and 1782): the three tiers of arcaded galleries round the court (a skin of arches 2.6 m before
+     the walls, the floors of the galleries between), and in the court the chapel: its oval dome on a drum, the lantern, the
+     Corinthian portico and pediment on its south front.
+   Columns and galleries collide (an OBB each). */
+function colinBox(R, S, thDeg) {                                                    // a box turned th degrees (metres, x east, y north): local +Z comes out of its side of smallest v
+  const th = thDeg * DEG, ca = Math.cos(th), sa = Math.sin(th); let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+  for (const p of R) { const x = p[0] * S, y = -p[1] * S, uu = x * ca + y * sa, vv = -x * sa + y * ca; u0 = Math.min(u0, uu); u1 = Math.max(u1, uu); v0 = Math.min(v0, vv); v1 = Math.max(v1, vv); }
+  const um = (u0 + u1) / 2, vm = (v0 + v1) / 2, X = um * ca - vm * sa, Y = um * sa + vm * ca;
+  const loc = (p) => { const x = p[0] * S, y = -p[1] * S; return [x * ca + y * sa - um, -(-x * sa + y * ca - vm)]; };
+  return { th, ca, sa, hu: (u1 - u0) / 2, hv: (v1 - v0) / 2, cx: X / S, cz: -Y / S, loc };
+}
+function colinKit(G, S, F, base, segs) {                                            // a group in metres in the frame of colinBox, and its pieces
+  const g = new THREE.Group(); g.scale.setScalar(1 / S); g.position.set(F.cx, base, F.cz); g.rotation.y = F.th; G.add(g);
+  const box = (w, h, d, x, y, z, m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y + h / 2, z); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
+  const cg = new THREE.CylinderGeometry(0.88, 1, 1, 14), col = (r, h, x, y, z, m) => { const o = new THREE.Mesh(cg, m); o.scale.set(r, h, r); o.position.set(x, y + h / 2, z); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
+  const solid = (x, z, hx, hz, y0, y1) => { const c = Math.cos(F.th), s = Math.sin(F.th); segs.push(['obb', F.cx + (x * c + z * s) / S, F.cz + (-x * s + z * c) / S, base + y0 / S, base + y1 / S, hx / S, hz / S, c, -s]); };
+  const plane = (w, h, x, y, z, yaw, m) => { const o = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); o.position.set(x, y + h / 2, z); o.rotation.y = yaw; o.receiveShadow = true; g.add(o); return o; };
+  return { g, box, col, solid, plane };
+}
+function colinAshlar(W, H, ppm, base, jh = 0.55, jw = 1.3) {                         // a canvas of dressed stone: courses jh high, blocks jw long, each its own shade
+  const cv = newCanvas(W, H), x = cv.getContext('2d'); x.fillStyle = base; x.fillRect(0, 0, W, H);
+  const rnd = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
+  for (let r = 0, i = 0; r * jh * ppm < H; r++) for (let k = -(r % 2) * jw / 2; k * ppm < W; k += jw, i++) { const v = rnd(i) - 0.5; x.fillStyle = `rgba(${v > 0 ? '255,250,235' : '90,75,50'},${Math.abs(v) * 0.14})`; x.fillRect(k * ppm, H - (r + 1) * jh * ppm, jw * ppm, jh * ppm); }
+  x.fillStyle = 'rgba(80,65,45,0.16)'; for (let r = 0; r * jh * ppm < H; r++) x.fillRect(0, H - r * jh * ppm, W, 1);
+  return [cv, x];
+}
+function colinSkinEdges(G, S, b, skip, draw, ppm = 10) {                           // a canvas skin on each wall of the outline that skip() leaves
+  const u = 1 / S, R = b.rings[0], n = R.length, hW = b.eave - b.base, hM = hW * S;
+  for (let i = 0; i < n; i++) {
+    const a = R[i], c = R[(i + 1) % n], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz), lenM = len * S; if (lenM < 1.5 || skip(a, c)) continue;
+    const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
+    const W = Math.min(2048, Math.max(8, Math.round(lenM * ppm))), H = Math.min(1024, Math.round(hM * ppm)), cv = draw(W, H, W / lenM, lenM, hM);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(len, hW), new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.85 })); m.position.set((a[0] + c[0]) / 2 + nx * 0.05 * u, b.base + hW / 2, (a[1] + c[1]) / 2 + nz * 0.05 * u); m.rotation.y = Math.atan2(nx, nz); m.receiveShadow = true; G.add(m);
+  }
+}
+function colinArchWin(x, cx, w, yb, h, glass = '#3b4042', frame = '#f1e9d6') {     // a round-headed window: centre cx, width w, bottom yb, height h (canvas pixels, y down)
+  const r = w / 2, yt = yb - h + r; x.fillStyle = frame; x.beginPath(); x.moveTo(cx - r - 4, yb); x.lineTo(cx - r - 4, yt); x.arc(cx, yt, r + 4, Math.PI, 0); x.lineTo(cx + r + 4, yb); x.fill();
+  x.fillStyle = glass; x.beginPath(); x.moveTo(cx - r, yb); x.lineTo(cx - r, yt); x.arc(cx, yt, r, Math.PI, 0); x.lineTo(cx + r, yb); x.fill();
+}
+
+function colinBourse(G, S, b, segs) {
+  const F = colinBox(b.rings[0], S, 27), H = (b.eave - b.base) * S, W2 = F.hu * 2, P = W2 * 0.17, C = W2 - 2 * P, K = colinKit(G, S, F, b.base, segs);
+  const stone = new THREE.MeshStandardMaterial({ color: 0xebe1c9, roughness: 0.8 }), G0 = 9.4, G1 = 19.2, E1 = 21.4;
+  const order = (W, Hh, ppm, lenM) => {                                              // the side fronts: rusticated ground floor of arched windows, pilasters and tall windows above
+    const [cv, x] = colinAshlar(W, Hh, ppm, '#e4d9bf'); const yG = Hh - G0 * ppm;
+    x.fillStyle = 'rgba(110,95,70,0.35)'; for (let y = Hh; y > yG; y -= 0.5 * ppm) x.fillRect(0, y - 2, W, 2);
+    x.fillStyle = '#efe6d0'; x.fillRect(0, yG - 0.5 * ppm, W, 0.5 * ppm); x.fillRect(0, Hh - E1 * ppm, W, (E1 - G1) * ppm); x.fillStyle = 'rgba(120,100,70,0.3)'; x.fillRect(0, Hh - (G1 + 0.6) * ppm, W, 3);
+    const n = Math.max(1, Math.round(lenM / 4.4)), bw = W / n;
+    for (let k = 0; k < n; k++) { const cx = (k + 0.5) * bw; colinArchWin(x, cx, 1.9 * ppm, Hh - 0.9 * ppm, 5.6 * ppm);
+      x.fillStyle = '#f2eadb'; x.fillRect(k * bw, Hh - G1 * ppm, 0.7 * ppm, (G1 - G0) * ppm);
+      x.fillStyle = '#f1e9d6'; x.fillRect(cx - 1.1 * ppm, Hh - (G0 + 6.3) * ppm, 2.2 * ppm, 5.4 * ppm); x.fillStyle = '#3d4244'; x.fillRect(cx - 0.9 * ppm, Hh - (G0 + 6.1) * ppm, 1.8 * ppm, 5.0 * ppm);
+      x.fillStyle = '#eee5cf'; x.beginPath(); x.moveTo(cx - 1.4 * ppm, Hh - (G0 + 6.5) * ppm); x.lineTo(cx, Hh - (G0 + 7.4) * ppm); x.lineTo(cx + 1.4 * ppm, Hh - (G0 + 6.5) * ppm); x.fill();
+      x.fillStyle = '#4a4e50'; x.fillRect(cx - 0.6 * ppm, Hh - (E1 + 2.4) * ppm, 1.2 * ppm, 1.2 * ppm); }
+    return cv; };
+  colinSkinEdges(G, S, b, (a, c) => { const A = F.loc(a), B = F.loc(c); return A[1] > F.hv - 3 && B[1] > F.hv - 3; }, (W, Hh, ppm, lenM) => order(W, Hh, ppm, lenM));
+  // the front
+  const ppm = 14, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#e7ddc5'), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
+  x.fillStyle = 'rgba(110,95,70,0.35)'; for (let y = Hp; y > Y(G0); y -= 0.5 * ppm) x.fillRect(0, y - 2, Wp, 2);
+  for (let k = 0; k < 5; k++) colinArchWin(x, X(-C / 2 + (k + 0.5) * C / 5), C / 5 * 0.6 * ppm, Y(0.4), 7.4 * ppm, '#384046');
+  for (const s of [-1, 1]) { const cx = X(s * (C / 2 + P / 2));                                   // the pavilions: a sculpted group below, an aedicule with its statue above
+    x.fillStyle = '#d8cdb3'; x.fillRect(cx - 2.2 * ppm, Y(5.5), 4.4 * ppm, 5.5 * ppm); x.fillStyle = '#f4eee0'; x.beginPath(); x.ellipse(cx, Y(3.4), 1.3 * ppm, 2.6 * ppm, 0, 0, 7); x.fill();
+    x.fillStyle = '#efe7d3'; x.fillRect(cx - 2.4 * ppm, Y(G0 + 7.8), 4.8 * ppm, 7.2 * ppm); x.fillStyle = '#cfc3a6'; colinArchWin(x, cx, 2.4 * ppm, Y(G0 + 1.4), 5.4 * ppm, '#cbbf9f', '#efe7d3');
+    x.fillStyle = '#faf6ec'; x.beginPath(); x.ellipse(cx, Y(G0 + 3.6), 0.7 * ppm, 2.0 * ppm, 0, 0, 7); x.fill(); x.beginPath(); x.arc(cx, Y(G0 + 5.9), 0.42 * ppm, 0, 7); x.fill();
+    x.fillStyle = '#eee5cf'; x.beginPath(); x.moveTo(cx - 3 * ppm, Y(G0 + 7.8)); x.lineTo(cx, Y(G0 + 9.2)); x.lineTo(cx + 3 * ppm, Y(G0 + 7.8)); x.fill();
+    x.fillStyle = '#f2eadb'; x.fillRect(X(s * (C / 2 + 0.2)) - 0.4 * ppm, Y(G1), 0.8 * ppm, (G1 - G0) * ppm); x.fillRect(X(s * (F.hu - 0.5)) - 0.5 * ppm, Y(G1), ppm, (G1 - G0) * ppm); }
+  x.fillStyle = '#d6cab0'; x.fillRect(X(-C / 2), Y(G1), C * ppm, (G1 - G0) * ppm);                // the loggia behind the columns, its windows and the reliefs over them
+  for (let k = 0; k < 9; k++) { const cx = X(-C / 2 + (k + 0.5) * C / 9); x.fillStyle = '#f1e9d6'; x.fillRect(cx - 1.0 * ppm, Y(G0 + 5.6), 2.0 * ppm, 5.0 * ppm); x.fillStyle = '#353b3e'; x.fillRect(cx - 0.8 * ppm, Y(G0 + 5.4), 1.6 * ppm, 4.8 * ppm);
+    x.fillStyle = '#e6dcc4'; x.fillRect(cx - 1.2 * ppm, Y(G0 + 8.4), 2.4 * ppm, 1.8 * ppm); x.fillStyle = 'rgba(120,100,70,0.35)'; x.fillRect(cx - 0.8 * ppm, Y(G0 + 8.0), 1.6 * ppm, 1.0 * ppm); }
+  x.fillStyle = '#f0e8d4'; x.fillRect(0, Y(E1), Wp, (E1 - G1) * ppm); x.fillStyle = '#7c6c52'; x.font = `${Math.round(0.55 * ppm)}px serif`; x.textAlign = 'center'; x.fillText('BOURSE ET CHAMBRE DE COMMERCE', X(0), Y(G1 + 1.0));
+  x.fillStyle = '#f5efe1'; x.beginPath(); x.arc(X(0), Y(E1 + 1.9), 0.95 * ppm, 0, 7); x.fill(); x.strokeStyle = '#5e5546'; x.lineWidth = 3; x.stroke(); x.beginPath(); x.moveTo(X(0), Y(E1 + 1.9)); x.lineTo(X(0), Y(E1 + 2.6)); x.moveTo(X(0), Y(E1 + 1.9)); x.lineTo(X(0.45), Y(E1 + 1.9)); x.stroke();
+  K.plane(W2, H, 0, 0, F.hv + 0.06, 0, new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.82 }));
+  // in depth: the gallery floor, the ten columns, the entablature and cornice, the attic and its crest, the urns of the pavilions
+  const ZC = F.hv + 1.5; K.box(C, 0.45, 2.6, 0, G0 - 0.45, F.hv + 1.2, stone);
+  for (let k = 0; k < 10; k++) { const xx = -C / 2 + 0.6 + (C - 1.2) * k / 9; K.box(1.3, 0.5, 1.3, xx, G0, ZC, stone); K.col(0.5, G1 - G0 - 1.4, xx, G0 + 0.5, ZC, stone); K.box(1.25, 0.9, 1.25, xx, G1 - 0.9, ZC, stone); K.solid(xx, ZC, 0.65, 0.65, G0, G1); }
+  K.box(C + 1, E1 - G1, 2.6, 0, G1, F.hv + 1.2, stone); K.box(W2 + 0.6, 0.55, 1.2, 0, E1, F.hv + 0.45, stone); K.solid(0, F.hv + 1.2, C / 2 + 0.5, 1.3, G1, E1 + 0.5);
+  K.box(C * 0.72, H - E1 - 0.55, 0.9, 0, E1 + 0.55, F.hv + 0.3, stone);
+  const crest = new THREE.SphereGeometry(1, 12, 8); for (const [sx, sy, sz, px, py, rz] of [[1.1, 1.5, 0.35, 0, H + 1.1, 0], [1.9, 0.55, 0.6, -2.0, H + 0.45, 0.35], [1.9, 0.55, 0.6, 2.0, H + 0.45, -0.35], [0.35, 0.5, 0.35, -2.9, H + 1.1, 0], [0.35, 0.5, 0.35, 2.9, H + 1.1, 0], [0.4, 1.1, 0.4, -4.6, H + 0.9, 0], [0.4, 1.1, 0.4, 4.6, H + 0.9, 0]]) { const o = new THREE.Mesh(crest, stone); o.scale.set(sx, sy, sz); o.position.set(px, py, F.hv + 0.4); o.rotation.z = rz; o.castShadow = true; K.g.add(o); }
+  for (const s of [-1, 1]) for (const xx of [C / 2 + 0.8, F.hu - 0.7]) { K.col(0.35, 1.3, s * xx, E1 + 0.55, F.hv + 0.3, stone); }
+}
+
+function colinOpera(G, S, b, segs) {
+  const F = colinBox(b.rings[0], S, 201), H = (b.eave - b.base) * S, W2 = F.hu * 2, P = W2 * 0.14, C = W2 - 2 * P, K = colinKit(G, S, F, b.base, segs);
+  const stone = new THREE.MeshStandardMaterial({ color: 0xeee8dc, roughness: 0.75 }), ash = new THREE.MeshStandardMaterial({ color: 0xd9c9a5, roughness: 0.85 }), S0 = 1.5, C1 = 15.0, E1 = 17.0;
+  colinSkinEdges(G, S, b, (a, c) => { const A = F.loc(a), B = F.loc(c); return A[1] > F.hv - 3 && B[1] > F.hv - 3; }, (W, Hh, ppm, lenM) => {
+    const [cv, x] = colinAshlar(W, Hh, ppm, '#d8c8a3', 0.6, 1.4); x.fillStyle = '#e6d9bb'; x.fillRect(0, Hh - E1 * ppm, W, 0.9 * ppm);
+    const n = Math.max(1, Math.round(lenM / 6)); for (let k = 0; k < n; k++) { const cx = (k + 0.5) * W / n; x.fillStyle = '#3c3f40'; x.fillRect(cx - 0.8 * ppm, Hh - 4.2 * ppm, 1.6 * ppm, 3.4 * ppm); x.fillRect(cx - 0.7 * ppm, Hh - 11 * ppm, 1.4 * ppm, 4.4 * ppm); }
+    return cv; });
+  const ppm = 14, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#d9c9a4', 0.6, 1.4), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
+  x.fillStyle = '#cdbb94'; x.fillRect(X(-C / 2), Y(C1), C * ppm, (C1 - S0) * ppm);                // the loggia: five bays, a glazed door below, a tall window with its red frame and its balcony above
+  for (let k = 0; k < 5; k++) { const cx = X(-C / 2 + (k + 0.5) * C / 5), w = C / 5 * 0.55 * ppm;
+    x.fillStyle = '#2f3437'; x.fillRect(cx - w / 2, Y(S0 + 5.4), w, 5.4 * ppm); x.fillStyle = '#7d8a90'; x.fillRect(cx - w / 2, Y(S0 + 5.4), w, 3); x.fillRect(cx - 2, Y(S0 + 5.4), 4, 5.4 * ppm);
+    x.fillStyle = '#8f2a2a'; x.fillRect(cx - w / 2 - 6, Y(S0 + 12.2), w + 12, 5.6 * ppm + 6); x.fillStyle = '#384a5c'; x.fillRect(cx - w / 2, Y(S0 + 12.2) + 6, w, 5.6 * ppm - 6); x.fillStyle = '#d7d2c4'; x.fillRect(cx - 2, Y(S0 + 12.2), 4, 5.6 * ppm); x.fillRect(cx - w / 2, Y(S0 + 9.6), w, 3);
+    x.fillStyle = '#1e1e1e'; x.fillRect(cx - w / 2 - 8, Y(S0 + 7.6), w + 16, 3); for (let t = 0; t <= 10; t++) x.fillRect(cx - w / 2 - 8 + (w + 16) * t / 10, Y(S0 + 7.6), 2, 0.9 * ppm); }
+  x.fillStyle = '#e8dcc0'; x.fillRect(0, Y(E1), Wp, (E1 - C1) * ppm); x.fillStyle = '#5a4c38'; x.font = `${Math.round(0.95 * ppm)}px serif`; x.textAlign = 'center'; x.fillText('OPÉRA  MUNICIPAL', X(0), Y(C1 + 0.55));
+  for (let k = 0; k < 3; k++) { const cx = X(-C * 0.3 + k * C * 0.3); x.fillStyle = '#efe4c9'; x.fillRect(cx - 1.7 * ppm, Y(E1 + 3.2), 3.4 * ppm, 2.8 * ppm); x.fillStyle = '#26323d'; x.fillRect(cx - 1.45 * ppm, Y(E1 + 3.0), 2.9 * ppm, 2.4 * ppm);
+    x.strokeStyle = '#a9b4b8'; x.lineWidth = 2; x.beginPath(); x.moveTo(cx - 0.9 * ppm, Y(E1 + 2.6)); x.lineTo(cx - 0.45 * ppm, Y(E1 + 1.0)); x.lineTo(cx, Y(E1 + 2.2)); x.lineTo(cx + 0.45 * ppm, Y(E1 + 1.0)); x.lineTo(cx + 0.9 * ppm, Y(E1 + 2.6)); x.stroke(); }
+  for (const rx of [-C * 0.45, -C * 0.15, C * 0.15, C * 0.45]) { const cx = X(rx); x.fillStyle = '#efe5cc'; x.fillRect(cx - 1.9 * ppm, Y(E1 + 3.3), 3.8 * ppm, 3.0 * ppm); x.fillStyle = 'rgba(120,100,70,0.32)';             // the reliefs: figures in low relief, their shadows
+    for (let f = -1; f <= 1; f += 2) { x.beginPath(); x.ellipse(cx + f * 0.8 * ppm, Y(E1 + 1.7), 0.35 * ppm, 1.2 * ppm, f * 0.2, 0, 7); x.fill(); x.beginPath(); x.arc(cx + f * 0.85 * ppm, Y(E1 + 3.0), 0.25 * ppm, 0, 7); x.fill(); } }
+  K.plane(W2, H, 0, 0, F.hv + 0.06, 0, new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.85 }));
+  const ZC = F.hv + 1.4;
+  for (let s = 0; s < 3; s++) K.box(C + 1 - s * 0.2, 0.5, 4.2 - s * 1.1, 0, s * 0.5, F.hv + 2.1 - s * 0.55, ash);              // the steps
+  for (let k = 0; k < 6; k++) { const xx = -C / 2 + 0.9 + (C - 1.8) * k / 5; K.box(1.9, 0.5, 1.9, xx, S0, ZC, stone); K.col(0.8, C1 - S0 - 1.1, xx, S0 + 0.5, ZC, stone);
+    K.box(2.2, 0.6, 1.9, xx, C1 - 0.6, ZC, stone); for (const f of [-1, 1]) { const v = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.7, 10), stone); v.rotation.x = Math.PI / 2; v.position.set(xx + f * 1.0, C1 - 0.5, ZC); K.g.add(v); }
+    K.solid(xx, ZC, 0.95, 0.95, S0, C1); }
+  K.box(C + 0.6, E1 - C1, 2.6, 0, C1, F.hv + 1.25, ash); K.box(W2 + 0.4, 0.5, 1.0, 0, E1, F.hv + 0.45, stone); K.solid(0, F.hv + 1.25, C / 2 + 0.3, 1.3, C1, E1 + 0.5);
+}
+
+const CHARITE_COURT = [[-884.8, 240.2], [-866.8, 237.4], [-865.1, 252.4], [-861.0, 291.2], [-856.8, 318.2], [-900.6, 324.7], [-905.0, 297.6], [-910.0, 262.4], [-913.4, 245.2], [-895.8, 242.1]];
+function colinCharite(G, S, b, ch, segs) {
+  const u = 1 / S, R = b.rings[0], n = R.length, y0g = ch ? Math.max(b.base, ch.base) : b.base, hW = b.eave - y0g, H = hW * S, D = 2.6, CR = CHARITE_COURT.map(p => [p[0] * u, -p[1] * u]);
+  const L1 = H * 0.37, L2 = H * 0.7, L3 = H * 0.94, stone = new THREE.MeshStandardMaterial({ color: 0xe2d3bb, roughness: 0.85 });
+  for (let i = 0; i < n; i++) {                                                     // the galleries on the walls that face the court
+    const a = R[i], c = R[(i + 1) % n], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz), lenM = len * S; if (lenM < 6) continue;
+    const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
+    if (!colinInside(CR, (a[0] + c[0]) / 2 + nx * 1.5 * u, (a[1] + c[1]) / 2 + nz * 1.5 * u)) continue;
+    const yaw = Math.atan2(nx, nz), g = new THREE.Group(); g.scale.setScalar(u); g.position.set((a[0] + c[0]) / 2, y0g, (a[1] + c[1]) / 2); g.rotation.y = yaw; G.add(g);
+    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), Hp = Math.min(1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.6)), bw = Wp / bays, Y = (m) => Hp - m * k;
+    const [bc, bx] = colinAshlar(Wp, Hp, k, '#d9c8ab', 0.45, 1.1);                     // the back wall of the galleries: a door or a window in each bay, the vaults' shadow
+    for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1] of [[0, L1], [L1, L2], [L2, L3]]) { bx.fillStyle = 'rgba(90,70,45,0.35)'; bx.fillRect(q * bw, Y(y1), bw, 0.9 * k);
+        bx.fillStyle = '#f0e6d2'; bx.fillRect(cx - 0.75 * k, Y(y0 + (y0 ? 2.9 : 3.0)), 1.5 * k, (y0 ? 2.5 : 3.0) * k); bx.fillStyle = q % 3 === 1 && !y0 ? '#6a5a44' : '#3f4a52'; bx.fillRect(cx - 0.6 * k, Y(y0 + (y0 ? 2.8 : 2.9)), 1.2 * k, (y0 ? 2.3 : 2.9) * k); } }
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(lenM, H), new THREE.MeshStandardMaterial({ map: toTex(bc, true, false), roughness: 0.9 })); back.position.set(0, H / 2, 0.06); back.receiveShadow = true; g.add(back);
+    const fc = newCanvas(Wp, Hp), f = fc.getContext('2d'); f.drawImage(colinAshlar(Wp, Hp, k, '#e6d7bf', 0.45, 1.1)[0], 0, 0);   // the arcades: three tiers of arches cut out of a stone skin
+    f.fillStyle = 'rgba(205,150,120,0.35)'; for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1] of [[0, L1], [L1, L2], [L2, L3]]) { const w = bw * 0.72, r = w / 2, top = Y(y1 - 0.7); f.beginPath(); f.arc(cx, top + r, r + 0.35 * k, Math.PI, 0); f.lineTo(cx + r, top + r); f.arc(cx, top + r, r, 0, Math.PI, true); f.fill(); } }
+    f.globalCompositeOperation = 'destination-out'; f.fillStyle = '#000';
+    for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1] of [[0, L1], [L1, L2], [L2, L3]]) { const w = bw * 0.72, r = w / 2, top = Y(y1 - 0.7), bot = Y(y0 + (y0 ? 1.0 : 0));
+        f.beginPath(); f.moveTo(cx - r, bot); f.lineTo(cx - r, top + r); f.arc(cx, top + r, r, Math.PI, 0); f.lineTo(cx + r, bot); f.fill(); } }
+    const fr = new THREE.Mesh(new THREE.PlaneGeometry(lenM, H), new THREE.MeshStandardMaterial({ map: toTex(fc, true, false), roughness: 0.88, alphaTest: 0.5, side: THREE.DoubleSide })); fr.position.set(0, H / 2, D); fr.castShadow = fr.receiveShadow = true; g.add(fr);
+    for (const y of [L1, L2, L3]) { const s = new THREE.Mesh(new THREE.BoxGeometry(lenM, 0.35, D), stone); s.position.set(0, y - 0.17, D / 2); s.castShadow = s.receiveShadow = true; g.add(s); }
+    const top = new THREE.Mesh(new THREE.BoxGeometry(lenM, H - L3 + 0.1, D + 0.3), stone); top.position.set(0, L3 + (H - L3) / 2, D / 2 + 0.15); top.castShadow = true; g.add(top);
+    segs.push(['obb', (a[0] + c[0]) / 2 + nx * D / 2 * u, (a[1] + c[1]) / 2 + nz * D / 2 * u, y0g, b.eave, len / 2, D / 2 * u, Math.cos(yaw), -Math.sin(yaw)]);
+  }
+  if (!ch) return;                                                                  // the chapel: dome on its drum, lantern, portico to the south
+  colinSkinEdges(G, S, ch, () => false, (W, Hh, ppm, lenM) => {                    // its walls: grey-beige render, pilasters, blind arches below, small square windows above
+    const cv = newCanvas(W, Hh), x = cv.getContext('2d'); x.fillStyle = '#c8b99c'; x.fillRect(0, 0, W, Hh); x.fillStyle = '#d6c9ae'; x.fillRect(0, 0, W, 0.8 * ppm); x.fillRect(0, Hh - 0.6 * ppm, W, 0.6 * ppm);
+    const n = Math.max(1, Math.round(lenM / 3.6)), bw = W / n; for (let k = 0; k <= n; k++) { x.fillStyle = '#d3c5a8'; x.fillRect(k * bw - 0.35 * ppm, 0, 0.7 * ppm, Hh); }
+    for (let k = 0; k < n; k++) { const cx = (k + 0.5) * bw; if (bw > 2.4 * ppm) { colinArchWin(x, cx, 1.9 * ppm, Hh - 0.7 * ppm, Math.min(4.6, Hh / ppm * 0.5) * ppm, '#b6a688', '#cfc1a3'); }
+      x.fillStyle = '#e1d6bf'; x.fillRect(cx - 0.6 * ppm, 1.6 * ppm, 1.2 * ppm, 1.1 * ppm); x.fillStyle = '#5a5548'; x.fillRect(cx - 0.45 * ppm, 1.7 * ppm, 0.9 * ppm, 0.9 * ppm); }
+    return cv; });
+  const F = colinBox(ch.rings[0], S, -9), hC = (ch.eave - ch.base) * S, K = colinKit(G, S, F, ch.base, segs), rx = 7.8, rz = 12, zc = -3;                                  // the oval dome after the pack's own surface model: 12 by 21 m over 19 m, its top 25 m over the court
+  const dc = newCanvas(512, 128), d = dc.getContext('2d'); d.fillStyle = '#cbbda2'; d.fillRect(0, 0, 512, 128); for (let k = 0; k < 16; k++) { d.fillStyle = '#eadfca'; d.fillRect(k * 32, 0, 6, 128); d.fillStyle = '#4b4d4c'; d.fillRect(k * 32 + 14, 40, 10, 50); }
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 32, 1, true), new THREE.MeshStandardMaterial({ map: toTex(dc, true, true), roughness: 0.9 })); drum.scale.set(rx, 3.6, rz); drum.position.set(0, hC + 1.8, zc); drum.castShadow = true; K.g.add(drum);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xb7a48a, roughness: 0.8 })); dome.scale.set(rx, 9.2, rz); dome.position.set(0, hC + 3.6, zc); dome.castShadow = true; K.g.add(dome);
+  K.col(1.3, 2.4, 0, hC + 12.4, zc, stone); const cap = new THREE.Mesh(new THREE.SphereGeometry(1.4, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), stone); cap.position.set(0, hC + 14.8, zc); K.g.add(cap); K.col(0.12, 1.4, 0, hC + 16.0, zc, stone);
+  K.solid(0, zc, rx * 0.8, rz * 0.8, hC, hC + 12.5);
+  const PW = Math.min(F.hu * 2 - 2, 15), ZP = F.hv + 2.6, CH = Math.max(8, hC - 1.6);
+  for (let k = 0; k < 4; k++) { const xx = -PW / 2 + 1 + (PW - 2) * k / 3; K.box(1.4, 0.6, 1.4, xx, 0, ZP, stone); K.col(0.55, CH - 1.6, xx, 0.6, ZP, stone); K.box(1.3, 1.0, 1.3, xx, CH - 1.0, ZP, stone); K.solid(xx, ZP, 0.7, 0.7, 0, CH); }
+  K.box(PW + 0.8, 1.6, 3.6, 0, CH, F.hv + 1.4, stone);
+  const sh = new THREE.Shape(); sh.moveTo(-PW / 2 - 0.4, 0); sh.lineTo(PW / 2 + 0.4, 0); sh.lineTo(0, 3.2); sh.closePath(); const pd = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 3.6, bevelEnabled: false }), stone); pd.position.set(0, CH + 1.6, F.hv - 0.4); pd.castShadow = true; K.g.add(pd);
+}
+
+/* ------------------------------------------------------------------ the Silo d'Arenc (quai du Lazaret), 2 December 2026
+   The grain silo of 1927, a concert hall and offices since 2011. The pack has only its low plinth (building 28673 of the centre, 8.5 m:
+   the outline took the annexes); the LiDAR's surface model has the rest, and this follows it: a body 104 m long and 28 wide turned
+   80.7° (along the quay, towards the north), 33.5 m to the roof of its top gallery, the row of round cells along the east side (27 m),
+   the head at the north end (48 m), the tower of the elevators on the west side (46 m). After Street View from the A55 (October 2024,
+   looked at): pale cream concrete, the cells as round bulges between the posts of a black steel frame with its walkways on the east
+   front, the gallery's band of windows on top, the head with small square windows, and the rusted steel box of the stairs at the
+   south-east corner with the hall's sign. Everything collides. */
+function colinSilo(G, S, b, segs) {
+  const th = 80.7 * DEG, F = { th, cx: -1034.1 / S, cz: -1389.9 / S }, K = colinKit(G, S, F, b.base, segs);
+  const cc = newCanvas(512, 512), x = cc.getContext('2d'); x.fillStyle = '#e4ddcc'; x.fillRect(0, 0, 512, 512);              // pale concrete, its pours and stains
+  for (let r = 0; r < 512; r += 16) { x.fillStyle = `rgba(120,110,90,${0.04 + Math.random() * 0.05})`; x.fillRect(0, r, 512, 2); }
+  for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(110,100,85,${0.03 + Math.random() * 0.05})`; x.fillRect(Math.random() * 512, Math.random() * 200, 6 + Math.random() * 20, 200 + Math.random() * 300); }
+  const conc = (w, h) => { const t = toTex(cc, true, true); t.repeat.set(w / 12, h / 12); t.anisotropy = ANISO; return new THREE.MeshStandardMaterial({ map: t, roughness: 0.9 }); };
+  const winTex = (w, h, rows, cols, y0, y1, ww, wh) => {                            // a concrete front with a grid of windows between heights y0 and y1 (metres)
+    const ppm = 8, W = Math.min(1024, Math.round(w * ppm)), Hh = Math.round(h * ppm), k = W / w, cv = newCanvas(W, Hh), g = cv.getContext('2d'); g.drawImage(cc, 0, 0, W, Hh);
+    for (let c = 0; c <= Math.round(w / 4); c++) { g.fillStyle = 'rgba(255,255,250,0.35)'; g.fillRect(c * W / Math.round(w / 4) - 3, 0, 6, Hh); }
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const cx = (c + 0.5) * W / cols, cy = Hh - (y0 + (r + 0.5) * (y1 - y0) / rows) * k; g.fillStyle = '#3b4248'; g.fillRect(cx - ww * k / 2, cy - wh * k / 2, ww * k, wh * k); g.fillStyle = 'rgba(200,215,225,0.35)'; g.fillRect(cx - ww * k / 2, cy - wh * k / 2, ww * k, 2); }
+    const m = new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.88 }); return m; };
+  const slab = (x0, x1, z0, z1, y0, y1, mats) => { const o = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mats); o.position.set((x0 + x1) / 2, y0 + (y1 - y0) / 2, (z0 + z1) / 2); o.castShadow = o.receiveShadow = true; K.g.add(o); K.solid((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2, y0, y1); return o; };
+  // the body (X along the quay to the north, Z towards the east), its top gallery, the head, the elevators' tower
+  const side = winTex(95, 33.5, 1, 24, 29, 33, 2.2, 1.5), end = winTex(24, 33.5, 1, 6, 29, 33, 2.2, 1.5), top = conc(95, 24);
+  slab(-51, 44, -14, 10, 0, 33.5, [end, end, top, top, side, side]);
+  K.box(95, 1.2, 25, -3.5, 33.5, -2, conc(95, 3));
+  const head = winTex(28, 48, 9, 6, 30, 46.5, 1.2, 1.2), headE = winTex(8, 48, 9, 2, 30, 46.5, 1.2, 1.2);
+  slab(44, 52, -14, 14, 0, 48, [headE, headE, conc(8, 28), conc(8, 28), head, head]);
+  const tw = winTex(20, 46, 4, 5, 36, 45, 1.4, 1.2), twe = winTex(8, 46, 4, 2, 36, 45, 1.4, 1.2);
+  slab(5, 25, -14.5, -6, 0, 46, [twe, twe, conc(20, 8), conc(20, 8), tw, tw]);
+  // the cells along the east front, and the steel frame before them
+  const cellM = conc(6, 27); for (let i = 0; i < 13; i++) { const xx = -47 + i * 7.2, o = K.col(3.5, 27, xx, 0, 10.6, cellM); o.geometry = new THREE.CylinderGeometry(1, 1, 1, 20); }
+  K.solid(-3.5, 12.5, 47.5, 3, 0, 27);
+  const steel = new THREE.MeshStandardMaterial({ color: 0x1d1f21, roughness: 0.6, metalness: 0.5 }), Zs = 16.2;
+  for (let i = 0; i <= 12; i++) { const xx = -43.4 + i * 7.2; K.box(0.45, 30, 0.45, xx, 0, Zs, steel); }
+  for (const y of [5.5, 11, 16.5, 22, 27.5]) { K.box(86.4, 0.35, 2.4, -0.2, y, Zs - 1.0, steel); K.box(86.4, 0.08, 0.08, -0.2, y + 1.05, Zs + 0.15, steel); }
+  for (let i = 0; i < 12; i++) for (const [y0, s] of [[0, 1], [5.5, -1], [11, 1], [16.5, -1], [22, 1]]) { const xx = -43.4 + (i + 0.5) * 7.2, d = new THREE.Mesh(new THREE.BoxGeometry(0.22, Math.hypot(7.2, 5.5), 0.22), steel); d.position.set(xx, y0 + 2.75, Zs); d.rotation.z = s * Math.atan2(7.2, 5.5); K.g.add(d); }
+  K.solid(-0.2, Zs - 0.8, 43.6, 1.6, 0, 30);
+  // the rusted stair box at the south-east corner, and its sign
+  const rc = newCanvas(256, 256), r = rc.getContext('2d'); r.fillStyle = '#8a3b1e'; r.fillRect(0, 0, 256, 256); for (let i = 0; i < 256; i += 8) { r.fillStyle = `rgba(${60 + Math.random() * 40 | 0},20,10,0.35)`; r.fillRect(i, 0, 3, 256); }
+  const rust = new THREE.MeshStandardMaterial({ map: toTex(rc, true, true), roughness: 0.85, metalness: 0.2 });
+  slab(-50, -38, 14, 24, 0, 15, rust);
+  const sc = newCanvas(256, 256), s2 = sc.getContext('2d'); s2.fillStyle = '#f4f2ee'; s2.fillRect(0, 0, 256, 256); s2.fillStyle = '#c8202f'; s2.fillRect(28, 60, 60, 60); s2.fillStyle = '#c8202f'; s2.font = 'bold 92px sans-serif'; s2.fillText('silo', 96, 150); s2.fillStyle = '#555'; s2.font = '22px sans-serif'; s2.fillText('VILLE DE MARSEILLE', 30, 210);
+  K.plane(6, 6, -44, 7.5, 24.08, 0, new THREE.MeshStandardMaterial({ map: toTex(sc, true, false), roughness: 0.6 }));
 }
 
 /* === 41-ia.js === */
@@ -10160,6 +10460,408 @@ window.__tarpin = {
   },
 };
 
+/* === 45-acro.js === */
+/* ------------------------------------------------------------------ the acro mode, built as a quad is built (free; settings in 38-pro.js)
+   What used to turn the sticks straight into angular accelerations is now a small quad made of its parts, stepped 480 times a second:
+   - Four motors on the arms of an X frame (Betaflight's order and spin directions, props in). Each one is told an output by the mixer,
+     its speed follows with a spool-up time and a limit on how fast it can change, and its thrust goes as the square of its speed
+     (thrust ∝ ω²). The thrust falls as the air comes through the disc faster (climbing, a punch-out: the prop's pitch speed), rises a
+     little in forward flight (translational lift) and close to the ground (ground effect, Cheeseman and Bennett), and turns rough and
+     uneven when she sinks into her own wake (vortex ring, « prop wash »).
+   - The torques: each motor's thrust on its arm (roll, pitch), the drag of each prop on the air and the reaction of its rotor speeding
+     up or slowing down (yaw: why a yaw input snaps in at once and then holds), the gyroscopic coupling of the body (ω × Iω), the
+     inertia of the body per axis.
+   - The flight controller: Betaflight's rate PID with its own scalings (P 0.032029, I 0.244381, D 0.000529, the sum divided by 1000 into
+     the mixer, limits 500 / 500 / 400), D on the gyro through a 100 Hz low-pass, I held back while the stick moves (iterm relax) and
+     while the mixer is saturated, feedforward on the stick's speed, TPA on D past 1350 µs, and the mixer of Betaflight: air mode keeps
+     the whole range of the PID at zero throttle, without it the motors clip at idle; when the corrections ask for more than the motors
+     have, they are scaled down and the throttle gives way.
+   - The air: drag of the body per axis (a flat plate from above, a small front), the drag of the spinning props in their own plane.
+   - The pack: open-circuit voltage by state of charge, sag under current (internal resistance), the motors' top speed with it; a
+     5-inch 1300 mAh lasts some three minutes of hard flying. Optional.
+   - Three quads with real-world numbers: a 5-inch freestyle on 6S (650 g, 8.8 : 1), a 3-inch cinewhoop with a GoPro (450 g, 4.9 : 1),
+     a 65 mm tiny whoop on 1S (21 g, 3.4 : 1). Sources of the orders of size: manufacturers' thrust tables for 2306 / 1804 / 0702 motors
+     on those props, the usual weights of such builds, inertias summed from the weights of motors, pack and frame on their arms.
+   - Real scale: the city is drawn at 1:4 and the rest of the game falls at 9.81 game units a second², four times a real metre's
+     gravity there: in acro the quad is flown in metres (gravity, thrust, drag), so that she falls, climbs and carries her speed as a
+     real one does in the streets of the model. A switch puts back the game's scale.
+   - Arming from a switch of the radio (refused with the gas up, as Betaflight does), turtle mode when she lies upside down (a switch,
+     or by itself: the roll or pitch stick flips her), light knocks that bounce and set her tumbling, hard ones that break her.
+   Everything in SI units inside; the game's units at the edges (`acroU`). */
+const ACRO = {
+  RHO: 1.225, KP: 0.032029, KI: 0.244381, KD: 0.000529, KF: 0.00013754, MIX: 1000, LIM: { roll: 500, pitch: 500, yaw: 400 }, ILIM: 400, HZ: 480,
+  AX: { roll: 'z', pitch: 'x', yaw: 'y' },
+  // m kg; twr thrust / weight; arm m (motor's distance from each axis of the X); I kg m² about body x (pitch), y (yaw), z (roll); tau s (spool-up);
+  // slew: the most a motor's speed can change, share of its top speed per second; kq: prop torque / thrust (m); jr: rotor inertia kg m²;
+  // wmax rad/s at full output; vps m/s: the prop's pitch speed at full output; rp m: prop radius; cd: drag area Cd·A m² side, top, front;
+  // ch: drag of the props in their plane, N per m/s at full output; pack: cells, mAh, internal resistance Ω, current at full output A
+  QUADS: {
+    '5': { name: '5 pouces freestyle · 6S · 650 g', m: 0.65, twr: 8.8, arm: 0.078, I: [0.0025, 0.0040, 0.0022], tau: 0.022, slew: 20, kq: 0.0115, jr: 9e-6, wmax: 3450, vps: 58, rp: 0.0635, cd: [0.012, 0.03, 0.010], ch: 0.2, cells: 6, mah: 1300, rint: 0.025, imax: 130 },
+    '3': { name: '3 pouces cinewhoop · 4S · 450 g avec GoPro', m: 0.45, twr: 4.9, arm: 0.051, I: [0.0013, 0.0019, 0.0012], tau: 0.02, slew: 24, kq: 0.009, jr: 2.5e-6, wmax: 4200, vps: 34, rp: 0.038, cd: [0.018, 0.05, 0.016], ch: 0.35, cells: 4, mah: 850, rint: 0.04, imax: 60 },
+    '65': { name: 'Tiny whoop 65 mm · 1S · 21 g', m: 0.021, twr: 3.4, arm: 0.023, I: [1.1e-5, 1.8e-5, 1.0e-5], tau: 0.015, slew: 30, kq: 0.0028, jr: 3e-8, wmax: 5750, vps: 18, rp: 0.0155, cd: [0.0012, 0.004, 0.0011], ch: 0.02, cells: 1, mah: 300, rint: 0.06, imax: 12 },
+  },
+  // the four motors in Betaflight's order: 1 rear right, 2 front right, 3 rear left, 4 front left; x right, z back (forward is -z); s +1 counter-clockwise from above
+  MOT: [[1, 1, -1], [1, -1, 1], [-1, 1, 1], [-1, -1, -1]],
+  LENS: { rect: 0, fpv: 0.24, fish: 0.55 },
+};
+const acro = {
+  w: new V3(), thr: 0, r: [0, 0, 0, 0], c: [0, 0, 0, 0], wn: [0, 0, 0, 0], wt: [0, 0, 0, 0], wh: [0, 0, 0, 0], armed: true, block: false, turtle: false, sat: false, agl: 99, washS: 0,
+  soc: 1, volt: 25.2, amp: 0, mah: 0, restT: 0, cost: 0,
+  pid: { i: { roll: 0, pitch: 0, yaw: 0 }, dl: { roll: 0, pitch: 0, yaw: 0 }, gPrev: { roll: 0, pitch: 0, yaw: 0 }, s1: { roll: 0, pitch: 0, yaw: 0 }, s2: { roll: 0, pitch: 0, yaw: 0 }, sPrev: { roll: 0, pitch: 0, yaw: 0 }, relax: { roll: 0, pitch: 0, yaw: 0 }, sum: { roll: 0, pitch: 0, yaw: 0 } },
+};
+const _acQ = new THREE.Quaternion(), _acQi = new THREE.Quaternion(), _acV = new V3(), _acW = new V3(), _acB = new V3(), _acT = new V3(), _acF = new V3();
+const acroQuad = () => ACRO.QUADS[pro.cfg.quad] || ACRO.QUADS['5'];
+/* metres in a game unit for the flight: the city's 4 in real scale, otherwise 1 (the game's own feel) */
+const acroU = () => (pro.cfg.reel && world.city && city.col ? city.col.S : 1);
+/* open-circuit voltage of a LiPo cell by state of charge (a usual discharge curve at rest) */
+function acroVoc(soc) { const P = [[0, 3.27], [0.05, 3.5], [0.1, 3.6], [0.2, 3.7], [0.4, 3.78], [0.6, 3.87], [0.8, 4.0], [0.9, 4.08], [1, 4.2]], s = clamp(soc, 0, 1); for (let i = 1; i < P.length; i++) if (s <= P[i][0]) { const [a, va] = P[i - 1], [b, vb] = P[i]; return va + (vb - va) * (s - a) / (b - a); } return 4.2; }
+/* the motors' speed for an output: an ESC's duty against a loaded prop, a little under linear at the top; vf the pack's voltage against the reference */
+const acroRpm = (c, vf) => vf * c * (1.15 - 0.15 * c);
+const acroVf = () => (pro.cfg.batt ? clamp(acro.volt / (acroQuad().cells * 4.0), 0.3, 1.06) : 1);
+/* the throttle that holds her up, level and still: what a sprung stick (keys, pad, touch, a DJI radio) gives at its centre */
+function acroHover() {
+  const C = pro.cfg, Q = acroQuad(), r = Math.sqrt(1 / Math.max(1.05, C.twr));
+  const vf = C.batt ? clamp((Q.cells * acroVoc(acro.soc) - (Q.imax * r * r * r + 0.6 * Q.cells / 6) * Q.rint) / (Q.cells * 4.0), 0.3, 1.06) : 1;   // the pack as it sags at the hover's current
+  const q = 1.3225 - 0.6 * r / vf, c = q > 0 ? (1.15 - Math.sqrt(q)) / 0.3 : 1; return clamp((c - C.idle) / (1 - C.idle), 0.02, 0.98); }
+function acroReset() { const P = acro.pid; for (const a of PRO.AXES) P.i[a] = P.dl[a] = P.gPrev[a] = P.s1[a] = P.s2[a] = P.sPrev[a] = P.relax[a] = P.sum[a] = 0; acro.wn.fill(0); }
+function acroNewPack() { const Q = acroQuad(); acro.soc = 1; acro.mah = 0; acro.amp = 0; acro.volt = Q.cells * 4.2; }
+acroNewPack();
+
+/* one tick of the game (1/120 s): the sticks, the switches, then the quad stepped at 480 Hz */
+function acroFly(dt) {
+  const t0 = performance.now(), d = drone, C = pro.cfg, Q = acroQuad(), u = acroU(), m = Q.m, Tmax = C.twr * m * G / 4;
+  _up.set(0, 1, 0).applyQuaternion(d.quat);
+  // gas: a radio's whole travel through its curve; a sprung stick has the hover at its centre
+  const radio = pro.radio && pro.thr !== null, sprung = !radio || C.spring, it = radio ? pro.thr * 2 - 1 : input.throttle;
+  let thr; if (!sprung) thr = proThr(pro.thr); else { const hv = acroHover(); thr = it >= 0 ? hv + (1 - hv) * it : hv * (1 + it); if (d.landed && it < 0.08) thr = 0; }
+  const low = sprung ? it < 0.1 : pro.thr < 0.05; acro.thr = thr;
+  // arming: from the radio's switch when one is assigned (refused while the gas is up), otherwise always armed
+  const sw = typeof radioSw === 'function' ? radioSw('arm') : null;
+  if (sw === null) { acro.armed = true; acro.block = false; } else if (!sw) { acro.armed = false; acro.block = false; } else if (!acro.armed) { if (low) { acro.armed = true; acro.block = false; } else acro.block = true; }
+  const tsw = typeof radioSw === 'function' ? radioSw('turtle') : null, turtleOk = tsw === null ? !!C.turtle : tsw;
+  // the height of the props over what is under her, in metres (ground effect)
+  acro.agl = typeof ecranAlt === 'function' ? ecranAlt() * u : 99;
+  // the battery between two flights: a fresh pack once she has sat still on the ground for four seconds
+  if (d.landed && (thr < 0.05 || !acro.armed)) { acro.restT += dt; if (acro.restT > 4 && acro.soc < 0.97) { acroNewPack(); if (C.batt && game.state === 'play') toast('Batterie neuve'); } } else acro.restT = 0;
+  // setpoints in degrees per second, as before (stick right / forward / right = negative body rates)
+  const sp = { roll: -proRate(input.roll, 'roll'), pitch: -proRate(input.pitch, 'pitch'), yaw: -proRate(input.yaw, 'yaw') };
+  const w = acro.w.set(d.pr, d.yawRate, d.rr), n = Math.max(1, Math.ceil(dt * ACRO.HZ - 1e-6)), h = dt / n;
+  if (d.landed) {                                                                                       // on the ground: she rests on her feet, or on her back
+    acroReset(); w.set(0, 0, 0); acro.turtle = false;
+    const inv = _up.y < 0; _e.setFromQuaternion(d.quat, 'YXZ');
+    if (inv && acro.armed && turtleOk && (Math.abs(input.roll) > 0.3 || Math.abs(input.pitch) > 0.3)) {          // turtle: two motors spun backwards roll her over
+      acro.turtle = true; const ax = Math.abs(input.roll) >= Math.abs(input.pitch) ? _acV.set(0, 0, -Math.sign(input.roll)) : _acV.set(-Math.sign(input.pitch), 0, 0);
+      d.quat.multiply(_acQ.setFromAxisAngle(ax, 5 * dt)).normalize();
+    } else {
+      _acQ.setFromEuler(_e.set(0, _e.y, inv ? Math.PI : 0, 'YXZ')); d.quat.slerp(_acQ, 1 - Math.exp(-8 * dt));
+    }
+    for (let i = 0; i < 4; i++) { const tgt = acro.armed && !acro.turtle ? acroRpm(C.idle + (1 - C.idle) * (inv ? 0 : thr), acroVf()) : 0; acro.r[i] += (tgt - acro.r[i]) * (1 - Math.exp(-dt / Q.tau)); }
+    let T = 0; for (let i = 0; i < 4; i++) T += Tmax * acro.r[i] * acro.r[i]; if (inv) T = 0;
+    d.thrust = T / m; _up.set(0, 1, 0).applyQuaternion(d.quat); d.vel.addScaledVector(_up, d.thrust * dt / u); d.vel.y -= G * dt / u;
+  } else for (let s = 0; s < n; s++) acroStep(h, sp, thr, Tmax, u);
+  d.pr = w.x; d.yawRate = w.y; d.rr = w.z;
+  _e.setFromQuaternion(d.quat, 'YXZ'); d.pitch = _e.x; d.yaw = _e.y; d.roll = _e.z; _up.set(0, 1, 0).applyQuaternion(d.quat);
+  acro.cost = acro.cost * 0.98 + (performance.now() - t0) * 0.02;
+}
+
+/* 1/480 s of flight: the flight controller, the mixer, the motors, the pack, the forces and torques */
+function acroStep(h, sp, thr, Tmax, u) {
+  const d = drone, C = pro.cfg, Q = acroQuad(), P = acro.pid, w = acro.w, m = Q.m, vf = acroVf();
+  // the stick's setpoint smoothed as Betaflight smooths the radio's frames (here the browser's, one a frame): two first-order steps at 35 Hz
+  const kS = 1 - Math.exp(-2 * Math.PI * 35 * h), kD = 1 - Math.exp(-2 * Math.PI * 100 * h), kR = 1 - Math.exp(-2 * Math.PI * 15 * h);
+  const tpa = 1 - (C.tpa[0] / 100) * clamp((thr - (C.tpa[1] - 1000) / 1000) / Math.max(0.05, 1 - (C.tpa[1] - 1000) / 1000), 0, 1);
+  const out = {};
+  for (const a of PRO.AXES) {
+    const g = w[ACRO.AX[a]] / DEG, K = C.pid[a];
+    P.s1[a] += (sp[a] - P.s1[a]) * kS; P.s2[a] += (P.s1[a] - P.s2[a]) * kS; const spS = P.s2[a], dsp = (spS - P.sPrev[a]) / h; P.sPrev[a] = spS;
+    const e = spS - g; P.relax[a] += (spS - P.relax[a]) * kR; const relax = a === 'yaw' ? 1 : clamp(1 - Math.abs(spS - P.relax[a]) / 40, 0, 1);
+    if (!acro.sat && acro.armed) P.i[a] = clamp(P.i[a] + ACRO.KI * K[1] * e * h * relax, -ACRO.ILIM, ACRO.ILIM);
+    const dg = (g - P.gPrev[a]) / h; P.gPrev[a] = g; P.dl[a] += (dg - P.dl[a]) * kD;
+    const sum = ACRO.KP * K[0] * e + P.i[a] - ACRO.KD * K[2] * P.dl[a] * tpa + ACRO.KF * C.ff[a] * dsp;
+    out[a] = clamp(sum, -ACRO.LIM[a], ACRO.LIM[a]) / ACRO.MIX; P.sum[a] = out[a];
+  }
+  // the mixer (Betaflight's): corrections first, the throttle placed where they fit
+  const mix = [0, 0, 0, 0]; let lo = 1e9, hi = -1e9;
+  for (let i = 0; i < 4; i++) { const M = ACRO.MOT[i]; mix[i] = out.roll * M[0] - out.pitch * M[1] - out.yaw * M[2]; lo = Math.min(lo, mix[i]); hi = Math.max(hi, mix[i]); }
+  let t = thr; const range = hi - lo; acro.sat = range > 1;
+  if (range > 1) { for (let i = 0; i < 4; i++) mix[i] /= range; if (C.air) t = 0.5; lo /= range; hi /= range; }
+  else if (C.air || t > 0.5) t = clamp(t, -lo, 1 - hi);
+  // the motors: output -> speed (spool-up, slew limit, the pack's voltage), the yaw of their rotors speeding up
+  let yawRotor = 0, cube = 0;
+  for (let i = 0; i < 4; i++) {
+    const c = acro.armed ? clamp(C.idle + (1 - C.idle) * (mix[i] + t), C.idle, 1) : 0, tgt = acroRpm(c, vf), r0 = acro.r[i]; acro.c[i] = c;
+    let dr = (tgt - r0) * (1 - Math.exp(-h / (tgt >= r0 ? Q.tau : Q.tau * 1.3))); dr = clamp(dr, -Q.slew * h, Q.slew * h); acro.r[i] = r0 + dr;
+    yawRotor += -ACRO.MOT[i][2] * Q.jr * Q.wmax * dr / h; cube += acro.r[i] * acro.r[i] * acro.r[i];
+  }
+  // the pack
+  if (C.batt) { const I = Q.imax * cube / 4 / Math.max(0.3, vf) + 0.6 * Q.cells / 6; acro.amp = I; acro.mah += I * h / 3.6; acro.soc = Math.max(0, 1 - acro.mah / Q.mah); acro.volt = Q.cells * acroVoc(acro.soc) - I * Q.rint; }
+  else { acro.amp = 0; acro.volt = Q.cells * 4.0; }
+  // the air seen from the body (m/s): x right, y up, z back
+  _acQi.copy(d.quat).invert(); _acB.copy(d.vel).multiplyScalar(u).applyQuaternion(_acQi);
+  const vAx = _acB.y, vPl = Math.hypot(_acB.x, _acB.z);
+  // vortex ring: sinking along her thrust into her own wake, slowly enough across it
+  const vh = Math.sqrt(Math.max(0.01, m * G / 4) / (2 * ACRO.RHO * Math.PI * Q.rp * Q.rp)), sink = -vAx / vh;
+  const washS = acro.washS = C.wash * clamp((sink - 0.3) / 0.5, 0, 1) * clamp((2.4 - sink) / 0.9, 0, 1) * clamp(1 - vPl / (1.6 * vh), 0, 1);
+  const kN = 1 - Math.exp(-2 * Math.PI * 20 * h), ge = Math.min(1.3, 1 / (1 - Math.pow(Q.rp / (4 * Math.max(acro.agl, Q.rp * 0.6)), 2)));     // ground effect (Cheeseman and Bennett)
+  let T = 0; const tq = _acT.set(0, yawRotor, 0);
+  for (let i = 0; i < 4; i++) {
+    const M = ACRO.MOT[i], r = acro.r[i], vp = Math.max(1, r * Q.vps);
+    let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed) k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));
+    if (washS > 0) { if ((acro.wt[i] -= h) <= 0) { acro.wt[i] = 0.02 + Math.random() * 0.05; acro.wh[i] = Math.random(); } acro.wn[i] += (acro.wh[i] - acro.wn[i]) * kN; k *= 1 - washS * (0.1 + 0.45 * acro.wn[i]); } else acro.wn[i] *= 1 - kN;     // gusts of her own wake, a few hundredths of a second each, each prop its own
+    const Ti = Tmax * r * r * k * Math.min(1.25, ge); T += Ti;
+    tq.x += -M[1] * Q.arm * Ti; tq.z += M[0] * Q.arm * Ti; tq.y += -M[2] * Q.kq * Ti;
+  }
+  // the body turns: torques, a little air damping, ω × Iω
+  const I = Q.I; _acW.set(w.x * I[0], w.y * I[1], w.z * I[2]); _acV.crossVectors(w, _acW);
+  w.x += (tq.x - _acV.x - 0.02 * I[0] * w.x) / I[0] * h; w.y += (tq.y - _acV.y - 0.05 * I[1] * w.y) / I[1] * h; w.z += (tq.z - _acV.z - 0.02 * I[2] * w.z) / I[2] * h;
+  const wl = w.length(); if (wl > 1e-9) d.quat.multiply(_acQ.setFromAxisAngle(_acV.copy(w).divideScalar(wl), wl * h)).normalize();
+  // the forces: thrust, the drag of the body per axis, the drag of the props in their plane; then gravity
+  const half = 0.5 * ACRO.RHO * C.drag, rm = (acro.r[0] + acro.r[1] + acro.r[2] + acro.r[3]) / 4;
+  _acF.set(-half * Q.cd[0] * Math.abs(_acB.x) * _acB.x - Q.ch * rm * _acB.x, T - half * Q.cd[1] * Math.abs(_acB.y) * _acB.y, -half * Q.cd[2] * Math.abs(_acB.z) * _acB.z - Q.ch * rm * _acB.z).applyQuaternion(d.quat);
+  d.vel.addScaledVector(_acF, h / (m * u)); d.vel.y -= G * h / u;
+  d.thrust = T / m;
+}
+
+/* a knock in acro (called by the collision of updateDrone): light ones bounce and turn her, a prop strike sets her tumbling, a hard one breaks her */
+function acroHit(n, vn) {
+  const d = drone, C = pro.cfg, Q = acroQuad(), u = acroU(), imp = -vn * u;
+  if (imp > C.solid) { d.vel.addScaledVector(n, -1.3 * vn); crashDrone(); return; }
+  const e = imp < 1.5 ? 0.05 : imp < 4 ? 0.25 : 0.35;
+  d.vel.addScaledVector(n, -(1 + e) * vn);
+  _acT.copy(d.vel).addScaledVector(n, -d.vel.dot(n)); const vt = _acT.length() * u, jt = Math.min(vt, 0.35 * (1 + e) * imp);
+  if (vt > 1e-4) d.vel.addScaledVector(_acT, -jt / vt);
+  // the angular impulse of the rub at the edge of the frame, and of a prop that strikes
+  if (vt > 1e-4) {
+    _acV.copy(n).multiplyScalar(-Q.arm * 1.4); _acB.copy(_acT).multiplyScalar(-Q.m * jt / vt); _acW.crossVectors(_acV, _acB).applyQuaternion(_acQi.copy(d.quat).invert());
+    _acW.set(_acW.x / Q.I[0], _acW.y / Q.I[1], _acW.z / Q.I[2]); const L = _acW.length(); if (L > 25) _acW.multiplyScalar(25 / L);
+    d.pr += _acW.x; d.yawRate += _acW.y; d.rr += _acW.z;
+  }
+  if (imp > 2.5) { const k = Math.min(15, imp * 1.2); d.pr += rand(-1, 1) * k; d.rr += rand(-1, 1) * k; d.yawRate += rand(-1, 1) * k * 0.4; }
+  if (imp > 1.1) { sfx.bump(clamp(imp / 2, 1, 5)); d.shake = Math.max(d.shake, Math.min(1, imp / 8)); }
+}
+
+/* the FPV camera of acro: a fixed lens (no field of view that breathes with speed), tilted up, shaken only by knocks */
+function acroCam() {
+  const C = pro.cfg, d = drone; setFov(clamp(2 * Math.atan(Math.tan(C.fov * DEG / 2) / (16 / 9)) / DEG, 30, 150));
+  camera.quaternion.copy(d.quat).multiply(pro.tiltQ);
+  if (d.shake > 0) camera.quaternion.multiply(_q.setFromEuler(_e.set(rand(-1, 1) * d.shake * 0.03, 0, rand(-1, 1) * d.shake * 0.05)));
+  camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.03); camPos.copy(camera.position);
+  return true;
+}
+/* the lens pass of the acro view: its distortion, no speed streaks or zoom blur, the clean picture of a digital link or the noise of analogue */
+let acroDvrEl = null;
+function acroLens(U, fpv) {
+  const on = fpv && settings.mode === 'acro' && !isCar(), dvr = on && pro.cfg.look === 'dvr';
+  if (on) { U.uK.value = ACRO.LENS[pro.cfg.lens] ?? 0.24; U.uBlur.value = 0; U.uSpeed.value = 0; U.uGrain.value = dvr ? 0.09 : 0.02; U.uCA.value = dvr ? 0.0035 : 0.0006; U.uVig.value = dvr ? 0.46 : 0.3; }
+  if (!acroDvrEl && dvr) { const el = acroDvrEl = document.createElement('div'); el.id = 'acro-dvr'; el.setAttribute('aria-hidden', 'true'); $('view').insertAdjacentElement('afterend', el); }
+  if (acroDvrEl) { if (acroDvrEl.hidden === dvr) acroDvrEl.hidden = !dvr; if (dvr) { acroDvrEl.style.opacity = (0.75 + Math.random() * 0.25).toFixed(2); acroDvrEl.style.backgroundPositionY = `${Math.floor(Math.random() * 3)}px`; } }
+}
+
+/* === 46-radio.js === */
+/* ------------------------------------------------------------------ the radio of the flight settings: travels, switches, DJI radios, what the computer sees
+   - Calibration of the travels (« Calibrer les courses ») : the sticks moved into every corner for five seconds, then let go: the ends of
+     every axis and where each stick rests are read, and the assigned map gets them (a radio whose sticks do not reach ±1, or whose centre
+     sits off the middle, flies true after it).
+   - Switches (« Interrupteurs ») : the arm switch, then turtle, found by flipping them (a button or an axis that jumps). With an arm
+     switch the quad arms only with the gas down, as Betaflight does; without one she is always armed.
+   - DJI RC-N1 / RC231 (the radio of the Mini, Air and Mavic): it is not a joystick for the computer but a serial port (« DJI USB VCOM For
+     Protocol », vendor 0x2ca3). Chrome and Edge open it (WebSerial) once the player picks it: the radio is put in its simulator mode and
+     asked for its sticks 50 times a second over DJI's own protocol (DUML), as the open-source bridges do (github.com/IvanYaky/
+     DJI_RC-N1_SIMULATOR_FLY_DCL, pverhaert/DJI_RCN1_for_drone_simulators). It then shows as one more radio, axes in AETR order, gas sprung.
+   - The DJI FPV Remote Controller 2 and 3 are USB joysticks (HID) for the computer: they come through the browser's gamepads like any
+     radio; their gas stick springs back unless its spring was taken out.
+   - « Diagnostic USB » (WebHID): the browser's list of the USB devices the system presents as HID, and for the one picked whether the
+     system calls it a joystick or a game pad. A radio that shows there as one but never in the gamepads is a browser matter; one that is
+     not there at all is not a joystick for the system (wrong mode, a cable for charging only, DJI's serial radios). */
+const RADIO = { DJI_VID: 0x2ca3, STEPS: [['arm', 'Armement'], ['turtle', 'Turtle']] };
+const radio = { wiz: null, dji: null, djiPad: null, hidText: '' };
+/* a switch's state: null when none is assigned (or its radio is not there), otherwise on or off */
+function radioSw(name) {
+  const w = pro.cfg.sw && pro.cfg.sw[name]; if (!w) return null; const gp = proPad(); if (!gp) return null;
+  if (w.t === 'b') { const b = gp.buttons[w.i]; return b ? (b.pressed || b.value > 0.5) === w.on > 0.5 : null; }
+  const x = gp.axes[w.i]; if (x === undefined) return null; const off = Number.isFinite(w.off) ? w.off : -w.on; return Math.abs(x - w.on) < Math.abs(x - off);
+}
+function radioSwLine() {
+  const S = pro.cfg.sw || {}, say = (k, fr) => { const w = S[k], st = radioSw(k); return `${fr} : ${w ? `${w.t === 'b' ? 'bouton' : 'axe'} ${w.i}${st === null ? '' : st ? ' · ACTIF' : ' · repos'}` : 'aucun'}`; };
+  const extra = settings.mode === 'acro' ? ` · ${acro.armed ? 'armé' : 'désarmé'}${acro.block ? ' (gaz à baisser pour armer)' : ''}` : '';
+  return `Interrupteurs · ${say('arm', 'armement')} · ${say('turtle', 'turtle')}${extra}`;
+}
+/* the travels: five seconds in every corner, then the sticks let go */
+function radioCalibrate() {
+  if (radio.wiz) { radioWizEnd('Calibration annulée'); return; }
+  const gp = proPad(); if (!gp) { toast('Aucune radio vue : branchez-la en USB, allumée, et bougez un manche'); return; }
+  const M = pro.cfg.radio === 'custom' ? pro.cfg.map : PRO.RADIOS[pro.cfg.radio] && PRO.RADIOS[pro.cfg.radio][1]; if (!M) { toast('Assignez d\'abord les manches (ou choisissez un type de radio)'); return; }
+  const W = radio.wiz = { kind: 'cal', dev: gp.id, t: 0, lo: Array.from(gp.axes), hi: Array.from(gp.axes), rest: null, map: JSON.parse(JSON.stringify(M)), last: performance.now() };
+  W.timer = setInterval(() => {
+    const now = performance.now(), h = Math.min(0.5, (now - W.last) / 1000); W.last = now; W.t += h; const g = proPads().find((x) => x.id === W.dev); if (!g) return; const A = g.axes;
+    if (W.t < 5) for (let i = 0; i < A.length; i++) { W.lo[i] = Math.min(W.lo[i], A[i]); W.hi[i] = Math.max(W.hi[i], A[i]); }
+    else if (W.t > 6.5) {
+      for (const k of ['thr', 'yaw', 'pitch', 'roll']) { const m = W.map[k]; if (!m) continue; const i = m[0], lo = W.lo[i], hi = W.hi[i]; if (hi - lo < 0.5) continue; m[2] = +lo.toFixed(3); m[3] = +hi.toFixed(3); m[4] = +clamp(A[i], lo, hi).toFixed(3); }
+      pro.cfg.map = W.map; pro.cfg.radio = 'custom'; pro.cfg.dev = W.dev; proSave(); radioWizEnd('Courses calibrées : les barres doivent aller aux bords et revenir au centre');
+      return;
+    }
+    proUi();
+  }, 50);
+  proUi();
+}
+/* the switches: each one flipped in turn; eight seconds without a move skips it */
+function radioSwitches() {
+  if (radio.wiz) { radioWizEnd('Interrupteurs : fini'); return; }
+  const gp = proPad(); if (!gp) { toast('Aucune radio vue : branchez-la en USB, allumée, et bougez un manche'); return; }
+  const used = new Set(Object.values(pro.cfg.radio === 'custom' && pro.cfg.map ? pro.cfg.map : (PRO.RADIOS[pro.cfg.radio] && PRO.RADIOS[pro.cfg.radio][1]) || {}).map((m) => m[0]));
+  const snap = (g) => ({ a: Array.from(g.axes), b: g.buttons.map((x) => (x.pressed || x.value > 0.5 ? 1 : 0)) });
+  const W = radio.wiz = { kind: 'sw', dev: gp.id, i: 0, t: 0, base: snap(gp), last: performance.now(), sw: { ...(pro.cfg.sw || {}) } };
+  W.timer = setInterval(() => {
+    const now = performance.now(), h = Math.min(0.5, (now - W.last) / 1000); W.last = now; W.t += h; const g = proPads().find((x) => x.id === W.dev); if (!g) return; const S = snap(g), [key] = RADIO.STEPS[W.i];
+    let found = null; for (let i = 0; i < S.b.length && !found; i++) if (S.b[i] !== W.base.b[i]) found = { t: 'b', i, on: S.b[i], off: W.base.b[i] };
+    for (let i = 0; i < S.a.length && !found; i++) if (!used.has(i) && Math.abs(S.a[i] - W.base.a[i]) > 0.6) found = { t: 'a', i, on: +S.a[i].toFixed(3), off: +W.base.a[i].toFixed(3) };
+    if (found || W.t > 8) { W.sw[key] = found; W.i++; W.t = 0; if (found) toast(`${RADIO.STEPS[W.i - 1][1]} : ${found.t === 'b' ? 'bouton' : 'axe'} ${found.i}`); W.base = S;
+      if (W.i >= RADIO.STEPS.length) { pro.cfg.sw = W.sw; proSave(); radioWizEnd(W.sw.arm ? 'Armement assigné : gaz en bas pour armer' : 'Pas d\'interrupteur d\'armement : le quad reste armé'); return; } }
+    proUi();
+  }, 50);
+  proUi();
+}
+function radioWizEnd(msg) { const W = radio.wiz; if (W) clearInterval(W.timer); radio.wiz = null; if (msg) toast(msg); proUi(); }
+function radioWizText() {
+  const W = radio.wiz; if (!W) return '';
+  if (W.kind === 'cal') return W.t < 5 ? `Calibration · manches dans tous les coins, plusieurs tours (${Math.ceil(5 - W.t)} s)` : 'Calibration · relâchez les manches, gaz tout en bas…';
+  return `Interrupteurs ${W.i + 1} sur ${RADIO.STEPS.length} · basculez l'interrupteur « ${RADIO.STEPS[W.i][1]} » (rien en ${Math.ceil(8 - W.t)} s : aucun)`;
+}
+
+/* ---- DJI RC-N1 / RC231 over its serial port: DUML packets (header CRC8 seeded 0x77, CRC16 seeded 0x3692, both reflected tables) */
+const radioCrc8T = (() => { const t = new Uint8Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x8c : c >>> 1; t[i] = c; } return t; })();
+const radioCrc16T = (() => { const t = new Uint16Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x8408 : c >>> 1; t[i] = c; } return t; })();
+function radioDuml(src, tgt, type, set, id, payload = []) {
+  const len = 13 + payload.length, p = [0x55, len & 0xff, (len >> 8) | 0x04]; let c8 = 0x77; for (const b of p) c8 = radioCrc8T[(b ^ c8) & 0xff]; p.push(c8);
+  p.push(src, tgt, 0xeb, 0x34, type, set, id, ...payload); let c = 0x3692; for (const b of p) c = (c >>> 8) ^ radioCrc16T[(b ^ c) & 0xff]; p.push(c & 0xff, c >> 8); return new Uint8Array(p);
+}
+/* a 38-byte answer to « channel values »: four sticks and the camera wheel, 364..1684 round 1024 */
+function radioDjiParse(pk) {
+  if (pk.length !== 38) return false; const v = (o) => clamp(((pk[o] | (pk[o + 1] << 8)) - 1024) / 660, -1, 1);
+  if (!radio.djiPad) radio.djiPad = { id: 'DJI RC-N1 / RC231 (USB série)', index: 90, connected: true, mapping: '', axes: [0, 0, 0, 0, 0, 0], buttons: [0, 1].map(() => ({ pressed: false, value: 0 })), timestamp: 0 };
+  const P = radio.djiPad; P.axes[0] = v(13); P.axes[1] = v(16); P.axes[2] = v(19); P.axes[3] = v(22); P.axes[4] = v(25); P.timestamp = performance.now();
+  P.buttons[0].pressed = P.axes[4] > 0.9; P.buttons[0].value = +P.buttons[0].pressed; P.buttons[1].pressed = P.axes[4] < -0.9; P.buttons[1].value = +P.buttons[1].pressed; return true;
+}
+async function radioDji() {
+  if (radio.dji) { radioDjiStop('Radio DJI déconnectée'); return; }
+  if (!navigator.serial) { toast('Ce navigateur ne parle pas aux ports série : Chrome ou Edge sur un ordinateur'); return; }
+  let port; try { port = await navigator.serial.requestPort({ filters: [{ usbVendorId: RADIO.DJI_VID }] }); } catch { toast('Aucune radio DJI choisie : allumée, câble USB-C sur sa prise du bas, puis réessayez'); return; }
+  try { await port.open({ baudRate: 115200 }); } catch (e) { toast('Le port de la radio DJI est pris (une autre application ?)'); return; }
+  const D = radio.dji = { port, writer: port.writable.getWriter(), reader: port.readable.getReader(), buf: [], n: 0, alive: true, timer: 0 };
+  try { await D.writer.write(radioDuml(0x0a, 0x06, 0x40, 0x06, 0x24, [0x01])); } catch { radioDjiStop('La radio DJI ne répond pas'); return; }   // its simulator mode: otherwise the sticks come slowly
+  D.timer = setInterval(() => { if (D.alive) D.writer.write(radioDuml(0x0a, 0x06, 0x40, 0x06, 0x01)).catch(() => {}); }, 20);
+  toast('Radio DJI reliée : lue dans l\'ordre AETR, gaz à ressort'); pro.cfg.radio = 'aetr'; pro.cfg.spring = 1; pro.cfg.dev = radio.djiPad ? radio.djiPad.id : 'DJI RC-N1 / RC231 (USB série)'; proSave(); proUi();
+  (async () => {
+    try { for (;;) { const { value, done } = await D.reader.read(); if (done || !D.alive) break; for (const b of value) D.buf.push(b);
+      for (;;) { const s = D.buf.indexOf(0x55); if (s < 0) { D.buf.length = 0; break; } if (s > 0) D.buf.splice(0, s); if (D.buf.length < 3) break; const len = (D.buf[1] | (D.buf[2] << 8)) & 0x3ff; if (len < 13) { D.buf.shift(); continue; } if (D.buf.length < len) break; const pk = D.buf.splice(0, len); if (radioDjiParse(pk)) D.n++; }
+      if (D.buf.length > 4096) D.buf.length = 0; } } catch { /* unplugged */ }
+    if (D.alive) radioDjiStop('Radio DJI débranchée');
+  })();
+}
+function radioDjiStop(msg) { const D = radio.dji; if (!D) return; D.alive = false; clearInterval(D.timer); radio.dji = null; radio.djiPad = null; try { D.reader.cancel(); D.reader.releaseLock(); } catch { /* gone */ } try { D.writer.releaseLock(); } catch { /* gone */ } D.port.close().catch(() => {}); if (msg) toast(msg); proUi(); }
+/* the radios that are not the browser's gamepads (a DJI radio over its serial port), read with them */
+const radioExtra = () => (radio.djiPad && performance.now() - radio.djiPad.timestamp < 1000 ? [radio.djiPad] : []);
+
+/* ---- what the system presents: the WebHID chooser lists every HID device; the one picked is described */
+const RADIO_KNOWN = { '1209:4f54': 'EdgeTX / OpenTX (RadioMaster, Jumper, TBS…)', '0483:5710': 'OpenTX ancien (Jumper, FrSky…)', '2ca3': 'DJI', '28de': 'Valve', '054c': 'Sony', '045e': 'Microsoft', '1915': 'BetaFPV / ELRS' };
+async function radioHid() {
+  const U = pro.ui; if (!U) return; U.hid.hidden = false;
+  if (!navigator.hid) { U.hid.textContent = 'Diagnostic USB : ce navigateur n\'a pas WebHID (Chrome ou Edge sur ordinateur). Les manettes restent lues par le navigateur.'; return; }
+  let L; try { L = await navigator.hid.requestDevice({ filters: [] }); } catch { L = []; }
+  if (!L.length) { U.hid.textContent = 'Diagnostic USB : aucun appareil choisi. Si la radio n\'apparaît pas dans la liste du navigateur, le système ne la voit pas comme un appareil HID : câble de charge seulement, radio éteinte, ou pas en mode joystick (EdgeTX : « USB Joystick (HID) » au branchement ; DJI RC-N1 : bouton « DJI RC-N1 / RC231 »).'; return; }
+  const hex = (n) => n.toString(16).padStart(4, '0'), pads = proPads();
+  U.hid.textContent = 'Diagnostic USB · ' + L.map((dv) => {
+    const vp = `${hex(dv.vendorId)}:${hex(dv.productId)}`, who = RADIO_KNOWN[vp] || RADIO_KNOWN[hex(dv.vendorId)] || '', kinds = dv.collections.map((c) => (c.usagePage === 1 ? { 4: 'joystick', 5: 'manette', 8: 'multi-axes', 2: 'souris', 6: 'clavier' }[c.usage] || `usage ${c.usage}` : `page 0x${c.usagePage.toString(16)}`));
+    const joy = dv.collections.some((c) => c.usagePage === 1 && [4, 5, 8].includes(c.usage)), seen = pads.some((g) => g.id.toLowerCase().includes(hex(dv.vendorId)) || (dv.productName && g.id.includes(dv.productName)));
+    return `${dv.productName || 'sans nom'} (${vp}${who ? ' · ' + who : ''}) : ${kinds.join(', ') || 'aucune collection'} · ` + (joy ? (seen ? 'vue aussi comme manette par le navigateur' : 'joystick pour le système mais pas encore vue par le navigateur : bougez un manche à fond, page au premier plan, puis rouvrez cette page') : 'ce n\'est pas un joystick pour le système');
+  }).join('  |  ');
+}
+/* a radio plugged in: an EdgeTX or OpenTX joystick is read AETR at once; a DJI one is told sprung */
+window.addEventListener('gamepadconnected', (e) => {
+  const id = String(e.gamepad.id || '').toLowerCase(); if (e.gamepad.mapping === 'standard') return;
+  if (pro.cfg.radio === 'pad' && !pro.cfg.map && /1209.*4f54|0483.*5710|edgetx|opentx/.test(id)) { pro.cfg.radio = 'aetr'; proSave(); setTimeout(() => toast('Radio EdgeTX vue : lue dans l\'ordre AETR. Autre ordre : « Assigner les manches »'), 3300); }
+  if (/2ca3|dji/.test(id) && !pro.cfg.spring) { pro.cfg.spring = 1; proSave(); setTimeout(() => toast('Radio DJI vue : gaz à ressort. « Assigner les manches » pour la lire'), 3300); }
+});
+/* the handles of the tests, given once window.__game exists (end of 04-game.js; not in a release build) */
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { PRO_PASS, proHas, acro, ACRO, acroFly, acroHit, acroReset, proPidReset, acroHover, acroQuad, acroNewPack, acroU, acroCam, radio, RADIO, radioDuml, radioDjiParse, radioDji, radioSw, radioSwLine, radioCalibrate, radioSwitches, radioHid, radioExtra }); });
+
+/* === 47-accueil.js === */
+/* ------------------------------------------------------------------ the first flight: how to fly, and what to do first
+   A card over the view at the first take-off of a device (never again once read): the controls of whatever the player holds (keyboard,
+   mouse, gamepad or radio, fingers; guessed, and a tab away), then three steps. It does not stop the game: the craft waits on the
+   ground until the first throttle, and the card goes by itself after a few seconds in the air, or on « Compris » / Entrée.
+   From the pause, « Commandes » shows the same card over the menu. Automated browsers (the tests) do not get it unasked (?accueil=1). */
+const BIENV_KEY = 'tarpin-bienvenue';
+const bienv = { open: false, ctx: 'vol', tab: 'clavier', airT: 0 };
+const bienvAuto = !navigator.webdriver || /[?&]accueil=1/.test(location.search);
+function bienvGuess() {
+  try { if ([...(navigator.getGamepads?.() || [])].some((g) => g && g.connected)) return 'manette'; } catch { /* no gamepads here */ }
+  if (touchAxes.active || window.matchMedia?.('(pointer: coarse)').matches) return 'tactile';
+  return !isCar() && settings.mode === 'mouse' ? 'souris' : 'clavier';
+}
+function bienvRows(tab) {
+  const car = isCar(), raw = !car && (settings.mode === 'manual' || settings.mode === 'acro');
+  if (tab === 'souris' && car) tab = 'clavier';
+  if (tab === 'clavier') return car ? [['Flèches', 'Accélérer, freiner (puis reculer), tourner'], ['Espace', 'Saut ; maintenu dans un virage : dérapage, et le turbo se charge'], ['Maj', 'Turbo'], ['R', 'Revenir à la dernière porte'], ['C', 'Vue guidon ou poursuite'], ['Échap', 'Pause, réglages']]
+    : [['Z / S', raw ? 'Gaz : plus, moins (W / S en QWERTY)' : 'Monter, descendre (W / S en QWERTY)'], ['Q / D', 'Pivoter à gauche, à droite (A / D)'], ['Flèches', raw ? 'Incliner : avancer, reculer, glisser. Rien ne freine pour vous' : 'Avancer, reculer, glisser : il freine seul quand on lâche'], ['R', 'Revenir à la dernière porte (au départ en vol libre)'], ['C · M', 'Vue FPV ou suivie · mode de pilotage'], ['Échap', 'Pause, réglages']];
+  if (tab === 'souris') return [['Souris', 'Le drone va où vous regardez'], ['Z / S', 'Avancer, reculer (W / S)'], ['Espace · Maj', 'Monter, descendre'], ['Échap', 'Libère la souris : pause'], ['Mode', settings.mode === 'mouse' ? 'Mode « Souris » choisi' : 'Choisissez « Souris » dans le menu, ou la touche M en vol']];
+  if (tab === 'manette') return car ? [['R2 · L2', 'Accélérer · freiner'], ['Stick gauche', 'Tourner'], ['Croix (A)', 'Saut, dérapage en virage'], ['L1', 'Turbo'], ['Carré (X)', 'Revenir à la dernière porte'], ['Options', 'Pause']]
+    : [['Stick gauche', 'Gaz (haut, bas) et rotation (gauche, droite)'], ['Stick droit', 'Avancer, reculer, glisser'], ['Croix (A)', 'Décoller depuis le menu, reprendre'], ['Carré (X)', 'Revenir à la dernière porte'], ['Triangle (Y)', 'Changer de vue'], ['Options', 'Pause'], ...(pro.on ? [['Radio USB', 'Pilote Pro : assignez vos manches dans « Pilote Pro » du menu']] : [])];
+  return car ? [['Stick gauche', 'Accélérer, freiner, tourner'], ['Saut · Turbo', 'Les boutons ronds à droite'], ['Menu', 'En haut à droite : pause, réglages']]
+    : [['Stick gauche', 'Haut : monter, bas : descendre ; à gauche, à droite : tourner'], ['Stick droit', 'Avancer, reculer, glisser'], ['Menu', 'En haut à droite : pause, réglages']];
+}
+function bienvSteps(tab) {
+  const car = isCar(), touch = tab === 'tactile', gates = !freeRoam() && world.gates.length > 0 && !livOn();
+  const up = car ? (touch ? 'Poussez le stick gauche vers le haut pour partir.' : 'Accélérez, puis sautez et dérapez dans les virages : le turbo se charge.')
+    : tab === 'manette' ? 'Montez de quelques mètres : stick gauche vers le haut.' : touch ? 'Montez de quelques mètres : stick gauche vers le haut.' : tab === 'souris' ? 'Montez de quelques mètres avec Espace, puis regardez où aller.' : 'Montez de quelques mètres avec Z (W), puis avancez avec la flèche du haut.';
+  const go = gates ? 'Suivez la flèche orange jusqu\'à la porte et passez-la par le milieu. Le chrono part au décollage.'
+    : world.city ? 'Vol libre : allez où vous voulez. Le menu fait partir de votre rue (« Choisir sur la carte ») ou d\'un monument.' : 'Vol libre : allez où vous voulez.';
+  const oops = gates ? `Un choc trop fort, c'est le crash : vous repartez de la dernière porte${touch ? '' : ' (une touche pour repartir plus vite)'}.`
+    : touch ? 'Le bouton Photo garde la vue, signée du nom de la rue ; Menu met en pause.' : 'O prend une photo, J filme 12 s à la verticale ; Échap met en pause.';
+  return [up, go, oops];
+}
+function bienvFill() {
+  const k = $('bv-keys'); k.textContent = '';
+  for (const [a, b] of bienvRows(bienv.tab)) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = a; dd.textContent = b; k.append(dt, dd); }
+  const o = $('bv-steps'); o.textContent = ''; for (const t of bienvSteps(bienv.tab)) { const li = document.createElement('li'); li.textContent = t; o.append(li); }
+  for (const b of $('bv-tabs').children) { b.setAttribute('aria-pressed', String(b.dataset.k === bienv.tab)); b.hidden = b.dataset.k === 'souris' && isCar(); }
+}
+/* in flight: the first take-off of this device */
+function bienvFlight() {
+  if (!bienvAuto || store.get(BIENV_KEY) === '1' || cine.on) return;
+  bienvShow('vol');
+}
+function bienvShow(ctx) {
+  bienv.ctx = ctx; bienv.tab = bienvGuess(); bienv.airT = 0; bienv.open = true;
+  const B = $('bienvenue'); B.classList.toggle('bv-menu', ctx === 'menu');
+  $('bv-kicker').textContent = ctx === 'menu' ? 'Aide' : 'Premier vol'; $('bv-t').textContent = ctx === 'menu' ? 'Les commandes' : isCar() ? 'En selle' : 'Pour décoller';
+  $('bv-go').textContent = ctx === 'menu' ? 'Reprendre le vol' : 'Compris'; $('bv-close').hidden = ctx !== 'menu'; $('bv-close').textContent = 'Fermer';
+  bienvFill(); B.hidden = false; if (ctx === 'menu') $('bv-go').focus?.();
+}
+function bienvHide(read) {
+  if (!bienv.open) return; bienv.open = false; $('bienvenue').hidden = true;
+  if (read) store.set(BIENV_KEY, '1');
+}
+/* the « Commandes » button of the pause */
+function bienvOpen() { bienvShow('menu'); }
+/* each frame: a pilot who has stayed in the air for a few seconds has found the controls */
+function bienvTick(dt) {
+  if (!bienv.open) return;
+  if (bienv.ctx === 'vol') {
+    if (game.state !== 'play') { bienvHide(false); return; }
+    const air = drone.state === 'fly' && !drone.landed && (isCar() ? drone.vel.length() > 0.5 : true);
+    if (air && (bienv.airT += dt) > 6) bienvHide(true);
+  } else if (game.state === 'play' || game.state === 'replay') bienvHide(false);
+}
+$('bv-tabs').addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (!b) return; bienv.tab = b.dataset.k; bienvFill(); b.blur?.(); });
+$('bv-go').addEventListener('click', (e) => { e.currentTarget.blur?.(); const ctx = bienv.ctx; bienvHide(true); if (ctx === 'menu' && game.state === 'paused') resumeGame(); });
+$('bv-close').addEventListener('click', () => bienvHide(false));
+window.addEventListener('keydown', (e) => {
+  if (!bienv.open) return;
+  if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); $('bv-go').click(); }
+  else if (e.code === 'Escape' && bienv.ctx === 'menu') { e.preventDefault(); e.stopImmediatePropagation(); bienvHide(false); }
+}, true);
+
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
    A Gaussian-splat file is loaded with Spark, then the level is derived from it:
@@ -10420,7 +11122,7 @@ function leaveScan() {
   $('scanbar').hidden = true; scanStatus('');
 }
 const LEDE = {
-  global: "Marseille en sept quartiers d'un seul tenant : le Vieux-Port, le Panier et le MUCEM, la Bonne Mère, la Corniche et le vallon des Auffes, les plages du Prado, la Cité radieuse et le Vélodrome. 51\u00a0000 immeubles et autant d'arbres à l'échelle 1:4, d'après les données ouvertes de l'IGN, d'OpenStreetMap et de Panoramax. Les tramways T1, T2 et T3 roulent sur leurs vraies voies, un paquebot est à quai au J4. En vol libre, cherchez votre rue sur la carte et décollez devant chez vous ; O prend une photo, « Partager ce lieu » donne le lien de l'endroit.",
+  global: "Marseille en douze quartiers d'un seul tenant, d'Arenc et de la tour CMA CGM à la Pointe Rouge : le Vieux-Port, le Panier et le MUCEM, la Bonne Mère, la Corniche et le vallon des Auffes, les plages du Prado, la Cité radieuse, le Vélodrome et le château Borély. Des dizaines de milliers d'immeubles et d'arbres à l'échelle 1:4, d'après les données ouvertes de l'IGN, d'OpenStreetMap et de Panoramax. Les tramways T1, T2 et T3 roulent sur leurs vraies voies, un paquebot est à quai au J4. En vol libre, cherchez votre rue sur la carte et décollez devant chez vous ; O prend une photo, « Partager ce lieu » donne le lien de l'endroit.",
   bureau: "Sept portes à passer dans l'ordre, le plus vite possible. Le chien dort près du canapé et se réveille de temps en temps : au-dessus de 1,5\u00a0m, vous êtes hors de portée.",
   monde: "Le bureau scanné, posé à sa vraie place au deuxième étage du 18 rue d'Italie. Un tour du Carton, puis sortie par la fenêtre à barreaux du couloir, côté cour (les barreaux ont été sciés), par-dessus le toit jusqu'à la rue, et retour par la même fenêtre. En voiture, on reste dedans : l'appui est à un mètre du sol.",
   bb: "Marseille en grand : 2,4\u00a0km de côté, du Vieux-Port à la gare Saint-Charles, des Réformés à la Major, de la Plaine à Castellane et jusqu'à Notre-Dame de la Garde, 24\u00a0000 immeubles, toujours à l'échelle 1:4. Le grand tour part du bureau, remonte la Canebière jusqu'aux Réformés, grimpe l'escalier de Saint-Charles, passe la Porte d'Aix, le Panier et la Major, survole le port, monte à la Bonne Mère et revient par Castellane et la Plaine. Relief et toits d'après le LiDAR de l'IGN, voirie et arbres d'après OpenStreetMap, façades photographiées (Panoramax) là où elles existent ; le nom de la rue et le numéro s'affichent en bas à gauche (Base Adresse Nationale).",
@@ -10466,7 +11168,7 @@ function syncLevelUi() {
   sel.value = lvl || (shipped >= 0 ? 'lvl:' + shipped : cur >= 0 ? 'scan:' + cur : 'scan');
   departUi(); $('btn-dog').hidden = world.city && !world.monde; $('credits').hidden = !world.city; $('btn-street').hidden = !(world.city && streetView.ix); $('btn-liv').hidden = !(world.city && !world.monde && streetView.ix); $('amb-row').hidden = !world.city; ambLabel();
   if (!levelRestore.busy) store.set('drone-bureau-niveau', lvl || (shipped >= 0 ? 'lvl:' + bundled.list[shipped].file : cur >= 0 ? 'scan:' + scan.name : ''));
-  if (lvl) { $('kicker').textContent = { bureau: 'Niveau « Bureau test »', marseille: "Niveau « Marseille, rue d'Italie »", bb: 'Niveau « Marseille BB » · 5,8 km²', global: 'Niveau « Marseille global » · 7 quartiers, 20 km²', monde: 'Niveau « Le Carton → Marseille »' }[lvl]; $('lede').textContent = LEDE[lvl]; }
+  if (lvl) { $('kicker').textContent = { bureau: 'Niveau « Bureau test »', marseille: "Niveau « Marseille, rue d'Italie »", bb: 'Niveau « Marseille BB » · 5,8 km²', global: 'Niveau « Marseille global » · 12 quartiers', monde: 'Niveau « Le Carton → Marseille »' }[lvl]; $('lede').textContent = LEDE[lvl]; }
 }
 function backToOffice() {
   recClear(); buildRoom(LEVEL_BUREAU); syncFx(); syncLevelUi();
@@ -10522,7 +11224,7 @@ function activeMedals() {
 function medalFor(t) { const m = activeMedals(); if (!m) return null; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
 
 function resetRun() {
-  Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0 });
+  Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0, lastDelta: null });
   if (typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race') {
     const D = viral.daily;
     D.timeLeft = D.targetSec; D.elapsed = 0; D.paceDelta = 0; D.stress = 0;
@@ -10544,9 +11246,10 @@ function startGame() {
   if (depart.busy) return;                                   // the district of the chosen start is still on its way
   if (world.city && settings.weather && amb.played) { const id = rollAmbiance(); if (id !== amb.id || settings.ambChoice === 'alea') setAmbiance(id); } amb.played = true;      // a new flight, another sky
   showCraft(); resetRun(); recStart(); game.state = 'play';
-  $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks();
+  $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
   initAudio(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);
+  bienvFlight();                                             // the very first flight of this device: the controls and what to do first (47-accueil.js)
 }
 const usesMouse = () => !isCar() && settings.mode === 'mouse';
 function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudio(); if (usesMouse()) lockMouse(); }
@@ -10558,24 +11261,40 @@ function openMenu(kind) {
   $('scanbar').hidden = !world.isScan || world.monde || kind === 'pause'; $('add-label').hidden = !world.isScan || world.monde || kind === 'pause';
   $('btn-play').textContent = kind === 'pause' ? 'Reprendre' : kind === 'finished' ? 'Rejouer' : 'Décoller';
   $('btn-restart').hidden = kind !== 'pause'; departUi();
+  const M = $('menu'), screen = kind === 'pause' ? 'm-pause' : kind === 'finished' ? 'm-done' : 'm-home';           // one sheet, three screens: the home menu, the pause, the result
+  for (const c of ['m-home', 'm-pause', 'm-done']) M.classList.toggle(c, c === screen);
+  const ms = $('menu-state'); ms.hidden = kind !== 'pause' && kind !== 'finished'; ms.textContent = kind === 'pause' ? 'En pause' : 'Arrivée';
+  $('btn-help').hidden = kind !== 'pause'; $('btn-home').hidden = kind === 'menu'; $('btn-share-res').hidden = kind !== 'finished' || freeRoam();
+  if (kind !== 'menu') $('menu-more').open = false;
+  M.scrollTop = 0;
   const res = $('result'), best = freeRoam() ? null : loadBest(), medal = $('res-medal');
-  res.className = ''; medal.textContent = '';
+  res.className = ''; medal.textContent = ''; $('res-delta').textContent = ''; $('res-delta').className = '';
   if (kind === 'finished') {
-    const m = medalFor(game.time);
-    res.hidden = false; $('res-time').textContent = fmt(game.time); if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
-    $('res-detail').textContent = `${game.record ? 'Nouveau record' : `Record ${fmt(best ? best.time : game.time)}`} · attrapé ${game.caught} fois · ${game.crashes} crash${game.crashes > 1 ? 's' : ''}`;
+    const m = medalFor(game.time), mm = activeMedals(), d = game.lastDelta ?? null;
+    res.hidden = false; $('res-time').textContent = fmt(game.time); if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; } else medal.textContent = 'Parcours bouclé';
+    if (game.record) { $('res-delta').textContent = d === null ? 'Premier temps sur ce parcours' : `Nouveau record · ${fmtDelta(d)}`; $('res-delta').className = 'good'; }
+    else if (d !== null && best) { $('res-delta').textContent = `${fmtDelta(d)} sur votre record (${fmt(best.time)})`; $('res-delta').className = 'bad'; }
+    const next = mm && m !== 'or' ? (m === 'argent' ? ['or', mm.or] : m === 'bronze' ? ['argent', mm.argent] : ['bronze', mm.bronze]) : null;
+    const parts = []; if (next) parts.push(`${MEDAL_NAME[next[0]]} à ${(game.time - next[1]).toFixed(1).replace('.', ',')} s`);
+    if (!world.city || world.monde) parts.push(`attrapé ${game.caught} fois`);
+    parts.push(game.crashes ? `${game.crashes} crash${game.crashes > 1 ? 's' : ''}` : 'sans un crash');
+    $('res-detail').textContent = parts.join(' · ');
   } else if (best && kind !== 'pause') {
-    const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Meilleur temps sur ce niveau';
+    const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Votre meilleur temps sur ce parcours';
     if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
   } else res.hidden = true;
   const md = $('medals'), mm = freeRoam() ? null : activeMedals(); md.hidden = !mm; if (mm) { md.innerHTML = `<span class="m-or">Or ${fmt(mm.or)}</span><span class="m-argent">Argent ${fmt(mm.argent)}</span><span class="m-bronze">Bronze ${fmt(mm.bronze)}</span>`; }
   circUi(); quartierUi(); proUi();
 }
+const fmtDelta = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
 function finishRun() {
-  const best = loadBest(); game.record = !best || game.time < best.time;
+  const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
   if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
-  sfx.finish(); recPush(); rec.on = false; openMenu('finished'); iaResult();
+  sfx.finish(); if (game.record && best) fanfare(); recPush(); rec.on = false; openMenu('finished');
+  const medal = $('res-medal').textContent; iaResult(); if (medal && $('res-medal').textContent !== medal) $('res-medal').textContent = medal + ' · ' + $('res-medal').textContent;      // the rivals' verdict after the medal, not instead of it
 }
+/* a new record: three rising notes over the finish */
+function fanfare() { if (!audio.ctx) return; blip(523.25, 0.14, 'triangle', 0.18, 659.25, 0, 0.5); setTimeout(() => blip(783.99, 0.16, 'triangle', 0.18, 1046.5, 0, 0.55), 120); setTimeout(() => blip(1046.5, 0.32, 'triangle', 0.2, 1318.5, 0, 0.6), 250); }
 function checkGate() {
   const g = world.gates[game.next]; if (!g || drone.state !== 'fly' || livOn()) { game.prev.copy(drone.pos); return; }      // on delivery the course is closed
   const s0 = _v.copy(game.prev).sub(g.pos).dot(g.n), s1 = _v.copy(drone.pos).sub(g.pos).dot(g.n);
@@ -10587,7 +11306,7 @@ function checkGate() {
       const isDailyRace = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
       if (game.next >= world.gates.length) {
         if (isDailyRace) {
-          const best = loadBest(); game.record = !best || game.time < best.time;
+          const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
           if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
           sfx.finish(); recPush(); rec.on = false;
           finishDailyRace(true);
@@ -10614,12 +11333,13 @@ function checkGate() {
         const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
         const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
         showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+        if (dlt !== null && audio.ctx) { if (dlt <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }      // ahead of the record: up; behind: down
       }
     }
   }
   game.prev.copy(drone.pos);
 }
-const MODE_LABEL = { assist: 'Assisté', mouse: 'Souris', manual: 'Manuel', ...(pro.on ? { acro: 'Acro' } : {}) };
+const MODE_LABEL = { assist: 'Assisté', mouse: 'Souris', manual: 'Manuel', acro: 'Acro' };          // acro is free since 2 December 2026 (38-pro.js, PRO_PASS)
 function setMode(m) {
   settings.mode = MODE_LABEL[m] ? m : 'assist';
   for (const k of Object.keys(MODE_LABEL)) $('mode-' + k).setAttribute('aria-pressed', String(k === settings.mode));
@@ -10743,6 +11463,7 @@ function updateCamera(dt) {
   }
   const assisted = !proRaw(), lp = assisted ? aim.pitch : 0;
   if (view === 'fpv' && d.state !== 'held') {
+    if (settings.mode === 'acro' && acroCam()) return;                                          // acro: a fixed lens (45-acro.js)
     fpvFov = damp(fpvFov, 96 + Math.min(14, sp * 1.75) + punch, 5, dt); setFov(fpvFov);
     if (assisted) camera.quaternion.setFromEuler(_e.set(lp, d.yaw, d.roll * 0.44));          // stabilised camera: it looks where you look, with crisp bank feel
     else camera.quaternion.copy(d.quat).multiply(settings.mode === 'acro' ? pro.tiltQ : _tilt);
@@ -10854,11 +11575,17 @@ const STEP = 1 / 120; let last = performance.now(), acc = 0;
 function tick(h) {
   if (cine.puppet) return;                     // filming: the craft is posed by hand
   updateDrone(h); checkGate(); updateCannon(h); if (game.state !== 'play') return;
+  if (drone.state === 'crash' && drone.t > 0.6 && crashSkip()) respawnDrone();          // a key, a stick or a finger after the crash: off again, without waiting the whole 1.7 s
   iaTick(h);
   if (!world.city || world.monde) updateDog(h); recTick(h); updateDelivery(h);
   if (!game.running && !drone.landed && world.gates.length) game.running = true;
   if (drone.state === 'fly' && (game.safeT -= h) <= 0 && (isCar() ? drone.grounded : true) && !pointBlocked(drone.pos.x, drone.pos.y, drone.pos.z)) { game.safeT = 1.5; game.safe.copy(drone.pos); game.safeYaw = drone.yaw; game.hasSafe = true; }
   if (game.running) game.time += h;
+}
+function crashSkip() {
+  if (keys.size || touchAxes.lx || touchAxes.ly || touchAxes.rx || touchAxes.ry || touchBtn.hop || touchBtn.boost) return true;
+  try { for (const gp of navigator.getGamepads?.() || []) if (gp && gp.buttons.some((b) => b.pressed)) return true; } catch { /* no gamepads here */ }
+  return false;
 }
 /* ?prof=1 : where the time of a frame goes (window.__prof.t, milliseconds summed by stage; n frames), and a handle on the scene to try things live */
 const PROF = /[?&]prof=1/.test(location.search) ? (window.__prof = { n: 0, t: {}, calls: 0, tris: 0, renderer, scene, city, camera, world, fx, dist, amb }) : null;
@@ -10905,7 +11632,7 @@ function frame(now) {
   pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
-  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); });
+  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV
@@ -10927,7 +11654,10 @@ $('btn-cam').addEventListener('click', toggleCam);
 $('btn-mode').addEventListener('click', nextMode);
 $('mode-mouse').addEventListener('click', () => setMode('mouse'));
 $('btn-snd').addEventListener('click', toggleSound);
-$('btn-quality').addEventListener('click', cycleQuality);
+for (const q of ['auto', 'ultra', 'high', 'medium', 'low']) if ($('q-' + q)) $('q-' + q).addEventListener('click', () => setQualityChoice(q));
+$('btn-home').addEventListener('click', goHome); $('btn-help').addEventListener('click', () => bienvOpen(null)); $('btn-share-res').addEventListener('click', shareResult);
+$('menu-more').addEventListener('toggle', () => { if (game.state === 'menu') store.set('tarpin-reglages-ouverts', $('menu-more').open ? '1' : ''); });
+if (DESKTOP && $('q-ultra')) $('q-ultra').hidden = false;      // « Ultra » only in the desktop build (05-fx.js)
 /* the desktop build (Electron): window and quit, through the bridge of desktop/preload.cjs */
 if (window.tarpinDesktop) {
   const D = window.tarpinDesktop, fs = $('btn-fullscreen'), qu = $('btn-quit');
@@ -10961,6 +11691,22 @@ $('level-select').addEventListener('change', (e) => { const v = e.target.value; 
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f && game.state !== 'play') loadScanFile(f); });
 
+/* Accueil: leave the flight (a race, a pause, a result) for the home menu, where the places, the circuits and the challenge are */
+function goHome() {
+  if (clip.on) clipStop(); if (typeof viral !== 'undefined') { viral.daily.active = false; viral.daily.stress = 0; if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false; }
+  resetRun(); openMenu('menu'); if (store.get('tarpin-reglages-ouverts') === '1') $('menu-more').open = true;
+}
+/* the time just made, as a message and a link: a circuit of one's own carries its gates, an official course its start */
+async function shareResult() {
+  if (circIsOn()) { circShare(circ.cur); return; }
+  const official = world.city && world.cityId === 'global' && !world.isScan && !isCar(), c = official ? activeOfficialCourse() : null, u = new URL(location.href); u.search = ''; u.hash = '';
+  if (c) u.searchParams.set('lieu', c.id === CORNICHE_TOUR.id ? 'velodrome' : 'vieux-port'); else if (world.city) u.searchParams.set('niveau', world.cityId);
+  const name = c ? c.title : world.city ? $('kicker').textContent.replace(/^Niveau\s*/, '') : 'le bureau', m = medalFor(game.time), url = u.toString();
+  const text = `${fmt(game.time)} sur ${name} en ${isCar() ? 'trottinette' : 'drone'}${m ? ' (' + MEDAL_NAME[m].toLowerCase() + ')' : ''} : à toi de faire mieux sur Tarpin Haut.`;
+  if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) { try { await navigator.share({ title: MARQUE, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(text + ' ' + url); toast('Temps et lien copiés : collez-les à qui vous voulez'); }
+  catch { scanStatus(text + ' ' + url); }
+}
 function start(saved) {
   if (saved && saved.mode) settings.mode = saved.mode;
   if (saved && saved.cam) settings.cam = saved.cam;
@@ -10968,6 +11714,7 @@ function start(saved) {
   initFx(); buildDrone(); buildDog(); buildRoom(LEVEL_BUREAU);
   const q = store.get('drone-bureau-qualite');
   if (q === 'high' || q === 'medium' || q === 'low' || (q === 'ultra' && DESKTOP)) setQuality(q, true); else setQuality(qualityAuto(), false);
+  if (store.get('tarpin-reglages-ouverts') === '1') $('menu-more').open = true;
   setPlay(settings.play, true); setMode(settings.mode); setDogAsleep(settings.dogAsleep); setCombat(settings.combat); setDelivery(settings.delivery); setCraft(settings.craft); setStreetNames(settings.streetNames); setMini(settings.mini); setAtterr(settings.atterr);
   Promise.all([recentsLoad(), bundledLoad()]).then(restoreLevel);
   requestAnimationFrame(frame);

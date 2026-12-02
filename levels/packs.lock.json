@@ -1,13 +1,15 @@
 {
- "levels/global-c1/city.pack": "f84d871e72dda1e8",
+ "levels/global-c1/city.pack": "7fc567d41aa6227e",
  "levels/global-c2/city.pack": "578cb7a09190d96d",
  "levels/global-c3/city.pack": "ccb1cdf22238c668",
- "levels/global-n1/city.pack": "c0c413ad3568dfad",
- "levels/global-s1/city.pack": "1503fb06c496fe75",
- "levels/global-s2/city.pack": "9a174e05c9192863",
- "levels/global-s3/city.pack": "7cbfc0f8db3fea80",
+ "levels/global-n1/city.pack": "673e216c3e6ab584",
+ "levels/global-s1/city.pack": "55d3103aeda1927f",
+ "levels/global-s2/city.pack": "9f93881affa611e3",
+ "levels/global-s3/city.pack": "4068ef2ac9e208e0",
  "levels/global-s4/city.pack": "a23c254498474c81",
  "levels/global-s5/city.pack": "d094996a9c31d848",
- "levels/global-s6/city.pack": "a90f6b8f02a6549a",
- "levels/global-sud/city.pack": "3d430389818a18f7"
+ "levels/global-s6/city.pack": "527baa37f09fbff6",
+ "levels/global-sud/city.pack": "9ad906884b645c29",
+ "levels/bb/city.pack.parts.json": "4c3c6f6f7838",
+ "levels/global/city.pack.parts.json": "c6ab241edb54"
 }
