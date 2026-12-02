@@ -1,0 +1,429 @@
+/* The API of Tarpin Haut and, optionally, the site itself (dist/) and the game's data (levels/, vendor/, data/, landing/).
+   Built by createApp() so that the tests can run it on an empty database; server.ts adds Vite in development and listens. */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import type { Config } from './config.ts';
+import { bump, dayKey, hashKey, nowIso, type DB } from './db.ts';
+import type { GameData } from './gamedata.ts';
+import { checkRace, maxKmhCap, PHYS, readSamples, type Proof, type Status } from './anticheat.ts';
+import { dailyChallengeFor, dailyRaceScore } from './daily.ts';
+import { acceptName } from './names.ts';
+import { makeLimits, type Buckets, type Limits } from './ratelimit.ts';
+
+export interface AppDeps { cfg: Config; db: DB; game: GameData; limits?: Limits; now?: () => number }
+
+interface PlayerRow {
+  id: string; name: string; key_hash: string | null; quartier: string | null; km: number; eur: number; sard: number; style: number;
+  best_combo: number; max_kmh: number; banned: number; last_sync: number; created_at: string; updated_at: string;
+}
+interface RunRow {
+  id: number; player_id: string | null; pilot_name: string; board: string; course_id: string | null; mode: string; craft: string; score: number;
+  time_sec: number | null; time_left: number | null; gates_passed: number | null; won: number | null; best_combo: number; max_kmh: number;
+  status: Status; reasons: string | null; proof: number; created_at: string;
+}
+
+const scoreSql = 'CAST(round(style + km * 120 + eur * 15 + sard * 40) AS INTEGER)';
+const S_KMH = (S: number) => Math.round(PHYS.V_SOFT * S * 3.6);          // the top speed a tally may claim (288 km/h)
+
+const cleanId = (raw: unknown) => (typeof raw === 'string' ? raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) : '');
+const cleanKey = (raw: unknown) => (typeof raw === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(raw) ? raw : '');
+const pos = (v: unknown, max: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.min(n, max) : 0; };
+const int = (v: unknown, lo: number, hi: number, d: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+
+function playerOut(p: PlayerRow) {
+  return { pilotId: p.id, pilotName: p.name, km: +p.km.toFixed(3), eur: +p.eur.toFixed(2), sard: p.sard, style: p.style, bestCombo: p.best_combo, maxKmh: p.max_kmh,
+    score: Math.round(p.style + p.km * 120 + p.eur * 15 + p.sard * 40), updatedAt: p.updated_at };
+}
+function dailyRunOut(r: RunRow) {
+  return { pilotId: r.player_id || undefined, pilotName: r.pilot_name, score: r.score, bestCombo: r.best_combo, maxKmh: r.max_kmh,
+    timeSec: r.time_sec ?? undefined, timeLeft: r.time_left ?? undefined, gatesPassed: r.gates_passed ?? undefined,
+    won: r.won === null ? undefined : !!r.won, createdAt: r.created_at };
+}
+
+export function createApp({ cfg, db, game, limits = makeLimits(), now = Date.now }: AppDeps) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', cfg.trustProxy);
+  const sweep = setInterval(() => { for (const b of Object.values(limits)) (b as Buckets).sweep(); }, 60_000);
+  sweep.unref();
+
+  /* ---------------------------------------------------------------- CORS: the GitHub Pages site and the domains named in CORS_ORIGINS */
+  const origins = new Set(cfg.corsOrigins.map((o) => o.replace(/\/+$/, '')));
+  const devOrigin = (o: string) => !cfg.isProd && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
+  app.use((req, res, next) => {
+    const o = req.headers.origin;
+    if (o && (origins.has(o) || devOrigin(o))) {
+      res.setHeader('Access-Control-Allow-Origin', o);
+      res.setHeader('Vary', 'Origin');
+      if (req.method === 'OPTIONS') {
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+        res.setHeader('Access-Control-Max-Age', '86400');
+        return void res.status(204).end();
+      }
+    }
+    next();
+  });
+
+  /* ---------------------------------------------------------------- the API */
+  const api = express.Router();
+  api.use(express.json({ limit: '512kb' }));
+  api.use((req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (limited(res, limits.ip, 'ip:' + req.ip)) return;
+    next();
+  });
+
+  function limited(res: Response, b: Buckets, key: string): boolean {
+    const wait = b.take(key);
+    if (!wait) return false;
+    res.setHeader('Retry-After', String(Math.ceil(wait / 1000)));
+    res.status(429).json({ error: 'Trop de requêtes, réessayez dans un instant' });
+    try { bump(db, 'rate-limited'); } catch { /* counting is best effort */ }
+    return true;
+  }
+
+  const getPlayer = db.prepare('SELECT * FROM players WHERE id = ?');
+  const topPlayers = db.prepare(`SELECT * FROM players WHERE banned = 0 ORDER BY ${scoreSql} DESC, max_kmh DESC, name ASC LIMIT 50`);
+
+  /** the pilot the request speaks for: created if new, bound to its device key on first sight; null and a 403 when the key does not match */
+  function pilotFor(req: Request, res: Response, create: boolean): { p: PlayerRow | null; ok: boolean; fresh: boolean } {
+    const body = req.body as Record<string, unknown>;
+    const id = cleanId(body.pilotId), key = cleanKey(body.deviceKey);
+    if (!id) return { p: null, ok: true, fresh: false };
+    let p = getPlayer.get(id) as PlayerRow | undefined;
+    if (p && p.key_hash && (!key || hashKey(key) !== p.key_hash)) {
+      res.status(403).json({ error: 'Ce pilote appartient à un autre appareil' });
+      return { p: null, ok: false, fresh: false };
+    }
+    if (p && !p.key_hash && key) {
+      db.prepare('UPDATE players SET key_hash = ? WHERE id = ?').run(hashKey(key), id);
+      p.key_hash = hashKey(key);
+    }
+    if (!p && create) {
+      const at = nowIso();
+      const { name } = acceptName(body.pilotName, id);
+      db.prepare('INSERT INTO players (id, name, key_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, name, key ? hashKey(key) : null, at, at);
+      bump(db, 'pilot-new');
+      p = getPlayer.get(id) as PlayerRow;
+      return { p, ok: true, fresh: true };
+    }
+    return { p: p || null, ok: true, fresh: false };
+  }
+
+  function rankOf(p: PlayerRow): number {
+    if (p.banned) return 0;
+    const s = Math.round(p.style + p.km * 120 + p.eur * 15 + p.sard * 40);
+    return (db.prepare(`SELECT COUNT(*) AS n FROM players WHERE banned = 0 AND ${scoreSql} > ?`).get(s) as { n: number }).n + 1;
+  }
+
+  api.get('/health', (_req, res) => {
+    const v = db.pragma('user_version', { simple: true });
+    db.prepare('SELECT 1').get();
+    res.json({ ok: true, schema: v, time: nowIso() });
+  });
+
+  // street index for the street search (the same file the game reads; cached)
+  let rues: unknown = null;
+  api.get('/rues', (_req, res) => {
+    try {
+      if (!rues) rues = JSON.parse(fs.readFileSync(path.join(cfg.assetsDir, 'levels', 'maps', 'global-rues.json'), 'utf8'));
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.json(rues);
+    } catch {
+      res.status(404).json({ error: 'Rues non disponibles' });
+    }
+  });
+
+  api.get('/players', (_req, res) => {
+    res.json({ players: (topPlayers.all() as PlayerRow[]).map(playerOut) });
+  });
+
+  /* the game's tallies, sent every ten seconds of flight: what one sync may add is bounded by the time since the last one */
+  api.post('/players/sync', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const id = cleanId(body.pilotId);
+    if (!id) return void res.status(400).json({ error: 'pilotId requis' });
+    if (limited(res, limits.syncPilot, 'sync:' + id)) return;
+    const { p, ok } = pilotFor(req, res, true);
+    if (!ok || !p) return;
+    const t = now();
+    const dt = p.last_sync ? Math.max(1, Math.min(60, (t - p.last_sync) / 1000)) : 30;
+    const km = Math.min(pos(body.km, 50), (PHYS.V_SOFT * game.S / 1000) * dt);
+    const eur = Math.min(pos(body.eur, 2000), 3 * dt + 60);
+    const sard = Math.round(Math.min(pos(body.sard, 200), 2 * dt + 20));
+    const style = Math.round(Math.min(pos(body.style, 50000), 800 * dt + 3000));
+    const maxKmh = Math.min(S_KMH(game.S), Math.round(pos(body.maxKmh, 400)));
+    const bestCombo = int(body.bestCombo, 1, 9, 1);                 // the game's chain stops at ×9
+    const named = typeof body.pilotName === 'string' && body.pilotName.trim() ? acceptName(body.pilotName, id) : null;
+    const q = typeof body.quartier === 'string' && game.quartiers[body.quartier] ? body.quartier : null;
+    db.transaction(() => {
+      db.prepare(`UPDATE players SET name = coalesce(?, name), km = km + ?, eur = eur + ?, sard = sard + ?, style = style + ?, best_combo = max(best_combo, ?),
+        max_kmh = max(max_kmh, ?), quartier = coalesce(?, quartier), last_sync = ?, updated_at = ? WHERE id = ?`)
+        .run(named ? named.name : null, km, eur, sard, style, bestCombo, maxKmh, q, t, nowIso(), id);
+      if (q && (km > 0 || eur > 0 || sard > 0)) {
+        db.prepare(`INSERT INTO quartier_tallies (quartier, player_id, km, eur, sard) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(quartier, player_id) DO UPDATE SET km = km + excluded.km, eur = eur + excluded.eur, sard = sard + excluded.sard`).run(q, id, km, eur, sard);
+      }
+      bump(db, 'sync');
+      if (km > 0) bump(db, 'km', km);
+    })();
+    const me = getPlayer.get(id) as PlayerRow;
+    res.json({ players: (topPlayers.all() as PlayerRow[]).map(playerOut), rank: rankOf(me), score: playerOut(me).score,
+      ...(named?.rejected ? { nameRejected: true, pilotName: named.name } : {}) });
+  });
+
+  /* « la guerre des quartiers » */
+  api.get('/quartiers', (_req, res) => {
+    const rows = db.prepare(`SELECT t.quartier AS id, sum(t.km) AS km, sum(t.eur) AS eur, sum(t.sard) AS sard, count(*) AS pilots
+      FROM quartier_tallies t JOIN players p ON p.id = t.player_id WHERE p.banned = 0 GROUP BY t.quartier`).all() as { id: string; km: number; eur: number; sard: number; pilots: number }[];
+    const by = new Map(rows.map((r) => [r.id, r]));
+    const list = Object.entries(game.quartiers).map(([id, name]) => {
+      const r = by.get(id) || { km: 0, eur: 0, sard: 0, pilots: 0 };
+      return { id, name, km: +r.km.toFixed(2), eur: +r.eur.toFixed(2), sard: r.sard, pilots: r.pilots, score: Math.round(r.km * 120 + r.eur * 15 + r.sard * 40) };
+    }).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'fr'));
+    res.json({ quartiers: list });
+  });
+
+  /* ---------------------------------------------------------------- the daily challenge */
+  const boardTop = db.prepare(`SELECT * FROM (
+      SELECT r.*, ROW_NUMBER() OVER (PARTITION BY coalesce(r.player_id, 'anon-' || r.id) ORDER BY r.score DESC, coalesce(r.time_sec, 1e9) ASC) AS rn
+      FROM runs r LEFT JOIN players p ON p.id = r.player_id WHERE r.board = ? AND r.status = 'ok' AND coalesce(p.banned, 0) = 0)
+    WHERE rn = 1 ORDER BY score DESC, coalesce(time_sec, 1e9) ASC, best_combo DESC LIMIT ?`);
+  const ghostOf = db.prepare('SELECT pilot_name, frames FROM ghosts WHERE board = ?');
+
+  function dailyState(day: string) {
+    const board = 'daily:' + day;
+    const g = ghostOf.get(board) as { pilot_name: string; frames: string } | undefined;
+    return { board, leaderboard: (boardTop.all(board, 10) as RunRow[]).map(dailyRunOut), ghost: g ? (JSON.parse(g.frames) as number[][]) : null, ghostPilot: g ? g.pilot_name : '' };
+  }
+
+  api.get('/daily', (_req, res) => {
+    const day = dayKey(new Date(now()));
+    const challenge = dailyChallengeFor(db, day);
+    const st = dailyState(day);
+    bump(db, 'home');
+    res.json({ challenge, leaderboard: st.leaderboard, ghost: st.ghost, ghostPilot: st.ghostPilot });
+  });
+
+  function submitGuards(req: Request, res: Response): string | null {
+    const id = cleanId((req.body as Record<string, unknown>).pilotId);
+    if (limited(res, limits.submitIp, 'sub:' + req.ip)) return null;
+    if (id && limited(res, limits.submitPilot, 'sub:' + id)) return null;
+    return id;
+  }
+
+  const insRun = db.prepare(`INSERT INTO runs (player_id, pilot_name, board, course_id, mode, craft, score, time_sec, time_left, gates_passed, won, best_combo, max_kmh, status, reasons, proof, created_at)
+    VALUES (@player_id, @pilot_name, @board, @course_id, @mode, @craft, @score, @time_sec, @time_left, @gates_passed, @won, @best_combo, @max_kmh, @status, @reasons, @proof, @created_at)`);
+
+  api.post('/daily/submit', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    if (submitGuards(req, res) === null) return;
+    const { p, ok } = pilotFor(req, res, true);
+    if (!ok) return;
+    const day = dayKey(new Date(now()));
+    const ch = dailyChallengeFor(db, day);
+    const named = acceptName(body.pilotName, p ? p.id : '');
+    const asked = typeof body.pilotName === 'string' && body.pilotName.trim() !== '';
+    const runName = p && (named.rejected || !asked) ? p.name : named.name;       // a refused or empty name leaves the pilot's own
+    const bestCombo = int(body.bestCombo, 1, 9, 1);
+    const claimedKmh = int(body.maxKmh, 0, 400, 0);
+    let status: Status = 'ok', reasons: string[] = [], proofOk = false, score: number, maxKmh: number;
+    let timeSec: number | null = null, timeLeft: number | null = null, gatesPassed: number | null = null, won: boolean | null = null;
+    const course = ch.mode === 'race' ? game.courses[ch.courseId] : undefined;
+    const ghost = readSamples(body.ghost, 900) && Array.isArray(body.ghost) && (body.ghost as unknown[]).every((f) => Array.isArray(f) && f.length === 8) ? (body.ghost as number[][]) : null;
+
+    if (course) {
+      timeSec = Number(body.timeSec);
+      gatesPassed = Number(body.gatesPassed);
+      won = body.won === true;
+      const proof = (body.proof && typeof body.proof === 'object' ? body.proof : null) as Proof | null;
+      if (proof && proof.frames === undefined && ghost) proof.frames = ghost;     // the ghost is the flight sampled every half second
+      const v = checkRace(course, game.courses, { timeSec, gatesPassed, won }, proof, { proofMissing: cfg.proofMissing });
+      ({ status, reasons, proofOk } = v);
+      const serverTarget = Math.min(course.aiBestSec, ch.durationSec > 60 ? ch.durationSec : course.aiBestSec);
+      const clientTarget = Number(body.timeSec) + Number(body.timeLeft);
+      const target = Number.isFinite(clientTarget) && clientTarget >= 60 ? Math.min(serverTarget, clientTarget) : serverTarget;
+      if (won && timeSec > target + 0.5) { status = 'rejected'; reasons.push(`won-after-target:${target}`); }
+      timeLeft = Math.max(0, +(target - timeSec).toFixed(2));
+      maxKmh = Math.min(claimedKmh, v.maxSpeed > 0 ? maxKmhCap(v.maxSpeed, game.S) : S_KMH(game.S));
+      score = status === 'rejected' ? 0 : dailyRaceScore(!!won, timeLeft, gatesPassed, maxKmh);
+    } else {
+      // a freestyle day: the points cannot be replayed here, only bounded by the time given
+      maxKmh = Math.min(claimedKmh, S_KMH(game.S));
+      const cap = (ch.durationSec || 60) * 800 + 5000;
+      score = int(body.score, 0, 500000, 0);
+      if (score > cap) { status = 'suspect'; reasons = [`style-cap:${cap}`]; }
+    }
+    if (status !== 'rejected' && !(score > 0)) return void res.status(400).json({ error: 'Score invalide' });
+
+    const prevTop = (boardTop.all('daily:' + day, 1) as RunRow[])[0]?.score ?? 0;
+    let isNewRecord = false;
+    const info = db.transaction(() => {
+      const r = insRun.run({ player_id: p ? p.id : null, pilot_name: runName, board: 'daily:' + day, course_id: course ? course.id : null,
+        mode: course ? 'race' : 'style', craft: 'quad', score, time_sec: timeSec, time_left: timeLeft, gates_passed: gatesPassed, won: won === null ? null : won ? 1 : 0,
+        best_combo: bestCombo, max_kmh: maxKmh, status, reasons: reasons.length ? JSON.stringify(reasons) : null, proof: proofOk ? 1 : 0, created_at: nowIso() });
+      if (status === 'ok' && score > prevTop && ghost && ghost.length >= 10) {
+        db.prepare('INSERT OR REPLACE INTO ghosts (board, run_id, pilot_name, frames, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run('daily:' + day, r.lastInsertRowid, runName, JSON.stringify(ghost.map((f) => f.map((n) => Math.round(n * 1000) / 1000))), nowIso());
+        isNewRecord = true;
+      }
+      if (p && status === 'ok') {
+        db.prepare('UPDATE players SET name = ?, style = style + ?, best_combo = max(best_combo, ?), max_kmh = max(max_kmh, ?), updated_at = ? WHERE id = ?')
+          
+          .run(runName, Math.min(score, 50000), bestCombo, maxKmh, nowIso(), p.id);
+      }
+      bump(db, 'run-' + status);
+      return r;
+    })();
+    const st = dailyState(day);
+    const out = { isNewRecord, leaderboard: st.leaderboard, ghostPilot: st.ghostPilot, status, score, runId: Number(info.lastInsertRowid),
+      ...(named.rejected ? { nameRejected: true } : {}) };
+    if (status === 'rejected') return void res.status(422).json({ ...out, error: 'Temps refusé par le contrôle', reasons });
+    res.status(status === 'suspect' ? 202 : 200).json(status === 'suspect' ? { ...out, reasons } : out);
+  });
+
+  /* ---------------------------------------------------------------- the official courses' records (Grand Tour, Corniche) */
+  const courseTop = db.prepare(`SELECT * FROM (
+      SELECT r.*, ROW_NUMBER() OVER (PARTITION BY r.player_id ORDER BY r.time_sec ASC) AS rn
+      FROM runs r JOIN players p ON p.id = r.player_id WHERE r.board = ? AND r.status = 'ok' AND p.banned = 0)
+    WHERE rn = 1 ORDER BY time_sec ASC LIMIT ?`);
+  const courseRunOut = (r: RunRow) => ({ pilotId: r.player_id, pilotName: r.pilot_name, timeSec: r.time_sec, maxKmh: r.max_kmh, createdAt: r.created_at });
+
+  api.get('/runs', (req, res) => {
+    const c = game.courses[String(req.query.course || '')];
+    if (!c) return void res.status(404).json({ error: 'Parcours inconnu', courses: Object.keys(game.courses) });
+    res.json({ course: { id: c.id, title: c.title, gates: c.gates.length, km: c.km }, runs: (courseTop.all('course:' + c.id, 20) as RunRow[]).map(courseRunOut) });
+  });
+
+  api.post('/runs', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const id = submitGuards(req, res);
+    if (id === null) return;
+    if (!id) return void res.status(400).json({ error: 'pilotId requis' });
+    const c = game.courses[String(body.courseId || '')];
+    if (!c) return void res.status(404).json({ error: 'Parcours inconnu' });
+    if ((body.craft || 'quad') !== 'quad') return void res.status(400).json({ error: 'Seul le drone a un classement sur ce parcours' });
+    const { p, ok } = pilotFor(req, res, true);
+    if (!ok || !p) return;
+    const timeSec = Number(body.timeSec);
+    const proof = (body.proof && typeof body.proof === 'object' ? body.proof : null) as Proof | null;
+    const v = checkRace(c, game.courses, { timeSec, gatesPassed: c.gates.length, won: true }, proof, { proofMissing: cfg.proofMissing });
+    const maxKmh = Math.min(int(body.maxKmh, 0, 400, 0), v.maxSpeed > 0 ? maxKmhCap(v.maxSpeed, game.S) : S_KMH(game.S));
+    const r = insRun.run({ player_id: p.id, pilot_name: p.name, board: 'course:' + c.id, course_id: c.id, mode: 'race', craft: 'quad', score: 0,
+      time_sec: Number.isFinite(timeSec) ? +timeSec.toFixed(2) : null, time_left: null, gates_passed: c.gates.length, won: 1, best_combo: 1, max_kmh: maxKmh,
+      status: v.status, reasons: v.reasons.length ? JSON.stringify(v.reasons) : null, proof: v.proofOk ? 1 : 0, created_at: nowIso() });
+    bump(db, 'run-' + v.status);
+    const runs = (courseTop.all('course:' + c.id, 20) as RunRow[]).map(courseRunOut);
+    const rank = v.status === 'ok' ? runs.findIndex((x) => x.pilotId === p.id) + 1 : 0;
+    const out = { status: v.status, runId: Number(r.lastInsertRowid), rank, runs };
+    if (v.status === 'rejected') return void res.status(422).json({ ...out, error: 'Temps refusé par le contrôle', reasons: v.reasons });
+    res.status(v.status === 'suspect' ? 202 : 200).json(v.status === 'suspect' ? { ...out, reasons: v.reasons } : out);
+  });
+
+  /* ---------------------------------------------------------------- one's own data (RGPD: access and erasure, by the device that made it) */
+  api.post('/me/export', (req, res) => {
+    if (limited(res, limits.privacy, 'priv:' + req.ip)) return;
+    const { p, ok } = pilotFor(req, res, false);
+    if (!ok) return;
+    if (!p) return void res.status(404).json({ error: 'Aucune donnée pour ce pilote' });
+    if (!p.key_hash) return void res.status(403).json({ error: 'Pilote sans clé d’appareil : écrire à l’adresse des mentions légales' });
+    const { key_hash: _k, last_sync: _l, ...player } = p;
+    res.json({
+      player,
+      runs: db.prepare('SELECT board, mode, score, time_sec, gates_passed, won, max_kmh, best_combo, status, created_at FROM runs WHERE player_id = ? ORDER BY id').all(p.id),
+      quartiers: db.prepare('SELECT quartier, km, eur, sard FROM quartier_tallies WHERE player_id = ?').all(p.id),
+      kept: `Ces données sont effacées après ${cfg.retentionDays} jours sans vol.`,
+    });
+  });
+
+  api.post('/me/delete', (req, res) => {
+    if (limited(res, limits.privacy, 'priv:' + req.ip)) return;
+    const { p, ok } = pilotFor(req, res, false);
+    if (!ok) return;
+    if (!p) return void res.json({ deleted: false });
+    if (!p.key_hash) return void res.status(403).json({ error: 'Pilote sans clé d’appareil : écrire à l’adresse des mentions légales' });
+    db.prepare('DELETE FROM players WHERE id = ?').run(p.id);
+    bump(db, 'pilot-deleted');
+    res.json({ deleted: true });
+  });
+
+  /* ---------------------------------------------------------------- the owner's desk: Authorization: Bearer <ADMIN_TOKEN> */
+  const admin = express.Router();
+  admin.use((req, res, next) => {
+    const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+    const want = Buffer.from(cfg.adminToken);
+    if (!cfg.adminToken || cfg.adminToken.length < 24 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return void res.status(401).json({ error: 'non autorisé' });
+    next();
+  });
+  admin.get('/runs', (req, res) => {
+    const status = ['ok', 'suspect', 'rejected'].includes(String(req.query.status)) ? String(req.query.status) : 'suspect';
+    const rows = db.prepare('SELECT * FROM runs WHERE status = ? ORDER BY id DESC LIMIT ?').all(status, int(req.query.limit, 1, 500, 100)) as RunRow[];
+    res.json({ runs: rows.map((r) => ({ ...r, reasons: r.reasons ? JSON.parse(r.reasons) : [] })) });
+  });
+  admin.post('/runs/:id', (req, res) => {
+    const s = String((req.body as Record<string, unknown>).status);
+    if (!['ok', 'suspect', 'rejected'].includes(s)) return void res.status(400).json({ error: 'status: ok | suspect | rejected' });
+    const ch = db.prepare('UPDATE runs SET status = ? WHERE id = ?').run(s, Number(req.params.id)).changes;
+    res.json({ changed: ch });
+  });
+  admin.post('/players/:id/ban', (req, res) => {
+    const ban = (req.body as Record<string, unknown>).banned !== false;
+    res.json({ changed: db.prepare('UPDATE players SET banned = ? WHERE id = ?').run(ban ? 1 : 0, cleanId(req.params.id)).changes });
+  });
+  admin.post('/players/:id/rename', (req, res) => {
+    const id = cleanId(req.params.id);
+    const n = acceptName((req.body as Record<string, unknown>).pilotName, id);
+    res.json({ changed: db.prepare('UPDATE players SET name = ? WHERE id = ?').run(n.name, id).changes, name: n.name });
+  });
+  admin.post('/players/:id/delete', (req, res) => {
+    res.json({ changed: db.prepare('DELETE FROM players WHERE id = ?').run(cleanId(req.params.id)).changes });
+  });
+  admin.get('/stats', (req, res) => {
+    const days = int(req.query.days, 1, 1100, 30);
+    const since = dayKey(new Date(now() - days * 86400_000));
+    const rows = db.prepare('SELECT day, key, n FROM counters WHERE day >= ? ORDER BY day, key').all(since) as { day: string; key: string; n: number }[];
+    const byDay: Record<string, Record<string, number>> = {};
+    for (const r of rows) (byDay[r.day] ||= {})[r.key] = Math.round(r.n * 100) / 100;
+    const tot = db.prepare("SELECT (SELECT count(*) FROM players) AS pilots, (SELECT count(*) FROM runs WHERE status = 'ok') AS runs, (SELECT count(*) FROM runs WHERE status = 'suspect') AS suspect").get();
+    res.json({ totals: tot, days: byDay });
+  });
+  api.use('/admin', admin);
+
+  api.use((_req, res) => void res.status(404).json({ error: 'introuvable' }));
+  api.use((err: Error & { type?: string; status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+    if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') return void res.status(err.status || 400).json({ error: 'Requête illisible' });
+    console.error('[api]', err);
+    res.status(500).json({ error: 'Erreur du serveur' });
+  });
+  app.use('/api', api);
+
+  /* ---------------------------------------------------------------- the game's data and the site */
+  if (cfg.serveAssets) {
+    const hidden = /(^|\/)(\.|viral-store\.json|.*\.sqlite)/;
+    const assetHeaders = (res: Response, file: string) => {
+      const name = path.basename(file);
+      if (name.endsWith('.parts.json')) res.setHeader('Cache-Control', 'no-cache');                         // names the version of the parts: always asked again
+      else if (/\.pack\.\d\d$/.test(name)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); // asked as …?v=<version>: a new map is a new address
+      else if (file.includes(`${path.sep}vendor${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=2592000, stale-while-revalidate=604800');  // a month: their addresses carry no version
+      else res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');               // asked by a plain address: kept an hour, then checked (ETag)
+    };
+    for (const dir of ['levels', 'vendor', 'data', 'landing']) {
+      app.use('/' + dir, (req, res, next) => (hidden.test(req.path) ? void res.status(404).end() : next()),
+        express.static(path.join(cfg.assetsDir, dir), { dotfiles: 'deny', fallthrough: false, setHeaders: assetHeaders }));
+    }
+  }
+  if (cfg.serveApp && fs.existsSync(path.join(cfg.distDir, 'play.html'))) {
+    app.use(express.static(cfg.distDir, {
+      index: 'index.html',
+      setHeaders: (res, file) => {
+        if (file.includes(`${path.sep}assets${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');   // Vite names them by content
+        else res.setHeader('Cache-Control', 'no-cache');                                                                              // pages and tarpin-engine.*: checked each visit
+      },
+    }));
+  }
+  return app;
+}
