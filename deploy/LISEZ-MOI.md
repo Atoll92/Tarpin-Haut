@@ -78,7 +78,7 @@ Elle continue de se publier à chaque push sur `main`. Pour qu'elle envoie aussi
     sudo -u tarpin sh -c 'ssh-keyscan -p 23 u123456.your-storagebox.de >> /opt/tarpin-haut/var/ssh/known_hosts'
     ```
     ajoute la clé publique (`id_ed25519.pub`) dans la Storage Box, puis dans `/opt/tarpin-haut/tarpin.env` : `BACKUP_RSYNC=u123456@u123456.your-storagebox.de:tarpin/` (port 23 par défaut, `BACKUP_SSH_PORT` sinon) et `systemctl restart tarpin-haut`. Sans `ssh-keyscan`, la première connexion accepte la clé du serveur et la retient. Seules les copies `tarpin-*.sqlite.gz` partent ; les copies écartées comme abîmées (`.corrupt`, 3 gardées) restent sur le serveur.
-- Restaurer : `systemctl stop tarpin-haut`, `gunzip -c /opt/tarpin-haut/var/backups/tarpin-….sqlite.gz > /opt/tarpin-haut/var/tarpin.sqlite`, `rm -f /opt/tarpin-haut/var/tarpin.sqlite-wal /opt/tarpin-haut/var/tarpin.sqlite-shm`, `chown tarpin:tarpin /opt/tarpin-haut/var/tarpin.sqlite`, `systemctl start tarpin-haut`.
+- Restaurer (en tant que `tarpin`, jamais en root : root ne doit pas écrire dans `var/`, qui appartient au service) : `systemctl stop tarpin-haut`, puis `sudo -u tarpin sh -c 'gunzip -c /opt/tarpin-haut/var/backups/tarpin-….sqlite.gz > /opt/tarpin-haut/var/tarpin.sqlite && rm -f /opt/tarpin-haut/var/tarpin.sqlite-wal /opt/tarpin-haut/var/tarpin.sqlite-shm'`, puis `systemctl start tarpin-haut`.
 
 ## 8. Administrer (temps suspects, noms, suppressions)
 
