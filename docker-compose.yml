@@ -1,0 +1,45 @@
+# OPTIONAL (see Dockerfile): Tarpin Haut + Caddy (automatic Let's Encrypt) on a machine where nothing else uses ports 80/443.
+# NOT for the « webradio » box: there nginx owns 80/443 and the systemd deployment is used (deploy/LISEZ-MOI.md).
+#   DOMAIN=46-62-226-166.sslip.io ADMIN_TOKEN=$(openssl rand -hex 24) docker compose up -d --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      CORS_ORIGINS: https://atoll92.github.io
+    volumes:
+      - tarpin-data:/var/lib/tarpin
+      - ./levels:/app/levels:ro
+      - ./vendor:/app/vendor:ro
+      - ./data:/app/data:ro
+      - ./landing:/app/landing:ro
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+
+  # one copy of the database a day, the last 14 kept, in the same volume (copy them off the machine: deploy/LISEZ-MOI.md)
+  backup:
+    build: .
+    restart: unless-stopped
+    depends_on: [app]
+    volumes: [tarpin-data:/var/lib/tarpin]
+    entrypoint: ["sh", "-c", "while true; do sleep 3600; node --disable-warning=ExperimentalWarning server/backup.ts; sleep 82800; done"]
+    logging: { driver: json-file, options: { max-size: "1m", max-file: "3" } }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+
+volumes:
+  tarpin-data:
+  caddy-data:
+  caddy-config:

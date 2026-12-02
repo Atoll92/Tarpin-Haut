@@ -1,0 +1,11 @@
+# Every night at about 03:30 (a missed night is made up at the next start).
+[Unit]
+Description=Tarpin Haut : sauvegarde quotidienne de la base des scores
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

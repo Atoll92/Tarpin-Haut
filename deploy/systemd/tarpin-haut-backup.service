@@ -1,0 +1,18 @@
+# One copy of the scores database (server/backup.ts), started by tarpin-haut-backup.timer.
+[Unit]
+Description=Tarpin Haut : sauvegarde de la base des scores
+After=tarpin-haut.service
+
+[Service]
+Type=oneshot
+User=tarpin
+Group=tarpin
+WorkingDirectory=/opt/tarpin-haut/app
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/tarpin-haut/tarpin.env
+ExecStart=/opt/tarpin-haut/node/bin/node --disable-warning=ExperimentalWarning server/backup.ts
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/tarpin-haut/var
+PrivateTmp=yes
+UMask=0077
