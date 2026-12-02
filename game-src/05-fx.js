@@ -148,13 +148,15 @@ function watchFrameRate(rawDt) {
   }
 }
 function renderFrame(dt, now) {
-  const u = fx.lens.uniforms, playing = game.state === 'play', fpv = playing && viewOf() === 'fpv' && drone.state !== 'held', sp = drone.vel.length(), pursuit = playing && isCar() && !fpv;
+  const u = fx.lens.uniforms, live = game.state === 'play' || (game.state === 'replay' && rp.pilot);
+  const fpv = live && (game.state === 'replay' ? rp.onboard : viewOf() === 'fpv') && drone.state !== 'held';
+  const sp = drone.vel.length(), pursuit = live && isCar() && !fpv;
   const fastRatio = (fpv || pursuit) && drone.state === 'fly' ? clamp(isCar() ? (sp - 2.2 * carK()) / (3.8 * carK()) + (drone.turbo ? 0.45 : 0) : (sp - 2.5) / 5.5, 0, 1.2) : 0;
-  fx.k = damp(fx.k, fpv || (game.state === 'replay' && rp.onboard) ? 0.24 : pursuit ? 0.11 : playing ? 0.06 : 0.03, 6, dt);
+  fx.k = damp(fx.k, fpv || (game.state === 'replay' && rp.onboard) ? 0.24 : pursuit ? 0.11 : live ? 0.06 : 0.03, 6, dt);
   fx.blur = damp(fx.blur, fastRatio * (isCar() ? 0.045 : 0.068), 5, dt);
   fx.speed = damp(fx.speed, fastRatio, 6, dt);
-  fx.letter = damp(fx.letter, game.state === 'play' ? 0 : 0.085, 4, dt);
-  fx.danger = damp(fx.danger, game.state === 'play' && (dog.state === 'crouch' || dog.state === 'jump') ? 1 : game.state === 'play' && dog.state === 'chase' ? 0.3 + 0.2 * Math.sin(now * 0.008) : 0, 8, dt);
+  fx.letter = damp(fx.letter, live ? 0 : 0.085, 4, dt);
+  fx.danger = damp(fx.danger, live && (dog.state === 'crouch' || dog.state === 'jump') ? 1 : live && dog.state === 'chase' ? 0.3 + 0.2 * Math.sin(now * 0.008) : 0, 8, dt);
   fx.fade = Math.min(1, fx.fade + dt * 0.9);
   u.uK.value = fx.k; u.uBlur.value = reduceMotion ? 0 : fx.blur; u.uSpeed.value = reduceMotion ? 0 : fx.speed;
   u.uCA.value = reduceMotion ? 0.0005 : 0.0009 + fx.speed * 0.0022;

@@ -1161,7 +1161,7 @@ function labelSticks() {
 
 /* ------------------------------------------------------------------ sound: everything is synthesised
    Dry sounds go to the master bus and to a small-room reverb, so barks and impacts sit in the office. */
-const audio = { ctx: null, master: null, motor: null, wet: null };
+const audio = { ctx: null, master: null, comp: null, motor: null, wet: null };
 function initAudio() {
   if (audio.ctx) { audio.ctx.resume?.(); return; }
   try {
@@ -1183,7 +1183,7 @@ function initAudio() {
     // room tone: ventilation rumble and a faint mains hum
     const tf = ctx.createBiquadFilter(); tf.type = 'lowpass'; tf.frequency.value = 220; const tg = ctx.createGain(); tg.gain.value = 0.05; loop().connect(tf); tf.connect(tg); tg.connect(master);
     const hum = ctx.createOscillator(); hum.frequency.value = 100; const hg = ctx.createGain(); hg.gain.value = 0.004; hum.connect(hg); hg.connect(master); hum.start();
-    Object.assign(audio, { ctx, master, wet, motor: { oscs, gain, filt, ng, whine, wg }, noiseBuf: nb });
+    Object.assign(audio, { ctx, master, comp, wet, motor: { oscs, gain, filt, ng, whine, wg }, noiseBuf: nb });
   } catch { /* no audio available */ }
 }
 function setMotorSound(power, loud, high = false, rate = 1) {        // high: the scooter's motor, a higher note than the drone's
@@ -1902,13 +1902,15 @@ function watchFrameRate(rawDt) {
   }
 }
 function renderFrame(dt, now) {
-  const u = fx.lens.uniforms, playing = game.state === 'play', fpv = playing && viewOf() === 'fpv' && drone.state !== 'held', sp = drone.vel.length(), pursuit = playing && isCar() && !fpv;
+  const u = fx.lens.uniforms, live = game.state === 'play' || (game.state === 'replay' && rp.pilot);
+  const fpv = live && (game.state === 'replay' ? rp.onboard : viewOf() === 'fpv') && drone.state !== 'held';
+  const sp = drone.vel.length(), pursuit = live && isCar() && !fpv;
   const fastRatio = (fpv || pursuit) && drone.state === 'fly' ? clamp(isCar() ? (sp - 2.2 * carK()) / (3.8 * carK()) + (drone.turbo ? 0.45 : 0) : (sp - 2.5) / 5.5, 0, 1.2) : 0;
-  fx.k = damp(fx.k, fpv || (game.state === 'replay' && rp.onboard) ? 0.24 : pursuit ? 0.11 : playing ? 0.06 : 0.03, 6, dt);
+  fx.k = damp(fx.k, fpv || (game.state === 'replay' && rp.onboard) ? 0.24 : pursuit ? 0.11 : live ? 0.06 : 0.03, 6, dt);
   fx.blur = damp(fx.blur, fastRatio * (isCar() ? 0.045 : 0.068), 5, dt);
   fx.speed = damp(fx.speed, fastRatio, 6, dt);
-  fx.letter = damp(fx.letter, game.state === 'play' ? 0 : 0.085, 4, dt);
-  fx.danger = damp(fx.danger, game.state === 'play' && (dog.state === 'crouch' || dog.state === 'jump') ? 1 : game.state === 'play' && dog.state === 'chase' ? 0.3 + 0.2 * Math.sin(now * 0.008) : 0, 8, dt);
+  fx.letter = damp(fx.letter, live ? 0 : 0.085, 4, dt);
+  fx.danger = damp(fx.danger, live && (dog.state === 'crouch' || dog.state === 'jump') ? 1 : live && dog.state === 'chase' ? 0.3 + 0.2 * Math.sin(now * 0.008) : 0, 8, dt);
   fx.fade = Math.min(1, fx.fade + dt * 0.9);
   u.uK.value = fx.k; u.uBlur.value = reduceMotion ? 0 : fx.blur; u.uSpeed.value = reduceMotion ? 0 : fx.speed;
   u.uCA.value = reduceMotion ? 0.0005 : 0.0009 + fx.speed * 0.0022;
@@ -1956,6 +1958,7 @@ const rp = {
   t: 0, dur: 0, speed: 1, slow: 1, paused: false, from: 'finished', live: null, passes: [], evI: 0, shot: null, cuts: 0, lastKind: '', lost: 0, onboard: false,
   cam: new V3(), look: new V3(), dir: new V3(1, 0, 0), fov: 50, lastNext: -1, lastDog: -1, dogT: 0, crashT: -9, wasCrash: false,
   sticks: { yaw: 0, thr: 0, roll: 0, pitch: 0 },
+  style: { pts: 0, combo: 0, what: '', popT: 0 },
 };
 const SHOT_NAME = { start: 'Ouverture', flyby: 'Trépied', crane: 'Grue', gate: 'Porte', chase: 'Poursuite', lead: 'Face', side: 'Travelling', orbit: 'Orbite', corner: 'Plongée', dog: 'Chien', onboard: 'Embarquée', impact: 'Ralenti' };
 const SPEEDS = [1, 0.5, 0.25];
@@ -1995,10 +1998,14 @@ function startReplay() {
 function stopReplay() { if (rp.film) { rpFilmStop(); return; } livReplayEnd(); rp.onboard = false; rp.pilot = false; rp.view = 'auto'; rpPilotUi(); $('replay').hidden = true; restoreLive(rp.live); openMenu(rp.from); }
 function seekReplay(t, fade) {
   rp.t = clamp(t, 0, rp.dur); rp.shot = null; rp.slow = 1; rp.lastNext = -1; rp.lastDog = -1; rp.crashT = -9; rp.wasCrash = false; if (fade) fx.fade = 0;
+  rp.style.pts = 0; rp.style.combo = 0; rp.style.what = ''; rp.style.popT = 0;
   rp.evI = rec.events.findIndex((e) => e[0] >= rp.t); if (rp.evI < 0) rp.evI = rec.events.length;
+  for (let ei = 0; ei < rp.evI; ei++) { const e = rec.events[ei]; if (e[1] === '@style') { rp.style.pts = e[2][0]; rp.style.combo = e[2][1]; } }
+  const stEl = $('style'); if (stEl && rp.pilot) { stEl.hidden = rp.style.pts <= 0; $('style-pts').textContent = String(rp.style.pts); $('style-combo').textContent = rp.style.combo > 1 ? `×${rp.style.combo}` : ''; $('style-what').textContent = ''; }
 }
 function updateReplay(dt) {
   const playing = !rp.paused;
+  if (rp.style.popT > 0) rp.style.popT = Math.max(0, rp.style.popT - dt);
   if (playing) {
     // slow motion on the moments worth a second look
     const s = rp.shot; let slow = 1;
@@ -2008,7 +2015,16 @@ function updateReplay(dt) {
     if (rp.view !== 'auto') slow = 1;                                                   // the pilot's view and a camera chosen keep the flight's own time
     rp.slow = damp(rp.slow, slow, 9, dt); rp.t += dt * rp.speed * rp.slow;
     if (rp.t >= rp.dur) { if (rp.film) { rp.t = rp.dur; rpFilmStop(); } else seekReplay(0, true); }
-    while (rp.evI < rec.events.length && rec.events[rp.evI][0] <= rp.t) { const e = rec.events[rp.evI++]; if (e[0] > rp.t - 0.3) { if (e[1] === '@banner') { if (rp.pilot) showBanner(...e[2]); } else sfx[e[1]](e[2]); } }
+    while (rp.evI < rec.events.length && rec.events[rp.evI][0] <= rp.t) {
+      const e = rec.events[rp.evI++];
+      if (e[0] > rp.t - 0.3) {
+        if (e[1] === '@banner') { if (rp.pilot) showBanner(...e[2]); }
+        else if (e[1] === '@style') {
+          rp.style.pts = e[2][0]; rp.style.combo = e[2][1]; rp.style.what = e[2][2]; rp.style.popT = 1.6;
+          if (rp.pilot) { const el = $('style'); if (el) { el.hidden = false; $('style-pts').textContent = String(rp.style.pts); $('style-what').textContent = rp.style.what; $('style-combo').textContent = rp.style.combo > 1 ? `×${rp.style.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); } }
+        } else sfx[e[1]](e[2]);
+      }
+    }
   }
   // ---- put the world in its recorded state
   const f = clamp(rp.t * REC_HZ, 0, rec.n - 1), i = Math.min(rec.n - 2, Math.floor(f)), a = rec.data, o = i * RS, p = o + RS, d = drone;
@@ -2021,9 +2037,14 @@ function updateReplay(dt) {
   rp.sticks.yaw = lerp(a[o + 26], a[p + 26], k); rp.sticks.thr = lerp(a[o + 27], a[p + 27], k);
   rp.sticks.roll = lerp(a[o + 28], a[p + 28], k); rp.sticks.pitch = lerp(a[o + 29], a[p + 29], k);
   recVel(rp.t, d.vel);
-  if (d.state === 'crash' && !rp.wasCrash) rp.crashT = rp.t; rp.wasCrash = d.state === 'crash';
+  if (isCar()) d.vF = -d.vel.x * Math.sin(d.yaw) - d.vel.z * Math.cos(d.yaw);
+  if (d.state === 'crash' && !rp.wasCrash) { rp.crashT = rp.t; if (rp.pilot && playing) flashStatic(0.9); } rp.wasCrash = d.state === 'crash';
   const next = a[o + 9];
-  if (next !== rp.lastNext) { if (playing && next === rp.lastNext + 1 && world.gates[next - 1]) world.gates[next - 1].flash = 1; game.next = next; paintGates(next); updatePips(); rp.lastNext = next; }
+  if (next !== rp.lastNext) {
+    if (playing && next === rp.lastNext + 1 && world.gates[next - 1]) { world.gates[next - 1].flash = 1; triggerGateBurst(world.gates[next - 1]); }
+    game.next = next; paintGates(next); updatePips(); rp.lastNext = next;
+    window.dispatchEvent(new CustomEvent('tarpin:tick'));
+  }
   dog.pos.set(lerp(a[o + 10], a[p + 10], k), lerp(a[o + 11], a[p + 11], k), lerp(a[o + 12], a[p + 12], k));
   let dh = a[p + 13] - a[o + 13]; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); dog.heading = a[o + 13] + dh * k; dog.speed = playing ? lerp(a[o + 15], a[p + 15], k) * rp.slow * rp.speed : 0;
   const ds = a[o + 14]; if (ds !== rp.lastDog) { dog.state = DOG_STATES[ds] || 'rest'; rp.dogT = 0; rp.lastDog = ds; } else rp.dogT += dt * rp.slow; dog.t = rp.dogT;
@@ -2195,8 +2216,9 @@ const RP_HOLD = new Set(['chase', 'lead', 'side', 'orbit', 'onboard']);
 function rpPilotUi() {
   const on = game.state === 'replay' && rp.pilot, sel = $('rp-camsel'); if (sel.value !== rp.view) sel.value = rp.view;
   $('osd').hidden = !(on || game.state === 'play'); $('osd').classList.toggle('rp-pilot', on); $('replay').classList.toggle('rp-pilot', on);
-  if (on) { $('rp-cam').textContent = 'Vue pilote'; osd.t = 0; }
-  $('rp-film').hidden = !(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+  if (on) { $('rp-cam').textContent = 'Vue pilote'; osd.t = 0; const stEl = $('style'); if (stEl) stEl.hidden = rp.style.pts <= 0; }
+  else if (game.state === 'replay') { const stEl = $('style'); if (stEl) stEl.hidden = true; }
+  $('rp-film').hidden = !(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream);
 }
 function rpSetCam(v) {
   if (game.state !== 'replay' || !RP_CAMS.some((c) => c[0] === v)) return; rp.view = v; rp.pilot = v === 'pilot'; rp.shot = null; rp.onboard = false;
@@ -2204,39 +2226,84 @@ function rpSetCam(v) {
   rpPilotUi();
 }
 const rpSetPilot = (on) => rpSetCam(on ? 'pilot' : 'auto');
+function rpFilmFrame() {
+  const F = rp.film; if (!F) return;
+  F.g.drawImage(canvas, 0, 0, F.w, F.h);
+  if (rp.pilot && typeof proDrawPilotHud === 'function') proDrawPilotHud(F.g, F.w, F.h);
+}
 async function rpFilm() {
   if (rp.film) { rpFilmStop(); return; }
-  if (game.state !== 'replay' || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia || !window.MediaRecorder) { toast('Ce navigateur ne sait pas filmer l\'onglet : il faut Chrome ou Edge sur ordinateur'); return; }
-  let stream;
-  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60, displaySurface: 'browser' }, audio: { suppressLocalAudioPlayback: false }, preferCurrentTab: true, selfBrowserSurface: 'include', surfaceSwitching: 'exclude', systemAudio: 'exclude' }); }
-  catch (e) { if (e && e.name !== 'NotAllowedError') toast(`Pas de film : ${e.message || e}`); return; }
-  if (game.state !== 'replay') { stream.getTracks().forEach((t) => t.stop()); return; }
-  const vt = stream.getVideoTracks()[0], surf = vt && vt.getSettings ? vt.getSettings().displaySurface : '';
-  const types = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,opus', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'], type = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-  const px = (vt && vt.getSettings && vt.getSettings().width || 1920) * (vt && vt.getSettings && vt.getSettings().height || 1080);
-  const mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(clamp(px * 6, 8e6, 40e6)), audioBitsPerSecond: 192000 }), chunks = [];
-  rp.film = { mr, stream, chunks, type: mr.mimeType || type, sound: stream.getAudioTracks().length > 0, surf };
-  mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-  mr.onstop = () => rpFilmSave(rp.filmDone);
-  vt.addEventListener('ended', () => { if (rp.film) rpFilmStop(); });                  // « Arrêter le partage » in the browser's own bar
-  initAudio(); if (audio.ctx && audio.ctx.state === 'suspended') audio.ctx.resume();
+  if (game.state !== 'replay' || !window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast('Ce navigateur ne sait pas enregistrer de vidéo'); return; }
+  initAudio();
+  if (audio.ctx && audio.ctx.state === 'suspended') { try { await audio.ctx.resume(); } catch { /* ignore */ } }
+  if (game.state !== 'replay') return;
+  const cw = canvas.width || innerWidth || 1280, ch = canvas.height || innerHeight || 720;
+  const sc = Math.min(1, 1920 / cw, 1080 / ch);
+  const w = Math.max(320, Math.round(cw * sc) & ~1), h = Math.max(240, Math.round(ch * sc) & ~1);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d', { alpha: false });
   seekReplay(0, false); rp.shot = null; $('banner').classList.remove('on'); osd.bannerT = 0; rp.paused = false; rp.speed = 1; $('rp-play').textContent = 'Pause'; $('rp-speed').textContent = 'Vitesse 1×';
-  document.body.classList.add('rp-filming'); $('rp-film').textContent = 'Arrêter';
-  mr.start(1000);
-  if (!rp.film.sound) toast('Film sans le son : cochez « Partager l\'audio de l\'onglet » la prochaine fois');
-  else if (surf && surf !== 'browser') toast('Vous filmez tout l\'écran : choisissez plutôt cet onglet la prochaine fois');
+  g.drawImage(canvas, 0, 0, w, h);
+  if (rp.pilot && typeof proDrawPilotHud === 'function') proDrawPilotHud(g, w, h);
+  const vStream = cv.captureStream(60), tracks = [...vStream.getVideoTracks()];
+  let recDest = null, hasAudio = false;
+  if (audio.ctx && audio.comp && audio.ctx.createMediaStreamDestination) {
+    try {
+      recDest = audio.ctx.createMediaStreamDestination();
+      audio.comp.connect(recDest);
+      const aTracks = recDest.stream.getAudioTracks();
+      if (aTracks.length) { tracks.push(aTracks[0]); hasAudio = true; }
+    } catch { recDest = null; }
+  }
+  const stream = new MediaStream(tracks), bps = Math.round(clamp(w * h * 6, 8e6, 24e6)), chunks = [];
+  const candidates = [
+    'video/mp4;codecs=avc1.640028,mp4a.40.2',
+    'video/mp4;codecs=avc1,opus',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+    '',
+  ];
+  let mr = null, type = '';
+  for (const c of candidates) {
+    if (c && !MediaRecorder.isTypeSupported(c)) continue;
+    try {
+      const m = new MediaRecorder(stream, c ? { mimeType: c, videoBitsPerSecond: bps, audioBitsPerSecond: 192000 } : { videoBitsPerSecond: bps, audioBitsPerSecond: 192000 });
+      m.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      m.onstop = () => rpFilmSave(rp.filmDone);
+      m.start(500);
+      mr = m; type = m.mimeType || c || 'video/webm'; break;
+    } catch { /* try next codec */ }
+  }
+  if (!mr) {
+    if (recDest && audio.comp) { try { audio.comp.disconnect(recDest); } catch { /* ignore */ } }
+    stream.getTracks().forEach((t) => t.stop());
+    toast('Impossible de démarrer l\'enregistrement vidéo dans ce navigateur');
+    return;
+  }
+  rp.film = { mr, stream, recDest, cv, g, w, h, chunks, type, sound: hasAudio && !settings.muted };
+  $('rp-film').textContent = '● Arrêter'; $('rp-film').classList.add('rec');
+  toast(settings.muted ? 'Enregistrement en cours (son coupé : réactivez-le pour l\'avoir dans la vidéo)' : 'Enregistrement en cours avec le son — le fichier se téléchargera à la fin (Échap pour arrêter)');
 }
 function rpFilmStop() {
   const F = rp.film; if (!F) return; rp.film = null; rp.filmDone = F;
-  document.body.classList.remove('rp-filming'); $('rp-film').textContent = 'Filmer'; rp.paused = true; $('rp-play').textContent = 'Lecture';
+  $('rp-film').textContent = 'Filmer'; $('rp-film').classList.remove('rec');
+  rp.paused = true; $('rp-play').textContent = 'Lecture';
   try { if (F.mr.state !== 'inactive') F.mr.stop(); else rpFilmSave(F); } catch { rpFilmSave(F); }
 }
 function rpFilmSave(F) {
-  if (!F || F.saved) return; F.saved = true; F.stream.getTracks().forEach((t) => t.stop());
+  if (!F || F.saved) return; F.saved = true;
+  if (F.recDest && audio.comp) { try { audio.comp.disconnect(F.recDest); } catch { /* ignore */ } }
+  F.stream.getTracks().forEach((t) => t.stop());
   if (!F.chunks.length) { toast('Rien n\'a été filmé'); return; }
-  const ext = /mp4/.test(F.type) ? 'mp4' : 'webm', blob = new Blob(F.chunks, { type: F.type.split(';')[0] || 'video/webm' }), d = new Date(), pad = (n) => String(n).padStart(2, '0');
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `tarpin-haut-vol-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  toast(`Film enregistré (${ext.toUpperCase()}, ${(blob.size / 1e6).toFixed(1)} Mo${F.sound ? ', avec le son' : ', sans le son'})`);
+  const ext = /mp4/.test(F.type) ? 'mp4' : 'webm', blob = new Blob(F.chunks, { type: (F.type || 'video/webm').split(';')[0] }), d = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const a = document.createElement('a'), url = URL.createObjectURL(blob);
+  a.href = url; a.download = `tarpin-haut-vol-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`Film téléchargé (${ext.toUpperCase()}, ${(blob.size / 1e6).toFixed(1)} Mo${F.sound ? ', avec le son' : ', sans le son'})`);
 }
 { const sel = $('rp-camsel'); for (const [v, t] of RP_CAMS) { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); } sel.addEventListener('change', () => { rpSetCam(sel.value); sel.blur(); }); }
 $('rp-film').addEventListener('click', rpFilm);
@@ -4629,7 +4696,9 @@ function trottWheelieEnd(how) {
 }
 function trottScore(pts, what, chain = true) {                                         // chain false: it keeps the chain alive without lengthening it
   const T = trott, now = performance.now(); T.combo = now - T.comboT < 3500 ? (chain ? Math.min(9, T.combo + 1) : Math.max(1, T.combo)) : 1; T.comboT = now; T.style += pts * T.combo;
-  const el = $('style'); if (el) { $('style-pts').textContent = String(T.style); $('style-what').textContent = `${what} +${pts * T.combo}`; $('style-combo').textContent = T.combo > 1 ? `×${T.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
+  const label = `${what} +${pts * T.combo}`;
+  if (rec.on && game.state === 'play') rec.events.push([rec.t, '@style', [T.style, T.combo, label]]);
+  const el = $('style'); if (el) { $('style-pts').textContent = String(T.style); $('style-what').textContent = label; $('style-combo').textContent = T.combo > 1 ? `×${T.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
 }
 function trottOuch(impact) {                                                           // head on into something solid
   livKnock(impact > 3);
@@ -4825,7 +4894,7 @@ function syncTrott(dt) {
   const boost = playing && (d.turbo || d.miniT > 0);
   d.flame.visible = boost; if (boost) { const s = (d.turbo ? 1.25 : 0.9) * (0.8 + Math.random() * 0.4); d.flame.scale.set(s, s * (0.8 + Math.random() * 0.5), s); d.flame.material.color.setHex(d.turbo ? 0x8fdcff : TROT_TIER[1 + ((d.t * 14 | 0) % 3)]); }
   // rider
-  G_.R.visible = !(game.state === 'play' && viewOf() === 'fpv' && d.state !== 'held');
+  G_.R.visible = !(((game.state === 'play' && viewOf() === 'fpv') || (game.state === 'replay' && rp.onboard)) && d.state !== 'held');
   G_.crouch = damp(G_.crouch, boost ? 1 : d.drift ? 0.75 : !d.grounded ? 0.55 : clamp(sp / CAR.VMAX, 0, 1) * 0.35, 7, dt);
   const pushing = playing && d.grounded && input.throttle > 0.2 && vF > -0.1 && vF < 1.0 && !d.drift; G_.kickW = damp(G_.kickW, pushing ? 1 : 0, 8, dt); if (G_.kickW > 0.02) G_.kick += dt * (7 + sp * 3);
   const c = G_.crouch, lean = 0.2 + 0.5 * c - 0.3 * G_.brk;                               // under the brakes the rider sits back
@@ -7675,11 +7744,13 @@ $('proset').addEventListener('keydown', (e) => { if (e.code === 'Escape') { e.st
    memory and downloaded. No sound. A second press stops it and keeps what is done. */
 function proDrawPilotHud(g, W, H) {
   const u = H / 1080, d = drone, car = isCar(), acro = typeof fosd !== 'undefined' && fosd.on && fosd.cv;
-  const txt = (s, x, y, sz, align = 'left', col = '#f3efe4') => {
+  const txt = (s, x, y, sz, align = 'left', col = '#f3efe4', font = 'osd') => {
     if (!s) return;
-    g.font = `400 ${sz.toFixed(1)}px "Share Tech Mono", ui-monospace, Menlo, Consolas, monospace`;
+    g.font = font === 'display'
+      ? `800 ${sz.toFixed(1)}px "Big Shoulders Display", "Arial Narrow", sans-serif`
+      : `400 ${sz.toFixed(1)}px "Share Tech Mono", ui-monospace, Menlo, Consolas, monospace`;
     g.textAlign = align; g.textBaseline = 'middle';
-    g.lineWidth = Math.max(2, sz * 0.17); g.strokeStyle = 'rgba(0,0,0,.78)'; g.lineJoin = 'round';
+    g.lineWidth = Math.max(2, sz * 0.17); g.strokeStyle = 'rgba(0,0,0,.8)'; g.lineJoin = 'round';
     g.strokeText(s, x, y); g.fillStyle = col; g.fillText(s, x, y);
   };
   const rrect = (x, y, w, h, r) => {
@@ -7687,99 +7758,214 @@ function proDrawPilotHud(g, W, H) {
     if (g.roundRect) g.roundRect(x, y, w, h, r);
     else g.rect(x, y, w, h);
   };
+  const drawPointer = (pos, label, near, col) => {
+    _t.copy(pos).applyMatrix4(camera.matrixWorldInverse);
+    const tanH = Math.tan(camera.fov * DEG / 2), front = _t.z < -0.02;
+    const sx = front ? _t.x / (-_t.z * tanH * camera.aspect) : 0, sy = front ? _t.y / (-_t.z * tanH) : 0;
+    const vis = front && Math.abs(sx) < 0.9 && Math.abs(sy) < 0.84;
+    if (vis && _t.length() < near) return;
+    let ax, ay, rot;
+    if (vis) {
+      ax = W / 2 + sx * W / 2; ay = H / 2 - sy * H / 2; rot = Math.PI;
+    } else {
+      const a = front ? Math.atan2(_t.x, _t.y) : Math.atan2(_t.x, -Math.max(_t.z, 0.35 * Math.abs(_t.x), 1e-3));
+      const R = Math.min(W, H) * 0.34;
+      ax = W / 2 + Math.sin(a) * R; ay = H / 2 - Math.cos(a) * R; rot = a;
+    }
+    const tw = (vis ? 11 : 15) * u, th = (vis ? 22 : 32) * u;
+    g.save(); g.translate(ax, ay);
+    if (vis) g.translate(0, -28 * u);
+    g.rotate(rot);
+    g.fillStyle = col; g.strokeStyle = 'rgba(0,0,0,.78)'; g.lineWidth = 2.4 * u;
+    g.beginPath(); g.moveTo(0, -th * 0.55); g.lineTo(tw, th * 0.45); g.lineTo(-tw, th * 0.45); g.closePath(); g.fill(); g.stroke();
+    g.restore();
+    txt(label.toUpperCase(), ax, vis ? ay - 62 * u : ay + 30 * u, 17 * u, 'center', col);
+  };
 
+  // 1. Analog FPV crash static & combat screenflash (screen blend, exact live match)
+  if (osd.staticLvl > 0.02) {
+    const stCv = $('static');
+    if (stCv && stCv.width > 0) {
+      g.save(); g.globalAlpha = clamp(osd.staticLvl, 0, 1); g.globalCompositeOperation = 'screen';
+      g.imageSmoothingEnabled = false; g.drawImage(stCv, 0, 0, W, H); g.restore();
+    }
+  }
+  if (typeof cannon !== 'undefined' && cannon.flashA > 0.01) {
+    g.save(); g.globalAlpha = clamp(cannon.flashA, 0, 1); g.globalCompositeOperation = 'screen';
+    const gr = g.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7);
+    gr.addColorStop(0, '#fff6e0'); gr.addColorStop(0.7, '#ffb050'); gr.addColorStop(1, 'rgba(255,176,80,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H); g.restore();
+  }
+
+  // 2. Acro FPV goggles screen OR Standard top-left race OSD + horizon + sticks
+  const total = world.gates.length, lvOn = livOn(), pad = 24 * u;
   if (acro) {
     g.drawImage(fosd.cv, 0, 0, W, H);
   } else {
-    // Top-left: race clock, gates & progress pips
-    const pad = 24 * u, total = world.gates.length, lvOn = livOn();
+    // Top-left: race clock, gates (with orange number) & progress pips
     const clk = lvOn ? mmss(liv.clock) : total ? fmt(game.time) : '';
-    if (clk) txt(clk, pad, pad + 22 * u, 46 * u, 'left', '#f3efe4');
-    const gTxt = lvOn ? `SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}` : total ? `PORTE ${Math.min(game.next + 1, total)}/${total}` : car ? 'BALADE LIBRE' : 'VOL LIBRE';
-    txt(gTxt, pad, pad + (clk ? 62 : 22) * u, 21 * u, 'left', '#f3efe4');
+    if (clk) txt(clk, pad, pad + 24 * u, 48 * u, 'left', '#f3efe4');
+    const gy = pad + (clk ? 68 : 22) * u;
+    if (lvOn) {
+      txt(`SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}`, pad, gy, 21 * u, 'left', '#f3efe4');
+    } else if (total) {
+      const pre = 'PORTE ', num = String(Math.min(game.next + 1, total)), suf = `/${total}`;
+      g.font = `400 ${(21 * u).toFixed(1)}px "Share Tech Mono", ui-monospace, Menlo, Consolas, monospace`;
+      const wPre = g.measureText(pre).width, wNum = g.measureText(num).width;
+      txt(pre, pad, gy, 21 * u, 'left', '#f3efe4');
+      txt(num, pad + wPre, gy, 21 * u, 'left', '#ff7a1a');
+      txt(suf, pad + wPre + wNum, gy, 21 * u, 'left', '#f3efe4');
+    } else {
+      txt(car ? 'BALADE LIBRE' : 'VOL LIBRE', pad, gy, 21 * u, 'left', '#f3efe4');
+    }
     if (total && !lvOn) {
-      const pw = Math.min(22 * u, Math.max(8 * u, (420 * u) / Math.max(1, total) - 5 * u)), ph = 7 * u, gap = 5 * u, py = pad + 84 * u;
+      const pw = Math.min(22 * u, Math.max(8 * u, (420 * u) / Math.max(1, total) - 5 * u)), ph = 7 * u, gap = 5 * u, py = pad + 90 * u;
       for (let i = 0; i < total; i++) {
         const px = pad + i * (pw + gap);
-        g.fillStyle = 'rgba(0,0,0,.78)'; g.fillRect(px - u, py - u, pw + 2 * u, ph + 2 * u);
+        g.fillStyle = 'rgba(0,0,0,.8)'; g.fillRect(px - u, py - u, pw + 2 * u, ph + 2 * u);
         g.fillStyle = i < game.next ? '#35d07f' : i === game.next ? '#ff7a1a' : 'rgba(243,239,228,.32)';
         g.fillRect(px, py, pw, ph);
       }
     }
-    // Center FPV horizon & dot
+    // Center FPV artificial horizon & dot
     if (rp.onboard && !car && d.state !== 'held') {
       camera.matrixWorld.extractBasis(_cr, _cu, _cf);
       const roll = Math.atan2(_cr.y, _cu.y), off = Math.asin(clamp(-_cf.y, -1, 1)) * H / (camera.fov * DEG);
       if (Math.abs(off) < H * 0.45) {
         g.save(); g.translate(W / 2, H / 2); g.rotate(roll); g.translate(0, off);
-        g.lineWidth = 3.5 * u; g.strokeStyle = 'rgba(0,0,0,.65)';
-        g.beginPath(); g.moveTo(-125 * u, 0); g.lineTo(-32 * u, 0); g.moveTo(32 * u, 0); g.lineTo(125 * u, 0); g.stroke();
-        g.lineWidth = 1.8 * u; g.strokeStyle = 'rgba(243,239,228,.9)'; g.stroke();
+        g.lineWidth = 3.5 * u; g.strokeStyle = 'rgba(0,0,0,.7)';
+        g.beginPath(); g.moveTo(-125 * u, 0); g.lineTo(-30 * u, 0); g.moveTo(30 * u, 0); g.lineTo(125 * u, 0); g.stroke();
+        g.lineWidth = 1.8 * u; g.strokeStyle = 'rgba(243,239,228,.88)'; g.stroke();
         g.restore();
       }
       g.lineWidth = 3 * u; g.strokeStyle = '#000'; g.beginPath(); g.arc(W / 2, H / 2, 4.5 * u, 0, 6.2832); g.stroke();
       g.lineWidth = 1.6 * u; g.strokeStyle = '#f3efe4'; g.beginPath(); g.arc(W / 2, H / 2, 4.5 * u, 0, 6.2832); g.stroke();
     }
-    // Next-gate directional pointer
-    const gt = world.gates[game.next];
-    if (gt && !lvOn) {
-      const unit = world.city && city.col ? city.col.S : 1, dist = gt.pos.distanceTo(d.pos) * unit;
-      const p = _t.copy(gt.pos).project(camera);
-      const behind = p.z > 1, onScreen = !behind && Math.abs(p.x) < 0.88 && Math.abs(p.y) < 0.88;
-      if (!onScreen || dist > (world.city ? 12 : 2.5)) {
-        let nx = behind ? -p.x : p.x, ny = behind ? -p.y : p.y;
-        const m = Math.max(Math.abs(nx), Math.abs(ny), 1e-4);
-        if (behind || m > 0.84) { nx = nx / m * 0.84; ny = ny / m * 0.84; }
-        const ax = (nx * 0.5 + 0.5) * W, ay = (-ny * 0.5 + 0.5) * H;
-        const ang = Math.atan2(ay - H / 2, ax - W / 2) + Math.PI / 2;
-        g.save(); g.translate(ax, ay); g.rotate(ang);
-        g.fillStyle = '#ff7a1a'; g.strokeStyle = 'rgba(0,0,0,.75)'; g.lineWidth = 2.5 * u;
-        g.beginPath(); g.moveTo(0, -18 * u); g.lineTo(13 * u, 13 * u); g.lineTo(-13 * u, 13 * u); g.closePath(); g.fill(); g.stroke();
-        g.restore();
-        txt(dist < 100 ? `${dist.toFixed(1)} M` : `${dist.toFixed(0)} M`, ax, ay + 28 * u, 16 * u, 'center', '#ff7a1a');
-      }
-    }
-    // Bottom-center: Mode Manuel live joysticks
+    // Bottom-center: Mode Manuel live joysticks (quad) OR Scooter turbo/kmh bar (car)
     if (settings.craft === 'quad' && d.state !== 'held') {
-      const box = 114 * u, gap = 92 * u, by = H - 46 * u - box, cx = W / 2, R = box * 0.41;
+      const box = 114 * u, gap = 92 * u, by = H - 48 * u - box, cx = W / 2, R = box * 0.41;
       const drawStick = (bx, sx, sy, label) => {
-        rrect(bx, by, box, box, 7 * u); g.fillStyle = 'rgba(8,16,24,.46)'; g.fill();
-        g.lineWidth = 2 * u; g.strokeStyle = 'rgba(255,255,255,.88)'; g.stroke();
+        rrect(bx, by, box, box, 7 * u); g.fillStyle = 'rgba(8,16,24,.44)'; g.fill();
+        g.lineWidth = 2 * u; g.strokeStyle = 'rgba(255,255,255,.86)'; g.stroke();
         g.lineWidth = 1.2 * u; g.strokeStyle = 'rgba(255,255,255,.35)';
         g.beginPath(); g.moveTo(bx + box / 2, by + 2 * u); g.lineTo(bx + box / 2, by + box - 2 * u);
         g.moveTo(bx + 2 * u, by + box / 2); g.lineTo(bx + box - 2 * u, by + box / 2); g.stroke();
         const dx = bx + box / 2 + clamp(sx, -1, 1) * R, dy = by + box / 2 - clamp(sy, -1, 1) * R;
-        g.beginPath(); g.arc(dx, dy, 8.5 * u, 0, 6.2832); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill();
-        g.beginPath(); g.arc(dx, dy, 6.8 * u, 0, 6.2832); g.fillStyle = '#ff7a1a'; g.fill();
+        g.beginPath(); g.arc(dx, dy, 10 * u, 0, 6.2832); g.fillStyle = 'rgba(255,122,26,.28)'; g.fill();
+        g.beginPath(); g.arc(dx, dy, 8.2 * u, 0, 6.2832); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill();
+        g.beginPath(); g.arc(dx, dy, 6.6 * u, 0, 6.2832); g.fillStyle = '#ff7a1a'; g.fill();
         txt(label, bx + box / 2, by + box + 16 * u, 13.5 * u, 'center', 'rgba(243,239,228,.9)');
       };
       drawStick(cx - gap / 2 - box, rp.sticks.yaw, rp.sticks.thr, 'GAZ · LACET');
       drawStick(cx + gap / 2, rp.sticks.roll, rp.sticks.pitch, 'TANGAGE · ROULIS');
       const thrMax = settings.mode === 'acro' ? G * pro.cfg.twr : G * 2.2;
       txt(`${Math.round(clamp(d.thrust / thrMax, 0, 1) * 100)} %`, cx, by + box / 2, 18 * u, 'center', '#f3efe4');
+    } else if (car && d.state !== 'held') {
+      const kmh = Math.round(Math.abs(d.vF || 0) * (world.city && city.col ? city.col.S : 1) * 3.6);
+      const by = H - 72 * u, bw = 260 * u, bh = 13 * u, bx = W / 2 - bw / 2;
+      txt(`${kmh}`, bx - 64 * u, by, 34 * u, 'right', kmh >= 80 ? '#ffd23a' : '#f3efe4');
+      txt('KM/H', bx - 56 * u, by + 4 * u, 14 * u, 'left', '#f3efe4');
+      g.save(); g.translate(bx, by - bh / 2); g.transform(1, 0, -0.28, 1, 0, 0);
+      rrect(0, 0, bw, bh, 6 * u); g.fillStyle = 'rgba(8,20,32,.6)'; g.fill();
+      const fill = clamp(d.gauge || 0, 0, 1);
+      if (fill > 0.01) {
+        const gr = g.createLinearGradient(0, 0, bw, 0);
+        gr.addColorStop(0, '#2fa8e0'); gr.addColorStop(0.6, '#8fdcff'); gr.addColorStop(1, '#ffd23a');
+        rrect(0, 0, bw * fill, bh, 6 * u); g.fillStyle = gr; g.fill();
+      }
+      rrect(0, 0, bw, bh, 6 * u); g.lineWidth = 2 * u; g.strokeStyle = 'rgba(255,255,255,.85)'; g.stroke();
+      g.restore();
     }
   }
 
-  // Mini-map (when enabled)
+  // 3. Top-center: Grand Tour / Named-Gate Checkpoint Strip ("CAP SUR ...") matching App.tsx
+  const gt = world.gates[game.next];
+  if (!lvOn && settings.play === 'course' && gt && gt.name) {
+    const cap = 'CAP SUR', name = gt.name.toUpperCase(), prog = `${Math.min(game.next + 1, total)}/${total}`;
+    g.font = `800 ${(22 * u).toFixed(1)}px "Big Shoulders Display", "Arial Narrow", sans-serif`;
+    const wName = g.measureText(name).width;
+    g.font = `400 ${(14 * u).toFixed(1)}px "Share Tech Mono", ui-monospace, monospace`;
+    const wCap = g.measureText(cap).width, wProg = g.measureText(prog).width;
+    const sw = wCap + wName + wProg + 84 * u, sh = 42 * u, sx = W / 2 - sw / 2, sy = acro ? 84 * u : 16 * u;
+    rrect(sx, sy, sw, sh, 6 * u); g.fillStyle = 'rgba(9,17,24,.90)'; g.fill();
+    g.lineWidth = 1.5 * u; g.strokeStyle = 'rgba(134,219,168,.65)'; g.stroke();
+    let x = sx + 18 * u; const cy = sy + sh / 2;
+    g.fillStyle = '#86dba8'; g.beginPath(); g.moveTo(x, cy - 8 * u); g.lineTo(x + 12 * u, cy - 3 * u); g.lineTo(x, cy + 2 * u); g.closePath(); g.fill();
+    g.fillRect(x - 1.5 * u, cy - 8 * u, 2 * u, 17 * u); x += 20 * u;
+    txt(cap, x, cy, 14 * u, 'left', '#9fb2bf'); x += wCap + 12 * u;
+    txt(name, x, cy + u, 22 * u, 'left', '#ffd23a', 'display'); x += wName + 14 * u;
+    g.fillStyle = '#2b4558'; g.fillRect(x, cy - 10 * u, 1.5 * u, 20 * u); x += 12 * u;
+    txt(prog, x, cy, 16 * u, 'left', '#86dba8');
+  }
+
+  // 4. Top-center: Freestyle Style score & trick popup
+  if (rp.style && rp.style.pts > 0) {
+    const sy = acro ? Math.max(H * 0.17, 130 * u) + 38 * u : (gt && gt.name && settings.play === 'course' ? 74 * u : 24 * u);
+    const ptsStr = String(rp.style.pts), cmbStr = rp.style.combo > 1 ? ` ×${rp.style.combo}` : '';
+    txt(`STYLE  ${ptsStr}${cmbStr}`, W / 2, sy, 20 * u, 'center', '#ffd23a');
+    if (rp.style.popT > 0 && rp.style.what) {
+      g.save(); g.globalAlpha = clamp(rp.style.popT / 0.5, 0, 1);
+      txt(rp.style.what.toUpperCase(), W / 2, sy + 24 * u, 15 * u, 'center', '#8fdcff');
+      g.restore();
+    }
+  }
+
+  // 5. Next-gate & Dog pointers (exact match to live pointAt())
+  const unit = world.city && city.col ? city.col.S : 1;
+  if (gt && !lvOn) {
+    const dist = gt.pos.distanceTo(d.pos) * unit;
+    drawPointer(gt.pos, dist < 100 ? `${dist.toFixed(1)} m` : `${dist.toFixed(0)} m`, world.city ? 12 : 2.5, '#ff7a1a');
+  }
+  if ((!world.city || world.monde) && (dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump')) {
+    drawPointer(_cr.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z), 'chien', 0, '#ff5a4a');
+  }
+
+  // 6. Circular Mini-map (exact position & shadow)
   if (settings.mini && typeof mini !== 'undefined' && mini.cv && mini.cv.width > 0 && d.state !== 'held') {
-    const md = 216 * u, mx = 24 * u, my = (acro ? 96 : 138) * u;
+    const md = clamp(Math.min(W, H) * 0.21, 160 * u, 236 * u), mx = 20 * u, my = (acro ? 86 : 134) * u;
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 16 * u; g.shadowOffsetY = 3 * u;
+    g.beginPath(); g.arc(mx + md / 2, my + md / 2, md / 2, 0, 6.2832); g.fillStyle = '#0b141c'; g.fill();
+    g.restore();
     g.save(); g.beginPath(); g.arc(mx + md / 2, my + md / 2, md / 2, 0, 6.2832); g.clip();
     g.drawImage(mini.cv, mx, my, md, md); g.restore();
   }
 
-  // Bottom-left stack: Wind, Street, Dog, Rival Ranking
-  const pad = 24 * u; let ly = H - pad - 10 * u;
-  const rowH = 26 * u;
+  // 7. Landing camera HUD frame & readouts (WebGL PIP already rendered onto canvas!)
+  if (typeof atterr !== 'undefined' && atterr.on && atterr.box[2] > 0) {
+    const kx = W / Math.max(1, window.innerWidth), ky = H / Math.max(1, window.innerHeight);
+    const ax = atterr.box[0] * kx, ay = atterr.box[1] * ky, aw = atterr.box[2] * kx, ah = atterr.box[2] * ky;
+    rrect(ax, ay, aw, ah, 7 * u); g.lineWidth = 2.4 * u; g.strokeStyle = 'rgba(243,239,228,.88)'; g.stroke();
+    txt('ATTERRISSAGE', ax + 10 * u, ay + 16 * u, 14 * u, 'left', '#ff7a1a');
+    const cx = ax + aw / 2, cy = ay + ah / 2, cr = 18 * u;
+    g.lineWidth = 1.8 * u; g.strokeStyle = 'rgba(255,255,255,.9)';
+    g.beginPath(); g.arc(cx, cy, cr, 0, 6.2832);
+    g.moveTo(cx, cy - cr - 10 * u); g.lineTo(cx, cy + cr + 10 * u);
+    g.moveTo(cx - cr - 10 * u, cy); g.lineTo(cx + cr + 10 * u, cy); g.stroke();
+    const ahTxt = `${atterr.h < 10 ? atterr.h.toFixed(1).replace('.', ',') : Math.round(atterr.h)} m`;
+    const vy = d.vel.y * unit, avTxt = d.landed ? 'posé' : `${vy < -0.05 ? '↓' : vy > 0.05 ? '↑' : '·'} ${Math.abs(vy).toFixed(1).replace('.', ',')} m/s`;
+    txt(ahTxt.toUpperCase(), ax + 10 * u, ay + ah - 16 * u, 20 * u, 'left', '#fff');
+    txt(avTxt.toUpperCase(), ax + aw - 10 * u, ay + ah - 15 * u, 14 * u, 'right', '#fff');
+  }
+
+  // 8. Bottom-left stack: Wind, Street, Combat, Dog, Rival Ranking
+  let ly = H - pad - 10 * u;
+  const rowH = 27 * u;
   if (typeof vent !== 'undefined' && ventOn() && vent.shown) {
     txt(vent.shown.toUpperCase(), pad, ly, 19 * u, 'left', vent.gust > 1.2 ? '#ff7a1a' : '#f3efe4'); ly -= rowH;
   }
   if (settings.streetNames && world.city && typeof streetView !== 'undefined' && streetView.text) {
     txt(streetView.text.toUpperCase(), pad, ly, 19 * u, 'left', '#f3efe4'); ly -= rowH;
   }
+  if (settings.combat && typeof cannon !== 'undefined' && cannon.wave > 0) {
+    const alive = targets.list.filter((t) => t.alive).length;
+    txt(`COMBAT · VAGUE ${cannon.wave} · ${alive} CIBLE${alive > 1 ? 'S' : ''} · ${cannon.score.toLocaleString('fr-FR')} PTS`, pad, ly, 18 * u, 'left', '#ffcf5a'); ly -= rowH;
+  }
   if (!world.city || world.monde) {
     const dd = Math.hypot(d.pos.x - dog.pos.x, d.pos.z - dog.pos.z);
+    const hot = dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump';
     const dTxt = settings.dogAsleep ? 'CHIEN · DORT POUR DE BON' : `CHIEN · ${(DOG_LABEL[dog.state] || '').toUpperCase()} · ${dd.toFixed(1)} M`;
-    txt(dTxt, pad, ly, 19 * u, 'left', '#ffc629'); ly -= rowH;
+    txt(dTxt, pad, ly, 19 * u, 'left', hot ? '#ff5a4a' : '#ffc629'); ly -= rowH;
   }
   if (typeof ia !== 'undefined' && ia.group.visible && ia.rec.bots > 0) {
     const [k, n] = iaPlace1(), label = `POSITION ${k}/${n}`;
@@ -7792,14 +7978,22 @@ function proDrawPilotHud(g, W, H) {
     }
   }
 
-  // Bottom-right stack: Speed, Altitude, Mode
+  // 9. Bottom-right stack: Speed, Altitude, Mode
   let ry = H - pad - 10 * u;
-  const spd = car ? `${Math.round(Math.abs(d.vF || 0) * (world.city && city.col ? city.col.S : 1) * 3.6)} KM/H` : `VIT ${d.vel.length().toFixed(1)} M/S`;
-  const alt = car ? (d.drift ? 'DÉRAPAGE' : d.turbo ? 'TURBO' : '') : (world.city && city.col ? `ALT ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * city.col.S).toFixed(0)} M` : `ALT ${Math.max(0, d.pos.y - craftR()).toFixed(1)} M`);
+  const spd = car ? `${Math.round(Math.abs(d.vF || 0) * unit * 3.6)} KM/H` : `VIT ${d.vel.length().toFixed(1)} M/S`;
+  const alt = car ? (d.drift ? 'DÉRAPAGE' : d.turbo ? 'TURBO' : '') : (world.city && city.col ? `ALT ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * unit).toFixed(0)} M` : `ALT ${Math.max(0, d.pos.y - craftR()).toFixed(1)} M`);
   const mod = (car ? 'TROTTINETTE' : (MODE_LABEL[settings.mode] || settings.mode)).toUpperCase();
   txt(spd, W - pad, ry, 20 * u, 'right', '#f3efe4'); ry -= rowH;
   if (alt) { txt(alt, W - pad, ry, 20 * u, 'right', '#f3efe4'); ry -= rowH; }
   txt(mod, W - pad, ry, 20 * u, 'right', '#f3efe4');
+
+  // 10. Center-top Big Shoulders Display banner (gate split, finish, tricks, crash)
+  if (osd.bannerT > 0 && osd.banner && osd.banner.text) {
+    const B = osd.banner, by = H * 0.22;
+    const subCol = B.tone === 'good' ? '#35d07f' : B.tone === 'bad' ? '#ff5a4a' : '#f3efe4';
+    txt(B.text.toUpperCase(), W / 2, by, 62 * u, 'center', '#f3efe4', 'display');
+    if (B.sub) txt(B.sub.toUpperCase(), W / 2, by + 44 * u, 21 * u, 'center', subCol);
+  }
 }
 async function proExport(opt = {}) {
   if (pro.exp) { pro.exp.stop = true; return null; }
@@ -8740,8 +8934,7 @@ function updateViralTrails(dt) {
   const T = viral.trails;
   const show = (game.state === 'play' || game.state === 'replay')
     && !isCar()
-    && viewOf() !== 'fpv'
-    && !(game.state === 'replay' && rp.onboard)
+    && (game.state === 'replay' ? !rp.onboard : viewOf() !== 'fpv')
     && !(typeof iaOn === 'function' && iaOn())
     && drone.state === 'fly'
     && !drone.landed;
@@ -9834,12 +10027,12 @@ function updateCamera(dt) {
 }
 
 /* ------------------------------------------------------------------ on-screen display */
-const osd = { t: 0, bannerT: 0, staticLvl: 0 };
+const osd = { t: 0, bannerT: 0, staticLvl: 0, banner: null };
 function showBanner(text, sub, dur, tone = '') {
   if (rec.on && game.state === 'play') rec.events.push([rec.t, '@banner', [text, sub, dur, tone]]);      // seen again in « Vue pilote »
   const el = $('banner'); el.textContent = text;
   if (sub) { const s = document.createElement('small'); s.textContent = sub; s.className = tone; el.appendChild(s); }
-  el.classList.add('on'); osd.bannerT = dur;
+  el.classList.add('on'); osd.bannerT = dur; osd.banner = { text, sub: sub || '', tone: tone || '' };
 }
 function toast(text) { const el = $('toast'); el.textContent = text; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 3200); }
 function updatePips() {
@@ -9961,7 +10154,7 @@ function frame(now) {
   }
   if (game.state === 'replay') {
     updateReplay(dt);
-    const fly = drone.state === 'fly' && !rp.paused, dist = camera.position.distanceTo(drone.pos), loud = rp.onboard ? 1 : clamp(1.3 / (0.4 + dist / rigScale()), 0.12, 1), rate = 0.55 + 0.45 * rp.slow * rp.speed;
+    const fly = drone.state === 'fly' && !rp.paused, dist = camera.position.distanceTo(drone.pos), loud = rp.onboard ? 1 : rp.pilot ? clamp(1.6 / (0.6 + dist), 0.25, 1) : clamp(1.3 / (0.4 + dist / rigScale()), 0.12, 1), rate = 0.55 + 0.45 * rp.slow * rp.speed;
     if (isCar()) setMotorSound(fly ? 0.08 + 0.3 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) : 0, fly ? loud * 0.7 : 0, true, rate);
     else setMotorSound(fly ? clamp(drone.thrust / (G * 2.2), 0, 1) : 0, fly ? loud : 0, false, rate);
   }
@@ -9972,7 +10165,7 @@ function frame(now) {
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV
-  pf('render', () => renderFrame(dt, now)); if (photo.want) photoTake(); if (clip.on) clipFrame(dt); pf('atterr', () => atterrDraw(dt));     // the landing camera goes over the finished frame, after a photo has been taken of it
+  pf('render', () => renderFrame(dt, now)); if (photo.want) photoTake(); if (clip.on) clipFrame(dt); pf('atterr', () => atterrDraw(dt)); if (rp.film) rpFilmFrame();     // the landing camera goes over the finished frame, after a photo has been taken of it
   if (!film) { if (IS_SOFTWARE_GL) afterDraw(frame); else requestAnimationFrame(frame); }
 }
 function ghostDrone(on) {

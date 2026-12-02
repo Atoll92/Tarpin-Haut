@@ -66,7 +66,9 @@ function trottWheelieEnd(how) {
 }
 function trottScore(pts, what, chain = true) {                                         // chain false: it keeps the chain alive without lengthening it
   const T = trott, now = performance.now(); T.combo = now - T.comboT < 3500 ? (chain ? Math.min(9, T.combo + 1) : Math.max(1, T.combo)) : 1; T.comboT = now; T.style += pts * T.combo;
-  const el = $('style'); if (el) { $('style-pts').textContent = String(T.style); $('style-what').textContent = `${what} +${pts * T.combo}`; $('style-combo').textContent = T.combo > 1 ? `×${T.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
+  const label = `${what} +${pts * T.combo}`;
+  if (rec.on && game.state === 'play') rec.events.push([rec.t, '@style', [T.style, T.combo, label]]);
+  const el = $('style'); if (el) { $('style-pts').textContent = String(T.style); $('style-what').textContent = label; $('style-combo').textContent = T.combo > 1 ? `×${T.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
 }
 function trottOuch(impact) {                                                           // head on into something solid
   livKnock(impact > 3);
@@ -262,7 +264,7 @@ function syncTrott(dt) {
   const boost = playing && (d.turbo || d.miniT > 0);
   d.flame.visible = boost; if (boost) { const s = (d.turbo ? 1.25 : 0.9) * (0.8 + Math.random() * 0.4); d.flame.scale.set(s, s * (0.8 + Math.random() * 0.5), s); d.flame.material.color.setHex(d.turbo ? 0x8fdcff : TROT_TIER[1 + ((d.t * 14 | 0) % 3)]); }
   // rider
-  G_.R.visible = !(game.state === 'play' && viewOf() === 'fpv' && d.state !== 'held');
+  G_.R.visible = !(((game.state === 'play' && viewOf() === 'fpv') || (game.state === 'replay' && rp.onboard)) && d.state !== 'held');
   G_.crouch = damp(G_.crouch, boost ? 1 : d.drift ? 0.75 : !d.grounded ? 0.55 : clamp(sp / CAR.VMAX, 0, 1) * 0.35, 7, dt);
   const pushing = playing && d.grounded && input.throttle > 0.2 && vF > -0.1 && vF < 1.0 && !d.drift; G_.kickW = damp(G_.kickW, pushing ? 1 : 0, 8, dt); if (G_.kickW > 0.02) G_.kick += dt * (7 + sp * 3);
   const c = G_.crouch, lean = 0.2 + 0.5 * c - 0.3 * G_.brk;                               // under the brakes the rider sits back

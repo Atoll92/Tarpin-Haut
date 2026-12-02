@@ -171,6 +171,8 @@ label.btn{position:relative;cursor:pointer}
 .rp-bar{position:absolute;left:18px;right:18px;bottom:max(12px,env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;pointer-events:auto;flex-wrap:wrap}
 .rp-bar button{font:inherit;font-size:12.5px;text-transform:uppercase;letter-spacing:.06em;background:rgba(12,24,34,.72);border:1px solid rgba(243,239,228,.4);border-radius:3px;padding:7px 10px}
 .rp-bar button:hover{border-color:var(--gate);color:var(--gate)}
+#rp-film.rec{background:#b3261e;color:#fff;border-color:#ff5a4a}
+#rp-film.rec:hover{background:#d12c23;color:#fff;border-color:#fff}
 .rp-bar select{font:inherit;font-size:12.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--paper);background:rgba(12,24,34,.72);border:1px solid rgba(243,239,228,.4);border-radius:3px;padding:6px 8px}
 #osd.rp-pilot .osd-btns{visibility:hidden}
 #replay.rp-pilot .rp-tag{left:auto;right:18px}

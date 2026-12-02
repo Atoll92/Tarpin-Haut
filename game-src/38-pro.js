@@ -210,11 +210,13 @@ $('proset').addEventListener('keydown', (e) => { if (e.code === 'Escape') { e.st
    memory and downloaded. No sound. A second press stops it and keeps what is done. */
 function proDrawPilotHud(g, W, H) {
   const u = H / 1080, d = drone, car = isCar(), acro = typeof fosd !== 'undefined' && fosd.on && fosd.cv;
-  const txt = (s, x, y, sz, align = 'left', col = '#f3efe4') => {
+  const txt = (s, x, y, sz, align = 'left', col = '#f3efe4', font = 'osd') => {
     if (!s) return;
-    g.font = `400 ${sz.toFixed(1)}px "Share Tech Mono", ui-monospace, Menlo, Consolas, monospace`;
+    g.font = font === 'display'
+      ? `800 ${sz.toFixed(1)}px "Big Shoulders Display", "Arial Narrow", sans-serif`
+      : `400 ${sz.toFixed(1)}px "Share Tech Mono", ui-monospace, Menlo, Consolas, monospace`;
     g.textAlign = align; g.textBaseline = 'middle';
-    g.lineWidth = Math.max(2, sz * 0.17); g.strokeStyle = 'rgba(0,0,0,.78)'; g.lineJoin = 'round';
+    g.lineWidth = Math.max(2, sz * 0.17); g.strokeStyle = 'rgba(0,0,0,.8)'; g.lineJoin = 'round';
     g.strokeText(s, x, y); g.fillStyle = col; g.fillText(s, x, y);
   };
   const rrect = (x, y, w, h, r) => {
@@ -222,99 +224,214 @@ function proDrawPilotHud(g, W, H) {
     if (g.roundRect) g.roundRect(x, y, w, h, r);
     else g.rect(x, y, w, h);
   };
+  const drawPointer = (pos, label, near, col) => {
+    _t.copy(pos).applyMatrix4(camera.matrixWorldInverse);
+    const tanH = Math.tan(camera.fov * DEG / 2), front = _t.z < -0.02;
+    const sx = front ? _t.x / (-_t.z * tanH * camera.aspect) : 0, sy = front ? _t.y / (-_t.z * tanH) : 0;
+    const vis = front && Math.abs(sx) < 0.9 && Math.abs(sy) < 0.84;
+    if (vis && _t.length() < near) return;
+    let ax, ay, rot;
+    if (vis) {
+      ax = W / 2 + sx * W / 2; ay = H / 2 - sy * H / 2; rot = Math.PI;
+    } else {
+      const a = front ? Math.atan2(_t.x, _t.y) : Math.atan2(_t.x, -Math.max(_t.z, 0.35 * Math.abs(_t.x), 1e-3));
+      const R = Math.min(W, H) * 0.34;
+      ax = W / 2 + Math.sin(a) * R; ay = H / 2 - Math.cos(a) * R; rot = a;
+    }
+    const tw = (vis ? 11 : 15) * u, th = (vis ? 22 : 32) * u;
+    g.save(); g.translate(ax, ay);
+    if (vis) g.translate(0, -28 * u);
+    g.rotate(rot);
+    g.fillStyle = col; g.strokeStyle = 'rgba(0,0,0,.78)'; g.lineWidth = 2.4 * u;
+    g.beginPath(); g.moveTo(0, -th * 0.55); g.lineTo(tw, th * 0.45); g.lineTo(-tw, th * 0.45); g.closePath(); g.fill(); g.stroke();
+    g.restore();
+    txt(label.toUpperCase(), ax, vis ? ay - 62 * u : ay + 30 * u, 17 * u, 'center', col);
+  };
 
+  // 1. Analog FPV crash static & combat screenflash (screen blend, exact live match)
+  if (osd.staticLvl > 0.02) {
+    const stCv = $('static');
+    if (stCv && stCv.width > 0) {
+      g.save(); g.globalAlpha = clamp(osd.staticLvl, 0, 1); g.globalCompositeOperation = 'screen';
+      g.imageSmoothingEnabled = false; g.drawImage(stCv, 0, 0, W, H); g.restore();
+    }
+  }
+  if (typeof cannon !== 'undefined' && cannon.flashA > 0.01) {
+    g.save(); g.globalAlpha = clamp(cannon.flashA, 0, 1); g.globalCompositeOperation = 'screen';
+    const gr = g.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7);
+    gr.addColorStop(0, '#fff6e0'); gr.addColorStop(0.7, '#ffb050'); gr.addColorStop(1, 'rgba(255,176,80,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H); g.restore();
+  }
+
+  // 2. Acro FPV goggles screen OR Standard top-left race OSD + horizon + sticks
+  const total = world.gates.length, lvOn = livOn(), pad = 24 * u;
   if (acro) {
     g.drawImage(fosd.cv, 0, 0, W, H);
   } else {
-    // Top-left: race clock, gates & progress pips
-    const pad = 24 * u, total = world.gates.length, lvOn = livOn();
+    // Top-left: race clock, gates (with orange number) & progress pips
     const clk = lvOn ? mmss(liv.clock) : total ? fmt(game.time) : '';
-    if (clk) txt(clk, pad, pad + 22 * u, 46 * u, 'left', '#f3efe4');
-    const gTxt = lvOn ? `SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}` : total ? `PORTE ${Math.min(game.next + 1, total)}/${total}` : car ? 'BALADE LIBRE' : 'VOL LIBRE';
-    txt(gTxt, pad, pad + (clk ? 62 : 22) * u, 21 * u, 'left', '#f3efe4');
+    if (clk) txt(clk, pad, pad + 24 * u, 48 * u, 'left', '#f3efe4');
+    const gy = pad + (clk ? 68 : 22) * u;
+    if (lvOn) {
+      txt(`SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}`, pad, gy, 21 * u, 'left', '#f3efe4');
+    } else if (total) {
+      const pre = 'PORTE ', num = String(Math.min(game.next + 1, total)), suf = `/${total}`;
+      g.font = `400 ${(21 * u).toFixed(1)}px "Share Tech Mono", ui-monospace, Menlo, Consolas, monospace`;
+      const wPre = g.measureText(pre).width, wNum = g.measureText(num).width;
+      txt(pre, pad, gy, 21 * u, 'left', '#f3efe4');
+      txt(num, pad + wPre, gy, 21 * u, 'left', '#ff7a1a');
+      txt(suf, pad + wPre + wNum, gy, 21 * u, 'left', '#f3efe4');
+    } else {
+      txt(car ? 'BALADE LIBRE' : 'VOL LIBRE', pad, gy, 21 * u, 'left', '#f3efe4');
+    }
     if (total && !lvOn) {
-      const pw = Math.min(22 * u, Math.max(8 * u, (420 * u) / Math.max(1, total) - 5 * u)), ph = 7 * u, gap = 5 * u, py = pad + 84 * u;
+      const pw = Math.min(22 * u, Math.max(8 * u, (420 * u) / Math.max(1, total) - 5 * u)), ph = 7 * u, gap = 5 * u, py = pad + 90 * u;
       for (let i = 0; i < total; i++) {
         const px = pad + i * (pw + gap);
-        g.fillStyle = 'rgba(0,0,0,.78)'; g.fillRect(px - u, py - u, pw + 2 * u, ph + 2 * u);
+        g.fillStyle = 'rgba(0,0,0,.8)'; g.fillRect(px - u, py - u, pw + 2 * u, ph + 2 * u);
         g.fillStyle = i < game.next ? '#35d07f' : i === game.next ? '#ff7a1a' : 'rgba(243,239,228,.32)';
         g.fillRect(px, py, pw, ph);
       }
     }
-    // Center FPV horizon & dot
+    // Center FPV artificial horizon & dot
     if (rp.onboard && !car && d.state !== 'held') {
       camera.matrixWorld.extractBasis(_cr, _cu, _cf);
       const roll = Math.atan2(_cr.y, _cu.y), off = Math.asin(clamp(-_cf.y, -1, 1)) * H / (camera.fov * DEG);
       if (Math.abs(off) < H * 0.45) {
         g.save(); g.translate(W / 2, H / 2); g.rotate(roll); g.translate(0, off);
-        g.lineWidth = 3.5 * u; g.strokeStyle = 'rgba(0,0,0,.65)';
-        g.beginPath(); g.moveTo(-125 * u, 0); g.lineTo(-32 * u, 0); g.moveTo(32 * u, 0); g.lineTo(125 * u, 0); g.stroke();
-        g.lineWidth = 1.8 * u; g.strokeStyle = 'rgba(243,239,228,.9)'; g.stroke();
+        g.lineWidth = 3.5 * u; g.strokeStyle = 'rgba(0,0,0,.7)';
+        g.beginPath(); g.moveTo(-125 * u, 0); g.lineTo(-30 * u, 0); g.moveTo(30 * u, 0); g.lineTo(125 * u, 0); g.stroke();
+        g.lineWidth = 1.8 * u; g.strokeStyle = 'rgba(243,239,228,.88)'; g.stroke();
         g.restore();
       }
       g.lineWidth = 3 * u; g.strokeStyle = '#000'; g.beginPath(); g.arc(W / 2, H / 2, 4.5 * u, 0, 6.2832); g.stroke();
       g.lineWidth = 1.6 * u; g.strokeStyle = '#f3efe4'; g.beginPath(); g.arc(W / 2, H / 2, 4.5 * u, 0, 6.2832); g.stroke();
     }
-    // Next-gate directional pointer
-    const gt = world.gates[game.next];
-    if (gt && !lvOn) {
-      const unit = world.city && city.col ? city.col.S : 1, dist = gt.pos.distanceTo(d.pos) * unit;
-      const p = _t.copy(gt.pos).project(camera);
-      const behind = p.z > 1, onScreen = !behind && Math.abs(p.x) < 0.88 && Math.abs(p.y) < 0.88;
-      if (!onScreen || dist > (world.city ? 12 : 2.5)) {
-        let nx = behind ? -p.x : p.x, ny = behind ? -p.y : p.y;
-        const m = Math.max(Math.abs(nx), Math.abs(ny), 1e-4);
-        if (behind || m > 0.84) { nx = nx / m * 0.84; ny = ny / m * 0.84; }
-        const ax = (nx * 0.5 + 0.5) * W, ay = (-ny * 0.5 + 0.5) * H;
-        const ang = Math.atan2(ay - H / 2, ax - W / 2) + Math.PI / 2;
-        g.save(); g.translate(ax, ay); g.rotate(ang);
-        g.fillStyle = '#ff7a1a'; g.strokeStyle = 'rgba(0,0,0,.75)'; g.lineWidth = 2.5 * u;
-        g.beginPath(); g.moveTo(0, -18 * u); g.lineTo(13 * u, 13 * u); g.lineTo(-13 * u, 13 * u); g.closePath(); g.fill(); g.stroke();
-        g.restore();
-        txt(dist < 100 ? `${dist.toFixed(1)} M` : `${dist.toFixed(0)} M`, ax, ay + 28 * u, 16 * u, 'center', '#ff7a1a');
-      }
-    }
-    // Bottom-center: Mode Manuel live joysticks
+    // Bottom-center: Mode Manuel live joysticks (quad) OR Scooter turbo/kmh bar (car)
     if (settings.craft === 'quad' && d.state !== 'held') {
-      const box = 114 * u, gap = 92 * u, by = H - 46 * u - box, cx = W / 2, R = box * 0.41;
+      const box = 114 * u, gap = 92 * u, by = H - 48 * u - box, cx = W / 2, R = box * 0.41;
       const drawStick = (bx, sx, sy, label) => {
-        rrect(bx, by, box, box, 7 * u); g.fillStyle = 'rgba(8,16,24,.46)'; g.fill();
-        g.lineWidth = 2 * u; g.strokeStyle = 'rgba(255,255,255,.88)'; g.stroke();
+        rrect(bx, by, box, box, 7 * u); g.fillStyle = 'rgba(8,16,24,.44)'; g.fill();
+        g.lineWidth = 2 * u; g.strokeStyle = 'rgba(255,255,255,.86)'; g.stroke();
         g.lineWidth = 1.2 * u; g.strokeStyle = 'rgba(255,255,255,.35)';
         g.beginPath(); g.moveTo(bx + box / 2, by + 2 * u); g.lineTo(bx + box / 2, by + box - 2 * u);
         g.moveTo(bx + 2 * u, by + box / 2); g.lineTo(bx + box - 2 * u, by + box / 2); g.stroke();
         const dx = bx + box / 2 + clamp(sx, -1, 1) * R, dy = by + box / 2 - clamp(sy, -1, 1) * R;
-        g.beginPath(); g.arc(dx, dy, 8.5 * u, 0, 6.2832); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill();
-        g.beginPath(); g.arc(dx, dy, 6.8 * u, 0, 6.2832); g.fillStyle = '#ff7a1a'; g.fill();
+        g.beginPath(); g.arc(dx, dy, 10 * u, 0, 6.2832); g.fillStyle = 'rgba(255,122,26,.28)'; g.fill();
+        g.beginPath(); g.arc(dx, dy, 8.2 * u, 0, 6.2832); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill();
+        g.beginPath(); g.arc(dx, dy, 6.6 * u, 0, 6.2832); g.fillStyle = '#ff7a1a'; g.fill();
         txt(label, bx + box / 2, by + box + 16 * u, 13.5 * u, 'center', 'rgba(243,239,228,.9)');
       };
       drawStick(cx - gap / 2 - box, rp.sticks.yaw, rp.sticks.thr, 'GAZ · LACET');
       drawStick(cx + gap / 2, rp.sticks.roll, rp.sticks.pitch, 'TANGAGE · ROULIS');
       const thrMax = settings.mode === 'acro' ? G * pro.cfg.twr : G * 2.2;
       txt(`${Math.round(clamp(d.thrust / thrMax, 0, 1) * 100)} %`, cx, by + box / 2, 18 * u, 'center', '#f3efe4');
+    } else if (car && d.state !== 'held') {
+      const kmh = Math.round(Math.abs(d.vF || 0) * (world.city && city.col ? city.col.S : 1) * 3.6);
+      const by = H - 72 * u, bw = 260 * u, bh = 13 * u, bx = W / 2 - bw / 2;
+      txt(`${kmh}`, bx - 64 * u, by, 34 * u, 'right', kmh >= 80 ? '#ffd23a' : '#f3efe4');
+      txt('KM/H', bx - 56 * u, by + 4 * u, 14 * u, 'left', '#f3efe4');
+      g.save(); g.translate(bx, by - bh / 2); g.transform(1, 0, -0.28, 1, 0, 0);
+      rrect(0, 0, bw, bh, 6 * u); g.fillStyle = 'rgba(8,20,32,.6)'; g.fill();
+      const fill = clamp(d.gauge || 0, 0, 1);
+      if (fill > 0.01) {
+        const gr = g.createLinearGradient(0, 0, bw, 0);
+        gr.addColorStop(0, '#2fa8e0'); gr.addColorStop(0.6, '#8fdcff'); gr.addColorStop(1, '#ffd23a');
+        rrect(0, 0, bw * fill, bh, 6 * u); g.fillStyle = gr; g.fill();
+      }
+      rrect(0, 0, bw, bh, 6 * u); g.lineWidth = 2 * u; g.strokeStyle = 'rgba(255,255,255,.85)'; g.stroke();
+      g.restore();
     }
   }
 
-  // Mini-map (when enabled)
+  // 3. Top-center: Grand Tour / Named-Gate Checkpoint Strip ("CAP SUR ...") matching App.tsx
+  const gt = world.gates[game.next];
+  if (!lvOn && settings.play === 'course' && gt && gt.name) {
+    const cap = 'CAP SUR', name = gt.name.toUpperCase(), prog = `${Math.min(game.next + 1, total)}/${total}`;
+    g.font = `800 ${(22 * u).toFixed(1)}px "Big Shoulders Display", "Arial Narrow", sans-serif`;
+    const wName = g.measureText(name).width;
+    g.font = `400 ${(14 * u).toFixed(1)}px "Share Tech Mono", ui-monospace, monospace`;
+    const wCap = g.measureText(cap).width, wProg = g.measureText(prog).width;
+    const sw = wCap + wName + wProg + 84 * u, sh = 42 * u, sx = W / 2 - sw / 2, sy = acro ? 84 * u : 16 * u;
+    rrect(sx, sy, sw, sh, 6 * u); g.fillStyle = 'rgba(9,17,24,.90)'; g.fill();
+    g.lineWidth = 1.5 * u; g.strokeStyle = 'rgba(134,219,168,.65)'; g.stroke();
+    let x = sx + 18 * u; const cy = sy + sh / 2;
+    g.fillStyle = '#86dba8'; g.beginPath(); g.moveTo(x, cy - 8 * u); g.lineTo(x + 12 * u, cy - 3 * u); g.lineTo(x, cy + 2 * u); g.closePath(); g.fill();
+    g.fillRect(x - 1.5 * u, cy - 8 * u, 2 * u, 17 * u); x += 20 * u;
+    txt(cap, x, cy, 14 * u, 'left', '#9fb2bf'); x += wCap + 12 * u;
+    txt(name, x, cy + u, 22 * u, 'left', '#ffd23a', 'display'); x += wName + 14 * u;
+    g.fillStyle = '#2b4558'; g.fillRect(x, cy - 10 * u, 1.5 * u, 20 * u); x += 12 * u;
+    txt(prog, x, cy, 16 * u, 'left', '#86dba8');
+  }
+
+  // 4. Top-center: Freestyle Style score & trick popup
+  if (rp.style && rp.style.pts > 0) {
+    const sy = acro ? Math.max(H * 0.17, 130 * u) + 38 * u : (gt && gt.name && settings.play === 'course' ? 74 * u : 24 * u);
+    const ptsStr = String(rp.style.pts), cmbStr = rp.style.combo > 1 ? ` ×${rp.style.combo}` : '';
+    txt(`STYLE  ${ptsStr}${cmbStr}`, W / 2, sy, 20 * u, 'center', '#ffd23a');
+    if (rp.style.popT > 0 && rp.style.what) {
+      g.save(); g.globalAlpha = clamp(rp.style.popT / 0.5, 0, 1);
+      txt(rp.style.what.toUpperCase(), W / 2, sy + 24 * u, 15 * u, 'center', '#8fdcff');
+      g.restore();
+    }
+  }
+
+  // 5. Next-gate & Dog pointers (exact match to live pointAt())
+  const unit = world.city && city.col ? city.col.S : 1;
+  if (gt && !lvOn) {
+    const dist = gt.pos.distanceTo(d.pos) * unit;
+    drawPointer(gt.pos, dist < 100 ? `${dist.toFixed(1)} m` : `${dist.toFixed(0)} m`, world.city ? 12 : 2.5, '#ff7a1a');
+  }
+  if ((!world.city || world.monde) && (dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump')) {
+    drawPointer(_cr.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z), 'chien', 0, '#ff5a4a');
+  }
+
+  // 6. Circular Mini-map (exact position & shadow)
   if (settings.mini && typeof mini !== 'undefined' && mini.cv && mini.cv.width > 0 && d.state !== 'held') {
-    const md = 216 * u, mx = 24 * u, my = (acro ? 96 : 138) * u;
+    const md = clamp(Math.min(W, H) * 0.21, 160 * u, 236 * u), mx = 20 * u, my = (acro ? 86 : 134) * u;
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 16 * u; g.shadowOffsetY = 3 * u;
+    g.beginPath(); g.arc(mx + md / 2, my + md / 2, md / 2, 0, 6.2832); g.fillStyle = '#0b141c'; g.fill();
+    g.restore();
     g.save(); g.beginPath(); g.arc(mx + md / 2, my + md / 2, md / 2, 0, 6.2832); g.clip();
     g.drawImage(mini.cv, mx, my, md, md); g.restore();
   }
 
-  // Bottom-left stack: Wind, Street, Dog, Rival Ranking
-  const pad = 24 * u; let ly = H - pad - 10 * u;
-  const rowH = 26 * u;
+  // 7. Landing camera HUD frame & readouts (WebGL PIP already rendered onto canvas!)
+  if (typeof atterr !== 'undefined' && atterr.on && atterr.box[2] > 0) {
+    const kx = W / Math.max(1, window.innerWidth), ky = H / Math.max(1, window.innerHeight);
+    const ax = atterr.box[0] * kx, ay = atterr.box[1] * ky, aw = atterr.box[2] * kx, ah = atterr.box[2] * ky;
+    rrect(ax, ay, aw, ah, 7 * u); g.lineWidth = 2.4 * u; g.strokeStyle = 'rgba(243,239,228,.88)'; g.stroke();
+    txt('ATTERRISSAGE', ax + 10 * u, ay + 16 * u, 14 * u, 'left', '#ff7a1a');
+    const cx = ax + aw / 2, cy = ay + ah / 2, cr = 18 * u;
+    g.lineWidth = 1.8 * u; g.strokeStyle = 'rgba(255,255,255,.9)';
+    g.beginPath(); g.arc(cx, cy, cr, 0, 6.2832);
+    g.moveTo(cx, cy - cr - 10 * u); g.lineTo(cx, cy + cr + 10 * u);
+    g.moveTo(cx - cr - 10 * u, cy); g.lineTo(cx + cr + 10 * u, cy); g.stroke();
+    const ahTxt = `${atterr.h < 10 ? atterr.h.toFixed(1).replace('.', ',') : Math.round(atterr.h)} m`;
+    const vy = d.vel.y * unit, avTxt = d.landed ? 'posé' : `${vy < -0.05 ? '↓' : vy > 0.05 ? '↑' : '·'} ${Math.abs(vy).toFixed(1).replace('.', ',')} m/s`;
+    txt(ahTxt.toUpperCase(), ax + 10 * u, ay + ah - 16 * u, 20 * u, 'left', '#fff');
+    txt(avTxt.toUpperCase(), ax + aw - 10 * u, ay + ah - 15 * u, 14 * u, 'right', '#fff');
+  }
+
+  // 8. Bottom-left stack: Wind, Street, Combat, Dog, Rival Ranking
+  let ly = H - pad - 10 * u;
+  const rowH = 27 * u;
   if (typeof vent !== 'undefined' && ventOn() && vent.shown) {
     txt(vent.shown.toUpperCase(), pad, ly, 19 * u, 'left', vent.gust > 1.2 ? '#ff7a1a' : '#f3efe4'); ly -= rowH;
   }
   if (settings.streetNames && world.city && typeof streetView !== 'undefined' && streetView.text) {
     txt(streetView.text.toUpperCase(), pad, ly, 19 * u, 'left', '#f3efe4'); ly -= rowH;
   }
+  if (settings.combat && typeof cannon !== 'undefined' && cannon.wave > 0) {
+    const alive = targets.list.filter((t) => t.alive).length;
+    txt(`COMBAT · VAGUE ${cannon.wave} · ${alive} CIBLE${alive > 1 ? 'S' : ''} · ${cannon.score.toLocaleString('fr-FR')} PTS`, pad, ly, 18 * u, 'left', '#ffcf5a'); ly -= rowH;
+  }
   if (!world.city || world.monde) {
     const dd = Math.hypot(d.pos.x - dog.pos.x, d.pos.z - dog.pos.z);
+    const hot = dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump';
     const dTxt = settings.dogAsleep ? 'CHIEN · DORT POUR DE BON' : `CHIEN · ${(DOG_LABEL[dog.state] || '').toUpperCase()} · ${dd.toFixed(1)} M`;
-    txt(dTxt, pad, ly, 19 * u, 'left', '#ffc629'); ly -= rowH;
+    txt(dTxt, pad, ly, 19 * u, 'left', hot ? '#ff5a4a' : '#ffc629'); ly -= rowH;
   }
   if (typeof ia !== 'undefined' && ia.group.visible && ia.rec.bots > 0) {
     const [k, n] = iaPlace1(), label = `POSITION ${k}/${n}`;
@@ -327,14 +444,22 @@ function proDrawPilotHud(g, W, H) {
     }
   }
 
-  // Bottom-right stack: Speed, Altitude, Mode
+  // 9. Bottom-right stack: Speed, Altitude, Mode
   let ry = H - pad - 10 * u;
-  const spd = car ? `${Math.round(Math.abs(d.vF || 0) * (world.city && city.col ? city.col.S : 1) * 3.6)} KM/H` : `VIT ${d.vel.length().toFixed(1)} M/S`;
-  const alt = car ? (d.drift ? 'DÉRAPAGE' : d.turbo ? 'TURBO' : '') : (world.city && city.col ? `ALT ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * city.col.S).toFixed(0)} M` : `ALT ${Math.max(0, d.pos.y - craftR()).toFixed(1)} M`);
+  const spd = car ? `${Math.round(Math.abs(d.vF || 0) * unit * 3.6)} KM/H` : `VIT ${d.vel.length().toFixed(1)} M/S`;
+  const alt = car ? (d.drift ? 'DÉRAPAGE' : d.turbo ? 'TURBO' : '') : (world.city && city.col ? `ALT ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * unit).toFixed(0)} M` : `ALT ${Math.max(0, d.pos.y - craftR()).toFixed(1)} M`);
   const mod = (car ? 'TROTTINETTE' : (MODE_LABEL[settings.mode] || settings.mode)).toUpperCase();
   txt(spd, W - pad, ry, 20 * u, 'right', '#f3efe4'); ry -= rowH;
   if (alt) { txt(alt, W - pad, ry, 20 * u, 'right', '#f3efe4'); ry -= rowH; }
   txt(mod, W - pad, ry, 20 * u, 'right', '#f3efe4');
+
+  // 10. Center-top Big Shoulders Display banner (gate split, finish, tricks, crash)
+  if (osd.bannerT > 0 && osd.banner && osd.banner.text) {
+    const B = osd.banner, by = H * 0.22;
+    const subCol = B.tone === 'good' ? '#35d07f' : B.tone === 'bad' ? '#ff5a4a' : '#f3efe4';
+    txt(B.text.toUpperCase(), W / 2, by, 62 * u, 'center', '#f3efe4', 'display');
+    if (B.sub) txt(B.sub.toUpperCase(), W / 2, by + 44 * u, 21 * u, 'center', subCol);
+  }
 }
 async function proExport(opt = {}) {
   if (pro.exp) { pro.exp.stop = true; return null; }

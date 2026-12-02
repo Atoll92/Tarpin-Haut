@@ -36,6 +36,7 @@ const rp = {
   t: 0, dur: 0, speed: 1, slow: 1, paused: false, from: 'finished', live: null, passes: [], evI: 0, shot: null, cuts: 0, lastKind: '', lost: 0, onboard: false,
   cam: new V3(), look: new V3(), dir: new V3(1, 0, 0), fov: 50, lastNext: -1, lastDog: -1, dogT: 0, crashT: -9, wasCrash: false,
   sticks: { yaw: 0, thr: 0, roll: 0, pitch: 0 },
+  style: { pts: 0, combo: 0, what: '', popT: 0 },
 };
 const SHOT_NAME = { start: 'Ouverture', flyby: 'Trépied', crane: 'Grue', gate: 'Porte', chase: 'Poursuite', lead: 'Face', side: 'Travelling', orbit: 'Orbite', corner: 'Plongée', dog: 'Chien', onboard: 'Embarquée', impact: 'Ralenti' };
 const SPEEDS = [1, 0.5, 0.25];
@@ -75,10 +76,14 @@ function startReplay() {
 function stopReplay() { if (rp.film) { rpFilmStop(); return; } livReplayEnd(); rp.onboard = false; rp.pilot = false; rp.view = 'auto'; rpPilotUi(); $('replay').hidden = true; restoreLive(rp.live); openMenu(rp.from); }
 function seekReplay(t, fade) {
   rp.t = clamp(t, 0, rp.dur); rp.shot = null; rp.slow = 1; rp.lastNext = -1; rp.lastDog = -1; rp.crashT = -9; rp.wasCrash = false; if (fade) fx.fade = 0;
+  rp.style.pts = 0; rp.style.combo = 0; rp.style.what = ''; rp.style.popT = 0;
   rp.evI = rec.events.findIndex((e) => e[0] >= rp.t); if (rp.evI < 0) rp.evI = rec.events.length;
+  for (let ei = 0; ei < rp.evI; ei++) { const e = rec.events[ei]; if (e[1] === '@style') { rp.style.pts = e[2][0]; rp.style.combo = e[2][1]; } }
+  const stEl = $('style'); if (stEl && rp.pilot) { stEl.hidden = rp.style.pts <= 0; $('style-pts').textContent = String(rp.style.pts); $('style-combo').textContent = rp.style.combo > 1 ? `×${rp.style.combo}` : ''; $('style-what').textContent = ''; }
 }
 function updateReplay(dt) {
   const playing = !rp.paused;
+  if (rp.style.popT > 0) rp.style.popT = Math.max(0, rp.style.popT - dt);
   if (playing) {
     // slow motion on the moments worth a second look
     const s = rp.shot; let slow = 1;
@@ -88,7 +93,16 @@ function updateReplay(dt) {
     if (rp.view !== 'auto') slow = 1;                                                   // the pilot's view and a camera chosen keep the flight's own time
     rp.slow = damp(rp.slow, slow, 9, dt); rp.t += dt * rp.speed * rp.slow;
     if (rp.t >= rp.dur) { if (rp.film) { rp.t = rp.dur; rpFilmStop(); } else seekReplay(0, true); }
-    while (rp.evI < rec.events.length && rec.events[rp.evI][0] <= rp.t) { const e = rec.events[rp.evI++]; if (e[0] > rp.t - 0.3) { if (e[1] === '@banner') { if (rp.pilot) showBanner(...e[2]); } else sfx[e[1]](e[2]); } }
+    while (rp.evI < rec.events.length && rec.events[rp.evI][0] <= rp.t) {
+      const e = rec.events[rp.evI++];
+      if (e[0] > rp.t - 0.3) {
+        if (e[1] === '@banner') { if (rp.pilot) showBanner(...e[2]); }
+        else if (e[1] === '@style') {
+          rp.style.pts = e[2][0]; rp.style.combo = e[2][1]; rp.style.what = e[2][2]; rp.style.popT = 1.6;
+          if (rp.pilot) { const el = $('style'); if (el) { el.hidden = false; $('style-pts').textContent = String(rp.style.pts); $('style-what').textContent = rp.style.what; $('style-combo').textContent = rp.style.combo > 1 ? `×${rp.style.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); } }
+        } else sfx[e[1]](e[2]);
+      }
+    }
   }
   // ---- put the world in its recorded state
   const f = clamp(rp.t * REC_HZ, 0, rec.n - 1), i = Math.min(rec.n - 2, Math.floor(f)), a = rec.data, o = i * RS, p = o + RS, d = drone;
@@ -101,9 +115,14 @@ function updateReplay(dt) {
   rp.sticks.yaw = lerp(a[o + 26], a[p + 26], k); rp.sticks.thr = lerp(a[o + 27], a[p + 27], k);
   rp.sticks.roll = lerp(a[o + 28], a[p + 28], k); rp.sticks.pitch = lerp(a[o + 29], a[p + 29], k);
   recVel(rp.t, d.vel);
-  if (d.state === 'crash' && !rp.wasCrash) rp.crashT = rp.t; rp.wasCrash = d.state === 'crash';
+  if (isCar()) d.vF = -d.vel.x * Math.sin(d.yaw) - d.vel.z * Math.cos(d.yaw);
+  if (d.state === 'crash' && !rp.wasCrash) { rp.crashT = rp.t; if (rp.pilot && playing) flashStatic(0.9); } rp.wasCrash = d.state === 'crash';
   const next = a[o + 9];
-  if (next !== rp.lastNext) { if (playing && next === rp.lastNext + 1 && world.gates[next - 1]) world.gates[next - 1].flash = 1; game.next = next; paintGates(next); updatePips(); rp.lastNext = next; }
+  if (next !== rp.lastNext) {
+    if (playing && next === rp.lastNext + 1 && world.gates[next - 1]) { world.gates[next - 1].flash = 1; triggerGateBurst(world.gates[next - 1]); }
+    game.next = next; paintGates(next); updatePips(); rp.lastNext = next;
+    window.dispatchEvent(new CustomEvent('tarpin:tick'));
+  }
   dog.pos.set(lerp(a[o + 10], a[p + 10], k), lerp(a[o + 11], a[p + 11], k), lerp(a[o + 12], a[p + 12], k));
   let dh = a[p + 13] - a[o + 13]; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); dog.heading = a[o + 13] + dh * k; dog.speed = playing ? lerp(a[o + 15], a[p + 15], k) * rp.slow * rp.speed : 0;
   const ds = a[o + 14]; if (ds !== rp.lastDog) { dog.state = DOG_STATES[ds] || 'rest'; rp.dogT = 0; rp.lastDog = ds; } else rp.dogT += dt * rp.slow; dog.t = rp.dogT;
@@ -275,8 +294,9 @@ const RP_HOLD = new Set(['chase', 'lead', 'side', 'orbit', 'onboard']);
 function rpPilotUi() {
   const on = game.state === 'replay' && rp.pilot, sel = $('rp-camsel'); if (sel.value !== rp.view) sel.value = rp.view;
   $('osd').hidden = !(on || game.state === 'play'); $('osd').classList.toggle('rp-pilot', on); $('replay').classList.toggle('rp-pilot', on);
-  if (on) { $('rp-cam').textContent = 'Vue pilote'; osd.t = 0; }
-  $('rp-film').hidden = !(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+  if (on) { $('rp-cam').textContent = 'Vue pilote'; osd.t = 0; const stEl = $('style'); if (stEl) stEl.hidden = rp.style.pts <= 0; }
+  else if (game.state === 'replay') { const stEl = $('style'); if (stEl) stEl.hidden = true; }
+  $('rp-film').hidden = !(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream);
 }
 function rpSetCam(v) {
   if (game.state !== 'replay' || !RP_CAMS.some((c) => c[0] === v)) return; rp.view = v; rp.pilot = v === 'pilot'; rp.shot = null; rp.onboard = false;
@@ -284,39 +304,84 @@ function rpSetCam(v) {
   rpPilotUi();
 }
 const rpSetPilot = (on) => rpSetCam(on ? 'pilot' : 'auto');
+function rpFilmFrame() {
+  const F = rp.film; if (!F) return;
+  F.g.drawImage(canvas, 0, 0, F.w, F.h);
+  if (rp.pilot && typeof proDrawPilotHud === 'function') proDrawPilotHud(F.g, F.w, F.h);
+}
 async function rpFilm() {
   if (rp.film) { rpFilmStop(); return; }
-  if (game.state !== 'replay' || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia || !window.MediaRecorder) { toast('Ce navigateur ne sait pas filmer l\'onglet : il faut Chrome ou Edge sur ordinateur'); return; }
-  let stream;
-  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60, displaySurface: 'browser' }, audio: { suppressLocalAudioPlayback: false }, preferCurrentTab: true, selfBrowserSurface: 'include', surfaceSwitching: 'exclude', systemAudio: 'exclude' }); }
-  catch (e) { if (e && e.name !== 'NotAllowedError') toast(`Pas de film : ${e.message || e}`); return; }
-  if (game.state !== 'replay') { stream.getTracks().forEach((t) => t.stop()); return; }
-  const vt = stream.getVideoTracks()[0], surf = vt && vt.getSettings ? vt.getSettings().displaySurface : '';
-  const types = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,opus', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'], type = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-  const px = (vt && vt.getSettings && vt.getSettings().width || 1920) * (vt && vt.getSettings && vt.getSettings().height || 1080);
-  const mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(clamp(px * 6, 8e6, 40e6)), audioBitsPerSecond: 192000 }), chunks = [];
-  rp.film = { mr, stream, chunks, type: mr.mimeType || type, sound: stream.getAudioTracks().length > 0, surf };
-  mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-  mr.onstop = () => rpFilmSave(rp.filmDone);
-  vt.addEventListener('ended', () => { if (rp.film) rpFilmStop(); });                  // « Arrêter le partage » in the browser's own bar
-  initAudio(); if (audio.ctx && audio.ctx.state === 'suspended') audio.ctx.resume();
+  if (game.state !== 'replay' || !window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast('Ce navigateur ne sait pas enregistrer de vidéo'); return; }
+  initAudio();
+  if (audio.ctx && audio.ctx.state === 'suspended') { try { await audio.ctx.resume(); } catch { /* ignore */ } }
+  if (game.state !== 'replay') return;
+  const cw = canvas.width || innerWidth || 1280, ch = canvas.height || innerHeight || 720;
+  const sc = Math.min(1, 1920 / cw, 1080 / ch);
+  const w = Math.max(320, Math.round(cw * sc) & ~1), h = Math.max(240, Math.round(ch * sc) & ~1);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d', { alpha: false });
   seekReplay(0, false); rp.shot = null; $('banner').classList.remove('on'); osd.bannerT = 0; rp.paused = false; rp.speed = 1; $('rp-play').textContent = 'Pause'; $('rp-speed').textContent = 'Vitesse 1×';
-  document.body.classList.add('rp-filming'); $('rp-film').textContent = 'Arrêter';
-  mr.start(1000);
-  if (!rp.film.sound) toast('Film sans le son : cochez « Partager l\'audio de l\'onglet » la prochaine fois');
-  else if (surf && surf !== 'browser') toast('Vous filmez tout l\'écran : choisissez plutôt cet onglet la prochaine fois');
+  g.drawImage(canvas, 0, 0, w, h);
+  if (rp.pilot && typeof proDrawPilotHud === 'function') proDrawPilotHud(g, w, h);
+  const vStream = cv.captureStream(60), tracks = [...vStream.getVideoTracks()];
+  let recDest = null, hasAudio = false;
+  if (audio.ctx && audio.comp && audio.ctx.createMediaStreamDestination) {
+    try {
+      recDest = audio.ctx.createMediaStreamDestination();
+      audio.comp.connect(recDest);
+      const aTracks = recDest.stream.getAudioTracks();
+      if (aTracks.length) { tracks.push(aTracks[0]); hasAudio = true; }
+    } catch { recDest = null; }
+  }
+  const stream = new MediaStream(tracks), bps = Math.round(clamp(w * h * 6, 8e6, 24e6)), chunks = [];
+  const candidates = [
+    'video/mp4;codecs=avc1.640028,mp4a.40.2',
+    'video/mp4;codecs=avc1,opus',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+    '',
+  ];
+  let mr = null, type = '';
+  for (const c of candidates) {
+    if (c && !MediaRecorder.isTypeSupported(c)) continue;
+    try {
+      const m = new MediaRecorder(stream, c ? { mimeType: c, videoBitsPerSecond: bps, audioBitsPerSecond: 192000 } : { videoBitsPerSecond: bps, audioBitsPerSecond: 192000 });
+      m.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      m.onstop = () => rpFilmSave(rp.filmDone);
+      m.start(500);
+      mr = m; type = m.mimeType || c || 'video/webm'; break;
+    } catch { /* try next codec */ }
+  }
+  if (!mr) {
+    if (recDest && audio.comp) { try { audio.comp.disconnect(recDest); } catch { /* ignore */ } }
+    stream.getTracks().forEach((t) => t.stop());
+    toast('Impossible de démarrer l\'enregistrement vidéo dans ce navigateur');
+    return;
+  }
+  rp.film = { mr, stream, recDest, cv, g, w, h, chunks, type, sound: hasAudio && !settings.muted };
+  $('rp-film').textContent = '● Arrêter'; $('rp-film').classList.add('rec');
+  toast(settings.muted ? 'Enregistrement en cours (son coupé : réactivez-le pour l\'avoir dans la vidéo)' : 'Enregistrement en cours avec le son — le fichier se téléchargera à la fin (Échap pour arrêter)');
 }
 function rpFilmStop() {
   const F = rp.film; if (!F) return; rp.film = null; rp.filmDone = F;
-  document.body.classList.remove('rp-filming'); $('rp-film').textContent = 'Filmer'; rp.paused = true; $('rp-play').textContent = 'Lecture';
+  $('rp-film').textContent = 'Filmer'; $('rp-film').classList.remove('rec');
+  rp.paused = true; $('rp-play').textContent = 'Lecture';
   try { if (F.mr.state !== 'inactive') F.mr.stop(); else rpFilmSave(F); } catch { rpFilmSave(F); }
 }
 function rpFilmSave(F) {
-  if (!F || F.saved) return; F.saved = true; F.stream.getTracks().forEach((t) => t.stop());
+  if (!F || F.saved) return; F.saved = true;
+  if (F.recDest && audio.comp) { try { audio.comp.disconnect(F.recDest); } catch { /* ignore */ } }
+  F.stream.getTracks().forEach((t) => t.stop());
   if (!F.chunks.length) { toast('Rien n\'a été filmé'); return; }
-  const ext = /mp4/.test(F.type) ? 'mp4' : 'webm', blob = new Blob(F.chunks, { type: F.type.split(';')[0] || 'video/webm' }), d = new Date(), pad = (n) => String(n).padStart(2, '0');
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `tarpin-haut-vol-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  toast(`Film enregistré (${ext.toUpperCase()}, ${(blob.size / 1e6).toFixed(1)} Mo${F.sound ? ', avec le son' : ', sans le son'})`);
+  const ext = /mp4/.test(F.type) ? 'mp4' : 'webm', blob = new Blob(F.chunks, { type: (F.type || 'video/webm').split(';')[0] }), d = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const a = document.createElement('a'), url = URL.createObjectURL(blob);
+  a.href = url; a.download = `tarpin-haut-vol-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`Film téléchargé (${ext.toUpperCase()}, ${(blob.size / 1e6).toFixed(1)} Mo${F.sound ? ', avec le son' : ', sans le son'})`);
 }
 { const sel = $('rp-camsel'); for (const [v, t] of RP_CAMS) { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); } sel.addEventListener('change', () => { rpSetCam(sel.value); sel.blur(); }); }
 $('rp-film').addEventListener('click', rpFilm);

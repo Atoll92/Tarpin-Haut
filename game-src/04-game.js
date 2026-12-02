@@ -572,12 +572,12 @@ function updateCamera(dt) {
 }
 
 /* ------------------------------------------------------------------ on-screen display */
-const osd = { t: 0, bannerT: 0, staticLvl: 0 };
+const osd = { t: 0, bannerT: 0, staticLvl: 0, banner: null };
 function showBanner(text, sub, dur, tone = '') {
   if (rec.on && game.state === 'play') rec.events.push([rec.t, '@banner', [text, sub, dur, tone]]);      // seen again in « Vue pilote »
   const el = $('banner'); el.textContent = text;
   if (sub) { const s = document.createElement('small'); s.textContent = sub; s.className = tone; el.appendChild(s); }
-  el.classList.add('on'); osd.bannerT = dur;
+  el.classList.add('on'); osd.bannerT = dur; osd.banner = { text, sub: sub || '', tone: tone || '' };
 }
 function toast(text) { const el = $('toast'); el.textContent = text; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 3200); }
 function updatePips() {
@@ -699,7 +699,7 @@ function frame(now) {
   }
   if (game.state === 'replay') {
     updateReplay(dt);
-    const fly = drone.state === 'fly' && !rp.paused, dist = camera.position.distanceTo(drone.pos), loud = rp.onboard ? 1 : clamp(1.3 / (0.4 + dist / rigScale()), 0.12, 1), rate = 0.55 + 0.45 * rp.slow * rp.speed;
+    const fly = drone.state === 'fly' && !rp.paused, dist = camera.position.distanceTo(drone.pos), loud = rp.onboard ? 1 : rp.pilot ? clamp(1.6 / (0.6 + dist), 0.25, 1) : clamp(1.3 / (0.4 + dist / rigScale()), 0.12, 1), rate = 0.55 + 0.45 * rp.slow * rp.speed;
     if (isCar()) setMotorSound(fly ? 0.08 + 0.3 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) : 0, fly ? loud * 0.7 : 0, true, rate);
     else setMotorSound(fly ? clamp(drone.thrust / (G * 2.2), 0, 1) : 0, fly ? loud : 0, false, rate);
   }
@@ -710,7 +710,7 @@ function frame(now) {
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV
-  pf('render', () => renderFrame(dt, now)); if (photo.want) photoTake(); if (clip.on) clipFrame(dt); pf('atterr', () => atterrDraw(dt));     // the landing camera goes over the finished frame, after a photo has been taken of it
+  pf('render', () => renderFrame(dt, now)); if (photo.want) photoTake(); if (clip.on) clipFrame(dt); pf('atterr', () => atterrDraw(dt)); if (rp.film) rpFilmFrame();     // the landing camera goes over the finished frame, after a photo has been taken of it
   if (!film) { if (IS_SOFTWARE_GL) afterDraw(frame); else requestAnimationFrame(frame); }
 }
 function ghostDrone(on) {

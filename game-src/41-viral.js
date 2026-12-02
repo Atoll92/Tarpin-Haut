@@ -76,8 +76,7 @@ function updateViralTrails(dt) {
   const T = viral.trails;
   const show = (game.state === 'play' || game.state === 'replay')
     && !isCar()
-    && viewOf() !== 'fpv'
-    && !(game.state === 'replay' && rp.onboard)
+    && (game.state === 'replay' ? !rp.onboard : viewOf() !== 'fpv')
     && !(typeof iaOn === 'function' && iaOn())
     && drone.state === 'fly'
     && !drone.landed;
