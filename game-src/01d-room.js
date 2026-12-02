@@ -140,7 +140,116 @@ function lightsOn() {
   lights.gate.visible = !freeRoam(); for (const b of blasts) b.l.visible = !!settings.combat;
 }
 /* ------------------------------------------------------------------ gates: LED hoops hung from the ceiling or set on a stand */
-const GATE_LED = { next: [0xff6410, 7], later: [0xdfe9ff, 1.3], done: [0x44ff96, 1.2] };
+const GATE_LED = { next: [0xff6410, 7.5], later: [0xdfe9ff, 1.3], done: [0x44ff96, 1.2] };
+const gateFx = { beacon: null, holo: null, line: null, burst: null, burstT: 0, burstR: 1 };
+function ensureGateFx() {
+  if (gateFx.beacon) return;
+  // 1. Vertical additive sky-beacon pillar on the active outdoor gate (1 draw call)
+  const bGeo = new THREE.CylinderGeometry(0.18, 1.0, 26, 16, 1, true);
+  bGeo.translate(0, 13, 0);
+  const bPos = bGeo.attributes.position, bCol = new Float32Array(bPos.count * 3);
+  for (let i = 0; i < bPos.count; i++) {
+    const h = clamp(bPos.getY(i) / 26, 0, 1), a = Math.pow(1 - h, 1.9);
+    bCol[i * 3] = 1.0 * a; bCol[i * 3 + 1] = (0.48 + 0.32 * h) * a; bCol[i * 3 + 2] = 0.12 * a;
+  }
+  bGeo.setAttribute('color', new THREE.BufferAttribute(bCol, 3));
+  gateFx.beacon = new THREE.Mesh(bGeo, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: true,
+  }));
+  gateFx.beacon.userData.noAO = true; gateFx.beacon.renderOrder = 5; gateFx.beacon.visible = false;
+  scene.add(gateFx.beacon);
+
+  // 2. Pulsing holographic inner guide ring on the active gate (1 draw call)
+  gateFx.holo = new THREE.Mesh(
+    new THREE.TorusGeometry(1, 0.032, 6, 36),
+    new THREE.MeshBasicMaterial({ color: 0xffa640, transparent: true, opacity: 0.65, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  gateFx.holo.userData.noAO = true; gateFx.holo.renderOrder = 6; gateFx.holo.visible = false;
+  scene.add(gateFx.holo);
+
+  // 3. 3D Racing line ribbon connecting active gate -> upcoming gate (1 draw call, zero per-frame GC)
+  const LN = 28;
+  const lPos = new Float32Array(LN * 3), lCol = new Float32Array(LN * 3);
+  const lGeo = new THREE.BufferGeometry();
+  lGeo.setAttribute('position', new THREE.BufferAttribute(lPos, 3));
+  lGeo.setAttribute('color', new THREE.BufferAttribute(lCol, 3));
+  gateFx.line = new THREE.Line(lGeo, new THREE.LineBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  gateFx.line.frustumCulled = false; gateFx.line.userData.noAO = true; gateFx.line.renderOrder = 5; gateFx.line.visible = false;
+  scene.add(gateFx.line);
+
+  // 4. Expanding neon shockwave ring on gate pass (1 draw call, zero GC)
+  gateFx.burst = new THREE.Mesh(
+    new THREE.TorusGeometry(1, 0.055, 8, 40),
+    new THREE.MeshBasicMaterial({ color: 0x44ff96, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  gateFx.burst.userData.noAO = true; gateFx.burst.renderOrder = 7; gateFx.burst.visible = false;
+  scene.add(gateFx.burst);
+}
+function triggerGateBurst(g) {
+  ensureGateFx();
+  gateFx.burst.position.copy(g.pos);
+  gateFx.burst.rotation.set(0, g.yaw, 0);
+  gateFx.burstR = g.r;
+  gateFx.burstT = 0.45;
+  gateFx.burst.scale.setScalar(g.r);
+  gateFx.burst.material.opacity = 0.95;
+  gateFx.burst.visible = true;
+}
+function syncGateGuides(next) {
+  ensureGateFx();
+  const show = !freeRoam() && !livOn() && world.gates.length > 0;
+  const cur = show ? world.gates[next] : null;
+  const nxt = show ? world.gates[next + 1] : null;
+  if (cur && world.city) {
+    gateFx.beacon.position.set(cur.pos.x, cur.pos.y + cur.r * 0.55, cur.pos.z);
+    gateFx.beacon.scale.set(cur.r * 0.7, 1, cur.r * 0.7);
+    gateFx.beacon.visible = true;
+  } else {
+    gateFx.beacon.visible = false;
+  }
+  if (cur) {
+    gateFx.holo.position.copy(cur.pos);
+    gateFx.holo.rotation.set(0, cur.yaw, 0);
+    gateFx.holo.scale.setScalar(cur.r * 0.86);
+    gateFx.holo.visible = true;
+  } else {
+    gateFx.holo.visible = false;
+  }
+  if (cur && nxt && world.city) {
+    const pos = gateFx.line.geometry.attributes.position.array;
+    const col = gateFx.line.geometry.attributes.color.array;
+    const LN = pos.length / 3;
+    const ax = cur.pos.x, ay = cur.pos.y, az = cur.pos.z;
+    const bx = nxt.pos.x, by = nxt.pos.y, bz = nxt.pos.z;
+    const d = Math.hypot(bx - ax, by - ay, bz - az);
+    const tang = Math.min(d * 0.34, 24);
+    // Tangent along gate normal pointing toward next gate
+    const dot0 = cur.n.x * (bx - ax) + cur.n.z * (bz - az);
+    const s0 = dot0 >= 0 ? 1 : -1;
+    const c1x = ax + cur.n.x * s0 * tang, c1y = lerp(ay, by, 0.32) + Math.min(3.5, d * 0.04), c1z = az + cur.n.z * s0 * tang;
+    const dot1 = nxt.n.x * (bx - ax) + nxt.n.z * (bz - az);
+    const s1 = dot1 >= 0 ? 1 : -1;
+    const c2x = bx - nxt.n.x * s1 * tang, c2y = lerp(ay, by, 0.72) + Math.min(2.5, d * 0.03), c2z = bz - nxt.n.z * s1 * tang;
+    for (let i = 0; i < LN; i++) {
+      const t = i / (LN - 1), u = 1 - t;
+      const u3 = u * u * u, u2t = 3 * u * u * t, ut2 = 3 * u * t * t, t3 = t * t * t;
+      pos[i * 3] = u3 * ax + u2t * c1x + ut2 * c2x + t3 * bx;
+      pos[i * 3 + 1] = u3 * ay + u2t * c1y + ut2 * c2y + t3 * by;
+      pos[i * 3 + 2] = u3 * az + u2t * c1z + ut2 * c2z + t3 * bz;
+      const fade = Math.sin(t * Math.PI) * (1 - t * 0.35);
+      col[i * 3] = lerp(1.0, 0.28, t) * fade;
+      col[i * 3 + 1] = lerp(0.46, 0.86, t) * fade;
+      col[i * 3 + 2] = lerp(0.10, 1.0, t) * fade;
+    }
+    gateFx.line.geometry.attributes.position.needsUpdate = true;
+    gateFx.line.geometry.attributes.color.needsUpdate = true;
+    gateFx.line.visible = true;
+  } else {
+    gateFx.line.visible = false;
+  }
+}
 function setGates(list) {
   disposeTree(world.gateGroup); world.gateList.length = 0;
   const H = world.bounds.max.y, body = flat(0x17191c, 0.5, 0.3), wire = flat(0x202326, 0.6, 0.5);
@@ -148,28 +257,53 @@ function setGates(list) {
     const grp = new THREE.Group(); grp.position.fromArray(g.pos); grp.rotation.y = g.yaw; world.gateGroup.add(grp);
     const add = (geo, mat, x, y, z, cast = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cast; grp.add(m); return m; };
     const out = g.out ?? world.city, fat = out ? 2.4 : 1;                                   // outdoors the hoops are seen from far away
-    add(new THREE.TorusGeometry(g.r, 0.02 * fat, 12, 64), body, 0, 0, 0);
+    add(new THREE.TorusGeometry(g.r, 0.02 * fat, 10, 48), body, 0, 0, 0, !out);
     const led = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xffffff, emissiveIntensity: 0.5, roughness: 0.4 });
-    add(new THREE.TorusGeometry(g.r - 0.016 * fat, 0.0095 * fat * 1.3, 8, 64), led, 0, 0, 0, false);
+    add(new THREE.TorusGeometry(g.r - 0.016 * fat, 0.0095 * fat * 1.35, 8, 48), led, 0, 0, 0, false);
     const gy = world.groundAt ? world.groundAt(g.pos[0], g.pos[2]) : 0, up = g.pos[1] - gy;
     if (out && up >= 1.0) {
       // outdoors a high gate simply hovers: four small rotor pods on the rim
-      for (const a of [0.79, 2.36, 3.93, 5.5]) add(new THREE.CylinderGeometry(0.035, 0.035, 0.012, 12), body, Math.cos(a) * (g.r + 0.03), Math.sin(a) * (g.r + 0.03), 0, false).rotation.x = Math.PI / 2;
+      for (const a of [0.79, 2.36, 3.93, 5.5]) add(new THREE.CylinderGeometry(0.035, 0.035, 0.012, 10), body, Math.cos(a) * (g.r + 0.03), Math.sin(a) * (g.r + 0.03), 0, false).rotation.x = Math.PI / 2;
     } else if (up >= 1.0) {
       for (const sx of [-1, 1]) { const ax = sx * g.r * 0.5, ay = g.r * 0.866, len = Math.max(0.05, (g.ceil ?? H) - g.pos[1] - ay); add(new THREE.CylinderGeometry(0.0022, 0.0022, len, 5), wire, ax, ay + len / 2, 0, false); }
     } else {
-      const len = Math.max(0.02, up - g.r); add(new THREE.CylinderGeometry(0.012, 0.012, len, 8), body, 0, -g.r - len / 2, 0);
-      add(new THREE.CylinderGeometry(0.17, 0.19, 0.016, 24), body, 0, -up + 0.008, 0);
+      const len = Math.max(0.02, up - g.r); add(new THREE.CylinderGeometry(0.012, 0.012, len, 8), body, 0, -g.r - len / 2, 0, !out);
+      add(new THREE.CylinderGeometry(0.17, 0.19, 0.016, 20), body, 0, -up + 0.008, 0, !out);
     }
     world.gateList.push({ pos: new V3().fromArray(g.pos), n: new V3(Math.sin(g.yaw), 0, Math.cos(g.yaw)), r: g.r, yaw: g.yaw, name: g.name || '', led, flash: 0, base: 0.5 });
   }
+  syncGateGuides(0);
 }
 function paintGates(next) {
   world.gates.forEach((g, i) => { const [c, k] = GATE_LED[i < next ? 'done' : i === next ? 'next' : 'later']; g.led.emissive.set(c); g.base = k; });
   const n = world.gates[next];
   if (n) { lights.gate.position.copy(n.pos); lights.gate.intensity = 2.4; } else lights.gate.intensity = 0;
+  syncGateGuides(next);
 }
 function animateGates(dt, now) {
-  for (const g of world.gates) { g.flash = Math.max(0, g.flash - dt * 2.5); g.led.emissiveIntensity = g.base * (g.base > 3 ? 0.82 + 0.18 * Math.sin(now * 0.006) : 1) + g.flash * 9; }
+  const pulse = 0.82 + 0.18 * Math.sin(now * 0.006);
+  const gatesActive = !freeRoam() && !livOn() && world.gates.length > 0;
+  for (const g of world.gates) { g.flash = Math.max(0, g.flash - dt * 2.5); g.led.emissiveIntensity = g.base * (g.base > 3 ? pulse : 1) + g.flash * 9; }
+  if (gateFx.beacon && !gatesActive && gateFx.beacon.visible) { gateFx.beacon.visible = false; gateFx.holo.visible = false; gateFx.line.visible = false; }
+  if (gateFx.holo && gateFx.holo.visible) {
+    const active = world.gates[game.next];
+    if (active) {
+      const wave = 0.83 + 0.07 * Math.sin(now * 0.0055);
+      gateFx.holo.scale.setScalar(active.r * wave);
+      gateFx.holo.material.opacity = 0.35 + 0.32 * pulse;
+    } else {
+      gateFx.holo.visible = false;
+    }
+  }
+  if (gateFx.beacon && gateFx.beacon.visible) {
+    gateFx.beacon.material.opacity = (0.28 + 0.14 * Math.sin(now * 0.004)) * (game.state === 'play' ? 1 : 0.65);
+  }
+  if (gateFx.burstT > 0 && gateFx.burst) {
+    gateFx.burstT = Math.max(0, gateFx.burstT - dt);
+    const p = 1 - gateFx.burstT / 0.45;
+    gateFx.burst.scale.setScalar(gateFx.burstR * (1 + p * 1.45));
+    gateFx.burst.material.opacity = (1 - p) * (1 - p) * 0.92;
+    if (gateFx.burstT <= 0) gateFx.burst.visible = false;
+  }
   if (air.dust) air.dust.material.uniforms.uTime.value = now * 0.001;
 }

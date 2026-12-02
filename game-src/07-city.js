@@ -163,9 +163,12 @@ async function loadFacadePhotos(D) {
 let _lodT = 0;
 const _lodDist = [], _lodWant = new Set();
 function updateFacadeLod(dt) {
-  _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh) return; _lodT = 0.6;
+  _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh) return; _lodT = 0.75;
+  // Avoid mid-race GPU texture upload & mipmap hitches while racing or flying at high speed
+  const S = city.col.S;
+  if (game.state === 'play' && (!freeRoam() || drone.vel.length() * S > 18)) return;
   const D = city.data, P = D.head.photo; if (!P || !P.lod || !D.photoHi) return;
-  const S = city.col.S, x = (drone.pos.x - city.off.x) * S, z = (drone.pos.z - city.off.z) * S;
+  const x = (drone.pos.x - city.off.x) * S, z = (drone.pos.z - city.off.z) * S;
   _lodDist.length = 0;
   for (let i = 0; i < P.pos.length; i++) { const p = P.pos[i]; _lodDist.push([Math.hypot(p[0] - x, p[1] - z) - p[2], i]); }
   _lodDist.sort((a, b) => a[0] - b[0]);
@@ -805,6 +808,8 @@ async function enterCity(which = 'marseille', first = 0) {
   setGates(list);
   amb.envAt = null; amb.id = rollAmbiance(); amb.played = false; applyAmbiance();                                       // the hour and the weather: sun, sky, haze, reflections
   districtsEnter(which, d1 ? first : 0); departHome();
+  // Pre-compile WebGL shader programs before takeoff so the first seconds of flight have zero shader stutter
+  if (!IS_SOFTWARE_GL) { try { renderer.compile(scene, camera); } catch { /* ignore */ } }
 }
 /* which tiles of trees, cars and lamp posts are drawn, from where the camera is: checked five times a second, for the city and for every neighbour on show */
 const tierClock = { t: 0 };

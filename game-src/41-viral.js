@@ -299,6 +299,7 @@ function flushPlayerSync(forceNameSync = false) {
 }
 
 let _uiPulseT = 0;
+let _lastUiState = '';
 function viralFrame(dt) {
   updateViralTrails(dt);
   updateDailyGhost(dt);
@@ -341,8 +342,11 @@ function viralFrame(dt) {
     flushPlayerSync();
   }
 
+  const stateKey = `${game.state}|${settings.play}|${world.cityId}|${game.next}`;
   _uiPulseT += dt;
-  if (_uiPulseT >= 0.25) {
+  const interval = viral.daily.active ? 0.25 : game.state === 'play' ? 0.75 : 0.4;
+  if (stateKey !== _lastUiState || _uiPulseT >= interval) {
+    _lastUiState = stateKey;
     _uiPulseT = 0;
     window.dispatchEvent(new CustomEvent('tarpin:tick'));
   }

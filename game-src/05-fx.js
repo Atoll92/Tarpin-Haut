@@ -18,11 +18,21 @@ const LensShader = {
       if (uBlur < 0.001 && uCA < 0.0005) {
         col = texture2D(tDiffuse, lens(vUv, uK)).rgb;
       } else {
-        for (int i = 0; i < 5; i++) {
-          float s = 1.0 - uBlur * (float(i) / 4.0) * r2; vec2 b = 0.5 + c * s, o = c * uCA * (0.4 + r2 * 4.0);
-          col.r += texture2D(tDiffuse, lens(b + o, uK)).r; col.g += texture2D(tDiffuse, lens(b, uK)).g; col.b += texture2D(tDiffuse, lens(b - o, uK)).b;
+        // Fast 3-tap radial speed blur + 1-pass chromatic fringe (5 texture fetches instead of 15)
+        vec2 o = c * uCA * (0.45 + r2 * 3.8);
+        vec2 uv0 = lens(vUv, uK);
+        vec2 uv1 = lens(0.5 + c * (1.0 - uBlur * 0.5 * r2), uK);
+        vec2 uv2 = lens(0.5 + c * (1.0 - uBlur * r2), uK);
+        vec3 base = vec3(
+          texture2D(tDiffuse, lens(vUv + o, uK)).r,
+          texture2D(tDiffuse, uv0).g,
+          texture2D(tDiffuse, lens(vUv - o, uK)).b
+        );
+        if (uBlur >= 0.001) {
+          col = base * 0.52 + texture2D(tDiffuse, uv1).rgb * 0.30 + texture2D(tDiffuse, uv2).rgb * 0.18;
+        } else {
+          col = base;
         }
-        col /= 5.0;
       }
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(col, col * uHi, smoothstep(0.45, 1.0, l));                                // the grade of the hour: highlights,
@@ -36,8 +46,8 @@ const LensShader = {
       gl_FragColor = vec4(col, 1.0);
     }`,
 };
-const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, lens: null, quality: 'high', auto: true, acc: 0, frames: 0, k: 0, blur: 0, letter: 0.09, danger: 0, fade: 0 };
-const QUALITY = { high: { dpr: 1.5, samples: 4, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.25, samples: 2, ao: false, shadow: 2048, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
+const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, lens: null, quality: 'high', auto: true, drs: 1, acc: 0, frames: 0, k: 0, blur: 0, letter: 0.09, danger: 0, fade: 0 };
+const QUALITY = { high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
 const QUALITY_LABEL = { high: 'haute', medium: 'moyenne', low: 'basse' };
 const _fxSz = new THREE.Vector2();
 function initFx() {
@@ -49,12 +59,24 @@ function initFx() {
     fx.gtao._overrideVisibility = function () { this.scene.traverse((o) => { if (o.visible && (o.isPoints || o.isLine || o.userData.noAO || (o.material && o.material.transparent))) { o.visible = false; hidden.push(o); } }); };
     fx.gtao._restoreVisibility = function () { for (const o of hidden) o.visible = true; hidden.length = 0; };
   }
-  fx.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.26, 0.7, 1.5);
+  fx.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.28, 0.65, 1.35);
   fx.out = new OutputPass(); fx.lens = new ShaderPass(LensShader);
   amb.pass = new AtmoPass(AtmoShader); amb.pass.enabled = false;
 }
+function applyDrsRatio() {
+  const Q = QUALITY[fx.quality];
+  const baseDpr = IS_SOFTWARE_GL ? 1 : Math.min(window.devicePixelRatio || 1, Q.dpr);
+  const effDpr = IS_SOFTWARE_GL ? 1 : Math.max(0.75, baseDpr * fx.drs);
+  renderer.setPixelRatio(effDpr);
+  if (fx.composer) fx.composer.setPixelRatio(effDpr);
+  if (fx.bloom) {
+    const bw = Math.max(128, Math.round(window.innerWidth * effDpr * 0.5));
+    const bh = Math.max(128, Math.round(window.innerHeight * effDpr * 0.5));
+    fx.bloom.resolution.set(bw, bh);
+  }
+}
 function setQuality(q, manual) {
-  const Q = QUALITY[q]; fx.quality = q; if (manual !== undefined) fx.auto = !manual;
+  const Q = QUALITY[q]; fx.quality = q; fx.drs = 1; if (manual !== undefined) fx.auto = !manual;
   renderer.setPixelRatio(IS_SOFTWARE_GL ? 1 : Math.min(window.devicePixelRatio || 1, Q.dpr));
   const sh = lights.sun.shadow;
   const targetSh = IS_SOFTWARE_GL ? 1024 : (q === 'high' && !world.city ? 4096 : Q.shadow);
@@ -77,28 +99,43 @@ function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix();
   if (fx.composer) { fx.composer.setPixelRatio(renderer.getPixelRatio()); fx.composer.setSize(w, h); }
+  if (fx.bloom) {
+    const pr = renderer.getPixelRatio();
+    fx.bloom.resolution.set(Math.max(128, Math.round(w * pr * 0.5)), Math.max(128, Math.round(h * pr * 0.5)));
+  }
   if (fx.lens) fx.lens.uniforms.uAspect.value = camera.aspect;
   if (air.dust) air.dust.material.uniforms.uScale.value = h * renderer.getPixelRatio() / 620;
 }
 window.addEventListener('resize', resize);
 function cycleQuality() {
-  fx.trial = null; fx.hold = false; const order = ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
+  fx.trial = null; fx.hold = false; fx.drs = 1; const order = ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
   store.set('drone-bureau-qualite', nx);
   if (nx === 'auto') setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false); else setQuality(nx, true);
 }
-/* Drop one quality level when the frame rate stays low: fluid flight matters more than effects. */
+/* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
-  if (!fx.auto || rawDt > 1.5 || document.visibilityState !== 'visible' || game.state !== 'play') return;      // a very long gap is a tab switch, not a slow frame; only flight is judged
+  if (!fx.auto || IS_SOFTWARE_GL || rawDt > 0.25 || document.visibilityState !== 'visible' || game.state !== 'play') return;
   fx.acc += rawDt; fx.frames++;
-  if (fx.frames < 90 && fx.acc < 4) return;
-  const avg = fx.acc / fx.frames, t = fx.trial; fx.acc = 0; fx.frames = 0;
-  if (t) {                                                                  // a lower quality is on trial: it stays only if it bought some speed (where the processor sets the pace it buys none)
-    if (t.skip-- > 0) return; fx.trial = null;
-    if (avg > t.avg * 0.87) { setQuality(t.from, false); fx.hold = true; return; }
-    toast('Qualité réduite pour garder un vol fluide');
+  if (fx.frames < 90 && fx.acc < 2.5) return;
+  const avg = fx.acc / fx.frames; fx.acc = 0; fx.frames = 0;
+  // Step DRS down smoothly when below ~46 fps (zero composer rebuild stutter!)
+  if (avg > 1 / 46 && fx.drs > 0.72) {
+    fx.drs = Math.max(0.72, +(fx.drs - 0.14).toFixed(2));
+    applyDrsRatio();
+    return;
   }
-  if (fx.hold || fx.quality === 'low') return;
-  if (avg > 1 / 36) { fx.trial = { from: fx.quality, avg, skip: 1 }; setQuality(fx.quality === 'high' ? 'medium' : 'low', false); }
+  // Gently recover resolution when headroom is plentiful (>56 fps)
+  if (avg < 1 / 56 && fx.drs < 1) {
+    fx.drs = Math.min(1, +(fx.drs + 0.08).toFixed(2));
+    applyDrsRatio();
+    return;
+  }
+  // Only drop quality tier if DRS is already at minimum and sustained FPS is below 28 (and never thrash back mid-race)
+  if (!fx.hold && fx.quality !== 'low' && fx.drs <= 0.73 && avg > 1 / 28) {
+    fx.hold = true;
+    setQuality(fx.quality === 'high' ? 'medium' : 'low', false);
+    toast('Résolution adaptée pour garder un vol fluide');
+  }
 }
 function renderFrame(dt, now) {
   const u = fx.lens.uniforms, playing = game.state === 'play', fpv = playing && viewOf() === 'fpv' && drone.state !== 'held', sp = drone.vel.length(), pursuit = playing && (isPlane() || isCar()) && !fpv;

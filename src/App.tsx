@@ -415,7 +415,29 @@ export default function App() {
     const syncState = () => {
       if (!alive || !window.__tarpin) return;
       const st = window.__tarpin.getState();
-      setGameState(st);
+      setGameState((prev) => {
+        if (!prev) return st;
+        const playing = st.state === 'play' && prev.state === 'play';
+        if (
+          prev.state === st.state &&
+          prev.play === st.play &&
+          prev.craft === st.craft &&
+          prev.mode === st.mode &&
+          prev.city === st.city &&
+          prev.cityId === st.cityId &&
+          prev.gateNext === st.gateNext &&
+          prev.gateTotal === st.gateTotal &&
+          prev.nextGateName === st.nextGateName &&
+          prev.grandTourBest === st.grandTourBest &&
+          prev.iaRivals === st.iaRivals &&
+          prev.dailyActive === st.dailyActive &&
+          (!st.dailyActive || (prev.dailyTimeLeft === st.dailyTimeLeft && prev.dailyScore === st.dailyScore && prev.combo === st.combo)) &&
+          (playing || (prev.km === st.km && prev.eur === st.eur && prev.sard === st.sard && prev.style === st.style && prev.pilotName === st.pilotName && prev.street === st.street))
+        ) {
+          return prev;
+        }
+        return st;
+      });
     };
 
     const onTick = () => syncState();

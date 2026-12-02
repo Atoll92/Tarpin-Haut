@@ -777,7 +777,116 @@ function lightsOn() {
   lights.gate.visible = !freeRoam(); for (const b of blasts) b.l.visible = !!settings.combat;
 }
 /* ------------------------------------------------------------------ gates: LED hoops hung from the ceiling or set on a stand */
-const GATE_LED = { next: [0xff6410, 7], later: [0xdfe9ff, 1.3], done: [0x44ff96, 1.2] };
+const GATE_LED = { next: [0xff6410, 7.5], later: [0xdfe9ff, 1.3], done: [0x44ff96, 1.2] };
+const gateFx = { beacon: null, holo: null, line: null, burst: null, burstT: 0, burstR: 1 };
+function ensureGateFx() {
+  if (gateFx.beacon) return;
+  // 1. Vertical additive sky-beacon pillar on the active outdoor gate (1 draw call)
+  const bGeo = new THREE.CylinderGeometry(0.18, 1.0, 26, 16, 1, true);
+  bGeo.translate(0, 13, 0);
+  const bPos = bGeo.attributes.position, bCol = new Float32Array(bPos.count * 3);
+  for (let i = 0; i < bPos.count; i++) {
+    const h = clamp(bPos.getY(i) / 26, 0, 1), a = Math.pow(1 - h, 1.9);
+    bCol[i * 3] = 1.0 * a; bCol[i * 3 + 1] = (0.48 + 0.32 * h) * a; bCol[i * 3 + 2] = 0.12 * a;
+  }
+  bGeo.setAttribute('color', new THREE.BufferAttribute(bCol, 3));
+  gateFx.beacon = new THREE.Mesh(bGeo, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: true,
+  }));
+  gateFx.beacon.userData.noAO = true; gateFx.beacon.renderOrder = 5; gateFx.beacon.visible = false;
+  scene.add(gateFx.beacon);
+
+  // 2. Pulsing holographic inner guide ring on the active gate (1 draw call)
+  gateFx.holo = new THREE.Mesh(
+    new THREE.TorusGeometry(1, 0.032, 6, 36),
+    new THREE.MeshBasicMaterial({ color: 0xffa640, transparent: true, opacity: 0.65, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  gateFx.holo.userData.noAO = true; gateFx.holo.renderOrder = 6; gateFx.holo.visible = false;
+  scene.add(gateFx.holo);
+
+  // 3. 3D Racing line ribbon connecting active gate -> upcoming gate (1 draw call, zero per-frame GC)
+  const LN = 28;
+  const lPos = new Float32Array(LN * 3), lCol = new Float32Array(LN * 3);
+  const lGeo = new THREE.BufferGeometry();
+  lGeo.setAttribute('position', new THREE.BufferAttribute(lPos, 3));
+  lGeo.setAttribute('color', new THREE.BufferAttribute(lCol, 3));
+  gateFx.line = new THREE.Line(lGeo, new THREE.LineBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  gateFx.line.frustumCulled = false; gateFx.line.userData.noAO = true; gateFx.line.renderOrder = 5; gateFx.line.visible = false;
+  scene.add(gateFx.line);
+
+  // 4. Expanding neon shockwave ring on gate pass (1 draw call, zero GC)
+  gateFx.burst = new THREE.Mesh(
+    new THREE.TorusGeometry(1, 0.055, 8, 40),
+    new THREE.MeshBasicMaterial({ color: 0x44ff96, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  gateFx.burst.userData.noAO = true; gateFx.burst.renderOrder = 7; gateFx.burst.visible = false;
+  scene.add(gateFx.burst);
+}
+function triggerGateBurst(g) {
+  ensureGateFx();
+  gateFx.burst.position.copy(g.pos);
+  gateFx.burst.rotation.set(0, g.yaw, 0);
+  gateFx.burstR = g.r;
+  gateFx.burstT = 0.45;
+  gateFx.burst.scale.setScalar(g.r);
+  gateFx.burst.material.opacity = 0.95;
+  gateFx.burst.visible = true;
+}
+function syncGateGuides(next) {
+  ensureGateFx();
+  const show = !freeRoam() && !livOn() && world.gates.length > 0;
+  const cur = show ? world.gates[next] : null;
+  const nxt = show ? world.gates[next + 1] : null;
+  if (cur && world.city) {
+    gateFx.beacon.position.set(cur.pos.x, cur.pos.y + cur.r * 0.55, cur.pos.z);
+    gateFx.beacon.scale.set(cur.r * 0.7, 1, cur.r * 0.7);
+    gateFx.beacon.visible = true;
+  } else {
+    gateFx.beacon.visible = false;
+  }
+  if (cur) {
+    gateFx.holo.position.copy(cur.pos);
+    gateFx.holo.rotation.set(0, cur.yaw, 0);
+    gateFx.holo.scale.setScalar(cur.r * 0.86);
+    gateFx.holo.visible = true;
+  } else {
+    gateFx.holo.visible = false;
+  }
+  if (cur && nxt && world.city) {
+    const pos = gateFx.line.geometry.attributes.position.array;
+    const col = gateFx.line.geometry.attributes.color.array;
+    const LN = pos.length / 3;
+    const ax = cur.pos.x, ay = cur.pos.y, az = cur.pos.z;
+    const bx = nxt.pos.x, by = nxt.pos.y, bz = nxt.pos.z;
+    const d = Math.hypot(bx - ax, by - ay, bz - az);
+    const tang = Math.min(d * 0.34, 24);
+    // Tangent along gate normal pointing toward next gate
+    const dot0 = cur.n.x * (bx - ax) + cur.n.z * (bz - az);
+    const s0 = dot0 >= 0 ? 1 : -1;
+    const c1x = ax + cur.n.x * s0 * tang, c1y = lerp(ay, by, 0.32) + Math.min(3.5, d * 0.04), c1z = az + cur.n.z * s0 * tang;
+    const dot1 = nxt.n.x * (bx - ax) + nxt.n.z * (bz - az);
+    const s1 = dot1 >= 0 ? 1 : -1;
+    const c2x = bx - nxt.n.x * s1 * tang, c2y = lerp(ay, by, 0.72) + Math.min(2.5, d * 0.03), c2z = bz - nxt.n.z * s1 * tang;
+    for (let i = 0; i < LN; i++) {
+      const t = i / (LN - 1), u = 1 - t;
+      const u3 = u * u * u, u2t = 3 * u * u * t, ut2 = 3 * u * t * t, t3 = t * t * t;
+      pos[i * 3] = u3 * ax + u2t * c1x + ut2 * c2x + t3 * bx;
+      pos[i * 3 + 1] = u3 * ay + u2t * c1y + ut2 * c2y + t3 * by;
+      pos[i * 3 + 2] = u3 * az + u2t * c1z + ut2 * c2z + t3 * bz;
+      const fade = Math.sin(t * Math.PI) * (1 - t * 0.35);
+      col[i * 3] = lerp(1.0, 0.28, t) * fade;
+      col[i * 3 + 1] = lerp(0.46, 0.86, t) * fade;
+      col[i * 3 + 2] = lerp(0.10, 1.0, t) * fade;
+    }
+    gateFx.line.geometry.attributes.position.needsUpdate = true;
+    gateFx.line.geometry.attributes.color.needsUpdate = true;
+    gateFx.line.visible = true;
+  } else {
+    gateFx.line.visible = false;
+  }
+}
 function setGates(list) {
   disposeTree(world.gateGroup); world.gateList.length = 0;
   const H = world.bounds.max.y, body = flat(0x17191c, 0.5, 0.3), wire = flat(0x202326, 0.6, 0.5);
@@ -785,29 +894,54 @@ function setGates(list) {
     const grp = new THREE.Group(); grp.position.fromArray(g.pos); grp.rotation.y = g.yaw; world.gateGroup.add(grp);
     const add = (geo, mat, x, y, z, cast = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cast; grp.add(m); return m; };
     const out = g.out ?? world.city, fat = out ? 2.4 : 1;                                   // outdoors the hoops are seen from far away
-    add(new THREE.TorusGeometry(g.r, 0.02 * fat, 12, 64), body, 0, 0, 0);
+    add(new THREE.TorusGeometry(g.r, 0.02 * fat, 10, 48), body, 0, 0, 0, !out);
     const led = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xffffff, emissiveIntensity: 0.5, roughness: 0.4 });
-    add(new THREE.TorusGeometry(g.r - 0.016 * fat, 0.0095 * fat * 1.3, 8, 64), led, 0, 0, 0, false);
+    add(new THREE.TorusGeometry(g.r - 0.016 * fat, 0.0095 * fat * 1.35, 8, 48), led, 0, 0, 0, false);
     const gy = world.groundAt ? world.groundAt(g.pos[0], g.pos[2]) : 0, up = g.pos[1] - gy;
     if (out && up >= 1.0) {
       // outdoors a high gate simply hovers: four small rotor pods on the rim
-      for (const a of [0.79, 2.36, 3.93, 5.5]) add(new THREE.CylinderGeometry(0.035, 0.035, 0.012, 12), body, Math.cos(a) * (g.r + 0.03), Math.sin(a) * (g.r + 0.03), 0, false).rotation.x = Math.PI / 2;
+      for (const a of [0.79, 2.36, 3.93, 5.5]) add(new THREE.CylinderGeometry(0.035, 0.035, 0.012, 10), body, Math.cos(a) * (g.r + 0.03), Math.sin(a) * (g.r + 0.03), 0, false).rotation.x = Math.PI / 2;
     } else if (up >= 1.0) {
       for (const sx of [-1, 1]) { const ax = sx * g.r * 0.5, ay = g.r * 0.866, len = Math.max(0.05, (g.ceil ?? H) - g.pos[1] - ay); add(new THREE.CylinderGeometry(0.0022, 0.0022, len, 5), wire, ax, ay + len / 2, 0, false); }
     } else {
-      const len = Math.max(0.02, up - g.r); add(new THREE.CylinderGeometry(0.012, 0.012, len, 8), body, 0, -g.r - len / 2, 0);
-      add(new THREE.CylinderGeometry(0.17, 0.19, 0.016, 24), body, 0, -up + 0.008, 0);
+      const len = Math.max(0.02, up - g.r); add(new THREE.CylinderGeometry(0.012, 0.012, len, 8), body, 0, -g.r - len / 2, 0, !out);
+      add(new THREE.CylinderGeometry(0.17, 0.19, 0.016, 20), body, 0, -up + 0.008, 0, !out);
     }
     world.gateList.push({ pos: new V3().fromArray(g.pos), n: new V3(Math.sin(g.yaw), 0, Math.cos(g.yaw)), r: g.r, yaw: g.yaw, name: g.name || '', led, flash: 0, base: 0.5 });
   }
+  syncGateGuides(0);
 }
 function paintGates(next) {
   world.gates.forEach((g, i) => { const [c, k] = GATE_LED[i < next ? 'done' : i === next ? 'next' : 'later']; g.led.emissive.set(c); g.base = k; });
   const n = world.gates[next];
   if (n) { lights.gate.position.copy(n.pos); lights.gate.intensity = 2.4; } else lights.gate.intensity = 0;
+  syncGateGuides(next);
 }
 function animateGates(dt, now) {
-  for (const g of world.gates) { g.flash = Math.max(0, g.flash - dt * 2.5); g.led.emissiveIntensity = g.base * (g.base > 3 ? 0.82 + 0.18 * Math.sin(now * 0.006) : 1) + g.flash * 9; }
+  const pulse = 0.82 + 0.18 * Math.sin(now * 0.006);
+  const gatesActive = !freeRoam() && !livOn() && world.gates.length > 0;
+  for (const g of world.gates) { g.flash = Math.max(0, g.flash - dt * 2.5); g.led.emissiveIntensity = g.base * (g.base > 3 ? pulse : 1) + g.flash * 9; }
+  if (gateFx.beacon && !gatesActive && gateFx.beacon.visible) { gateFx.beacon.visible = false; gateFx.holo.visible = false; gateFx.line.visible = false; }
+  if (gateFx.holo && gateFx.holo.visible) {
+    const active = world.gates[game.next];
+    if (active) {
+      const wave = 0.83 + 0.07 * Math.sin(now * 0.0055);
+      gateFx.holo.scale.setScalar(active.r * wave);
+      gateFx.holo.material.opacity = 0.35 + 0.32 * pulse;
+    } else {
+      gateFx.holo.visible = false;
+    }
+  }
+  if (gateFx.beacon && gateFx.beacon.visible) {
+    gateFx.beacon.material.opacity = (0.28 + 0.14 * Math.sin(now * 0.004)) * (game.state === 'play' ? 1 : 0.65);
+  }
+  if (gateFx.burstT > 0 && gateFx.burst) {
+    gateFx.burstT = Math.max(0, gateFx.burstT - dt);
+    const p = 1 - gateFx.burstT / 0.45;
+    gateFx.burst.scale.setScalar(gateFx.burstR * (1 + p * 1.45));
+    gateFx.burst.material.opacity = (1 - p) * (1 - p) * 0.92;
+    if (gateFx.burstT <= 0) gateFx.burst.visible = false;
+  }
   if (air.dust) air.dust.material.uniforms.uTime.value = now * 0.001;
 }
 
@@ -1708,11 +1842,21 @@ const LensShader = {
       if (uBlur < 0.001 && uCA < 0.0005) {
         col = texture2D(tDiffuse, lens(vUv, uK)).rgb;
       } else {
-        for (int i = 0; i < 5; i++) {
-          float s = 1.0 - uBlur * (float(i) / 4.0) * r2; vec2 b = 0.5 + c * s, o = c * uCA * (0.4 + r2 * 4.0);
-          col.r += texture2D(tDiffuse, lens(b + o, uK)).r; col.g += texture2D(tDiffuse, lens(b, uK)).g; col.b += texture2D(tDiffuse, lens(b - o, uK)).b;
+        // Fast 3-tap radial speed blur + 1-pass chromatic fringe (5 texture fetches instead of 15)
+        vec2 o = c * uCA * (0.45 + r2 * 3.8);
+        vec2 uv0 = lens(vUv, uK);
+        vec2 uv1 = lens(0.5 + c * (1.0 - uBlur * 0.5 * r2), uK);
+        vec2 uv2 = lens(0.5 + c * (1.0 - uBlur * r2), uK);
+        vec3 base = vec3(
+          texture2D(tDiffuse, lens(vUv + o, uK)).r,
+          texture2D(tDiffuse, uv0).g,
+          texture2D(tDiffuse, lens(vUv - o, uK)).b
+        );
+        if (uBlur >= 0.001) {
+          col = base * 0.52 + texture2D(tDiffuse, uv1).rgb * 0.30 + texture2D(tDiffuse, uv2).rgb * 0.18;
+        } else {
+          col = base;
         }
-        col /= 5.0;
       }
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(col, col * uHi, smoothstep(0.45, 1.0, l));                                // the grade of the hour: highlights,
@@ -1726,8 +1870,8 @@ const LensShader = {
       gl_FragColor = vec4(col, 1.0);
     }`,
 };
-const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, lens: null, quality: 'high', auto: true, acc: 0, frames: 0, k: 0, blur: 0, letter: 0.09, danger: 0, fade: 0 };
-const QUALITY = { high: { dpr: 1.5, samples: 4, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.25, samples: 2, ao: false, shadow: 2048, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
+const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, lens: null, quality: 'high', auto: true, drs: 1, acc: 0, frames: 0, k: 0, blur: 0, letter: 0.09, danger: 0, fade: 0 };
+const QUALITY = { high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
 const QUALITY_LABEL = { high: 'haute', medium: 'moyenne', low: 'basse' };
 const _fxSz = new THREE.Vector2();
 function initFx() {
@@ -1739,12 +1883,24 @@ function initFx() {
     fx.gtao._overrideVisibility = function () { this.scene.traverse((o) => { if (o.visible && (o.isPoints || o.isLine || o.userData.noAO || (o.material && o.material.transparent))) { o.visible = false; hidden.push(o); } }); };
     fx.gtao._restoreVisibility = function () { for (const o of hidden) o.visible = true; hidden.length = 0; };
   }
-  fx.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.26, 0.7, 1.5);
+  fx.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.28, 0.65, 1.35);
   fx.out = new OutputPass(); fx.lens = new ShaderPass(LensShader);
   amb.pass = new AtmoPass(AtmoShader); amb.pass.enabled = false;
 }
+function applyDrsRatio() {
+  const Q = QUALITY[fx.quality];
+  const baseDpr = IS_SOFTWARE_GL ? 1 : Math.min(window.devicePixelRatio || 1, Q.dpr);
+  const effDpr = IS_SOFTWARE_GL ? 1 : Math.max(0.75, baseDpr * fx.drs);
+  renderer.setPixelRatio(effDpr);
+  if (fx.composer) fx.composer.setPixelRatio(effDpr);
+  if (fx.bloom) {
+    const bw = Math.max(128, Math.round(window.innerWidth * effDpr * 0.5));
+    const bh = Math.max(128, Math.round(window.innerHeight * effDpr * 0.5));
+    fx.bloom.resolution.set(bw, bh);
+  }
+}
 function setQuality(q, manual) {
-  const Q = QUALITY[q]; fx.quality = q; if (manual !== undefined) fx.auto = !manual;
+  const Q = QUALITY[q]; fx.quality = q; fx.drs = 1; if (manual !== undefined) fx.auto = !manual;
   renderer.setPixelRatio(IS_SOFTWARE_GL ? 1 : Math.min(window.devicePixelRatio || 1, Q.dpr));
   const sh = lights.sun.shadow;
   const targetSh = IS_SOFTWARE_GL ? 1024 : (q === 'high' && !world.city ? 4096 : Q.shadow);
@@ -1767,28 +1923,43 @@ function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix();
   if (fx.composer) { fx.composer.setPixelRatio(renderer.getPixelRatio()); fx.composer.setSize(w, h); }
+  if (fx.bloom) {
+    const pr = renderer.getPixelRatio();
+    fx.bloom.resolution.set(Math.max(128, Math.round(w * pr * 0.5)), Math.max(128, Math.round(h * pr * 0.5)));
+  }
   if (fx.lens) fx.lens.uniforms.uAspect.value = camera.aspect;
   if (air.dust) air.dust.material.uniforms.uScale.value = h * renderer.getPixelRatio() / 620;
 }
 window.addEventListener('resize', resize);
 function cycleQuality() {
-  fx.trial = null; fx.hold = false; const order = ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
+  fx.trial = null; fx.hold = false; fx.drs = 1; const order = ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
   store.set('drone-bureau-qualite', nx);
   if (nx === 'auto') setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false); else setQuality(nx, true);
 }
-/* Drop one quality level when the frame rate stays low: fluid flight matters more than effects. */
+/* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
-  if (!fx.auto || rawDt > 1.5 || document.visibilityState !== 'visible' || game.state !== 'play') return;      // a very long gap is a tab switch, not a slow frame; only flight is judged
+  if (!fx.auto || IS_SOFTWARE_GL || rawDt > 0.25 || document.visibilityState !== 'visible' || game.state !== 'play') return;
   fx.acc += rawDt; fx.frames++;
-  if (fx.frames < 90 && fx.acc < 4) return;
-  const avg = fx.acc / fx.frames, t = fx.trial; fx.acc = 0; fx.frames = 0;
-  if (t) {                                                                  // a lower quality is on trial: it stays only if it bought some speed (where the processor sets the pace it buys none)
-    if (t.skip-- > 0) return; fx.trial = null;
-    if (avg > t.avg * 0.87) { setQuality(t.from, false); fx.hold = true; return; }
-    toast('Qualité réduite pour garder un vol fluide');
+  if (fx.frames < 90 && fx.acc < 2.5) return;
+  const avg = fx.acc / fx.frames; fx.acc = 0; fx.frames = 0;
+  // Step DRS down smoothly when below ~46 fps (zero composer rebuild stutter!)
+  if (avg > 1 / 46 && fx.drs > 0.72) {
+    fx.drs = Math.max(0.72, +(fx.drs - 0.14).toFixed(2));
+    applyDrsRatio();
+    return;
   }
-  if (fx.hold || fx.quality === 'low') return;
-  if (avg > 1 / 36) { fx.trial = { from: fx.quality, avg, skip: 1 }; setQuality(fx.quality === 'high' ? 'medium' : 'low', false); }
+  // Gently recover resolution when headroom is plentiful (>56 fps)
+  if (avg < 1 / 56 && fx.drs < 1) {
+    fx.drs = Math.min(1, +(fx.drs + 0.08).toFixed(2));
+    applyDrsRatio();
+    return;
+  }
+  // Only drop quality tier if DRS is already at minimum and sustained FPS is below 28 (and never thrash back mid-race)
+  if (!fx.hold && fx.quality !== 'low' && fx.drs <= 0.73 && avg > 1 / 28) {
+    fx.hold = true;
+    setQuality(fx.quality === 'high' ? 'medium' : 'low', false);
+    toast('Résolution adaptée pour garder un vol fluide');
+  }
 }
 function renderFrame(dt, now) {
   const u = fx.lens.uniforms, playing = game.state === 'play', fpv = playing && viewOf() === 'fpv' && drone.state !== 'held', sp = drone.vel.length(), pursuit = playing && (isPlane() || isCar()) && !fpv;
@@ -2212,9 +2383,12 @@ async function loadFacadePhotos(D) {
 let _lodT = 0;
 const _lodDist = [], _lodWant = new Set();
 function updateFacadeLod(dt) {
-  _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh) return; _lodT = 0.6;
+  _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh) return; _lodT = 0.75;
+  // Avoid mid-race GPU texture upload & mipmap hitches while racing or flying at high speed
+  const S = city.col.S;
+  if (game.state === 'play' && (!freeRoam() || drone.vel.length() * S > 18)) return;
   const D = city.data, P = D.head.photo; if (!P || !P.lod || !D.photoHi) return;
-  const S = city.col.S, x = (drone.pos.x - city.off.x) * S, z = (drone.pos.z - city.off.z) * S;
+  const x = (drone.pos.x - city.off.x) * S, z = (drone.pos.z - city.off.z) * S;
   _lodDist.length = 0;
   for (let i = 0; i < P.pos.length; i++) { const p = P.pos[i]; _lodDist.push([Math.hypot(p[0] - x, p[1] - z) - p[2], i]); }
   _lodDist.sort((a, b) => a[0] - b[0]);
@@ -2854,6 +3028,8 @@ async function enterCity(which = 'marseille', first = 0) {
   setGates(list);
   amb.envAt = null; amb.id = rollAmbiance(); amb.played = false; applyAmbiance();                                       // the hour and the weather: sun, sky, haze, reflections
   districtsEnter(which, d1 ? first : 0); departHome();
+  // Pre-compile WebGL shader programs before takeoff so the first seconds of flight have zero shader stutter
+  if (!IS_SOFTWARE_GL) { try { renderer.compile(scene, camera); } catch { /* ignore */ } }
 }
 /* which tiles of trees, cars and lamp posts are drawn, from where the camera is: checked five times a second, for the city and for every neighbour on show */
 const tierClock = { t: 0 };
@@ -5232,6 +5408,7 @@ function districtBuild(i) {
   city.group.position.copy(city.off); scene.add(city.group); applyAmbiance(false);
   d.state = cityState(); districtGhost(d.state, true); world.bounds.max.y = Math.max(world.bounds.max.y, cityTop(d.data)); world.bounds.min.y = Math.min(world.bounds.min.y, d.state.col.gmin - 0.5);      // a neighbour with a higher hill raises the ceiling
   citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (i === 0) districtAdopt(d);
+  if (!IS_SOFTWARE_GL && d.state && d.state.group) { try { renderer.compile(d.state.group, camera); } catch { /* ignore */ } }
   dist.built = { id: d.id, ms: Math.round(performance.now() - t0) };
 }
 function districtSwap(j, quiet) {
@@ -5251,20 +5428,46 @@ async function districtGoto(j) {
   }
   if (j !== dist.cur) districtSwap(j, true);
 }
+function raceContainedInCurrentDistrict() {
+  const L = dist.list;
+  if (!L || game.state !== 'play' || freeRoam() || !world.gates.length) return false;
+  const rects = districtRects(L[dist.cur], dist.cur);
+  if (!rects.length) return false;
+  for (let i = 0; i < world.gates.length; i++) {
+    const gp = world.gates[i].pos;
+    let ok = false;
+    for (let r = 0; r < rects.length; r++) {
+      const b = rects[r];
+      if (gp.x > b[0] && gp.x < b[2] && gp.z > b[1] && gp.z < b[3]) { ok = true; break; }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
 function districtUpdate(dt) {
   const L = dist.list; if (!L || !world.city || world.monde || !city.col) return;
   const p = drone.pos, S = city.col.S, inside = (i, pad) => (i === dist.cur || L[i].state) && districtRects(L[i], i).some((r) => p.x > r[0] + pad && p.x < r[2] - pad && p.z > r[1] + pad && p.z < r[3] - pad);
   if (!inside(dist.cur, -0.25)) { const j = L.findIndex((d, i) => i !== dist.cur && inside(i, 0)); if (j >= 0) districtSwap(j); }
-  if ((dist.t -= dt) > 0) return; dist.t = 0.3;
-  L.forEach((d, i) => {
-    if (i === dist.cur || d.failed) return;
-    const gap = Math.min(...districtRects(d, i).map((r) => Math.hypot(Math.max(r[0] - p.x, 0, p.x - r[2]), Math.max(r[1] - p.z, 0, p.z - r[3])))) * S;
-    if (d.state) { if (i !== 0 && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } return; }
-    if (gap > dist.near) return;
-    if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } return; }
-    if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.05; return; }                  // the word first, the frame after it pays for the build
-    districtBuild(i);
-  });
+  if ((dist.t -= dt) > 0) return; dist.t = 0.35;
+  // Never freeze mid-race by downloading/building neighbouring districts when the entire course lies inside the active district
+  if (raceContainedInCurrentDistrict()) return;
+  let builtOne = false;
+  for (let i = 0; i < L.length; i++) {
+    const d = L[i];
+    if (i === dist.cur || d.failed) continue;
+    const rects = districtRects(d, i);
+    let gap = 1e9;
+    for (let r = 0; r < rects.length; r++) {
+      const b = rects[r];
+      const gd = Math.hypot(Math.max(b[0] - p.x, 0, p.x - b[2]), Math.max(b[1] - p.z, 0, p.z - b[3])) * S;
+      if (gd < gap) gap = gd;
+    }
+    if (d.state) { if (i !== 0 && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } continue; }
+    if (gap > dist.near) continue;
+    if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } continue; }
+    if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.08; break; }
+    if (!builtOne) { districtBuild(i); builtOne = true; dist.t = 0.5; break; }
+  }
 }
 
 /* === 21-velodrome.js === */
@@ -6229,7 +6432,7 @@ function updateBus(dt) {
    every street runs both ways here. Same body, glasshouse and wheels as the parked cars, until real models replace both. */
 const TRAFIC = { n: LITE ? 40 : 150, near: 520, far: 720, lane: 1.5 };
 const trafic = { key: '', col: null, g: null, body: null, cabin: null, wheel: null, roads: [], nodes: null, cars: [], boxes: [] };
-const _fm = new THREE.Matrix4(), _fq = new THREE.Quaternion(), _fe = new THREE.Euler(), _fp = new V3(), _fs = new V3(1, 1, 1), _fc = new THREE.Color();
+const _fm = new THREE.Matrix4(), _fq = new THREE.Quaternion(), _fe = new THREE.Euler(), _fp = new V3(), _fs = new V3(1, 1, 1), _fc = new THREE.Color(), _tOpt = [];
 function traficNet() {                                                       // the streets of the active district as a graph (scene units, district axes)
   const T = trafic, S = city.col.S, snap = 3 / S, key = (p) => Math.round(p[0] / snap) + ':' + Math.round(p[1] / snap); T.roads = []; T.nodes = new Map();
   for (const r of city.data.head.roads || []) { if (!(r.w >= 5.5) || r.pts.length < 2) continue; const cum = [0]; for (let k = 1; k < r.pts.length; k++) cum.push(cum[k - 1] + Math.hypot(r.pts[k][0] - r.pts[k - 1][0], r.pts[k][1] - r.pts[k - 1][1]));
@@ -6249,10 +6452,10 @@ function traficBuild() {
   const VK = voitKit(u, true); T.mod = null;
   T.body = new THREE.InstancedMesh(bodyGeo, new THREE.MeshPhysicalMaterial({ roughness: 0.32, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.15 }), n); T.cabin = new THREE.InstancedMesh(cabinGeo, new THREE.MeshPhysicalMaterial({ color: 0x1a2028, roughness: 0.08, metalness: 0.2, clearcoat: 1 }), n); T.wheel = new THREE.InstancedMesh(mergeGeometries(wheels, false), flat(0x15171a, 0.8), n);
   T.cars = []; for (let i = 0; i < n; i++) { T.cars.push({ r: 0, dir: 1, s: 0, v: 0, yaw: null, on: false, vm: 0.85 + Math.random() * 0.3 }); T.body.setColorAt(i, _fc.set(CAR_COLORS[(Math.random() * CAR_COLORS.length) | 0])); }
-  for (const m of [T.body, T.cabin, T.wheel]) { m.frustumCulled = false; m.receiveShadow = true; T.g.add(m); } T.body.castShadow = true; T.body.instanceColor.needsUpdate = true;
+  for (const m of [T.body, T.cabin, T.wheel]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; T.g.add(m); } T.body.instanceColor.needsUpdate = true;
   if (VK) {                                                                             // real cars: each car of the traffic is one of the four models, in one of the ten paints
     for (const m of [T.body, T.cabin, T.wheel]) { m.visible = false; for (let i = 0; i < n; i++) m.setMatrixAt(i, _tr0); }
-    T.mod = VK.geos.map((geo) => { const im = new THREE.InstancedMesh(geo, VK.mat, n); for (let i = 0; i < n; i++) { im.setMatrixAt(i, _tr0); im.setColorAt(i, _fc.setRGB((Math.random() * voit.n) | 0, 0, 0)); } im.frustumCulled = false; im.castShadow = im.receiveShadow = true; T.g.add(im); return im; });
+    T.mod = VK.geos.map((geo) => { const im = new THREE.InstancedMesh(geo, VK.mat, n); for (let i = 0; i < n; i++) { im.setMatrixAt(i, _tr0); im.setColorAt(i, _fc.setRGB((Math.random() * voit.n) | 0, 0, 0)); } im.frustumCulled = false; im.castShadow = false; im.receiveShadow = true; T.g.add(im); return im; });
   }
 }
 function traficPut(i, m) { const T = trafic; if (T.mod) T.mod[i % T.mod.length].setMatrixAt(i, m); else { T.body.setMatrixAt(i, m); T.cabin.setMatrixAt(i, m); T.wheel.setMatrixAt(i, m); } }
@@ -6263,20 +6466,22 @@ function updateTrafic(dt) {
   if (!T.g) traficBuild();
   if (T.col !== city.col) { T.col = city.col; traficNet(); for (const c of T.cars) traficPlace(c, true); }                 // another district became the active one: its streets, and the cars start again on them
   if (!T.roads.length) return;
-  const S = city.col.S, u = 1 / S, o = city.off, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, far = TRAFIC.far * u; let bi = 0;
-  T.cars.forEach((c, i) => {
-    if (!c.on) { if (moving && Math.random() < step * 0.5) traficPlace(c, false); if (!c.on) { traficPut(i, _tr0); return; } }
+  const S = city.col.S, u = 1 / S, o = city.off, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, far2 = (TRAFIC.far * u) * (TRAFIC.far * u); let bi = 0;
+  for (let i = 0; i < T.cars.length; i++) {
+    const c = T.cars[i];
+    if (!c.on) { if (moving && Math.random() < step * 0.5) traficPlace(c, false); if (!c.on) { traficPut(i, _tr0); continue; } }
     let R = T.roads[c.r];
     if (moving) { const end = c.dir > 0 ? R.len - c.s : c.s, vmax = (R.w >= 9 ? 10 : 6.8) * c.vm, want = Math.min(vmax, 2.2 + end * S * 0.4); c.v += clamp(want - c.v, -4 * step, 1.8 * step); c.s += c.dir * c.v * u * step;
-      if (c.s <= 0 || c.s >= R.len) { const l = T.nodes.get(c.dir > 0 ? R.b : R.a) || [], opt = []; for (let k = 0; k < l.length; k += 2) if (l[k] !== c.r) opt.push(k);
-        if (opt.length) { const k = opt[(Math.random() * opt.length) | 0]; c.r = l[k]; R = T.roads[c.r]; c.dir = l[k + 1] ? -1 : 1; c.s = c.dir > 0 ? 0 : R.len; } else { c.dir = -c.dir; c.s = clamp(c.s, 0, R.len); } } }
+      if (c.s <= 0 || c.s >= R.len) { const l = T.nodes.get(c.dir > 0 ? R.b : R.a); _tOpt.length = 0; if (l) for (let k = 0; k < l.length; k += 2) if (l[k] !== c.r) _tOpt.push(k);
+        if (_tOpt.length) { const k = _tOpt[(Math.random() * _tOpt.length) | 0]; c.r = l[k]; R = T.roads[c.r]; c.dir = l[k + 1] ? -1 : 1; c.s = c.dir > 0 ? 0 : R.len; } else { c.dir = -c.dir; c.s = clamp(c.s, 0, R.len); } } }
     let k = 1; while (k < R.cum.length - 1 && R.cum[k] < c.s) k++; const a = R.p[k - 1], b = R.p[k], sl = R.cum[k] - R.cum[k - 1] || 1e-6, t = clamp((c.s - R.cum[k - 1]) / sl, 0, 1), tx = (b[0] - a[0]) / sl * c.dir, tz = (b[1] - a[1]) / sl * c.dir, ln = (R.w >= 7 ? TRAFIC.lane : 0.75) * u;
     const lx = a[0] + (b[0] - a[0]) * t - tz * ln, lz = a[1] + (b[1] - a[1]) * t + tx * ln, x = lx + o.x, z = lz + o.z;
-    if (Math.hypot(x - cam.x, z - cam.z) > far) { c.on = false; traficPut(i, _tr0); return; }
+    const cdx = x - cam.x, cdz = z - cam.z;
+    if (cdx * cdx + cdz * cdz > far2) { c.on = false; traficPut(i, _tr0); continue; }
     const head = Math.atan2(-tz, tx); if (c.yaw === null) c.yaw = head; let dy = head - c.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c.yaw += dy * Math.min(1, step * 5);
     const y = city.col.groundAt(lx, lz) + o.y; _fm.compose(_fp.set(x, y, z), _fq.setFromEuler(_fe.set(0, c.yaw, 0)), _fs); traficPut(i, _fm);
     if (bi < 8 && Math.abs(x - drone.pos.x) < 30 * u && Math.abs(z - drone.pos.z) < 30 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++; const h = 1.6 * u; bx.min[0] = x - h; bx.max[0] = x + h; bx.min[2] = z - h; bx.max[2] = z + h; bx.min[1] = y; bx.max[1] = y + 1.5 * u; }
-  });
+  }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
   for (const m of T.mod || [T.body, T.cabin, T.wheel]) m.instanceMatrix.needsUpdate = true;
 }
@@ -8019,6 +8224,7 @@ function flushPlayerSync(forceNameSync = false) {
 }
 
 let _uiPulseT = 0;
+let _lastUiState = '';
 function viralFrame(dt) {
   updateViralTrails(dt);
   updateDailyGhost(dt);
@@ -8061,8 +8267,11 @@ function viralFrame(dt) {
     flushPlayerSync();
   }
 
+  const stateKey = `${game.state}|${settings.play}|${world.cityId}|${game.next}`;
   _uiPulseT += dt;
-  if (_uiPulseT >= 0.25) {
+  const interval = viral.daily.active ? 0.25 : game.state === 'play' ? 0.75 : 0.4;
+  if (stateKey !== _lastUiState || _uiPulseT >= interval) {
+    _lastUiState = stateKey;
     _uiPulseT = 0;
     window.dispatchEvent(new CustomEvent('tarpin:tick'));
   }
@@ -8728,7 +8937,8 @@ function checkGate() {
   if (s0 * s1 < 0) {
     const t = s0 / (s0 - s1); _v.copy(game.prev).lerp(drone.pos, t);
     if ((isCar() ? Math.hypot(_v.x - g.pos.x, _v.z - g.pos.z) : _v.distanceTo(g.pos)) < g.r * 0.95) {
-      g.flash = 1; game.splits.push(game.time); game.next++; paintGates(game.next); sfx.gate(); updatePips(); if (isCar()) trottGate();
+      g.flash = 1; game.fovPunch = 6.5; triggerGateBurst(g); game.splits.push(game.time); game.next++; paintGates(game.next); sfx.gate(); updatePips(); if (isCar()) trottGate();
+      window.dispatchEvent(new CustomEvent('tarpin:tick'));
       if (game.next >= world.gates.length) { finishRun(); return; }
       const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
       const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
@@ -8774,13 +8984,13 @@ function setPlay(p, quiet) {
   if (p !== 'course') circOff();                                     // free roam gives the level its own course back
   settings.play = p === 'course' ? 'course' : 'libre'; store.set('drone-bureau-jeu', settings.play);
   $('play-libre').setAttribute('aria-pressed', String(freeRoam())); $('play-course').setAttribute('aria-pressed', String(!freeRoam()));
-  world.gateGroup.visible = !freeRoam() && !livOn(); lightsOn(); renderKeys();
+  world.gateGroup.visible = !freeRoam() && !livOn(); syncGateGuides(game.next); lightsOn(); renderKeys();
   if (!quiet && game.state !== 'play') { recClear(); resetRun(); openMenu('menu'); departSync(); }
 }
 function setDelivery(on) {
   settings.delivery = on; store.set('drone-bureau-livraison-on', on ? 'oui' : 'non');
   $('btn-liv').setAttribute('aria-pressed', String(on)); $('btn-liv').textContent = on ? 'Livraison (expérimental) : service de 5 min, drone ou trottinette' : 'Livraison (expérimental) : désactivée';
-  if (game.state !== 'play') livReset(); renderKeys();
+  if (game.state !== 'play') livReset(); syncGateGuides(game.next); renderKeys();
 }
 function setCombat(on) {
   settings.combat = on; store.set('drone-bureau-combat', on ? 'oui' : 'non');
@@ -8852,15 +9062,16 @@ function updateCamera(dt) {
     }
     camPos.copy(camera.position); return;
   }
+  const punch = reduceMotion ? 0 : (game.fovPunch = damp(game.fovPunch || 0, 0, 5.5, dt));
   const view = viewOf(), plane = isPlane(), sp = d.vel.length();
   if (plane && d.state !== 'held') {
     if (view === 'fpv') {                                          // cockpit: rigid to the airframe, slightly smoothed
-      fpvFov = damp(fpvFov, 86 + Math.min(10, sp * 5), 4, dt); setFov(fpvFov);
+      fpvFov = damp(fpvFov, 86 + Math.min(11, sp * 5) + punch, 5, dt); setFov(fpvFov);
       camera.quaternion.slerp(d.quat, 1 - Math.exp(-14 * dt));
       camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.012); camPos.copy(camera.position); return;
     }
     // pursuit view, as in arcade flight games: the camera looks where you aim, the plane chases that point
-    fpvFov = damp(fpvFov, 66 + Math.min(10, sp * 5), 3, dt); setFov(fpvFov);
+    fpvFov = damp(fpvFov, 66 + Math.min(11, sp * 5) + punch, 4, dt); setFov(fpvFov);
     aimDir(_look); let ok = 0;
     const PD = 0.27, PH = 0.055;                                    // close behind a 13 cm plane: the room reads as huge
     for (let s = 1; s <= 8; s++) { const f = s / 8; if (pointBlocked(d.pos.x - _look.x * PD * f, d.pos.y - _look.y * PD * f + PH * f, d.pos.z - _look.z * PD * f)) break; ok = f; }
@@ -8871,12 +9082,12 @@ function updateCamera(dt) {
   }
   if (isCar()) {
     if (view === 'fpv' && d.state !== 'held') {                    // hood camera
-      fpvFov = damp(fpvFov, 84 + 20 * Math.pow(clamp(sp / (CAR.VMAX * carK() * 1.2), 0, 1), 0.8) + (d.turbo ? 10 : d.miniT > 0 ? 6 : 0), 4, dt); setFov(fpvFov);                  // the rider's eyes, over the bars
+      fpvFov = damp(fpvFov, 84 + 20 * Math.pow(clamp(sp / (CAR.VMAX * carK() * 1.2), 0, 1), 0.8) + (d.turbo ? 10 : d.miniT > 0 ? 6 : 0) + punch, 4, dt); setFov(fpvFov);                  // the rider's eyes, over the bars
       camera.quaternion.setFromEuler(_e.set(-0.24 + d.pitch * 0.5, d.yaw, d.roll * 0.55, 'YXZ')); camera.position.set(d.pos.x + Math.sin(d.yaw) * 0.035 + Math.cos(d.yaw) * d.roll * -0.12, d.pos.y + 0.34 - Math.abs(d.roll) * 0.05, d.pos.z + Math.cos(d.yaw) * 0.035 - Math.sin(d.yaw) * d.roll * -0.12); camPos.copy(camera.position); return;
     }
     // pursuit: low behind the car, turning a little late so a slide shows
     const sk = clamp(sp / (CAR.VMAX * carK() * 1.2), 0, 1);                                // the faster, the wider the lens and the further back
-    fpvFov = damp(fpvFov, 60 + 24 * Math.pow(sk, 0.8) + (d.turbo ? 10 : d.miniT > 0 ? 6 : 0), 3, dt); setFov(fpvFov);
+    fpvFov = damp(fpvFov, 60 + 24 * Math.pow(sk, 0.8) + (d.turbo ? 10 : d.miniT > 0 ? 6 : 0) + punch, 3, dt); setFov(fpvFov);
     const hs = Math.hypot(d.vel.x, d.vel.z), way = d.drift && hs > 0.5 ? d.yaw + Math.atan2(Math.sin(Math.atan2(-d.vel.x, -d.vel.z) - d.yaw), Math.cos(Math.atan2(-d.vel.x, -d.vel.z) - d.yaw)) * 0.6 : d.yaw;   // in a slide it looks along the travel: the scooter shows side on
     d.camYaw += Math.atan2(Math.sin(way - d.camYaw), Math.cos(way - d.camYaw)) * (1 - Math.exp(-(d.drift ? 4.5 : 5.5) * dt));
     const cx = Math.sin(d.camYaw), cz = Math.cos(d.camYaw), CD = 0.82 + 0.26 * sk - (d.turbo ? 0.1 : 0), CH = 0.3 + 0.05 * sk; let ok = 0;
@@ -8890,14 +9101,14 @@ function updateCamera(dt) {
   }
   const assisted = !plane && !proRaw(), lp = assisted ? aim.pitch : 0;
   if (view === 'fpv' && d.state !== 'held') {
-    fpvFov = damp(fpvFov, 96 + Math.min(11, sp * 1.5), 4, dt); setFov(fpvFov);
+    fpvFov = damp(fpvFov, 96 + Math.min(13, sp * 1.65) + punch, 5, dt); setFov(fpvFov);
     if (assisted) camera.quaternion.setFromEuler(_e.set(lp, d.yaw, d.roll * 0.4));          // stabilised camera: it looks where you look, with a hint of bank
     else camera.quaternion.copy(d.quat).multiply(settings.mode === 'acro' ? pro.tiltQ : _tilt);
     if (d.shake > 0) camera.quaternion.multiply(_q.setFromEuler(_e.set(rand(-1, 1) * d.shake * 0.03, 0, rand(-1, 1) * d.shake * 0.05)));
     camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.03); camPos.copy(camera.position);
     return;
   }
-  setFov(62);
+  fpvFov = damp(fpvFov, 62 + Math.min(12, sp * 1.45) + punch * 0.75, 4, dt); setFov(fpvFov);
   const cpk = Math.cos(lp * 0.7), spk = Math.sin(lp * 0.7), bx = Math.sin(d.yaw) * cpk, bz = Math.cos(d.yaw) * cpk, by = 0.36 - spk * 1.15, CD = 1.15; let ok = 0;
   for (let s = 1; s <= 10; s++) {                              // pull the camera in when furniture is in the way
     const f = s / 10; if (pointBlocked(d.pos.x + bx * CD * f, d.pos.y + by * f, d.pos.z + bz * CD * f)) break; ok = f;

@@ -87,6 +87,7 @@ function districtBuild(i) {
   city.group.position.copy(city.off); scene.add(city.group); applyAmbiance(false);
   d.state = cityState(); districtGhost(d.state, true); world.bounds.max.y = Math.max(world.bounds.max.y, cityTop(d.data)); world.bounds.min.y = Math.min(world.bounds.min.y, d.state.col.gmin - 0.5);      // a neighbour with a higher hill raises the ceiling
   citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (i === 0) districtAdopt(d);
+  if (!IS_SOFTWARE_GL && d.state && d.state.group) { try { renderer.compile(d.state.group, camera); } catch { /* ignore */ } }
   dist.built = { id: d.id, ms: Math.round(performance.now() - t0) };
 }
 function districtSwap(j, quiet) {
@@ -106,18 +107,44 @@ async function districtGoto(j) {
   }
   if (j !== dist.cur) districtSwap(j, true);
 }
+function raceContainedInCurrentDistrict() {
+  const L = dist.list;
+  if (!L || game.state !== 'play' || freeRoam() || !world.gates.length) return false;
+  const rects = districtRects(L[dist.cur], dist.cur);
+  if (!rects.length) return false;
+  for (let i = 0; i < world.gates.length; i++) {
+    const gp = world.gates[i].pos;
+    let ok = false;
+    for (let r = 0; r < rects.length; r++) {
+      const b = rects[r];
+      if (gp.x > b[0] && gp.x < b[2] && gp.z > b[1] && gp.z < b[3]) { ok = true; break; }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
 function districtUpdate(dt) {
   const L = dist.list; if (!L || !world.city || world.monde || !city.col) return;
   const p = drone.pos, S = city.col.S, inside = (i, pad) => (i === dist.cur || L[i].state) && districtRects(L[i], i).some((r) => p.x > r[0] + pad && p.x < r[2] - pad && p.z > r[1] + pad && p.z < r[3] - pad);
   if (!inside(dist.cur, -0.25)) { const j = L.findIndex((d, i) => i !== dist.cur && inside(i, 0)); if (j >= 0) districtSwap(j); }
-  if ((dist.t -= dt) > 0) return; dist.t = 0.3;
-  L.forEach((d, i) => {
-    if (i === dist.cur || d.failed) return;
-    const gap = Math.min(...districtRects(d, i).map((r) => Math.hypot(Math.max(r[0] - p.x, 0, p.x - r[2]), Math.max(r[1] - p.z, 0, p.z - r[3])))) * S;
-    if (d.state) { if (i !== 0 && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } return; }
-    if (gap > dist.near) return;
-    if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } return; }
-    if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.05; return; }                  // the word first, the frame after it pays for the build
-    districtBuild(i);
-  });
+  if ((dist.t -= dt) > 0) return; dist.t = 0.35;
+  // Never freeze mid-race by downloading/building neighbouring districts when the entire course lies inside the active district
+  if (raceContainedInCurrentDistrict()) return;
+  let builtOne = false;
+  for (let i = 0; i < L.length; i++) {
+    const d = L[i];
+    if (i === dist.cur || d.failed) continue;
+    const rects = districtRects(d, i);
+    let gap = 1e9;
+    for (let r = 0; r < rects.length; r++) {
+      const b = rects[r];
+      const gd = Math.hypot(Math.max(b[0] - p.x, 0, p.x - b[2]), Math.max(b[1] - p.z, 0, p.z - b[3])) * S;
+      if (gd < gap) gap = gd;
+    }
+    if (d.state) { if (i !== 0 && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } continue; }
+    if (gap > dist.near) continue;
+    if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } continue; }
+    if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.08; break; }
+    if (!builtOne) { districtBuild(i); builtOne = true; dist.t = 0.5; break; }
+  }
 }

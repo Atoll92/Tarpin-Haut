@@ -415,7 +415,8 @@ function checkGate() {
   if (s0 * s1 < 0) {
     const t = s0 / (s0 - s1); _v.copy(game.prev).lerp(drone.pos, t);
     if ((isCar() ? Math.hypot(_v.x - g.pos.x, _v.z - g.pos.z) : _v.distanceTo(g.pos)) < g.r * 0.95) {
-      g.flash = 1; game.splits.push(game.time); game.next++; paintGates(game.next); sfx.gate(); updatePips(); if (isCar()) trottGate();
+      g.flash = 1; game.fovPunch = 6.5; triggerGateBurst(g); game.splits.push(game.time); game.next++; paintGates(game.next); sfx.gate(); updatePips(); if (isCar()) trottGate();
+      window.dispatchEvent(new CustomEvent('tarpin:tick'));
       if (game.next >= world.gates.length) { finishRun(); return; }
       const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
       const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
@@ -461,13 +462,13 @@ function setPlay(p, quiet) {
   if (p !== 'course') circOff();                                     // free roam gives the level its own course back
   settings.play = p === 'course' ? 'course' : 'libre'; store.set('drone-bureau-jeu', settings.play);
   $('play-libre').setAttribute('aria-pressed', String(freeRoam())); $('play-course').setAttribute('aria-pressed', String(!freeRoam()));
-  world.gateGroup.visible = !freeRoam() && !livOn(); lightsOn(); renderKeys();
+  world.gateGroup.visible = !freeRoam() && !livOn(); syncGateGuides(game.next); lightsOn(); renderKeys();
   if (!quiet && game.state !== 'play') { recClear(); resetRun(); openMenu('menu'); departSync(); }
 }
 function setDelivery(on) {
   settings.delivery = on; store.set('drone-bureau-livraison-on', on ? 'oui' : 'non');
   $('btn-liv').setAttribute('aria-pressed', String(on)); $('btn-liv').textContent = on ? 'Livraison (expérimental) : service de 5 min, drone ou trottinette' : 'Livraison (expérimental) : désactivée';
-  if (game.state !== 'play') livReset(); renderKeys();
+  if (game.state !== 'play') livReset(); syncGateGuides(game.next); renderKeys();
 }
 function setCombat(on) {
   settings.combat = on; store.set('drone-bureau-combat', on ? 'oui' : 'non');
@@ -539,15 +540,16 @@ function updateCamera(dt) {
     }
     camPos.copy(camera.position); return;
   }
+  const punch = reduceMotion ? 0 : (game.fovPunch = damp(game.fovPunch || 0, 0, 5.5, dt));
   const view = viewOf(), plane = isPlane(), sp = d.vel.length();
   if (plane && d.state !== 'held') {
     if (view === 'fpv') {                                          // cockpit: rigid to the airframe, slightly smoothed
-      fpvFov = damp(fpvFov, 86 + Math.min(10, sp * 5), 4, dt); setFov(fpvFov);
+      fpvFov = damp(fpvFov, 86 + Math.min(11, sp * 5) + punch, 5, dt); setFov(fpvFov);
       camera.quaternion.slerp(d.quat, 1 - Math.exp(-14 * dt));
       camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.012); camPos.copy(camera.position); return;
     }
     // pursuit view, as in arcade flight games: the camera looks where you aim, the plane chases that point
-    fpvFov = damp(fpvFov, 66 + Math.min(10, sp * 5), 3, dt); setFov(fpvFov);
+    fpvFov = damp(fpvFov, 66 + Math.min(11, sp * 5) + punch, 4, dt); setFov(fpvFov);
     aimDir(_look); let ok = 0;
     const PD = 0.27, PH = 0.055;                                    // close behind a 13 cm plane: the room reads as huge
     for (let s = 1; s <= 8; s++) { const f = s / 8; if (pointBlocked(d.pos.x - _look.x * PD * f, d.pos.y - _look.y * PD * f + PH * f, d.pos.z - _look.z * PD * f)) break; ok = f; }
@@ -558,12 +560,12 @@ function updateCamera(dt) {
   }
   if (isCar()) {
     if (view === 'fpv' && d.state !== 'held') {                    // hood camera
-      fpvFov = damp(fpvFov, 84 + 20 * Math.pow(clamp(sp / (CAR.VMAX * carK() * 1.2), 0, 1), 0.8) + (d.turbo ? 10 : d.miniT > 0 ? 6 : 0), 4, dt); setFov(fpvFov);                  // the rider's eyes, over the bars
+      fpvFov = damp(fpvFov, 84 + 20 * Math.pow(clamp(sp / (CAR.VMAX * carK() * 1.2), 0, 1), 0.8) + (d.turbo ? 10 : d.miniT > 0 ? 6 : 0) + punch, 4, dt); setFov(fpvFov);                  // the rider's eyes, over the bars
       camera.quaternion.setFromEuler(_e.set(-0.24 + d.pitch * 0.5, d.yaw, d.roll * 0.55, 'YXZ')); camera.position.set(d.pos.x + Math.sin(d.yaw) * 0.035 + Math.cos(d.yaw) * d.roll * -0.12, d.pos.y + 0.34 - Math.abs(d.roll) * 0.05, d.pos.z + Math.cos(d.yaw) * 0.035 - Math.sin(d.yaw) * d.roll * -0.12); camPos.copy(camera.position); return;
     }
     // pursuit: low behind the car, turning a little late so a slide shows
     const sk = clamp(sp / (CAR.VMAX * carK() * 1.2), 0, 1);                                // the faster, the wider the lens and the further back
-    fpvFov = damp(fpvFov, 60 + 24 * Math.pow(sk, 0.8) + (d.turbo ? 10 : d.miniT > 0 ? 6 : 0), 3, dt); setFov(fpvFov);
+    fpvFov = damp(fpvFov, 60 + 24 * Math.pow(sk, 0.8) + (d.turbo ? 10 : d.miniT > 0 ? 6 : 0) + punch, 3, dt); setFov(fpvFov);
     const hs = Math.hypot(d.vel.x, d.vel.z), way = d.drift && hs > 0.5 ? d.yaw + Math.atan2(Math.sin(Math.atan2(-d.vel.x, -d.vel.z) - d.yaw), Math.cos(Math.atan2(-d.vel.x, -d.vel.z) - d.yaw)) * 0.6 : d.yaw;   // in a slide it looks along the travel: the scooter shows side on
     d.camYaw += Math.atan2(Math.sin(way - d.camYaw), Math.cos(way - d.camYaw)) * (1 - Math.exp(-(d.drift ? 4.5 : 5.5) * dt));
     const cx = Math.sin(d.camYaw), cz = Math.cos(d.camYaw), CD = 0.82 + 0.26 * sk - (d.turbo ? 0.1 : 0), CH = 0.3 + 0.05 * sk; let ok = 0;
@@ -577,14 +579,14 @@ function updateCamera(dt) {
   }
   const assisted = !plane && !proRaw(), lp = assisted ? aim.pitch : 0;
   if (view === 'fpv' && d.state !== 'held') {
-    fpvFov = damp(fpvFov, 96 + Math.min(11, sp * 1.5), 4, dt); setFov(fpvFov);
+    fpvFov = damp(fpvFov, 96 + Math.min(13, sp * 1.65) + punch, 5, dt); setFov(fpvFov);
     if (assisted) camera.quaternion.setFromEuler(_e.set(lp, d.yaw, d.roll * 0.4));          // stabilised camera: it looks where you look, with a hint of bank
     else camera.quaternion.copy(d.quat).multiply(settings.mode === 'acro' ? pro.tiltQ : _tilt);
     if (d.shake > 0) camera.quaternion.multiply(_q.setFromEuler(_e.set(rand(-1, 1) * d.shake * 0.03, 0, rand(-1, 1) * d.shake * 0.05)));
     camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.03); camPos.copy(camera.position);
     return;
   }
-  setFov(62);
+  fpvFov = damp(fpvFov, 62 + Math.min(12, sp * 1.45) + punch * 0.75, 4, dt); setFov(fpvFov);
   const cpk = Math.cos(lp * 0.7), spk = Math.sin(lp * 0.7), bx = Math.sin(d.yaw) * cpk, bz = Math.cos(d.yaw) * cpk, by = 0.36 - spk * 1.15, CD = 1.15; let ok = 0;
   for (let s = 1; s <= 10; s++) {                              // pull the camera in when furniture is in the way
     const f = s / 10; if (pointBlocked(d.pos.x + bx * CD * f, d.pos.y + by * f, d.pos.z + bz * CD * f)) break; ok = f;
