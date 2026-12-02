@@ -257,7 +257,7 @@ function leaveScan() {
   $('scanbar').hidden = true; scanStatus('');
 }
 const LEDE = {
-  global: "Marseille en sept quartiers d'un seul tenant : le Vieux-Port, le Panier et le MUCEM, la Bonne Mère, la Corniche et le vallon des Auffes, les plages du Prado, la Cité radieuse et le Vélodrome. 51\u00a0000 immeubles et autant d'arbres à l'échelle 1:4, d'après les données ouvertes de l'IGN, d'OpenStreetMap et de Panoramax. Les tramways T1, T2 et T3 roulent sur leurs vraies voies, un paquebot est à quai au J4. En vol libre, cherchez votre rue sur la carte et décollez devant chez vous ; O prend une photo, « Partager ce lieu » donne le lien de l'endroit.",
+  global: "Marseille en douze quartiers d'un seul tenant, d'Arenc et de la tour CMA CGM à la Pointe Rouge : le Vieux-Port, le Panier et le MUCEM, la Bonne Mère, la Corniche et le vallon des Auffes, les plages du Prado, la Cité radieuse, le Vélodrome et le château Borély. Des dizaines de milliers d'immeubles et d'arbres à l'échelle 1:4, d'après les données ouvertes de l'IGN, d'OpenStreetMap et de Panoramax. Les tramways T1, T2 et T3 roulent sur leurs vraies voies, un paquebot est à quai au J4. En vol libre, cherchez votre rue sur la carte et décollez devant chez vous ; O prend une photo, « Partager ce lieu » donne le lien de l'endroit.",
   bureau: "Sept portes à passer dans l'ordre, le plus vite possible. Le chien dort près du canapé et se réveille de temps en temps : au-dessus de 1,5\u00a0m, vous êtes hors de portée.",
   monde: "Le bureau scanné, posé à sa vraie place au deuxième étage du 18 rue d'Italie. Un tour du Carton, puis sortie par la fenêtre à barreaux du couloir, côté cour (les barreaux ont été sciés), par-dessus le toit jusqu'à la rue, et retour par la même fenêtre. En voiture, on reste dedans : l'appui est à un mètre du sol.",
   bb: "Marseille en grand : 2,4\u00a0km de côté, du Vieux-Port à la gare Saint-Charles, des Réformés à la Major, de la Plaine à Castellane et jusqu'à Notre-Dame de la Garde, 24\u00a0000 immeubles, toujours à l'échelle 1:4. Le grand tour part du bureau, remonte la Canebière jusqu'aux Réformés, grimpe l'escalier de Saint-Charles, passe la Porte d'Aix, le Panier et la Major, survole le port, monte à la Bonne Mère et revient par Castellane et la Plaine. Relief et toits d'après le LiDAR de l'IGN, voirie et arbres d'après OpenStreetMap, façades photographiées (Panoramax) là où elles existent ; le nom de la rue et le numéro s'affichent en bas à gauche (Base Adresse Nationale).",
@@ -303,7 +303,7 @@ function syncLevelUi() {
   sel.value = lvl || (shipped >= 0 ? 'lvl:' + shipped : cur >= 0 ? 'scan:' + cur : 'scan');
   departUi(); $('btn-dog').hidden = world.city && !world.monde; $('credits').hidden = !world.city; $('btn-street').hidden = !(world.city && streetView.ix); $('btn-liv').hidden = !(world.city && !world.monde && streetView.ix); $('amb-row').hidden = !world.city; ambLabel();
   if (!levelRestore.busy) store.set('drone-bureau-niveau', lvl || (shipped >= 0 ? 'lvl:' + bundled.list[shipped].file : cur >= 0 ? 'scan:' + scan.name : ''));
-  if (lvl) { $('kicker').textContent = { bureau: 'Niveau « Bureau test »', marseille: "Niveau « Marseille, rue d'Italie »", bb: 'Niveau « Marseille BB » · 5,8 km²', global: 'Niveau « Marseille global » · 7 quartiers, 20 km²', monde: 'Niveau « Le Carton → Marseille »' }[lvl]; $('lede').textContent = LEDE[lvl]; }
+  if (lvl) { $('kicker').textContent = { bureau: 'Niveau « Bureau test »', marseille: "Niveau « Marseille, rue d'Italie »", bb: 'Niveau « Marseille BB » · 5,8 km²', global: 'Niveau « Marseille global » · 12 quartiers', monde: 'Niveau « Le Carton → Marseille »' }[lvl]; $('lede').textContent = LEDE[lvl]; }
 }
 function backToOffice() {
   recClear(); buildRoom(LEVEL_BUREAU); syncFx(); syncLevelUi();
@@ -359,7 +359,7 @@ function activeMedals() {
 function medalFor(t) { const m = activeMedals(); if (!m) return null; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
 
 function resetRun() {
-  Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0 });
+  Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0, lastDelta: null });
   if (typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race') {
     const D = viral.daily;
     D.timeLeft = D.targetSec; D.elapsed = 0; D.paceDelta = 0; D.stress = 0;
@@ -381,9 +381,10 @@ function startGame() {
   if (depart.busy) return;                                   // the district of the chosen start is still on its way
   if (world.city && settings.weather && amb.played) { const id = rollAmbiance(); if (id !== amb.id || settings.ambChoice === 'alea') setAmbiance(id); } amb.played = true;      // a new flight, another sky
   showCraft(); resetRun(); recStart(); game.state = 'play';
-  $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks();
+  $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
   initAudio(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);
+  bienvFlight();                                             // the very first flight of this device: the controls and what to do first (47-accueil.js)
 }
 const usesMouse = () => !isCar() && settings.mode === 'mouse';
 function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudio(); if (usesMouse()) lockMouse(); }
@@ -395,24 +396,40 @@ function openMenu(kind) {
   $('scanbar').hidden = !world.isScan || world.monde || kind === 'pause'; $('add-label').hidden = !world.isScan || world.monde || kind === 'pause';
   $('btn-play').textContent = kind === 'pause' ? 'Reprendre' : kind === 'finished' ? 'Rejouer' : 'Décoller';
   $('btn-restart').hidden = kind !== 'pause'; departUi();
+  const M = $('menu'), screen = kind === 'pause' ? 'm-pause' : kind === 'finished' ? 'm-done' : 'm-home';           // one sheet, three screens: the home menu, the pause, the result
+  for (const c of ['m-home', 'm-pause', 'm-done']) M.classList.toggle(c, c === screen);
+  const ms = $('menu-state'); ms.hidden = kind !== 'pause' && kind !== 'finished'; ms.textContent = kind === 'pause' ? 'En pause' : 'Arrivée';
+  $('btn-help').hidden = kind !== 'pause'; $('btn-home').hidden = kind === 'menu'; $('btn-share-res').hidden = kind !== 'finished' || freeRoam();
+  if (kind !== 'menu') $('menu-more').open = false;
+  M.scrollTop = 0;
   const res = $('result'), best = freeRoam() ? null : loadBest(), medal = $('res-medal');
-  res.className = ''; medal.textContent = '';
+  res.className = ''; medal.textContent = ''; $('res-delta').textContent = ''; $('res-delta').className = '';
   if (kind === 'finished') {
-    const m = medalFor(game.time);
-    res.hidden = false; $('res-time').textContent = fmt(game.time); if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
-    $('res-detail').textContent = `${game.record ? 'Nouveau record' : `Record ${fmt(best ? best.time : game.time)}`} · attrapé ${game.caught} fois · ${game.crashes} crash${game.crashes > 1 ? 's' : ''}`;
+    const m = medalFor(game.time), mm = activeMedals(), d = game.lastDelta ?? null;
+    res.hidden = false; $('res-time').textContent = fmt(game.time); if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; } else medal.textContent = 'Parcours bouclé';
+    if (game.record) { $('res-delta').textContent = d === null ? 'Premier temps sur ce parcours' : `Nouveau record · ${fmtDelta(d)}`; $('res-delta').className = 'good'; }
+    else if (d !== null && best) { $('res-delta').textContent = `${fmtDelta(d)} sur votre record (${fmt(best.time)})`; $('res-delta').className = 'bad'; }
+    const next = mm && m !== 'or' ? (m === 'argent' ? ['or', mm.or] : m === 'bronze' ? ['argent', mm.argent] : ['bronze', mm.bronze]) : null;
+    const parts = []; if (next) parts.push(`${MEDAL_NAME[next[0]]} à ${(game.time - next[1]).toFixed(1).replace('.', ',')} s`);
+    if (!world.city || world.monde) parts.push(`attrapé ${game.caught} fois`);
+    parts.push(game.crashes ? `${game.crashes} crash${game.crashes > 1 ? 's' : ''}` : 'sans un crash');
+    $('res-detail').textContent = parts.join(' · ');
   } else if (best && kind !== 'pause') {
-    const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Meilleur temps sur ce niveau';
+    const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Votre meilleur temps sur ce parcours';
     if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
   } else res.hidden = true;
   const md = $('medals'), mm = freeRoam() ? null : activeMedals(); md.hidden = !mm; if (mm) { md.innerHTML = `<span class="m-or">Or ${fmt(mm.or)}</span><span class="m-argent">Argent ${fmt(mm.argent)}</span><span class="m-bronze">Bronze ${fmt(mm.bronze)}</span>`; }
   circUi(); quartierUi(); proUi();
 }
+const fmtDelta = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
 function finishRun() {
-  const best = loadBest(); game.record = !best || game.time < best.time;
+  const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
   if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
-  sfx.finish(); recPush(); rec.on = false; openMenu('finished'); iaResult();
+  sfx.finish(); if (game.record && best) fanfare(); recPush(); rec.on = false; openMenu('finished');
+  const medal = $('res-medal').textContent; iaResult(); if (medal && $('res-medal').textContent !== medal) $('res-medal').textContent = medal + ' · ' + $('res-medal').textContent;      // the rivals' verdict after the medal, not instead of it
 }
+/* a new record: three rising notes over the finish */
+function fanfare() { if (!audio.ctx) return; blip(523.25, 0.14, 'triangle', 0.18, 659.25, 0, 0.5); setTimeout(() => blip(783.99, 0.16, 'triangle', 0.18, 1046.5, 0, 0.55), 120); setTimeout(() => blip(1046.5, 0.32, 'triangle', 0.2, 1318.5, 0, 0.6), 250); }
 function checkGate() {
   const g = world.gates[game.next]; if (!g || drone.state !== 'fly' || livOn()) { game.prev.copy(drone.pos); return; }      // on delivery the course is closed
   const s0 = _v.copy(game.prev).sub(g.pos).dot(g.n), s1 = _v.copy(drone.pos).sub(g.pos).dot(g.n);
@@ -424,7 +441,7 @@ function checkGate() {
       const isDailyRace = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
       if (game.next >= world.gates.length) {
         if (isDailyRace) {
-          const best = loadBest(); game.record = !best || game.time < best.time;
+          const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
           if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
           sfx.finish(); recPush(); rec.on = false;
           finishDailyRace(true);
@@ -451,6 +468,7 @@ function checkGate() {
         const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
         const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
         showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
+        if (dlt !== null && audio.ctx) { if (dlt <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }      // ahead of the record: up; behind: down
       }
     }
   }
@@ -691,11 +709,17 @@ const STEP = 1 / 120; let last = performance.now(), acc = 0;
 function tick(h) {
   if (cine.puppet) return;                     // filming: the craft is posed by hand
   updateDrone(h); checkGate(); updateCannon(h); if (game.state !== 'play') return;
+  if (drone.state === 'crash' && drone.t > 0.6 && crashSkip()) respawnDrone();          // a key, a stick or a finger after the crash: off again, without waiting the whole 1.7 s
   iaTick(h);
   if (!world.city || world.monde) updateDog(h); recTick(h); updateDelivery(h);
   if (!game.running && !drone.landed && world.gates.length) game.running = true;
   if (drone.state === 'fly' && (game.safeT -= h) <= 0 && (isCar() ? drone.grounded : true) && !pointBlocked(drone.pos.x, drone.pos.y, drone.pos.z)) { game.safeT = 1.5; game.safe.copy(drone.pos); game.safeYaw = drone.yaw; game.hasSafe = true; }
   if (game.running) game.time += h;
+}
+function crashSkip() {
+  if (keys.size || touchAxes.lx || touchAxes.ly || touchAxes.rx || touchAxes.ry || touchBtn.hop || touchBtn.boost) return true;
+  try { for (const gp of navigator.getGamepads?.() || []) if (gp && gp.buttons.some((b) => b.pressed)) return true; } catch { /* no gamepads here */ }
+  return false;
 }
 /* ?prof=1 : where the time of a frame goes (window.__prof.t, milliseconds summed by stage; n frames), and a handle on the scene to try things live */
 const PROF = /[?&]prof=1/.test(location.search) ? (window.__prof = { n: 0, t: {}, calls: 0, tris: 0, renderer, scene, city, camera, world, fx, dist, amb }) : null;
@@ -742,7 +766,7 @@ function frame(now) {
   pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
-  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); });
+  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV
@@ -764,7 +788,9 @@ $('btn-cam').addEventListener('click', toggleCam);
 $('btn-mode').addEventListener('click', nextMode);
 $('mode-mouse').addEventListener('click', () => setMode('mouse'));
 $('btn-snd').addEventListener('click', toggleSound);
-$('btn-quality').addEventListener('click', cycleQuality);
+for (const q of ['auto', 'high', 'medium', 'low']) $('q-' + q).addEventListener('click', () => setQualityChoice(q));
+$('btn-home').addEventListener('click', goHome); $('btn-help').addEventListener('click', () => bienvOpen(null)); $('btn-share-res').addEventListener('click', shareResult);
+$('menu-more').addEventListener('toggle', () => { if (game.state === 'menu') store.set('tarpin-reglages-ouverts', $('menu-more').open ? '1' : ''); });
 $('craft-quad').addEventListener('click', () => setCraft('quad'));
 $('craft-car').addEventListener('click', () => setCraft('car'));
 $('btn-dog').addEventListener('click', () => setDogAsleep(!settings.dogAsleep));
@@ -789,6 +815,22 @@ $('level-select').addEventListener('change', (e) => { const v = e.target.value; 
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f && game.state !== 'play') loadScanFile(f); });
 
+/* Accueil: leave the flight (a race, a pause, a result) for the home menu, where the places, the circuits and the challenge are */
+function goHome() {
+  if (clip.on) clipStop(); if (typeof viral !== 'undefined') { viral.daily.active = false; viral.daily.stress = 0; if (viral.daily.ghostMesh) viral.daily.ghostMesh.visible = false; }
+  resetRun(); openMenu('menu'); if (store.get('tarpin-reglages-ouverts') === '1') $('menu-more').open = true;
+}
+/* the time just made, as a message and a link: a circuit of one's own carries its gates, an official course its start */
+async function shareResult() {
+  if (circIsOn()) { circShare(circ.cur); return; }
+  const official = world.city && world.cityId === 'global' && !world.isScan && !isCar(), c = official ? activeOfficialCourse() : null, u = new URL(location.href); u.search = ''; u.hash = '';
+  if (c) u.searchParams.set('lieu', c.id === CORNICHE_TOUR.id ? 'velodrome' : 'vieux-port'); else if (world.city) u.searchParams.set('niveau', world.cityId);
+  const name = c ? c.title : world.city ? $('kicker').textContent.replace(/^Niveau\s*/, '') : 'le bureau', m = medalFor(game.time), url = u.toString();
+  const text = `${fmt(game.time)} sur ${name} en ${isCar() ? 'trottinette' : 'drone'}${m ? ' (' + MEDAL_NAME[m].toLowerCase() + ')' : ''} : à toi de faire mieux sur Tarpin Haut.`;
+  if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) { try { await navigator.share({ title: MARQUE, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(text + ' ' + url); toast('Temps et lien copiés : collez-les à qui vous voulez'); }
+  catch { scanStatus(text + ' ' + url); }
+}
 function start(saved) {
   if (saved && saved.mode) settings.mode = saved.mode;
   if (saved && saved.cam) settings.cam = saved.cam;
@@ -796,6 +838,7 @@ function start(saved) {
   initFx(); buildDrone(); buildDog(); buildRoom(LEVEL_BUREAU);
   const q = store.get('drone-bureau-qualite');
   if (q === 'high' || q === 'medium' || q === 'low') setQuality(q, true); else setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false);
+  if (store.get('tarpin-reglages-ouverts') === '1') $('menu-more').open = true;
   setPlay(settings.play, true); setMode(settings.mode); setDogAsleep(settings.dogAsleep); setCombat(settings.combat); setDelivery(settings.delivery); setCraft(settings.craft); setStreetNames(settings.streetNames); setMini(settings.mini); setAtterr(settings.atterr);
   Promise.all([recentsLoad(), bundledLoad()]).then(restoreLevel);
   requestAnimationFrame(frame);

@@ -4,9 +4,19 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+// the version written by scripts/build-game.mjs (public/version.json): the page carries it, to notice when the site has a newer one
+function readBuildVersion(): { id: string; commit: string; date: string } {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'public/version.json'), 'utf8'));
+    if (v && typeof v.id === 'string') return { id: v.id, commit: String(v.commit || ''), date: String(v.date || '') };
+  } catch { /* not built yet: development */ }
+  return { id: 'dev', commit: '', date: '' };
+}
+
 export default defineConfig(() => {
   return {
     base: './',
+    define: { __TARPIN_BUILD__: JSON.stringify(readBuildVersion()) },
     build: { rollupOptions: { input: { play: path.resolve(__dirname, 'play.html') } } },      // the game; the landing page is public/index.html, copied as it is
     plugins: [
       react(),
