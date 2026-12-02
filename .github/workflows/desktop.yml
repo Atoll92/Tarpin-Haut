@@ -1,0 +1,94 @@
+name: Desktop builds (Steam) — macOS and Windows
+
+# Builds the desktop game (desktop/, Electron) on GitHub's own Mac and Windows machines.
+# Run it by hand (Actions > Desktop builds > Run workflow) or by pushing a tag v1.0.0, v1.0.1…
+# Signing is optional: without the secrets below the builds are unsigned (fine to test, not to sell).
+#   macOS  : CSC_LINK (Developer ID Application .p12, base64), CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
+#   Windows: WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD (Steam does not require a signed .exe; SmartScreen likes it better)
+# The four commercial tracks are left out unless the input « musique » is ticked (see desktop/scripts/prepare-game.mjs).
+
+on:
+  workflow_dispatch:
+    inputs:
+      musique:
+        description: "Inclure les 4 musiques commerciales (seulement avec les licences)"
+        type: boolean
+        default: false
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            name: mac
+          - os: windows-latest
+            name: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the game's dependencies
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+      - name: Install the desktop shell's dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+      - name: Build the game into desktop/game
+        working-directory: desktop
+        env:
+          TARPIN_MUSIQUE: ${{ inputs.musique && '1' || '0' }}
+        run: node scripts/prepare-game.mjs
+
+      - name: Package for macOS (universal: Apple silicon + Intel)
+        if: matrix.name == 'mac'
+        working-directory: desktop
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$CSC_LINK" ]; then export CSC_IDENTITY_AUTO_DISCOVERY=false; echo "::warning::Pas de certificat Apple : build non signée"; fi
+          npx electron-builder --mac --universal --publish never
+          cd release && ditto -c -k --keepParent "mac-universal/Tarpin Haut.app" Tarpin-Haut-mac.zip
+
+      - name: Package for Windows (x64)
+        if: matrix.name == 'windows'
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if [ -z "$CSC_LINK" ]; then unset CSC_LINK CSC_KEY_PASSWORD; fi
+          npx electron-builder --win --x64 --publish never
+          cd release && 7z a -tzip Tarpin-Haut-windows.zip ./win-unpacked/*
+
+      - name: Upload (macOS)
+        if: matrix.name == 'mac'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tarpin-Haut-mac
+          path: |
+            desktop/release/Tarpin-Haut-mac.zip
+            desktop/release/*.dmg
+          compression-level: 0
+      - name: Upload (Windows)
+        if: matrix.name == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tarpin-Haut-windows
+          path: |
+            desktop/release/Tarpin-Haut-windows.zip
+            desktop/release/*-setup.exe
+          compression-level: 0

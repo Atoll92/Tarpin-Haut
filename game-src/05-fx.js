@@ -55,8 +55,11 @@ const LensShader = {
     }`,
 };
 const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, lens: null, quality: 'high', auto: true, drs: 1, acc: 0, frames: 0, k: 0, blur: 0, speed: 0, letter: 0.09, danger: 0, fade: 0 };
-const QUALITY = { high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
-const QUALITY_LABEL = { high: 'haute', medium: 'moyenne', low: 'basse' };
+/* « ultra » exists only in the desktop build (DESKTOP, 01-core.js): native resolution up to 2×, 4× MSAA, ambient occlusion over the city too,
+   and, read elsewhere through fx.quality, a wider and finer sun shadow (cityShadowBox), twice the detail distance (cityRange),
+   more full-size façade pages (updateFacadeLod) and a sharper reflection probe (captureCityEnv). */
+const QUALITY = { ultra: { dpr: 2, samples: 4, ao: true, cityAo: true, shadow: 4096, post: true }, high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
+const QUALITY_LABEL = { ultra: 'ultra', high: 'haute', medium: 'moyenne', low: 'basse' };
 const _fxSz = new THREE.Vector2();
 function initFx() {
   fx.render = new RenderPass(scene, camera);
@@ -64,8 +67,12 @@ function initFx() {
     fx.gtao = new GTAOPass(scene, camera, 256, 256, undefined, { radius: 0.32, distanceExponent: 1.4, thickness: 1.3, scale: 1.15, samples: 12, screenSpaceRadius: false }, { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12 });
     fx.gtao.blendIntensity = 0.95;
     const hidden = [];                                               // light shafts, glass and the like must not cast occlusion
-    fx.gtao._overrideVisibility = function () { this.scene.traverse((o) => { if (o.visible && (o.isPoints || o.isLine || o.userData.noAO || (o.material && o.material.transparent))) { o.visible = false; hidden.push(o); } }); };
+    fx.gtao._overrideVisibility = function () { this.scene.traverse((o) => { if (o.visible && (o.isPoints || o.isLine || o.userData.noAO || (o.material && (o.material.transparent || o.material.depthWrite === false)))) { o.visible = false; hidden.push(o); } }); };
     fx.gtao._restoreVisibility = function () { for (const o of hidden) o.visible = true; hidden.length = 0; };
+    /* the occlusion is multiplied straight onto the frame (no copy, no swap): the frame keeps its own depth for the haze that follows (AtmoPass) */
+    const gtaoRender = fx.gtao.render; fx.gtao.needsSwap = false;
+    fx.gtao.render = function (r, writeBuffer, readBuffer) { const o = this.output; this.output = GTAOPass.OUTPUT.Off; try { gtaoRender.call(this, r, writeBuffer, readBuffer); } finally { this.output = o; }
+      this.blendMaterial.uniforms.intensity.value = this.blendIntensity; this.blendMaterial.uniforms.tDiffuse.value = this.pdRenderTarget.texture; this._renderPass(r, this.blendMaterial, readBuffer); };
   }
   fx.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.28, 0.65, 1.35);
   fx.out = new OutputPass(); fx.lens = new ShaderPass(LensShader);
@@ -89,21 +96,24 @@ function setQuality(q, manual) {
   const Q = QUALITY[q]; fx.quality = q; fx.drs = 1; if (manual !== undefined) fx.auto = !manual;
   renderer.setPixelRatio(IS_SOFTWARE_GL ? 1 : Math.min(window.devicePixelRatio || 1, Q.dpr));
   const sh = lights.sun.shadow;
-  const targetSh = IS_SOFTWARE_GL ? 1024 : (q === 'high' && !world.city ? 4096 : Q.shadow);
+  const targetSh = IS_SOFTWARE_GL ? 1024 : Math.min(renderer.capabilities.maxTextureSize, renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE) || 4096, q === 'high' && !world.city ? 4096 : q === 'ultra' && !world.city ? 4096 : Q.shadow);
   if (sh.mapSize.x !== targetSh) { sh.mapSize.set(targetSh, targetSh); if (sh.map) { sh.map.dispose(); sh.map = null; } }
   if (fx.composer) { fx.composer.dispose(); fx.composer = null; }
   if (Q.post && !IS_SOFTWARE_GL) {
     const sz = renderer.getDrawingBufferSize(_fxSz);
     fx.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(Math.max(2, sz.x), Math.max(2, sz.y), { type: THREE.HalfFloatType, samples: Q.samples, ...(settings.weather ? { depthTexture: new THREE.DepthTexture(Math.max(2, sz.x), Math.max(2, sz.y)) } : {}) }));
-    const passes = [fx.render, amb.pass];
-    if (fx.gtao && Q.ao && !world.city && !world.isScan) passes.push(fx.gtao);
-    passes.push(fx.bloom, fx.out, fx.lens);
+    const passes = [fx.render];
+    if (fx.gtao && Q.ao && (!world.city || Q.cityAo) && !world.isScan) passes.push(fx.gtao);      // occlusion before the haze: the haze must not be darkened by it
+    passes.push(amb.pass, fx.bloom, fx.out, fx.lens);
     for (const p of passes) fx.composer.addPass(p);
   }
+  if (world.city && typeof cityShadowBox === 'function') { setShadowBox(cityShadowBox()); cityRangeApply(); }
   syncFx(); resize(); fx.acc = 0; fx.frames = 0; if (amb.on && world.city) applyAmbiance(false);
   const el = $('btn-quality'); if (el) el.textContent = `Qualité : ${fx.auto ? 'auto (' + QUALITY_LABEL[q] + ')' : QUALITY_LABEL[q]}`;
 }
-function syncFx() { if (fx.gtao) fx.gtao.enabled = !IS_SOFTWARE_GL && QUALITY[fx.quality].ao && !world.isScan && !world.city;
+function syncFx() { const Q = QUALITY[fx.quality];
+  if (fx.gtao) { fx.gtao.enabled = !IS_SOFTWARE_GL && Q.ao && !world.isScan && (!world.city || !!Q.cityAo);
+    const r = world.city ? 0.7 : 0.32; if (fx.gtao._aoR !== r) { fx.gtao._aoR = r; fx.gtao.updateGtaoMaterial({ radius: r, thickness: world.city ? 2.4 : 1.3 }); } }      // over a city a unit is four metres: contact shadows of streets and courtyards, not of a desk
   fx.bloom.strength = world.isScan && !world.city ? 0.16 : world.city ? AMBIANCES[amb.id].bloom * (world.isScan ? 0.7 : 1) : 0.26; }
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
@@ -117,10 +127,11 @@ function resize() {
   if (air.dust) air.dust.material.uniforms.uScale.value = h * renderer.getPixelRatio() / 620;
 }
 window.addEventListener('resize', resize);
+function qualityAuto() { return DESKTOP && !IS_SOFTWARE_GL ? 'ultra' : LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high'; }
 function cycleQuality() {
-  fx.trial = null; fx.hold = false; fx.drs = 1; const order = ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
+  fx.trial = null; fx.hold = false; fx.drs = 1; const order = DESKTOP ? ['auto', 'ultra', 'high', 'medium', 'low'] : ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
   store.set('drone-bureau-qualite', nx);
-  if (nx === 'auto') setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false); else setQuality(nx, true);
+  if (nx === 'auto') setQuality(qualityAuto(), false); else setQuality(nx, true);
 }
 /* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
@@ -143,7 +154,7 @@ function watchFrameRate(rawDt) {
   // Only drop quality tier if DRS is already at minimum and sustained FPS is below 28 (and never thrash back mid-race)
   if (!fx.hold && fx.quality !== 'low' && fx.drs <= 0.73 && avg > 1 / 28) {
     fx.hold = true;
-    setQuality(fx.quality === 'high' ? 'medium' : 'low', false);
+    setQuality(fx.quality === 'ultra' ? 'high' : fx.quality === 'high' ? 'medium' : 'low', false);
     toast('Résolution adaptée pour garder un vol fluide');
   }
 }

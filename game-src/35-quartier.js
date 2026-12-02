@@ -23,7 +23,7 @@ function quartierUi() {
 }
 async function quartierShare() {
   const q = QUARTIERS.find((k) => k[0] === quartier.id); if (!q) return;
-  const u = new URL(location.href); u.search = ''; u.hash = ''; const url = u.toString() + '?lieu=' + q[0], text = `Je vole pour ${q[1]} à Marseille : ${quartierLine()}. Et ton quartier ?`;
+  const u = new URL(SHARE_BASE); u.search = ''; u.hash = ''; const url = u.toString() + '?lieu=' + q[0], text = `Je vole pour ${q[1]} à Marseille : ${quartierLine()}. Et ton quartier ?`;
   if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) { try { await navigator.share({ title: MARQUE, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(text + ' ' + url); toast('Copié : votre quartier, vos chiffres et le lien'); } catch { scanStatus(text + ' ' + url); }
 }

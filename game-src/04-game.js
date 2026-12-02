@@ -765,6 +765,15 @@ $('btn-mode').addEventListener('click', nextMode);
 $('mode-mouse').addEventListener('click', () => setMode('mouse'));
 $('btn-snd').addEventListener('click', toggleSound);
 $('btn-quality').addEventListener('click', cycleQuality);
+/* the desktop build (Electron): window and quit, through the bridge of desktop/preload.cjs */
+if (window.tarpinDesktop) {
+  const D = window.tarpinDesktop, fs = $('btn-fullscreen'), qu = $('btn-quit');
+  const label = async () => { try { fs.textContent = (await D.isFullscreen()) ? 'Fenêtre' : 'Plein écran'; } catch { /* bridge gone */ } };
+  fs.hidden = false; qu.hidden = false; label();
+  fs.addEventListener('click', async () => { await D.toggleFullscreen(); setTimeout(label, 300); });
+  qu.addEventListener('click', () => D.quit());
+  if (D.onSaved) D.onSaved((f) => toast('Enregistré : ' + f));
+}
 $('craft-quad').addEventListener('click', () => setCraft('quad'));
 $('craft-car').addEventListener('click', () => setCraft('car'));
 $('btn-dog').addEventListener('click', () => setDogAsleep(!settings.dogAsleep));
@@ -795,7 +804,7 @@ function start(saved) {
   if (saved && saved.craft) settings.craft = saved.craft;
   initFx(); buildDrone(); buildDog(); buildRoom(LEVEL_BUREAU);
   const q = store.get('drone-bureau-qualite');
-  if (q === 'high' || q === 'medium' || q === 'low') setQuality(q, true); else setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false);
+  if (q === 'high' || q === 'medium' || q === 'low' || (q === 'ultra' && DESKTOP)) setQuality(q, true); else setQuality(qualityAuto(), false);
   setPlay(settings.play, true); setMode(settings.mode); setDogAsleep(settings.dogAsleep); setCombat(settings.combat); setDelivery(settings.delivery); setCraft(settings.craft); setStreetNames(settings.streetNames); setMini(settings.mini); setAtterr(settings.atterr);
   Promise.all([recentsLoad(), bundledLoad()]).then(restoreLevel);
   requestAnimationFrame(frame);

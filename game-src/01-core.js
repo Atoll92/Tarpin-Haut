@@ -10,7 +10,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const SPARK_URL = 'https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@2.4.0/dist/spark.module.min.js';
+const SPARK_URL = new URL('vendor/spark/spark.module.min.js', document.baseURI).href;      // @sparkjsdev/spark 2.4.0 (MIT), served from the repository: the desktop build works offline
 const V3 = THREE.Vector3;
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -21,7 +21,13 @@ const pickOf = (arr) => arr[(Math.random() * arr.length) | 0];
 /* Light build of the city levels, for phones and small machines: the full Marseille BB holds more than two gigabytes of textures and
    meshes, which no mobile browser tab survives. Light: the ground photo at a quarter of its size, the wall photos at half theirs
    (sharper ones only round the drone), flat roofs, a coarser ground mesh. ?lite=1 or ?lite=0 in the address forces it either way. */
+/* The desktop build (Electron, for Steam): the preload script puts `window.tarpinDesktop` on the page; ?desktop=1 fakes it in a browser.
+   No tab memory limit there and a known Chromium: the light build is never chosen by itself, and the « Ultra » quality is offered. */
+const DESKTOP = (() => { try { return !!window.tarpinDesktop || new URLSearchParams(location.search).get('desktop') === '1'; } catch { return false; } })();
+/* what a link given away points at: the page itself on the web; the public site from the desktop build (its own address, app://, opens nothing elsewhere) */
+const SHARE_BASE = (() => { try { return location.protocol === 'app:' || location.protocol === 'file:' ? 'https://atoll92.github.io/Tarpin-Haut/play.html' : location.href; } catch { return 'https://atoll92.github.io/Tarpin-Haut/play.html'; } })();
 const LITE = (() => { try { const q = new URLSearchParams(location.search).get('lite'); if (q === '1') return true; if (q === '0') return false; } catch { /* no address */ }
+  if (DESKTOP) return false;
   const ua = navigator.userAgent || ''; return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua)) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4); })();
 const LITE_SMALL = LITE && navigator.deviceMemory > 0 && navigator.deviceMemory <= 4;                 // the smallest: half as much again
 const G = 9.81, DEG = Math.PI / 180;
@@ -39,6 +45,7 @@ const IS_SOFTWARE_GL = (() => {
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
     gl.getExtension('WEBGL_lose_context')?.loseContext();
+    if (/[?&]gl=force\b/.test(location.search)) return false;            // tests: draw everything even on the software renderer (slow, for stills only)
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch { return false; }
 })();

@@ -1,7 +1,7 @@
 /* ------------------------------------------------------------------ procedural PBR surfaces
    Every library material is painted at load time: colour, height (turned into a normal map)
    and roughness. A level names a material and a tint; for a scan the tint is measured on it. */
-const ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+const ANISO = Math.min(DESKTOP ? 16 : 8, renderer.capabilities.getMaxAnisotropy());          // the desktop build: the most the card gives (grazing views of streets and roofs stay sharp)
 function newCanvas(w, h = w) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 function toTex(c, srgb, repeat = true) {
   const t = new THREE.CanvasTexture(c);

@@ -681,7 +681,7 @@ export default function App() {
 
   const handleCopyChallengeLink = async () => {
     const ch = dailyFinish?.challenge || dailyData?.challenge;
-    const url = new URL(window.location.href);
+    const url = new URL(/^(app|file):$/.test(window.location.protocol) ? 'https://atoll92.github.io/Tarpin-Haut/play.html' : window.location.href);      // the desktop build shares the public site
     url.search = '';
     if (ch) {
       url.searchParams.set('niveau', ch.level);

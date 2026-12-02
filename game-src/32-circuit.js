@@ -270,7 +270,7 @@ function circAim() { if (!circIsOn()) return; const g = circ.cur.gates[0], s = w
 
 /* the address that opens the game on a circuit, with the time to beat: the player's own best on it when there is one */
 function circUrl(c) {
-  const u = new URL(location.href), t = circBest(c); u.search = ''; u.hash = '';
+  const u = new URL(SHARE_BASE), t = circBest(c); u.search = ''; u.hash = '';
   return { url: u.toString() + '?niveau=' + world.cityId + '&circuit=' + circEnc(c) + (t ? '&t=' + t.toFixed(2) : ''), t };
 }
 async function circShare(c) {

@@ -11,7 +11,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const SPARK_URL = 'https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@2.4.0/dist/spark.module.min.js';
+const SPARK_URL = new URL('vendor/spark/spark.module.min.js', document.baseURI).href;      // @sparkjsdev/spark 2.4.0 (MIT), served from the repository: the desktop build works offline
 const V3 = THREE.Vector3;
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -22,7 +22,13 @@ const pickOf = (arr) => arr[(Math.random() * arr.length) | 0];
 /* Light build of the city levels, for phones and small machines: the full Marseille BB holds more than two gigabytes of textures and
    meshes, which no mobile browser tab survives. Light: the ground photo at a quarter of its size, the wall photos at half theirs
    (sharper ones only round the drone), flat roofs, a coarser ground mesh. ?lite=1 or ?lite=0 in the address forces it either way. */
+/* The desktop build (Electron, for Steam): the preload script puts `window.tarpinDesktop` on the page; ?desktop=1 fakes it in a browser.
+   No tab memory limit there and a known Chromium: the light build is never chosen by itself, and the « Ultra » quality is offered. */
+const DESKTOP = (() => { try { return !!window.tarpinDesktop || new URLSearchParams(location.search).get('desktop') === '1'; } catch { return false; } })();
+/* what a link given away points at: the page itself on the web; the public site from the desktop build (its own address, app://, opens nothing elsewhere) */
+const SHARE_BASE = (() => { try { return location.protocol === 'app:' || location.protocol === 'file:' ? 'https://atoll92.github.io/Tarpin-Haut/play.html' : location.href; } catch { return 'https://atoll92.github.io/Tarpin-Haut/play.html'; } })();
 const LITE = (() => { try { const q = new URLSearchParams(location.search).get('lite'); if (q === '1') return true; if (q === '0') return false; } catch { /* no address */ }
+  if (DESKTOP) return false;
   const ua = navigator.userAgent || ''; return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua)) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4); })();
 const LITE_SMALL = LITE && navigator.deviceMemory > 0 && navigator.deviceMemory <= 4;                 // the smallest: half as much again
 const G = 9.81, DEG = Math.PI / 180;
@@ -40,6 +46,7 @@ const IS_SOFTWARE_GL = (() => {
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
     gl.getExtension('WEBGL_lose_context')?.loseContext();
+    if (/[?&]gl=force\b/.test(location.search)) return false;            // tests: draw everything even on the software renderer (slow, for stills only)
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch { return false; }
 })();
@@ -129,7 +136,7 @@ function clearWorld() {
 /* ------------------------------------------------------------------ procedural PBR surfaces
    Every library material is painted at load time: colour, height (turned into a normal map)
    and roughness. A level names a material and a tint; for a scan the tint is measured on it. */
-const ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+const ANISO = Math.min(DESKTOP ? 16 : 8, renderer.capabilities.getMaxAnisotropy());          // the desktop build: the most the card gives (grazing views of streets and roofs stay sharp)
 function newCanvas(w, h = w) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 function toTex(c, srgb, repeat = true) {
   const t = new THREE.CanvasTexture(c);
@@ -1809,8 +1816,11 @@ const LensShader = {
     }`,
 };
 const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, lens: null, quality: 'high', auto: true, drs: 1, acc: 0, frames: 0, k: 0, blur: 0, speed: 0, letter: 0.09, danger: 0, fade: 0 };
-const QUALITY = { high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
-const QUALITY_LABEL = { high: 'haute', medium: 'moyenne', low: 'basse' };
+/* « ultra » exists only in the desktop build (DESKTOP, 01-core.js): native resolution up to 2×, 4× MSAA, ambient occlusion over the city too,
+   and, read elsewhere through fx.quality, a wider and finer sun shadow (cityShadowBox), twice the detail distance (cityRange),
+   more full-size façade pages (updateFacadeLod) and a sharper reflection probe (captureCityEnv). */
+const QUALITY = { ultra: { dpr: 2, samples: 4, ao: true, cityAo: true, shadow: 4096, post: true }, high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
+const QUALITY_LABEL = { ultra: 'ultra', high: 'haute', medium: 'moyenne', low: 'basse' };
 const _fxSz = new THREE.Vector2();
 function initFx() {
   fx.render = new RenderPass(scene, camera);
@@ -1818,8 +1828,12 @@ function initFx() {
     fx.gtao = new GTAOPass(scene, camera, 256, 256, undefined, { radius: 0.32, distanceExponent: 1.4, thickness: 1.3, scale: 1.15, samples: 12, screenSpaceRadius: false }, { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12 });
     fx.gtao.blendIntensity = 0.95;
     const hidden = [];                                               // light shafts, glass and the like must not cast occlusion
-    fx.gtao._overrideVisibility = function () { this.scene.traverse((o) => { if (o.visible && (o.isPoints || o.isLine || o.userData.noAO || (o.material && o.material.transparent))) { o.visible = false; hidden.push(o); } }); };
+    fx.gtao._overrideVisibility = function () { this.scene.traverse((o) => { if (o.visible && (o.isPoints || o.isLine || o.userData.noAO || (o.material && (o.material.transparent || o.material.depthWrite === false)))) { o.visible = false; hidden.push(o); } }); };
     fx.gtao._restoreVisibility = function () { for (const o of hidden) o.visible = true; hidden.length = 0; };
+    /* the occlusion is multiplied straight onto the frame (no copy, no swap): the frame keeps its own depth for the haze that follows (AtmoPass) */
+    const gtaoRender = fx.gtao.render; fx.gtao.needsSwap = false;
+    fx.gtao.render = function (r, writeBuffer, readBuffer) { const o = this.output; this.output = GTAOPass.OUTPUT.Off; try { gtaoRender.call(this, r, writeBuffer, readBuffer); } finally { this.output = o; }
+      this.blendMaterial.uniforms.intensity.value = this.blendIntensity; this.blendMaterial.uniforms.tDiffuse.value = this.pdRenderTarget.texture; this._renderPass(r, this.blendMaterial, readBuffer); };
   }
   fx.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.28, 0.65, 1.35);
   fx.out = new OutputPass(); fx.lens = new ShaderPass(LensShader);
@@ -1843,21 +1857,24 @@ function setQuality(q, manual) {
   const Q = QUALITY[q]; fx.quality = q; fx.drs = 1; if (manual !== undefined) fx.auto = !manual;
   renderer.setPixelRatio(IS_SOFTWARE_GL ? 1 : Math.min(window.devicePixelRatio || 1, Q.dpr));
   const sh = lights.sun.shadow;
-  const targetSh = IS_SOFTWARE_GL ? 1024 : (q === 'high' && !world.city ? 4096 : Q.shadow);
+  const targetSh = IS_SOFTWARE_GL ? 1024 : Math.min(renderer.capabilities.maxTextureSize, renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE) || 4096, q === 'high' && !world.city ? 4096 : q === 'ultra' && !world.city ? 4096 : Q.shadow);
   if (sh.mapSize.x !== targetSh) { sh.mapSize.set(targetSh, targetSh); if (sh.map) { sh.map.dispose(); sh.map = null; } }
   if (fx.composer) { fx.composer.dispose(); fx.composer = null; }
   if (Q.post && !IS_SOFTWARE_GL) {
     const sz = renderer.getDrawingBufferSize(_fxSz);
     fx.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(Math.max(2, sz.x), Math.max(2, sz.y), { type: THREE.HalfFloatType, samples: Q.samples, ...(settings.weather ? { depthTexture: new THREE.DepthTexture(Math.max(2, sz.x), Math.max(2, sz.y)) } : {}) }));
-    const passes = [fx.render, amb.pass];
-    if (fx.gtao && Q.ao && !world.city && !world.isScan) passes.push(fx.gtao);
-    passes.push(fx.bloom, fx.out, fx.lens);
+    const passes = [fx.render];
+    if (fx.gtao && Q.ao && (!world.city || Q.cityAo) && !world.isScan) passes.push(fx.gtao);      // occlusion before the haze: the haze must not be darkened by it
+    passes.push(amb.pass, fx.bloom, fx.out, fx.lens);
     for (const p of passes) fx.composer.addPass(p);
   }
+  if (world.city && typeof cityShadowBox === 'function') { setShadowBox(cityShadowBox()); cityRangeApply(); }
   syncFx(); resize(); fx.acc = 0; fx.frames = 0; if (amb.on && world.city) applyAmbiance(false);
   const el = $('btn-quality'); if (el) el.textContent = `Qualité : ${fx.auto ? 'auto (' + QUALITY_LABEL[q] + ')' : QUALITY_LABEL[q]}`;
 }
-function syncFx() { if (fx.gtao) fx.gtao.enabled = !IS_SOFTWARE_GL && QUALITY[fx.quality].ao && !world.isScan && !world.city;
+function syncFx() { const Q = QUALITY[fx.quality];
+  if (fx.gtao) { fx.gtao.enabled = !IS_SOFTWARE_GL && Q.ao && !world.isScan && (!world.city || !!Q.cityAo);
+    const r = world.city ? 0.7 : 0.32; if (fx.gtao._aoR !== r) { fx.gtao._aoR = r; fx.gtao.updateGtaoMaterial({ radius: r, thickness: world.city ? 2.4 : 1.3 }); } }      // over a city a unit is four metres: contact shadows of streets and courtyards, not of a desk
   fx.bloom.strength = world.isScan && !world.city ? 0.16 : world.city ? AMBIANCES[amb.id].bloom * (world.isScan ? 0.7 : 1) : 0.26; }
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
@@ -1871,10 +1888,11 @@ function resize() {
   if (air.dust) air.dust.material.uniforms.uScale.value = h * renderer.getPixelRatio() / 620;
 }
 window.addEventListener('resize', resize);
+function qualityAuto() { return DESKTOP && !IS_SOFTWARE_GL ? 'ultra' : LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high'; }
 function cycleQuality() {
-  fx.trial = null; fx.hold = false; fx.drs = 1; const order = ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
+  fx.trial = null; fx.hold = false; fx.drs = 1; const order = DESKTOP ? ['auto', 'ultra', 'high', 'medium', 'low'] : ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
   store.set('drone-bureau-qualite', nx);
-  if (nx === 'auto') setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false); else setQuality(nx, true);
+  if (nx === 'auto') setQuality(qualityAuto(), false); else setQuality(nx, true);
 }
 /* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
@@ -1897,7 +1915,7 @@ function watchFrameRate(rawDt) {
   // Only drop quality tier if DRS is already at minimum and sustained FPS is below 28 (and never thrash back mid-race)
   if (!fx.hold && fx.quality !== 'low' && fx.drs <= 0.73 && avg > 1 / 28) {
     fx.hold = true;
-    setQuality(fx.quality === 'high' ? 'medium' : 'low', false);
+    setQuality(fx.quality === 'ultra' ? 'high' : fx.quality === 'high' ? 'medium' : 'low', false);
     toast('Résolution adaptée pour garder un vol fluide');
   }
 }
@@ -2577,8 +2595,9 @@ function updateFacadeLod(dt) {
   for (let i = 0; i < P.pos.length; i++) { const p = P.pos[i]; _lodDist.push([Math.hypot(p[0] - x, p[1] - z) - p[2], i]); }
   _lodDist.sort((a, b) => a[0] - b[0]);
   _lodWant.clear();
-  for (let k = 0; k < 3 && k < _lodDist.length; k++) if (_lodDist[k][0] < 240) _lodWant.add(_lodDist[k][1]);
-  for (const [i, t] of D.photoHi) if (!_lodWant.has(i) && (P.pos[i] ? Math.hypot(P.pos[i][0] - x, P.pos[i][1] - z) - P.pos[i][2] : 1e9) > 300) {     // far again: back to the small copy
+  const U = fx.quality === 'ultra', nHi = U ? 6 : 3, rHi = U ? 520 : 240, rOut = U ? 620 : 300;      // « Ultra »: six full pages within 520 m (some 500 MB of video memory) instead of three within 240
+  for (let k = 0; k < nHi && k < _lodDist.length; k++) if (_lodDist[k][0] < rHi) _lodWant.add(_lodDist[k][1]);
+  for (const [i, t] of D.photoHi) if (!_lodWant.has(i) && (P.pos[i] ? Math.hypot(P.pos[i][0] - x, P.pos[i][1] - z) - P.pos[i][2] : 1e9) > rOut) {     // far again: back to the small copy
     const m = city.photoMesh[i]; if (m && D.photoTex[i]) { m.material.map = m.material.emissiveMap = D.photoTex[i]; } t.dispose(); if (t.image && t.image.close) t.image.close(); D.photoHi.delete(i); }
   if (D.photoBusy) return;
   for (let k = 0; k < _lodDist.length; k++) {
@@ -2760,12 +2779,16 @@ function addTiled(G, geo, mat, cast, recv, T, hg, add = true) {
   geo.dispose(); return out;
 }
 /* Districts far from the drone are drawn from a light copy (flat roof caps, coarse ground): the fine one comes back within `dist`. */
+/* How far the detail of a city reaches: 1, and 2 with « Ultra » (desktop): coarse ground and roofs, trees, lamp posts and parked cars
+   (their models and their boxes) are drawn out to twice the distance. LODs keep their own distance in userData.d0 and follow a change. */
+function cityRange() { return fx.quality === 'ultra' ? 2 : 1; }
+function cityRangeApply() { const k = cityRange(); scene.traverse((o) => { if (o.isLOD && o.userData.d0 && o.levels[1]) o.levels[1].distance = o.userData.d0 * k; }); }
 function addLod(G, fine, coarse, T, hg, dist) {
   const w = 2 * hg / T;
   for (let i = 0; i < T * T; i++) { const a = fine[i], b = coarse[i]; if (!a && !b) continue;
     if (!a || !b) { G.add(a || b); continue; }
     const lod = new THREE.LOD(), cx = -hg + (i % T + 0.5) * w, cz = -hg + (Math.floor(i / T) + 0.5) * w, cy = a.geometry.boundingSphere.center.y;
-    lod.position.set(cx, cy, cz); a.position.set(-cx, -cy, -cz); b.position.set(-cx, -cy, -cz); lod.addLevel(a, 0); lod.addLevel(b, dist + w * 0.71, 0.08); G.add(lod); }
+    lod.position.set(cx, cy, cz); a.position.set(-cx, -cy, -cz); b.position.set(-cx, -cy, -cz); lod.addLevel(a, 0); lod.addLevel(b, (dist + w * 0.71) * cityRange(), 0.08); lod.userData.d0 = dist + w * 0.71; G.add(lod); }
 }
 function buildCity(D, opt = {}) {
   amb.night.length = 0;
@@ -3212,12 +3235,16 @@ function cityBlocked(x, y, z) { const A = city.col.arche; if (A) { const b = arc
 
 /* ---- entering and leaving */
 const OFFICE_SHADOW = { left: -8.5, right: 8.5, top: 5.5, bottom: -5.5, near: 2, far: 60, bias: -0.00025, normalBias: 0.02 };
+/* Over a city the sun's shadow map is a square that follows the craft. « Ultra » (desktop): 4096 texels over 72 units (288 m) instead of
+   2048 over 30 (120 m): shadows of buildings and trees out to 2.4 times as far, texels nearly as fine. Its depth range grows with it.
+   (8192 texels were tried on 2 December 2026: the software renderer of the tests then drew no shadow at all; not kept without a real GPU to check.) */
+function cityShadowBox() { return fx.quality === 'ultra' ? { left: -36, right: 36, top: 36, bottom: -36, near: 10, far: 190, bias: -0.0004, normalBias: 0.03 } : { left: -15, right: 15, top: 15, bottom: -15, near: 20, far: 130, bias: -0.0005, normalBias: 0.035 }; }
 function setShadowBox(o) { const s = lights.sun.shadow, c = s.camera; c.left = o.left; c.right = o.right; c.top = o.top; c.bottom = o.bottom; c.near = o.near; c.far = o.far; c.updateProjectionMatrix(); s.bias = o.bias; s.normalBias = o.normalBias; }
 function citySun(x, y, z) {                                         // the shadow map follows the craft, in steps so its edges do not crawl
-  const q = 0.5, t = lights.sun.target.position; t.set(Math.round(x / q) * q, Math.round(y / q) * q, Math.round(z / q) * q); lights.sun.position.copy(t).addScaledVector(city.toSun, 70);
+  const q = 0.5, t = lights.sun.target.position; t.set(Math.round(x / q) * q, Math.round(y / q) * q, Math.round(z / q) * q); lights.sun.position.copy(t).addScaledVector(city.toSun, fx.quality === 'ultra' ? 100 : 70);
 }
 function captureCityEnv(at) {
-  const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
+  const rt = new THREE.WebGLCubeRenderTarget(fx.quality === 'ultra' ? 512 : 256, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
   if (at) cam.position.copy(at); else { cam.position.copy(world.spawn.pos); cam.position.y += 3; }
   const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible); hide.forEach((o) => { o.visible = false; });
   scene.environment = null; cam.update(renderer, scene);
@@ -3251,7 +3278,7 @@ async function enterCity(which = 'marseille', first = 0) {
   city.group.visible = true; air.group.visible = false; dog.root.visible = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; camera.far = 12000; camera.updateProjectionMatrix();
   lights.windows.forEach((p) => { p.intensity = 0; }); lights.bounce.forEach((p) => { p.intensity = 0; }); lightsOn();
-  setShadowBox({ left: -15, right: 15, top: 15, bottom: -15, near: 20, far: 130, bias: -0.0005, normalBias: 0.035 });
+  setShadowBox(cityShadowBox());
   const builtC = cityCoursesFor(which, D.head, C, city.off.x, city.off.z, !d1);
   world.courses = builtC.courses; world.courseSpawns = builtC.spawns;
   const list = isCar() ? world.courses.ground : world.courses.air, sp0 = isCar() ? builtC.spawns.ground : builtC.spawns.air;
@@ -3266,7 +3293,7 @@ async function enterCity(which = 'marseille', first = 0) {
 const tierClock = { t: 0 };
 function updateTiers(dt) {
   if (!world.city || !city.col || (tierClock.t -= dt) > 0) return; tierClock.t = 0.2;
-  const S = city.col.S, cx = camera.position.x, cz = camera.position.z, cy = camera.position.y;
+  const S = city.col.S / cityRange(), cx = camera.position.x, cz = camera.position.z, cy = camera.position.y;      // with « Ultra » every distance counts for half
   const pass = (T, off) => { if (!T) return; for (const q of T) { const hgt = Math.max(0, cy - off.y) * S, d = Math.hypot(Math.max(0, Math.hypot(q.x + off.x - cx, q.z + off.z - cz) - q.r) * S, hgt * 0.5), was = q.o.visible, m = was ? 30 : 0; q.o.visible = d >= q.min - m && d < q.max + m; } };      // 30 m of slack either way: no flicker on a boundary
   pass(city.tiers, city.off); if (dist.list) for (const d of dist.list) if (d.state) pass(d.state.tiers, d.state.off);
 }
@@ -4223,7 +4250,7 @@ function attachMonde() {
   addCollider(x0 - 4, -60, z0, x0, top + 50, z1, true); addCollider(x1, -60, z0, x1 + 4, top + 50, z1, true); addCollider(x0 - 4, top, z0 - 4, x1 + 4, top + 4, z1 + 4, true);
   // light: the city's sun and sky; the office keeps its photographed light
   camera.far = 12000; camera.updateProjectionMatrix();
-  setShadowBox({ left: -15, right: 15, top: 15, bottom: -15, near: 20, far: 130, bias: -0.0005, normalBias: 0.035 });
+  setShadowBox(cityShadowBox());
 
   // the course: a lap of the office, out of the window, along the street, over the roofs and back in
   const nW = new V3(wn[0], 0, wn[2]).transformDirection(mesh.matrixWorld).setY(0).normalize();
@@ -4522,15 +4549,52 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       obb(M, 0, 0, Wa, Dp, oy + ow / 2, body + 0.7); obb(M, 0, 0, Wa - 1.4, Dp - 1, body + 0.7, H);
       place(g, { ...M, ax: M.ax });
     } else if (M.type === 'cantini') {
-      // Fontaine Cantini: a white marble column carrying a statue, over a pedestal with four groups, in a round basin
-      const k = H / 25, marble = std(0xf0ede4, 0.55), wm = water();
-      cyl(g, 9.6, 9.6, 1.3, 0, -0.6, 0, std(0xd8d2c4), 32); mk(g, new THREE.CircleGeometry(9.1, 32).rotateX(-Math.PI / 2), wm, 0, 0.55, 0);
-      cyl(g, 4.6, 4.3, 2.6 * k, 0, 0, 0, marble, 8); cyl(g, 3.3, 3.0, 3.6 * k, 0, 2.6 * k, 0, marble, 8); cyl(g, 2.2, 1.6, 1.4 * k, 0, 6.2 * k, 0, marble, 8);
-      for (let a = 0; a < 4; a++) { const cx = Math.cos(a * Math.PI / 2 + 0.785) * 3.9, cz = Math.sin(a * Math.PI / 2 + 0.785) * 3.9; cyl(g, 1.2, 0.7, 2.6 * k, cx, 2.4 * k, cz, marble, 7); mk(g, new THREE.SphereGeometry(0.75, 8, 6), marble, cx, 5.5 * k, cz); mk(g, new THREE.SphereGeometry(1.5, 10, 6, 0, 6.2832, 0, 1.5708), marble, cx * 1.55, 0.6, cz * 1.55); }
-      cyl(g, 1.0, 0.85, 10.4 * k, 0, 7.6 * k, 0, marble, 14); box(g, 2.5, 0.9 * k, 2.5, 0, 18 * k, 0, marble); cyl(g, 1.0, 0.45, 4.3 * k, 0, 18.9 * k, 0, marble, 10); mk(g, new THREE.SphereGeometry(0.55, 10, 8), marble, 0, 23.6 * k, 0);
-      const arm = box(g, 0.3, 2.2 * k, 0.3, 0.55, 21.4 * k, 0, marble); arm.rotation.z = -0.5;
-      capsule(M, 0, 0, 0, 0, -0.6, 0.7, 9.6); capsule(M, 0, 0, 0, 0, 0, 2.6 * k, 4.5); capsule(M, 0, 0, 0, 0, 2.6 * k, 6.2 * k, 3.3);
-      capsule(M, 0, 0, 0, 0, 6.2 * k, 7.6 * k, 2.0); capsule(M, 0, 0, 0, 0, 7.6 * k, 18.9 * k, 1.05); capsule(M, 0, 0, 0, 0, 18.9 * k, H, 0.75);
+      // Fontaine Cantini (1911), place Castellane, after Street View (October 2025, looked at): a low round basin inside an iron railing; in it an
+      // octagonal plinth, a massif carrying four sculpted groups (a reclining colossal figure against the stone, a child beside it) over four
+      // great shells that spill into the basin; above, a round pedestal hung with garlands, then a tall white column in three drums parted by
+      // rings, a leafy capital and the standing statue of Marseille on top. Proportions from the photograph, height from the LiDAR (25 m).
+      const k = H / 25, marble = std(0xf2eee5, 0.5), shade = std(0xe2dccf, 0.65), wm = water(), iron = std(0x1f2a24, 0.5, 0.5);
+      const veil = new THREE.MeshStandardMaterial({ color: 0xdff1f4, roughness: 0.15, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+      const lathe = (pts, mat, y, seg = 24) => mk(g, new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(r, h * k)), seg), mat, 0, y, 0);
+      const ring = (r, t, y, mat = marble) => { const m = mk(g, new THREE.TorusGeometry(r, t, 6, 32), mat, 0, y, 0); m.rotation.x = Math.PI / 2; return m; };
+      // the basin, its rim, the railing round it
+      lathe([[0, 0], [9.9, 0], [9.9, 0.75 / k], [9.45, 0.75 / k], [9.45, 0.35 / k], [0, 0.35 / k]], shade, -0.3, 48); mk(g, new THREE.CircleGeometry(9.45, 48).rotateX(-Math.PI / 2), wm, 0, 0.3, 0);
+      { const n = 90, im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 1.05, 0.05), iron, n), m4 = new THREE.Matrix4(); for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; m4.makeTranslation(Math.cos(a) * 12, 0.5, Math.sin(a) * 12); im.setMatrixAt(i, m4); } g.add(im);
+        for (const y of [0.15, 1.0]) ring(12, 0.035, y, iron); }
+      // the plinth and the massif
+      cyl(g, 6.2, 6.0, 0.6, 0, 0, 0, shade, 8); cyl(g, 5.3, 5.1, 0.8, 0, 0.6, 0, marble, 8);
+      lathe([[3.7, 0], [3.5, 0.5], [3.2, 1.2], [3.1, 4.6], [3.4, 5.0], [3.4, 5.3], [2.6, 5.5], [0, 5.5]], marble, 1.4, 8);
+      for (let q = 0; q < 4; q++) {                                                                                         // the four groups, each over its shell
+        const a = q * Math.PI / 2 + Math.PI / 4, ca = Math.cos(a), sa = Math.sin(a), grp = new THREE.Group(); grp.position.set(ca * 2.7, 1.3, sa * 2.7); grp.rotation.y = -a + Math.PI / 2; grp.scale.setScalar(1.5); g.add(grp);
+        const part = (geo, mat, x, y, z, rx = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); m.castShadow = m.receiveShadow = true; grp.add(m); return m; };
+        part(new THREE.BoxGeometry(2.6, 1.1 * k, 1.8), marble, 0, 0.55 * k, 0.5);                                         // the rock the figure lies on
+        part(new THREE.CapsuleGeometry(0.55, 1.6 * k, 4, 8), marble, -0.2, 2.3 * k, 0.55, -0.35, 0.25);                  // the torso, leaning back on the stone
+        part(new THREE.SphereGeometry(0.38, 10, 8), marble, -0.05, 3.6 * k, 0.95);                                         // the head
+        part(new THREE.CapsuleGeometry(0.32, 1.7, 4, 8), marble, 0.35, 1.35 * k, 1.25, 1.35, -0.2);                       // the legs, drawn up
+        part(new THREE.CapsuleGeometry(0.3, 1.5, 4, 8), marble, -0.35, 1.45 * k, 1.35, 1.2, 0.25);
+        part(new THREE.CapsuleGeometry(0.2, 1.3, 4, 6), marble, 0.75, 2.6 * k, 0.75, 0.2, -0.9);                         // an arm on an urn
+        part(new THREE.CylinderGeometry(0.42, 0.3, 0.8, 10), marble, 1.15, 1.6 * k, 0.9);
+        part(new THREE.SphereGeometry(0.85, 10, 6, 0, 6.28, 0, 1.4), shade, -0.1, 2.0 * k, 0.15);                        // the drapery behind
+        part(new THREE.CapsuleGeometry(0.3, 0.6, 4, 8), marble, -1.0, 1.5 * k, 1.2, 0, 0.2); part(new THREE.SphereGeometry(0.25, 8, 6), marble, -1.0, 2.15 * k, 1.25);      // the child
+        const shell = new THREE.Mesh(new THREE.SphereGeometry(1.5, 14, 6, 0, Math.PI, 0, Math.PI / 2), marble); shell.scale.set(1, 0.45, 1); shell.rotation.set(Math.PI, 0, 0); shell.position.set(0, 0.55, 2.35); shell.castShadow = true; grp.add(shell);   // the shell under it
+        for (let f = 0; f < 7; f++) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 1.5), shade); m.position.set(0, 0.6, 2.35); m.rotation.y = (f - 3) * 0.42; m.translateZ(0.72); grp.add(m); }
+        const v = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.75, 1.0, 16, 1, true, -Math.PI / 2, Math.PI), veil); v.position.set(0, 0.05, 2.35); v.rotation.y = Math.PI; grp.add(v);       // its water falling into the basin
+      }
+      // the pedestal with its garlands, the column, the capital, the statue
+      lathe([[2.5, 0], [2.5, 0.35], [2.15, 0.6], [2.05, 2.4], [2.4, 2.65], [2.4, 2.95], [1.6, 3.2], [0, 3.2]], marble, 6.9 * k, 16);
+      for (let q = 0; q < 8; q++) { const a = q * Math.PI / 4, m = mk(g, new THREE.TorusGeometry(0.82, 0.16, 5, 12, Math.PI), shade, Math.cos(a + Math.PI / 8) * 2.1, 6.9 * k + 2.4 * k, Math.sin(a + Math.PI / 8) * 2.1); m.rotation.set(Math.PI, -(a + Math.PI / 8) + Math.PI / 2, 0); }
+      const shaft = []; for (let i = 0; i <= 12; i++) { const t = i / 12; shaft.push([0.98 - 0.12 * t + 0.03 * Math.sin(t * Math.PI), t * 10.2]); }
+      const y0c = 6.9 * k + 3.2 * k; ring(1.15, 0.22, y0c + 0.15); ring(1.05, 0.16, y0c + 0.45);
+      lathe([[0, 0], ...shaft, [0, 10.2]], marble, y0c + 0.5, 28);
+      for (const f of [0.33, 0.66]) { ring(0.98 - 0.12 * f + 0.05, 0.16, y0c + 0.5 + 10.2 * k * f); ring(0.98 - 0.12 * f + 0.02, 0.08, y0c + 0.5 + 10.2 * k * f + 0.3); }
+      const yc = y0c + 0.5 + 10.2 * k; lathe([[0.85, 0], [0.95, 0.4], [1.25, 1.0], [1.4, 1.3], [0, 1.3]], marble, yc, 20);
+      for (let q = 0; q < 8; q++) { const a = q * Math.PI / 4, m = mk(g, new THREE.ConeGeometry(0.22, 0.9 * k, 5), shade, Math.cos(a) * 1.12, yc + 0.75 * k, Math.sin(a) * 1.12); m.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5); }      // acanthus leaves
+      box(g, 2.9, 0.35 * k, 2.9, 0, yc + 1.3 * k, 0, marble); cyl(g, 0.95, 0.85, 0.6 * k, 0, yc + 1.65 * k, 0, marble, 12);
+      const ys = yc + 2.25 * k; lathe([[0.75, 0], [0.62, 0.6], [0.5, 1.5], [0.42, 2.1], [0.3, 2.35], [0, 2.4]], marble, ys, 14);      // the statue: robe to the shoulders
+      mk(g, new THREE.SphereGeometry(0.27, 10, 8), marble, 0, ys + 2.62 * k, 0);
+      const arm = box(g, 0.22, 1.3 * k, 0.22, 0.38, ys + 2.6 * k, 0, marble); arm.rotation.z = -0.45; mk(g, new THREE.SphereGeometry(0.18, 8, 6), marble, 0.65, ys + 3.15 * k, 0);
+      capsule(M, 0, 0, 0, 0, -0.3, 0.75, 9.9); capsule(M, 0, 0, 0, 0, 0, 1.4, 6.2); capsule(M, 0, 0, 0, 0, 1.4, 6.9 * k, 4.6);
+      capsule(M, 0, 0, 0, 0, 6.9 * k, y0c, 2.5); capsule(M, 0, 0, 0, 0, y0c, yc, 1.1); capsule(M, 0, 0, 0, 0, yc, H, 1.45);
       const [bx0, bz0] = world(M, 0, 0);
       g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g);
     } else if (M.type === 'mobiles') {
@@ -5929,7 +5993,8 @@ const DISTRICTS = { global: [{ id: 'global', off: [0, 0], box: [-300, -412.5, 30
   { id: 'global-c1', off: [-531.25, 125], box: [-650, -37.5, -412.5, 287.5], name: 'Catalans · Pharo' }, { id: 'global-c2', off: [-531.25, 450], box: [-650, 287.5, -412.5, 612.5], name: 'Corniche · Vallon des Auffes' },
   { id: 'global-s1', off: [-175, 631.25], box: [-412.5, 412.5, 62.5, 850], name: 'Endoume · Roucas-Blanc · Prophète' }, { id: 'global-s2', off: [-200, 962.5], box: [-412.5, 850, 12.5, 1075], name: 'Plages du Prado · David' }, { id: 'global-s3', off: [225, 962.5], box: [12.5, 850, 437.5, 1075], name: 'Prado 2 · Borély · Cité radieuse' },
   { id: 'global-n1', off: [-175, -575], box: [-412.5, -737.5, 62.5, -412.5], name: 'Arenc · Joliette · tour CMA CGM' }, { id: 'global-c3', off: [-356.25, 306.25], box: [-412.5, 200, -300, 412.5], name: 'Saint-Lambert · Saint-Victor' },
-  { id: 'global-s4', off: [-175, 1200], box: [-412.5, 1075, 62.5, 1325], name: 'Bonneveine · Vieille-Chapelle' }, { id: 'global-s5', off: [-175, 1487.5], box: [-412.5, 1325, 62.5, 1650], name: 'Pointe Rouge' }] };
+  { id: 'global-s4', off: [-175, 1200], box: [-412.5, 1075, 62.5, 1325], name: 'Bonneveine · Vieille-Chapelle' }, { id: 'global-s5', off: [-175, 1487.5], box: [-412.5, 1325, 62.5, 1650], name: 'Pointe Rouge' },
+  { id: 'global-s6', off: [250, 1150], box: [62.5, 1075, 437.5, 1225], name: 'Borély · Sainte-Anne' }] };
 const dist = { list: null, cur: 0, t: 0, near: 600, far: 1700, pending: false };             // far: beyond it a neighbour that is not the first district is let go (built again on the way back)                        // near: metres from a border at which the neighbour is fetched and built
 const CITY_KEYS = ['data', 'built', 'key', 'group', 'col', 'sky', 'photoMesh', 'photoQuads', 'stats', 'cars', 'carGrid', 'furniture', 'kiosque', 'mirror', 'far', 'sea', 'tiers'];
 function cityState() { const s = { toSun: city.toSun.clone(), off: city.off.clone(), night: amb.night.slice(), gulls: amb.gulls, skyMat: amb.sky, street: streetView.ix }; for (const k of CITY_KEYS) s[k] = city[k]; return s; }
@@ -6411,7 +6476,7 @@ const MARQUE = 'Tarpin Haut';                                         // the nam
 const SITE = 'atoll92.github.io/Tarpin-Haut';                    // printed on the photos
 const LIEUX = [                                                      // slug, name, x, z (level axes of « Marseille global », game units)
   ['vieux-port', 'Vieux-Port', -83, 75.8], ['mucem', 'MUCEM · fort Saint-Jean', -331.6, 45.8], ['arenc', 'Arenc · tour CMA CGM', -262, -462], ['pointe-rouge', 'Pointe Rouge', -175, 1490], ['bonne-mere', 'Notre-Dame de la Garde', -140.6, 389], ['velodrome', 'Stade Vélodrome', 337.5, 747.1],
-  ['vallon-des-auffes', 'Vallon des Auffes', -560, 357], ['plages-du-prado', 'Plages du Prado · David', -59.3, 1052], ['cite-radieuse', 'Cité radieuse', 373.8, 1004.6], ['longchamp', 'Palais Longchamp', 299.2, -180.4],
+  ['vallon-des-auffes', 'Vallon des Auffes', -560, 357], ['plages-du-prado', 'Plages du Prado · David', -59.3, 1052], ['cite-radieuse', 'Cité radieuse', 373.8, 1004.6], ['chateau-borely', 'Château Borély', 100, 1110], ['archipel', 'Résidence Archipel · rue Callelongue', 240, 1110], ['longchamp', 'Palais Longchamp', 299.2, -180.4],
   ['panier', 'Le Panier', -230.9, -49], ['la-plaine', 'La Plaine', 151.1, 91], ['cours-julien', 'Cours Julien', 97.2, 123.2], ['saint-charles', 'Gare Saint-Charles', 28.9, -122.2], ['canebiere', 'La Canebière', 6.8, 23.1],
   ['pharo', 'Palais du Pharo', -386, 129.4], ['borely', 'Parc Borély', 98.3, 1035.2], ['catalans', 'Plage des Catalans', -462.6, 215.1], ['castellane', 'Place Castellane', 111.4, 325.8], ['major', 'La Major', -283.2, -32.1],
   ['friche', 'Friche la Belle de Mai', 227.3, -342.2], ['opera', 'Opéra', -46.9, 127.6], ['prefecture', 'Préfecture', 11, 228.7], ['reformes', 'Les Réformés', 138.9, -42.1], ['prophete', 'Plage du Prophète', -312.3, 691.6], ['refuge', 'Place du Refuge', -232.8, -17.4]];
@@ -6446,7 +6511,7 @@ function lienBoot() {
 /* the address that opens the game where the craft is (in flight or paused), or at the chosen start (in the menu) */
 function lienHere() {
   const fly = game.state === 'paused' || game.state === 'play', x = fly ? drone.pos.x : depart.at ? depart.at.x : depart.home.x, z = fly ? drone.pos.z : depart.at ? depart.at.z : depart.home.z;
-  const u = new URL(location.href); u.search = ''; u.hash = ''; u.searchParams.set('niveau', world.cityId); u.searchParams.set('d', x.toFixed(1) + ',' + z.toFixed(1));
+  const u = new URL(SHARE_BASE); u.search = ''; u.hash = ''; u.searchParams.set('niveau', world.cityId); u.searchParams.set('d', x.toFixed(1) + ',' + z.toFixed(1));
   if (settings.weather && AMB_ORDER.includes(amb.id)) u.searchParams.set('ciel', amb.id);
   return { url: u.toString().replace('%2C', ','), where: placeName(x, z) };
 }
@@ -7370,7 +7435,7 @@ function circAim() { if (!circIsOn()) return; const g = circ.cur.gates[0], s = w
 
 /* the address that opens the game on a circuit, with the time to beat: the player's own best on it when there is one */
 function circUrl(c) {
-  const u = new URL(location.href), t = circBest(c); u.search = ''; u.hash = '';
+  const u = new URL(SHARE_BASE), t = circBest(c); u.search = ''; u.hash = '';
   return { url: u.toString() + '?niveau=' + world.cityId + '&circuit=' + circEnc(c) + (t ? '&t=' + t.toFixed(2) : ''), t };
 }
 async function circShare(c) {
@@ -7515,7 +7580,7 @@ function quartierUi() {
 }
 async function quartierShare() {
   const q = QUARTIERS.find((k) => k[0] === quartier.id); if (!q) return;
-  const u = new URL(location.href); u.search = ''; u.hash = ''; const url = u.toString() + '?lieu=' + q[0], text = `Je vole pour ${q[1]} à Marseille : ${quartierLine()}. Et ton quartier ?`;
+  const u = new URL(SHARE_BASE); u.search = ''; u.hash = ''; const url = u.toString() + '?lieu=' + q[0], text = `Je vole pour ${q[1]} à Marseille : ${quartierLine()}. Et ton quartier ?`;
   if (navigator.share && window.matchMedia?.('(pointer: coarse)').matches) { try { await navigator.share({ title: MARQUE, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(text + ' ' + url); toast('Copié : votre quartier, vos chiffres et le lien'); } catch { scanStatus(text + ' ' + url); }
 }
@@ -8324,7 +8389,7 @@ function ecranFrame(dt) { fosdFrame(dt); miniFrame(dt); }
      roof were read on a satellite view (looked at, not copied): from the north end, the stage wall, the gymnasium some 45 m in, the lifts and
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
-const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815] }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] } };
+const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
   for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
@@ -8334,11 +8399,14 @@ function colinExtras(D, G, S, Bs, segs) {
       const ca = Math.cos(th), sa = Math.sin(th); for (const p of R) { const u = p[0] * ca + p[1] * sa, v = -p[0] * sa + p[1] * ca; x0 = Math.min(x0, u); x1 = Math.max(x1, u); z0 = Math.min(z0, v); z1 = Math.max(z1, v); }
       const um = (x0 + x1) / 2, vm = (z0 + z1) / 2, hl = (x1 - x0) / 2 * S, hw = (z1 - z0) / 2 * S, g = towerModel((best.eave - best.base) * S + 1.5, 0.985);      // the model: 36 m over its two bodies (X, set along the long side, as seen from the sea), 30 m deep (Z)
       g.scale.set(Math.max(1, hl * 2.2 / 36) / S, 1 / S, Math.max(1, hw * 2.2 / 30) / S); g.position.set(um * ca - vm * sa, best.base, um * sa + vm * ca); g.rotation.y = -th; G.add(g); farTower.real = true; if (farTower.g) farTower.g.visible = false; } }
-  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) colinRadieuse(G, S, b, segs); }
+  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); if ((D.head.landmarks.open || []).includes(C.radieuse)) colinUnite(G, S, b, segs); } }
   if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinNDMont(G, S, b, segs); }
   if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); }
   if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); }
   if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); }
+  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) colinVictor(G, S, b, segs); }
+  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) colinBorely(G, S, b); }
+  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) colinCallelongue(G, S, b, i); }
   if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
@@ -8629,6 +8697,165 @@ function colinPorteBleue(G, S, y0, segs) {
   const roof = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ color: 0xbdb8ae, roughness: 0.9 })); roof.position.y = y0 + hW; roof.receiveShadow = true; G.add(roof);
   const ca = Math.cos(th), sa = Math.sin(th); let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9; for (const [x, z] of R) { const p = x * ca + z * sa, w = -x * sa + z * ca; a0 = Math.min(a0, p); a1 = Math.max(a1, p); b0 = Math.min(b0, w); b1 = Math.max(b1, w); }
   const pm = (a0 + a1) / 2, wm = (b0 + b1) / 2; segs.push(['obb', pm * ca - wm * sa, pm * sa + wm * ca, y0, y0 + hW + CROWN * u, (a1 - a0) / 2 + 1.6 * u, (b1 - b0) / 2 + 1.6 * u, ca, sa]);
+}
+
+/* ------------------------------------------------------------------ the abbey of Saint-Victor (rive neuve), 2 December 2026
+   The pack holds the church as one block of 10.8 m (building 21337 of the centre); its two square towers are in the LiDAR but not in the
+   block: the tower of Isarn at the west end, some 23 m over the street, and the higher tower of the choir crossing, 25 m (their places and
+   heights read on the pack's own surface model). After Street View (October 2025, from rue Neuve Sainte-Catherine, looked at): bare pale
+   limestone in courses, crenellations all round the roofs, the towers with two tall round-headed openings near their tops and battlements,
+   a few narrow slits, the door at the foot of the west tower. Here: crenellations along the outline, the two towers, an ashlar skin on the
+   block's walls. The towers collide. */
+function colinVictor(G, S, b, segs) {
+  const u = 1 / S, th = 10 * DEG, ca = Math.cos(th), sa = Math.sin(th), R = b.rings[0], n = R.length;
+  const c = newCanvas(512, 512), x = c.getContext('2d'); x.fillStyle = '#b8a582'; x.fillRect(0, 0, 512, 512);           // pale limestone in courses of 40 cm, each block its own shade
+  for (let r = 0; r < 512; r += 20) for (let k = -((r / 20) % 2) * 28; k < 512; k += 56) { const v = Math.random(); x.fillStyle = `rgb(${206 + v * 18 | 0},${190 + v * 16 | 0},${156 + v * 16 | 0})`; x.fillRect(k + 1, r + 1, 55, 19); }
+  for (let i = 0; i < 6000; i++) { const v = 120 + Math.random() * 80 | 0; x.fillStyle = `rgba(${v},${v - 8},${v - 24},0.25)`; x.fillRect(Math.random() * 512, Math.random() * 512, 1.5, 1.5); }
+  const stoneTex = (w, h) => { const t = toTex(c, true, true); t.repeat.set(w / 10, h / 10); t.anisotropy = ANISO; return t; };
+  const stone = new THREE.MeshStandardMaterial({ map: stoneTex(10, 10), roughness: 0.92 }), dark = new THREE.MeshStandardMaterial({ color: 0x1b1714, roughness: 0.9 });
+  const M = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p3 = new V3(), sc = new V3();
+  const merlon = (px, pz, y, yaw, w = 0.9, h = 1.2, d = 0.7) => { p3.set(px, y + h * u / 2, pz); e.set(0, yaw, 0); q.setFromEuler(e); sc.set(w * u, h * u, d * u); m4.compose(p3, q, sc); M.push(m4.clone()); };
+  // the skin of the block's walls and its crenellations
+  for (let i = 0; i < n; i++) {
+    const a = R[i], cc = R[(i + 1) % n], dx = cc[0] - a[0], dz = cc[1] - a[1], len = Math.hypot(dx, dz), lenM = len * S; if (lenM < 1.2) continue;
+    const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + cc[0]) / 2 + nx * 0.6 * u, (a[1] + cc[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
+    const yaw = Math.atan2(nx, nz), hW = b.eave - b.base, mat = new THREE.MeshStandardMaterial({ map: stoneTex(lenM, hW * S), roughness: 0.92 });
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(len, hW), mat); wall.position.set((a[0] + cc[0]) / 2 + nx * 0.06 * u, b.base + hW / 2, (a[1] + cc[1]) / 2 + nz * 0.06 * u); wall.rotation.y = yaw; wall.receiveShadow = true; G.add(wall);
+    const k = Math.max(1, Math.round(lenM / 1.8)); for (let j = 0; j < k; j++) { const t = (j + 0.5) / k; merlon(a[0] + dx * t - nx * 0.3 * u, a[1] + dz * t - nz * 0.3 * u, b.eave, yaw); }
+  }
+  // the two towers: centres in metres of the level (x east, y north), half side, height over the street
+  const g0 = b.base;
+  for (const [mx, my, hs, ht, door] of [[-1052, -854, 5.6, 23.5, true], [-1037, -855.5, 5.8, 25.5, false]]) {
+    const cx = mx * u, cz = -my * u, top = g0 + ht * u, sideMat = (() => { const k2 = newCanvas(256, 1024), y2 = k2.getContext('2d'); y2.drawImage(c, 0, 0, 256, 512); y2.drawImage(c, 0, 512, 256, 512);
+      const ppm = 1024 / ht, win = (x0, w, y0, h) => { y2.fillStyle = '#1b1714'; y2.beginPath(); y2.moveTo(x0, 1024 - y0 * ppm); y2.lineTo(x0, 1024 - (y0 + h - w / 2) * ppm); y2.arc(x0 + w / 2 * 256 / (hs * 2), 1024 - (y0 + h - w / 2) * ppm, w / 2 * 256 / (hs * 2), Math.PI, 0); y2.lineTo(x0 + w * 256 / (hs * 2), 1024 - y0 * ppm); y2.fill(); };
+      for (const f of [0.32, 0.58]) win(256 * f - 14, 1.3, ht - 6.2, 3.4);                                           // the two openings near the top
+      y2.fillStyle = '#2a241f'; y2.fillRect(126, 1024 - (ht * 0.55) * ppm, 5, 1.6 * ppm); y2.fillRect(126, 1024 - (ht * 0.32) * ppm, 5, 1.6 * ppm);       // slits
+      if (door) win(128 - 18, 2.6, 0, 4.4);
+      return new THREE.MeshStandardMaterial({ map: toTex(k2, true, false), roughness: 0.92 }); })();
+    const t = new THREE.Mesh(new THREE.BoxGeometry(hs * 2 * u, ht * u, hs * 2 * u), [sideMat, sideMat, stone, stone, sideMat, sideMat]); t.position.set(cx, g0 + ht * u / 2, cz); t.rotation.y = th; t.castShadow = t.receiveShadow = true; G.add(t);
+    const k = Math.round(hs * 2 / 1.6); for (let s2 = 0; s2 < 4; s2++) { const yaw = th + s2 * Math.PI / 2, fx = Math.cos(yaw), fz = -Math.sin(yaw), ox = -fz, oz = fx;              // battlements on all four sides
+      for (let j = 0; j < k; j++) { const tt = ((j + 0.5) / k - 0.5) * hs * 2; merlon(cx + (fx * (hs - 0.35) + ox * tt) * u, cz + (fz * (hs - 0.35) + oz * tt) * u, top, yaw + Math.PI / 2, 0.85, 1.3, 0.7); } }
+    segs.push(['obb', cx, cz, g0, top + 1.3 * u, hs * u, hs * u, ca, -sa]);
+  }
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), stone, M.length); M.forEach((m, k) => im.setMatrixAt(k, m)); im.castShadow = true; im.receiveShadow = true; G.add(im);
+}
+
+/* ------------------------------------------------------------------ the Unité d'habitation (Le Corbusier, boulevard Michelet), 2 December 2026
+   The pack held it as a block of 55 m down to the ground; it is opened there (landmarks.open of global-s3) and stands again here: the
+   building raised on its pilotis (the tapered pairs of béton brut under each long side, some 8.4 m apart), the thick slab of the « sol
+   artificiel » they carry, then seventeen levels. On the long fronts and the south end the grid of loggias: a deep concrete frame a bay
+   wide and a storey high, a parapet, the glazing at the back and the side walls of each loggia painted (red, yellow, green, blue, white,
+   as Le Corbusier's polychromy has them); across levels 7 and 8 the « rue commerçante » behind a screen of tall thin fins. The north end
+   is blind board-marked concrete. Two skins on each front, the frame a metre and a half before the glazing; the roof is colinRadieuse's.
+   One can fly between the pilotis: the body and each pair collide. */
+function colinUnite(G, S, b, segs) {
+  const R = b.rings[0]; let best = 0, th = 0; for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length], d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d > best) { best = d; th = Math.atan2(q[1] - p[1], q[0] - p[0]); } }
+  if (Math.sin(th) > 0) th += Math.PI;                                                                                  // +X along the building, towards the north (as colinRadieuse)
+  const ca = Math.cos(th), sa = Math.sin(th); let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9; for (const p of R) { const uu = p[0] * ca + p[1] * sa, vv = -p[0] * sa + p[1] * ca; u0 = Math.min(u0, uu); u1 = Math.max(u1, uu); v0 = Math.min(v0, vv); v1 = Math.max(v1, vv); }
+  const um = (u0 + u1) / 2, vm = (v0 + v1) / 2, cx = um * ca - vm * sa, cz = um * sa + vm * ca, L = (u1 - u0) / 2 * S, W = (v1 - v0) / 2 * S, HT = (b.eave - b.base) * S;
+  const g = new THREE.Group(), rnd = (k) => { const v = Math.sin(k * 91.7 + 3.1) * 43758.5453; return v - Math.floor(v); };
+  const bc = newCanvas(512, 512), bx = bc.getContext('2d'); bx.fillStyle = '#9c968b'; bx.fillRect(0, 0, 512, 512);         // béton brut: boards 15 cm high, each its own grey
+  for (let r = 0; r < 512; r += 8) { const v = rnd(r) * 22; bx.fillStyle = `rgba(${130 + v | 0},${125 + v | 0},${116 + v | 0},0.6)`; bx.fillRect(0, r, 512, 7); }
+  for (let i = 0; i < 4000; i++) { const v = 90 + Math.random() * 70 | 0; bx.fillStyle = `rgba(${v},${v},${v - 6},0.3)`; bx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2); }
+  const brut = (w, h) => { const t = toTex(bc, true, true); t.repeat.set(w / 8, h / 8); t.anisotropy = ANISO; return new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 }); };
+  const PIL = 7.6, SLAB = 1.9, Y0 = PIL + SLAB, FL = 17, fh = (HT - Y0) / FL, BAY = 3.66;
+  const box = (w, h, d, x, y, z, m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y + h / 2, z); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
+  const solid = (x, z, hx, hz, y0, y1) => { const wx = cx + (x * ca - z * sa) / S, wz = cz + (x * sa + z * ca) / S; segs.push(['obb', wx, wz, b.base + y0 / S, b.base + y1 / S, hx / S, hz / S, ca, sa]); };
+  // the pilotis: a pair under each frame, tapered, wider at the top
+  const pg = new THREE.CylinderGeometry(1, 1, 1, 4, 1); pg.rotateY(Math.PI / 4); { const p = pg.attributes.position; for (let i = 0; i < p.count; i++) { const top = p.getY(i) > 0; p.setX(i, p.getX(i) * (top ? 1.45 : 0.85) * Math.SQRT2 / 2); p.setZ(i, p.getZ(i) * (top ? 2.6 : 1.2) * Math.SQRT2 / 2); } pg.computeVertexNormals(); }
+  const pm = brut(3, 8), np = Math.round(L * 2 / 8.4);
+  for (let i = 0; i <= np; i++) { const x = -L + 2.5 + (L * 2 - 5) * i / np; for (const z of [-W + 3.2, W - 3.2]) { const o = new THREE.Mesh(pg, pm); o.scale.set(1, PIL, 1); o.position.set(x, PIL / 2, z); o.castShadow = o.receiveShadow = true; g.add(o); solid(x, z, 1.0, 1.6, 0, PIL); } }
+  box(L * 2 - 1, SLAB, W * 2 - 2.5, 0, PIL, 0, brut(L * 2, 2));                                                         // the sol artificiel
+  box(L * 2 - 2.9, HT - Y0, W * 2 - 2.9, 0, Y0, 0, new THREE.MeshStandardMaterial({ color: 0x2b2f33, roughness: 0.6 }));   // the core behind the loggias
+  solid(0, 0, L, W, PIL, HT);
+  // the fronts: x along the front (m), facing out; 'end' is the north gable
+  const COL = ['#b8322a', '#e2b21e', '#3f8a4a', '#2f68ad', '#ece8df', '#d8661f', '#ece8df', '#7a2f2a'];
+  const finMat = brut(1.5, HT - Y0);
+  const front = (len, ox, oz, yaw, kind) => {
+    const ppm = 8, Wp = Math.round(len * ppm), Hp = Math.round((HT - Y0) * ppm), cols = Math.max(1, Math.round(len / BAY)), bw = Wp / cols, rh = Hp / FL;
+    if (kind === 'end') { const m = new THREE.Mesh(new THREE.PlaneGeometry(len, HT - Y0), brut(len, HT - Y0)); m.position.set(ox, Y0 + (HT - Y0) / 2, oz); m.rotation.y = yaw; m.receiveShadow = true; g.add(m); return; }
+    const ba = newCanvas(Wp, Hp), q = ba.getContext('2d'), em = newCanvas(Wp, Hp), y = em.getContext('2d'), fa = newCanvas(Wp, Hp), f = fa.getContext('2d');
+    q.fillStyle = '#25292c'; q.fillRect(0, 0, Wp, Hp); y.fillStyle = '#000'; y.fillRect(0, 0, Wp, Hp); f.fillStyle = '#a8a397'; f.fillRect(0, 0, Wp, Hp); f.globalCompositeOperation = 'destination-out';
+    for (let r = 0; r < FL; r++) { const y0 = Hp - (r + 1) * rh, rue = r === 6 || r === 7;
+      for (let k = 0; k < cols; k++) { const x0 = k * bw, id = r * 131 + k * 7 + ox * 3, c = COL[Math.floor(rnd(id) * COL.length)];
+        q.fillStyle = c; q.fillRect(x0, y0, bw * 0.16, rh); q.fillRect(x0 + bw * 0.84, y0, bw * 0.16, rh);                  // the painted side walls of the loggia
+        q.fillStyle = '#3d4b55'; q.fillRect(x0 + bw * 0.2, y0 + rh * 0.08, bw * 0.6, rh * 0.84); q.fillStyle = '#d9d4c8'; q.fillRect(x0 + bw * 0.5 - 1, y0, 2, rh); q.fillRect(x0 + bw * 0.2, y0 + rh * 0.45, bw * 0.6, 2);
+        if (rnd(id + 0.4) < 0.4) { y.fillStyle = `rgba(255,${220 + rnd(id + 0.7) * 30 | 0},${170 + rnd(id + 0.9) * 60 | 0},${0.5 + rnd(id + 0.2) * 0.5})`; y.fillRect(x0 + bw * 0.2, y0 + rh * 0.1, bw * 0.6, rh * 0.8); }
+        if (rue) { for (let s = 0; s < 7; s++) f.fillRect(x0 + bw * (0.06 + s * 0.135), y0 + rh * 0.04, bw * 0.09, rh * 0.96); continue; }          // the shopping street: tall thin fins
+        f.fillRect(x0 + bw * 0.07, y0 + rh * 0.09, bw * 0.86, rh * 0.5);                                                    // the opening of the loggia above its parapet
+        f.fillRect(x0 + bw * 0.2, y0 + rh * 0.66, bw * 0.6, rh * 0.07); }                                                   // a slot in the parapet
+    }
+    const glass = new THREE.MeshStandardMaterial({ map: toTex(ba, true, false), roughness: 0.4, metalness: 0.2, emissive: 0xffffff, emissiveMap: toTex(em, true, false), emissiveIntensity: 0 }); amb.night.push({ mat: glass, key: 'emissiveIntensity', day: 0, night: 0.9 });
+    const frame = new THREE.MeshStandardMaterial({ map: toTex(fa, true, false), roughness: 0.92, alphaTest: 0.5, side: THREE.DoubleSide });
+    const nx = Math.sin(yaw), nz = Math.cos(yaw);
+    for (const [mat, off] of [[glass, -1.2], [frame, 0.3]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(len, HT - Y0), mat); m.position.set(ox + nx * off, Y0 + (HT - Y0) / 2, oz + nz * off); m.rotation.y = yaw; m.castShadow = mat === frame; m.receiveShadow = true; g.add(m); }
+    for (let k = 0; k <= cols; k++) { const t = -len / 2 + len * k / cols; box(0.28, HT - Y0, 1.5, ox + Math.cos(yaw) * t - nx * 0.45, Y0, oz - Math.sin(yaw) * t - nz * 0.45, finMat).rotation.y = yaw; }     // the fins between bays, in depth
+  };
+  front(L * 2, 0, W, 0, 'long'); front(L * 2, 0, -W, Math.PI, 'long'); front(W * 2, -L, 0, -Math.PI / 2, 'long'); front(W * 2, L, 0, Math.PI / 2, 'end');
+  g.scale.setScalar(1 / S); g.position.set(cx, b.base, cz); g.rotation.y = -th; G.add(g);
+}
+
+/* ------------------------------------------------------------------ the château Borély (parc Borély), 2 December 2026
+   Building 478 of global-s6 (the district made that evening). After the pictures of Wikimedia Commons (looked at): a long Louis XVI
+   bastide of pale golden stone, three levels (tall windows below, tall windows above, low square ones under the cornice), quoins of a
+   lighter stone at the corners, a balustrade along the roof, and on the middle of each long front a pediment over three bays. Here: a
+   skin of that front on every wall of the outline (bays of 3.6 m), the balustrade, the two pediments; the block collides as before. */
+function colinBorely(G, S, b) {
+  const u = 1 / S, R = b.rings[0], n = R.length, hW = b.eave - b.base, hM = hW * S, th = 26 * DEG, ca = Math.cos(th), sa = Math.sin(th);
+  const stone = new THREE.MeshStandardMaterial({ color: 0xe2cfa3, roughness: 0.85 }), M = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p3 = new V3(), sc = new V3();
+  const put = (px, pz, y, yaw, w, h, d) => { p3.set(px, y, pz); e.set(0, yaw, 0); q.setFromEuler(e); sc.set(w, h, d); m4.compose(p3, q, sc); M.push(m4.clone()); };
+  for (let i = 0; i < n; i++) {
+    const a = R[i], c = R[(i + 1) % n], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz), lenM = len * S; if (lenM < 1) continue;
+    const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
+    const yaw = Math.atan2(nx, nz), ppm = 10, W = Math.max(8, Math.round(lenM * ppm)), H = Math.round(hM * ppm), cv = newCanvas(W, H), g = cv.getContext('2d');
+    g.fillStyle = '#dcc495'; g.fillRect(0, 0, W, H); for (let r = 0; r < H; r += 4) { g.fillStyle = `rgba(150,120,70,${0.05 + Math.random() * 0.06})`; g.fillRect(0, r, W, 1); }          // courses
+    g.fillStyle = '#efe2c2'; g.fillRect(0, 0, 0.6 * ppm, H); g.fillRect(W - 0.6 * ppm, 0, 0.6 * ppm, H);                                               // quoins
+    g.fillStyle = '#ead9b2'; g.fillRect(0, 0, W, 0.7 * ppm); g.fillRect(0, H - 0.5 * ppm, W, 0.5 * ppm); g.fillRect(0, H * 0.62, W, 0.25 * ppm);       // cornice, plinth, string course
+    const cols = Math.floor(lenM / 3.6);
+    if (cols >= 1) for (let k = 0; k < cols; k++) { const cx = (k + 0.5) * W / cols;
+      for (const [y0, wh, ww, arch] of [[0.9, 3.4, 1.4, true], [hM * 0.38 + 0.3, 3.0, 1.3, false], [hM * 0.7 + 0.4, 1.5, 1.1, false]]) {
+        const x0 = cx - ww * ppm / 2, yb = H - y0 * ppm, yt = yb - wh * ppm; g.fillStyle = '#f2e8cf'; g.fillRect(x0 - 3, yt - 4, ww * ppm + 6, wh * ppm + 7);       // the frame
+        g.fillStyle = '#4b4f4f'; g.fillRect(x0, yt, ww * ppm, wh * ppm); g.fillStyle = '#d9d4c4'; g.fillRect(cx - 1, yt, 2, wh * ppm); for (let t = 1; t < 4; t++) g.fillRect(x0, yt + t * wh * ppm / 4, ww * ppm, 1);
+        if (arch) { g.fillStyle = '#f2e8cf'; g.beginPath(); g.arc(cx, yt, ww * ppm / 2 + 3, Math.PI, 0); g.fill(); g.fillStyle = '#4b4f4f'; g.beginPath(); g.arc(cx, yt, ww * ppm / 2, Math.PI, 0); g.fill(); } } }
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(len, hW), new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.85 })); m.position.set((a[0] + c[0]) / 2 + nx * 0.05 * u, b.base + hW / 2, (a[1] + c[1]) / 2 + nz * 0.05 * u); m.rotation.y = yaw; m.receiveShadow = true; G.add(m);
+    const k2 = Math.max(1, Math.round(lenM / 0.45)); for (let j = 0; j < k2; j++) { const t = (j + 0.5) / k2; put(a[0] + dx * t - nx * 0.25 * u, a[1] + dz * t - nz * 0.25 * u, b.eave + 0.45 * u, yaw, 0.18 * u, 0.9 * u, 0.18 * u); }      // balusters
+    put((a[0] + c[0]) / 2 - nx * 0.25 * u, (a[1] + c[1]) / 2 - nz * 0.25 * u, b.eave + 0.95 * u, yaw, len, 0.15 * u, 0.4 * u);                          // the rail
+  }
+  // the two pediments, on the middle of the long fronts
+  let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9; for (const p of R) { const uu = p[0] * ca - p[1] * sa, vv = p[0] * sa + p[1] * ca; u0 = Math.min(u0, uu); u1 = Math.max(u1, uu); v0 = Math.min(v0, vv); v1 = Math.max(v1, vv); }
+  const um = (u0 + u1) / 2, sh = new THREE.Shape(); sh.moveTo(-5.6 * u, 0); sh.lineTo(5.6 * u, 0); sh.lineTo(0, 2.6 * u); sh.closePath();
+  for (const [vv, f] of [[v0, -1], [v1, 1]]) { const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.8 * u, bevelEnabled: false }), pm = new THREE.Mesh(geo, stone);
+    const x = um * ca + vv * sa, z = -um * sa + vv * ca; const o = f > 0 ? -0.5 : -0.3; pm.position.set(x + o * sa * u, b.eave, z + o * ca * u); pm.rotation.y = th; pm.castShadow = true; G.add(pm); }
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), stone, M.length); M.forEach((m, k) => im.setMatrixAt(k, m)); im.castShadow = true; G.add(im);
+}
+
+/* ------------------------------------------------------------------ the residence Archipel, 44 rue Callelongue (Sainte-Anne), 2 December 2026
+   Two curved blocks of six levels behind the gate of number 44 (buildings 55 and 56 of global-s6). After Street View (October 2025,
+   from rue Callelongue, looked at): white everywhere, each level a continuous balcony slab that runs round the rounded outline, thin
+   white posts between them, the flats glazed behind. Here: a glass skin on the walls, and on each level a white slab ring with its edge
+   band following the outline 1.6 m out, posts every 2.4 m; nothing of it collides but the block itself. */
+function colinCallelongue(G, S, b, seed) {
+  const u = 1 / S, R0 = b.rings[0], n = R0.length, hW = b.eave - b.base, hM = hW * S, FL = Math.max(3, Math.round(hM / 2.9)), fh = hM / FL;
+  let area = 0; for (let i = 0; i < n; i++) { const a = R0[i], c = R0[(i + 1) % n]; area += a[0] * c[1] - c[0] * a[1]; }
+  const sgn = area > 0 ? 1 : -1, off = (d) => R0.map((p, i) => { const a = R0[(i + n - 1) % n], c = R0[(i + 1) % n];               // the outline moved d metres outwards (mitred, clamped)
+    let n1x = (p[1] - a[1]), n1z = -(p[0] - a[0]), n2x = (c[1] - p[1]), n2z = -(c[0] - p[0]); const l1 = Math.hypot(n1x, n1z) || 1, l2 = Math.hypot(n2x, n2z) || 1; n1x /= l1; n1z /= l1; n2x /= l2; n2z /= l2;
+    let mx = n1x + n2x, mz = n1z + n2z; const ml = Math.hypot(mx, mz) || 1; mx /= ml; mz /= ml; const k = Math.min(2.5, 1 / Math.max(0.4, mx * n1x + mz * n1z)); return [p[0] + sgn * mx * d * k * u, p[1] + sgn * mz * d * k * u]; });
+  const Ro = off(1.6), white = new THREE.MeshStandardMaterial({ color: 0xf6f5f1, roughness: 0.6 }), slabG = new THREE.Shape(Ro.map(([x, z]) => new THREE.Vector2(x, -z))); slabG.holes.push(new THREE.Path(R0.map(([x, z]) => new THREE.Vector2(x, -z))));
+  const sg = new THREE.ShapeGeometry(slabG); sg.rotateX(-Math.PI / 2);
+  const cv = newCanvas(64, 128), g = cv.getContext('2d'); g.fillStyle = '#4a5a66'; g.fillRect(0, 0, 64, 128); g.fillStyle = '#eceae4'; g.fillRect(0, 0, 3, 128); g.fillRect(0, 120, 64, 8); g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(6, 4, 24, 110);
+  const gt = toTex(cv, true, true), glass = new THREE.MeshStandardMaterial({ map: gt, roughness: 0.2, metalness: 0.35 });
+  for (let i = 0; i < n; i++) { const a = R0[i], c = R0[(i + 1) % n], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz); if (len * S < 0.5) continue;
+    let nx = dz / len, nz = -dx / len; if (colinInside(R0, (a[0] + c[0]) / 2 + nx * 0.4 * u, (a[1] + c[1]) / 2 + nz * 0.4 * u)) { nx = -nx; nz = -nz; }
+    const t = gt.clone(); t.needsUpdate = true; t.repeat.set(len * S / 1.6, FL); const m = new THREE.Mesh(new THREE.PlaneGeometry(len, hW), new THREE.MeshStandardMaterial({ map: t, roughness: 0.2, metalness: 0.35 }));
+    m.position.set((a[0] + c[0]) / 2 + nx * 0.05 * u, b.base + hW / 2, (a[1] + c[1]) / 2 + nz * 0.05 * u); m.rotation.y = Math.atan2(nx, nz); G.add(m); }
+  const P = [], m4 = new THREE.Matrix4();
+  for (let f = 1; f <= FL; f++) { const y = b.base + f * fh * u - 0.25 * u;
+    const sl = new THREE.Mesh(sg, white); sl.position.y = y; sl.castShadow = sl.receiveShadow = true; G.add(sl);
+    const pts = Ro.map(([x, z]) => new V3(x, 0, z)); pts.push(pts[0].clone()); const shape = []; for (const p of pts) shape.push(p);
+    for (let i = 0; i < Ro.length; i++) { const a = Ro[i], c = Ro[(i + 1) % Ro.length], len = Math.hypot(c[0] - a[0], c[1] - a[1]); if (len < 1e-4) continue;
+      const band = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.5 * u), white); band.position.set((a[0] + c[0]) / 2, y - 0.1 * u, (a[1] + c[1]) / 2); band.rotation.y = Math.atan2(-(c[1] - a[1]), c[0] - a[0]); band.material.side = THREE.DoubleSide; G.add(band);
+      if (f < FL + 1) { const k = Math.max(1, Math.round(len * S / 2.4)); for (let j = 0; j < k; j++) { const t = j / k; m4.makeTranslation(a[0] + (c[0] - a[0]) * t, y - fh * u / 2, a[1] + (c[1] - a[1]) * t); P.push(m4.clone()); } } } }
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12 * u, fh * u, 0.12 * u), white, P.length); P.forEach((m, k) => im.setMatrixAt(k, m)); im.castShadow = true; G.add(im);
 }
 
 /* === 41-ia.js === */
@@ -10701,6 +10928,15 @@ $('btn-mode').addEventListener('click', nextMode);
 $('mode-mouse').addEventListener('click', () => setMode('mouse'));
 $('btn-snd').addEventListener('click', toggleSound);
 $('btn-quality').addEventListener('click', cycleQuality);
+/* the desktop build (Electron): window and quit, through the bridge of desktop/preload.cjs */
+if (window.tarpinDesktop) {
+  const D = window.tarpinDesktop, fs = $('btn-fullscreen'), qu = $('btn-quit');
+  const label = async () => { try { fs.textContent = (await D.isFullscreen()) ? 'Fenêtre' : 'Plein écran'; } catch { /* bridge gone */ } };
+  fs.hidden = false; qu.hidden = false; label();
+  fs.addEventListener('click', async () => { await D.toggleFullscreen(); setTimeout(label, 300); });
+  qu.addEventListener('click', () => D.quit());
+  if (D.onSaved) D.onSaved((f) => toast('Enregistré : ' + f));
+}
 $('craft-quad').addEventListener('click', () => setCraft('quad'));
 $('craft-car').addEventListener('click', () => setCraft('car'));
 $('btn-dog').addEventListener('click', () => setDogAsleep(!settings.dogAsleep));
@@ -10731,7 +10967,7 @@ function start(saved) {
   if (saved && saved.craft) settings.craft = saved.craft;
   initFx(); buildDrone(); buildDog(); buildRoom(LEVEL_BUREAU);
   const q = store.get('drone-bureau-qualite');
-  if (q === 'high' || q === 'medium' || q === 'low') setQuality(q, true); else setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false);
+  if (q === 'high' || q === 'medium' || q === 'low' || (q === 'ultra' && DESKTOP)) setQuality(q, true); else setQuality(qualityAuto(), false);
   setPlay(settings.play, true); setMode(settings.mode); setDogAsleep(settings.dogAsleep); setCombat(settings.combat); setDelivery(settings.delivery); setCraft(settings.craft); setStreetNames(settings.streetNames); setMini(settings.mini); setAtterr(settings.atterr);
   Promise.all([recentsLoad(), bundledLoad()]).then(restoreLevel);
   requestAnimationFrame(frame);

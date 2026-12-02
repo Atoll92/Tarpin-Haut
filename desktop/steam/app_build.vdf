@@ -1,0 +1,13 @@
+"AppBuild"
+{
+	"AppID"	"APP_ID"
+	"Desc"	"Tarpin Haut BUILD_DESC"
+	"ContentRoot"	"../release/"
+	"BuildOutput"	"./output/"
+	"SetLive"	""
+	"Depots"
+	{
+		"DEPOT_WIN"	"depot_windows.vdf"
+		"DEPOT_MAC"	"depot_mac.vdf"
+	}
+}

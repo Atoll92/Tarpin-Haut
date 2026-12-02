@@ -109,7 +109,7 @@ function attachMonde() {
   addCollider(x0 - 4, -60, z0, x0, top + 50, z1, true); addCollider(x1, -60, z0, x1 + 4, top + 50, z1, true); addCollider(x0 - 4, top, z0 - 4, x1 + 4, top + 4, z1 + 4, true);
   // light: the city's sun and sky; the office keeps its photographed light
   camera.far = 12000; camera.updateProjectionMatrix();
-  setShadowBox({ left: -15, right: 15, top: 15, bottom: -15, near: 20, far: 130, bias: -0.0005, normalBias: 0.035 });
+  setShadowBox(cityShadowBox());
 
   // the course: a lap of the office, out of the window, along the street, over the roofs and back in
   const nW = new V3(wn[0], 0, wn[2]).transformDirection(mesh.matrixWorld).setY(0).normalize();

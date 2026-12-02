@@ -265,8 +265,9 @@ function updateFacadeLod(dt) {
   for (let i = 0; i < P.pos.length; i++) { const p = P.pos[i]; _lodDist.push([Math.hypot(p[0] - x, p[1] - z) - p[2], i]); }
   _lodDist.sort((a, b) => a[0] - b[0]);
   _lodWant.clear();
-  for (let k = 0; k < 3 && k < _lodDist.length; k++) if (_lodDist[k][0] < 240) _lodWant.add(_lodDist[k][1]);
-  for (const [i, t] of D.photoHi) if (!_lodWant.has(i) && (P.pos[i] ? Math.hypot(P.pos[i][0] - x, P.pos[i][1] - z) - P.pos[i][2] : 1e9) > 300) {     // far again: back to the small copy
+  const U = fx.quality === 'ultra', nHi = U ? 6 : 3, rHi = U ? 520 : 240, rOut = U ? 620 : 300;      // « Ultra »: six full pages within 520 m (some 500 MB of video memory) instead of three within 240
+  for (let k = 0; k < nHi && k < _lodDist.length; k++) if (_lodDist[k][0] < rHi) _lodWant.add(_lodDist[k][1]);
+  for (const [i, t] of D.photoHi) if (!_lodWant.has(i) && (P.pos[i] ? Math.hypot(P.pos[i][0] - x, P.pos[i][1] - z) - P.pos[i][2] : 1e9) > rOut) {     // far again: back to the small copy
     const m = city.photoMesh[i]; if (m && D.photoTex[i]) { m.material.map = m.material.emissiveMap = D.photoTex[i]; } t.dispose(); if (t.image && t.image.close) t.image.close(); D.photoHi.delete(i); }
   if (D.photoBusy) return;
   for (let k = 0; k < _lodDist.length; k++) {
@@ -448,12 +449,16 @@ function addTiled(G, geo, mat, cast, recv, T, hg, add = true) {
   geo.dispose(); return out;
 }
 /* Districts far from the drone are drawn from a light copy (flat roof caps, coarse ground): the fine one comes back within `dist`. */
+/* How far the detail of a city reaches: 1, and 2 with « Ultra » (desktop): coarse ground and roofs, trees, lamp posts and parked cars
+   (their models and their boxes) are drawn out to twice the distance. LODs keep their own distance in userData.d0 and follow a change. */
+function cityRange() { return fx.quality === 'ultra' ? 2 : 1; }
+function cityRangeApply() { const k = cityRange(); scene.traverse((o) => { if (o.isLOD && o.userData.d0 && o.levels[1]) o.levels[1].distance = o.userData.d0 * k; }); }
 function addLod(G, fine, coarse, T, hg, dist) {
   const w = 2 * hg / T;
   for (let i = 0; i < T * T; i++) { const a = fine[i], b = coarse[i]; if (!a && !b) continue;
     if (!a || !b) { G.add(a || b); continue; }
     const lod = new THREE.LOD(), cx = -hg + (i % T + 0.5) * w, cz = -hg + (Math.floor(i / T) + 0.5) * w, cy = a.geometry.boundingSphere.center.y;
-    lod.position.set(cx, cy, cz); a.position.set(-cx, -cy, -cz); b.position.set(-cx, -cy, -cz); lod.addLevel(a, 0); lod.addLevel(b, dist + w * 0.71, 0.08); G.add(lod); }
+    lod.position.set(cx, cy, cz); a.position.set(-cx, -cy, -cz); b.position.set(-cx, -cy, -cz); lod.addLevel(a, 0); lod.addLevel(b, (dist + w * 0.71) * cityRange(), 0.08); lod.userData.d0 = dist + w * 0.71; G.add(lod); }
 }
 function buildCity(D, opt = {}) {
   amb.night.length = 0;
@@ -900,12 +905,16 @@ function cityBlocked(x, y, z) { const A = city.col.arche; if (A) { const b = arc
 
 /* ---- entering and leaving */
 const OFFICE_SHADOW = { left: -8.5, right: 8.5, top: 5.5, bottom: -5.5, near: 2, far: 60, bias: -0.00025, normalBias: 0.02 };
+/* Over a city the sun's shadow map is a square that follows the craft. « Ultra » (desktop): 4096 texels over 72 units (288 m) instead of
+   2048 over 30 (120 m): shadows of buildings and trees out to 2.4 times as far, texels nearly as fine. Its depth range grows with it.
+   (8192 texels were tried on 2 December 2026: the software renderer of the tests then drew no shadow at all; not kept without a real GPU to check.) */
+function cityShadowBox() { return fx.quality === 'ultra' ? { left: -36, right: 36, top: 36, bottom: -36, near: 10, far: 190, bias: -0.0004, normalBias: 0.03 } : { left: -15, right: 15, top: 15, bottom: -15, near: 20, far: 130, bias: -0.0005, normalBias: 0.035 }; }
 function setShadowBox(o) { const s = lights.sun.shadow, c = s.camera; c.left = o.left; c.right = o.right; c.top = o.top; c.bottom = o.bottom; c.near = o.near; c.far = o.far; c.updateProjectionMatrix(); s.bias = o.bias; s.normalBias = o.normalBias; }
 function citySun(x, y, z) {                                         // the shadow map follows the craft, in steps so its edges do not crawl
-  const q = 0.5, t = lights.sun.target.position; t.set(Math.round(x / q) * q, Math.round(y / q) * q, Math.round(z / q) * q); lights.sun.position.copy(t).addScaledVector(city.toSun, 70);
+  const q = 0.5, t = lights.sun.target.position; t.set(Math.round(x / q) * q, Math.round(y / q) * q, Math.round(z / q) * q); lights.sun.position.copy(t).addScaledVector(city.toSun, fx.quality === 'ultra' ? 100 : 70);
 }
 function captureCityEnv(at) {
-  const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
+  const rt = new THREE.WebGLCubeRenderTarget(fx.quality === 'ultra' ? 512 : 256, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
   if (at) cam.position.copy(at); else { cam.position.copy(world.spawn.pos); cam.position.y += 3; }
   const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible); hide.forEach((o) => { o.visible = false; });
   scene.environment = null; cam.update(renderer, scene);
@@ -939,7 +948,7 @@ async function enterCity(which = 'marseille', first = 0) {
   city.group.visible = true; air.group.visible = false; dog.root.visible = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; camera.far = 12000; camera.updateProjectionMatrix();
   lights.windows.forEach((p) => { p.intensity = 0; }); lights.bounce.forEach((p) => { p.intensity = 0; }); lightsOn();
-  setShadowBox({ left: -15, right: 15, top: 15, bottom: -15, near: 20, far: 130, bias: -0.0005, normalBias: 0.035 });
+  setShadowBox(cityShadowBox());
   const builtC = cityCoursesFor(which, D.head, C, city.off.x, city.off.z, !d1);
   world.courses = builtC.courses; world.courseSpawns = builtC.spawns;
   const list = isCar() ? world.courses.ground : world.courses.air, sp0 = isCar() ? builtC.spawns.ground : builtC.spawns.air;
@@ -954,7 +963,7 @@ async function enterCity(which = 'marseille', first = 0) {
 const tierClock = { t: 0 };
 function updateTiers(dt) {
   if (!world.city || !city.col || (tierClock.t -= dt) > 0) return; tierClock.t = 0.2;
-  const S = city.col.S, cx = camera.position.x, cz = camera.position.z, cy = camera.position.y;
+  const S = city.col.S / cityRange(), cx = camera.position.x, cz = camera.position.z, cy = camera.position.y;      // with « Ultra » every distance counts for half
   const pass = (T, off) => { if (!T) return; for (const q of T) { const hgt = Math.max(0, cy - off.y) * S, d = Math.hypot(Math.max(0, Math.hypot(q.x + off.x - cx, q.z + off.z - cz) - q.r) * S, hgt * 0.5), was = q.o.visible, m = was ? 30 : 0; q.o.visible = d >= q.min - m && d < q.max + m; } };      // 30 m of slack either way: no flicker on a boundary
   pass(city.tiers, city.off); if (dist.list) for (const d of dist.list) if (d.state) pass(d.state.tiers, d.state.off);
 }

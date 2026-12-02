@@ -40,7 +40,7 @@ function lienBoot() {
 /* the address that opens the game where the craft is (in flight or paused), or at the chosen start (in the menu) */
 function lienHere() {
   const fly = game.state === 'paused' || game.state === 'play', x = fly ? drone.pos.x : depart.at ? depart.at.x : depart.home.x, z = fly ? drone.pos.z : depart.at ? depart.at.z : depart.home.z;
-  const u = new URL(location.href); u.search = ''; u.hash = ''; u.searchParams.set('niveau', world.cityId); u.searchParams.set('d', x.toFixed(1) + ',' + z.toFixed(1));
+  const u = new URL(SHARE_BASE); u.search = ''; u.hash = ''; u.searchParams.set('niveau', world.cityId); u.searchParams.set('d', x.toFixed(1) + ',' + z.toFixed(1));
   if (settings.weather && AMB_ORDER.includes(amb.id)) u.searchParams.set('ciel', amb.id);
   return { url: u.toString().replace('%2C', ','), where: placeName(x, z) };
 }
