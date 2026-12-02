@@ -37,6 +37,8 @@ jobs:
           if [ ! -f vendor/three/build/three.core.min.js ]; then
             curl -fsSL https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.core.min.js -o vendor/three/build/three.core.min.js
           fi
+      - name: Check that the levels cut in parts are whole
+        run: python3 tools/check-packs.py
       - name: Build static bundle with levels & assets
         env:
           GITHUB_PAGES: "true"
