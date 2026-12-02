@@ -1,6 +1,7 @@
 /* What the server knows of the game, read from the engine's own sources so that it can never drift from them:
-   the official courses (gates, spawn) of game-src/32-circuit.js and the quarters of game-src/35-quartier.js.
-   Only the object literals are evaluated, in an empty context. */
+   the official courses (gates, spawn) of game-src/32-circuit.js, the quarters of game-src/35-quartier.js and the districts' rectangles of
+   game-src/20-districts.js (where a community circuit's gates may stand). Only the object literals are evaluated, in an empty context.
+   Lookups go through Maps: a course id or a quarter sent by a client is never looked up among an object's inherited properties. */
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -24,8 +25,18 @@ export interface Course {
 export interface GameData {
   /** metres to a game unit in Marseille global */
   S: number;
-  courses: Record<string, Course>;
-  quartiers: Record<string, string>;
+  courses: Map<string, Course>;
+  quartiers: Map<string, string>;
+  /** the levels a community circuit may be laid in (CIRC.LEVELS of 32-circuit.js) and where its gates may stand */
+  levels: Map<string, LevelBounds>;
+}
+
+/** rectangles [x0, z0, x1, z1] in game units (a gate must be inside one of them, with `margin`), and the heights allowed */
+export interface LevelBounds { rects: [number, number, number, number][]; margin: number; yMin: number; yMax: number; S: number }
+
+export function insideLevel(b: LevelBounds, x: number, y: number, z: number): boolean {
+  if (!(y >= b.yMin && y <= b.yMax)) return false;
+  return b.rects.some((r) => x >= r[0] - b.margin && x <= r[2] + b.margin && z >= r[1] - b.margin && z <= r[3] + b.margin);
 }
 
 function literal(src: string, name: string, open: string, close: string): unknown {
@@ -48,6 +59,14 @@ function literal(src: string, name: string, open: string, close: string): unknow
 
 interface RawCourse { id: string; title: string; km: number; spawn: [number, number]; spawnFallbackY?: number; aiBestSec?: number; gates: [number, number, number, number, string?][] }
 
+/** a community circuit as the anti-cheat reads it: its gates are the reference, its start a few metres before the first gate (circStart of
+   32-circuit.js) unless the author gave one */
+export function communityCourse(id: number, nom: string, gates: number[][], spawn: [number, number] | null, km: number): Course {
+  const g0 = gates[0];
+  const sp: [number, number] = spawn || [g0[0] + Math.sin(g0[3]) * 5, g0[2] + Math.cos(g0[3]) * 5];
+  return buildCourse({ id: 'c:' + id, title: nom, km, spawn: sp, spawnFallbackY: g0[1], gates: gates.map((g) => [g[0], g[1], g[2], g[3]] as [number, number, number, number]) });
+}
+
 export function buildCourse(c: RawCourse, r = 0.5): Course {
   const spawn: Vec3 = [c.spawn[0], c.spawnFallbackY ?? 0, c.spawn[1]];
   const gates = c.gates.map((g) => ({ pos: [g[0], g[1], g[2]] as Vec3, r, name: g[4] || '' }));
@@ -69,13 +88,23 @@ export function loadGameData(root = ROOT): GameData {
   if (cached && root === ROOT) return cached;
   const circ = fs.readFileSync(path.join(root, 'game-src', '32-circuit.js'), 'utf8');
   const quart = fs.readFileSync(path.join(root, 'game-src', '35-quartier.js'), 'utf8');
-  const courses: Record<string, Course> = {};
+  const dists = fs.readFileSync(path.join(root, 'game-src', '20-districts.js'), 'utf8');
+  const courses = new Map<string, Course>();
   for (const name of ['GRAND_TOUR', 'CORNICHE_TOUR']) {
     const c = buildCourse(literal(circ, name, '{', '}') as RawCourse);
-    courses[c.id] = c;
+    courses.set(c.id, c);
   }
   const q = literal(quart, 'QUARTIERS', '[', ']') as [string, string][];
-  const data: GameData = { S: 4, courses, quartiers: Object.fromEntries(q) };
+  const D = literal(dists, 'DISTRICTS', '{', '}') as Record<string, { box?: number[]; boxes?: number[][] }[]>;
+  const rects: [number, number, number, number][] = [];
+  for (const d of D.global || []) for (const b of [d.box, ...(d.boxes || [])]) if (b && b.length === 4) rects.push([b[0], b[1], b[2], b[3]]);
+  const levels = new Map<string, LevelBounds>([
+    ['global', { rects, margin: 20, yMin: -20, yMax: 400, S: 4 }],
+    // the two single-pack levels: their pack's own square, with room (« Marseille, rue d'Italie » is 640 m a side, « Marseille BB » 5,8 km²)
+    ['marseille', { rects: [[-130, -130, 130, 130]], margin: 0, yMin: -20, yMax: 300, S: 4 }],
+    ['bb', { rects: [[-420, -420, 420, 420]], margin: 0, yMin: -20, yMax: 400, S: 4 }],
+  ]);
+  const data: GameData = { S: 4, courses, quartiers: new Map(q), levels };
   if (root === ROOT) cached = data;
   return data;
 }

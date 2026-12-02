@@ -33,6 +33,12 @@ export interface Config {
   proofMissing: 'suspect' | 'reject';
   backupDir: string;
   backupKeep: number;
+  /** community circuits: a new one enters the public lists only once the admin approves it (CIRCUITS_PREMODERATION=0 to show them at once) */
+  circuitsPremoderation: boolean;
+  /** community circuits published an hour, for the whole server */
+  circuitsPerHour: number;
+  /** new pilots an hour, for the whole server */
+  newPilotsPerHour: number;
 }
 
 export function loadConfig(over: Partial<Config> = {}): Config {
@@ -56,6 +62,9 @@ export function loadConfig(over: Partial<Config> = {}): Config {
     proofMissing: env.PROOF_MISSING === 'reject' ? 'reject' : 'suspect',
     backupDir: env.BACKUP_DIR || path.join(ROOT, 'var', 'backups'),
     backupKeep: num(env.BACKUP_KEEP, 14),
+    circuitsPremoderation: env.CIRCUITS_PREMODERATION !== '0',
+    circuitsPerHour: num(env.CIRCUITS_PER_HOUR, 60),
+    newPilotsPerHour: num(env.NEW_PILOTS_PER_HOUR, 600),
   };
   return { ...cfg, ...over };
 }

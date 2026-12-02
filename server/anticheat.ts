@@ -14,6 +14,7 @@ export const PHYS = {
   A_SOFT: 60,       // u/s², between samples half a second apart
   GATE_TOL: 2.5,    // u: the hoop's radius (0.5) and one frame of flight at V_HARD (1.5), with room
   RESPAWN_TOL: 3,   // u: a crash or « R » puts the craft back at the last gate passed, or at the start
+  A_RESPAWN: 80,    // u/s²: how hard the craft may pull away from where it was put back before the next sample (Pilote Pro, thrust 8 g: ~68)
   AI_RATIO: 0.5,    // under half the strong AI's time: suspect
   TIME_TOL: 0.25,   // s: the last gate's time against the time claimed
   SAMPLE: 0.5,      // s: the game samples the flight every half second
@@ -28,9 +29,9 @@ export interface Verdict { status: Status; reasons: string[]; proofOk: boolean; 
 export interface RaceClaim { timeSec: number; gatesPassed: number; won: boolean }
 export interface Proof { v?: unknown; course?: unknown; gates?: unknown; frames?: unknown }
 
-export function aiReference(course: Course, all: Record<string, Course>): number {
-  if (AI_STRONG_SEC[course.id]) return AI_STRONG_SEC[course.id];
-  const gt = all['grand-tour-marseille'];
+export function aiReference(course: Course, all: Map<string, Course>): number {
+  if (Object.hasOwn(AI_STRONG_SEC, course.id)) return AI_STRONG_SEC[course.id];
+  const gt = all.get('grand-tour-marseille');
   const v = gt ? gt.minPath / AI_STRONG_SEC['grand-tour-marseille'] : 6.6;
   return course.minPath / v;
 }
@@ -49,7 +50,7 @@ export function readSamples(raw: unknown, max = 2400): number[][] | null {
   return out;
 }
 
-export function checkRace(course: Course, all: Record<string, Course>, claim: RaceClaim, proof: Proof | null, opts: { proofMissing: 'suspect' | 'reject' }): Verdict {
+export function checkRace(course: Course, all: Map<string, Course>, claim: RaceClaim, proof: Proof | null, opts: { proofMissing: 'suspect' | 'reject' }): Verdict {
   const hard: string[] = [], soft: string[] = [];
   const N = course.gates.length;
   const { timeSec: T, gatesPassed: gp, won } = claim;
@@ -125,7 +126,9 @@ export function checkFrames(course: Course, frames: number[][], gates: number[][
       const k = lastGateAt(b[0]);
       const home = k ? course.gates[k - 1].pos : course.spawn;
       const back = k ? dist(b.slice(1), home) : Math.hypot(b[1] - home[0], b[3] - home[2]);
-      if (back <= PHYS.RESPAWN_TOL + (k ? 0 : 2)) { prevV = null; continue; }   // put back after a crash: costs time, never gains it
+      // put back after a crash or « R »: costs time, never gains it. The next sample may come up to half a second later, and a strong
+      // quad has flown off by then (from rest: a t² / 2), so the craft only has to be that close to where it was put back
+      if (back <= PHYS.RESPAWN_TOL + (k ? 0 : 2) + 0.5 * PHYS.A_RESPAWN * Math.min(dt, 1) ** 2) { prevV = null; continue; }
       if (sp > PHYS.V_HARD) { hard.push(`frame-speed:${i}:${sp.toFixed(1)}u/s`); break; }
       fast++;
     }
