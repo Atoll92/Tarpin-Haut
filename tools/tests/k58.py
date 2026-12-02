@@ -4,7 +4,7 @@ import json, os, mimetypes, pathlib
 #     one taken with H and carried, one dragged on the map, one renamed, undo and redo, the start placed, « Tester » flown through every gate
 #     (back to the editor with the time), the AI check, publishing to a faked window.__tarpin.comm (pending moderation: the link at once,
 #     the preview picture), then with no comm module (the link only), and the link opened in a new page (name, labels, start come back).
-#   PART=react (tools/tests/prepare.sh dist; ROOT=$PWD/dist): the home screen's « Créer un parcours » and « Communauté », the tabs, a card flown
+#   PART=react (tools/tests/prepare.sh dist; ROOT=$PWD/dist; PART=phone: only its last step, a phone opening the editor): the home screen's « Créer un parcours » and « Communauté », the tabs, a card flown
 #     (its runs carry courseId c:<id>), « J'aime » only once finished, report reasons, remix into the editor, one's own courses with a hidden one,
 #     the screen offline (official courses and « Crée le premier parcours »).
 # Run: GL=gpu .venv/bin/python tools/tests/run.py tools/tests/k58.py   (about 4 minutes; the AI check is the long part)
@@ -208,6 +208,8 @@ if PART == 'react':
     await shot('r09-offline')
     print('offline', await page.locator('#root button', has_text='Crée le premier parcours').count(), await page.locator('#root button', has_text='Grand Tour').count())
     await page.locator('#root button[aria-label="Fermer"]').first.click()
+
+if PART in ('react', 'phone'):
     br = page.context.browser
     ctx = await br.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, device_scale_factor=2)
     pg = await ctx.new_page()
