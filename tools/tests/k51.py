@@ -19,7 +19,7 @@ await page.evaluate("""(() => { const G = __game, V = G.drone.pos.constructor, S
 if os.environ.get("JS"): print("JS", await page.evaluate("(async () => JSON.stringify(await (" + os.environ["JS"] + ")))()"))
 for name, x, z, h, lx, lz, lh, fov in cams:
     if name.endswith('@nuit'): await page.evaluate("__game.setAmbiance('nuit')"); name = name[:-5] + '-nuit'
-    await page.evaluate("T.cam(%f, %f, %f, %f, %f, %f, %f)" % (x, z, h, lx, lz, lh, fov)); d = await page.evaluate("T.shot()"); d = await page.evaluate("T.shot()")
+    await page.evaluate("T.cam(%f, %f, %f, %f, %f, %f, %f)" % (x, z, h, lx, lz, lh, fov)); d = await page.evaluate("T.shot(%d)" % int(os.environ.get("FRAMES", "6"))); d = await page.evaluate("T.shot()")
     open('/home/claude/test/k51-%s%s.jpg' % (name, TAG), 'wb').write(base64.b64decode(d.split(',')[1]))
     print('shot', name, await J("({ dist: __game.dist.list ? __game.dist.list[__game.dist.cur].id : '', calls: __game.renderer.info.render.calls, tris: __game.renderer.info.render.triangles })"))
     if os.environ.get('FPS'): print('  frame ms', name, await page.evaluate("T.fps()"))
