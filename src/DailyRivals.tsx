@@ -46,7 +46,7 @@ export default function DailyRivals({ value, onChange, ghostPilot }: { value: nu
               value === n ? 'bg-[#ff7a1a] font-bold text-[#091118]' : 'text-[#9fb2bf] hover:text-[#f3efe4]'
             }`}
           >
-            {n === 0 ? 'Seul contre le chrono' : `${n} rival${n > 1 ? 's' : ''} IA`}
+            {n === 0 ? 'Seul contre le chrono' : n === 1 ? '1 rival IA' : `${n} rivaux IA`}
           </button>
         ))}
       </div>
