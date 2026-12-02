@@ -22,7 +22,7 @@ interface Srv { url: string; db: DB; clock: { t: number }; close: () => Promise<
 
 async function start(over: Partial<ReturnType<typeof loadConfig>> = {}): Promise<Srv> {
   const db = openDb(':memory:');
-  const clock = { t: Date.parse('2026-12-02T10:00:00Z') };
+  const clock = { t: Date.parse('2026-12-03T10:00:00Z') };      // challenge n° 3: the Corniche (themes alternate by day, src/daily.ts)
   const cfg = loadConfig({ isProd: true, serveApp: false, serveAssets: false, adminToken: ADMIN, corsOrigins: ['https://atoll92.github.io'], ...over });
   const app = createApp({ cfg, db, game, limits: makeLimits(() => clock.t), now: () => clock.t });
   const server = app.listen(0, '127.0.0.1');
@@ -187,7 +187,7 @@ describe('daily challenge: submissions and cheating', () => {
   test('the day is the Corniche', async () => {
     const r = await call(s, 'GET', '/api/daily');
     assert.equal(r.json.challenge.courseId, CORNICHE.id);
-    assert.equal(r.json.challenge.date, '2026-12-02');
+    assert.equal(r.json.challenge.date, '2026-12-03');
   });
 
   test('an honest race is taken, scored by the server, and its ghost kept', async () => {
@@ -273,7 +273,7 @@ describe('daily challenge: submissions and cheating', () => {
     const d = await call(s, 'GET', '/api/daily');
     assert.equal(d.json.leaderboard[0].pilotId, 'p-pro');
     const st = await call(s, 'GET', '/api/admin/stats', undefined, { Authorization: 'Bearer ' + ADMIN });
-    assert.ok(st.json.days['2026-12-02']['run-rejected'] >= 3);
+    assert.ok(Object.values(st.json.days as Record<string, Record<string, number>>).some((d) => d['run-rejected'] >= 3));      // the stats count by the machine's UTC day, not the test clock
   });
 
   test('a garbled body is a 400, not a crash', async () => {

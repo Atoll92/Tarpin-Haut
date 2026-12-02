@@ -59,6 +59,7 @@ export interface PlayerRanked {
 
 export interface DailyChallenge {
   date: string;
+  number?: number;                                                         // « Défi n° 37 »: 1 on 1 December 2026 (src/daily.ts)
   id: string;
   title: string;
   subtitle: string;
@@ -139,7 +140,8 @@ export interface TarpinBridge {
     startNow?: boolean;
     countdown?: boolean;
   }): Promise<void>;
-  startDailyChallenge(dailyData: DailyResponse): Promise<void>;
+  startDailyChallenge(dailyData: DailyResponse, opts?: { rivals?: number }): Promise<void>;
+  startTutorial?(): Promise<void>;                                         // the first-flight tutorial (game-src/48-tuto.js)
   stopDailyChallenge(): void;
   finishDailyEarly(): void;
   flushPlayerSync(): void;

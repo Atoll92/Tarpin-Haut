@@ -1,51 +1,16 @@
 /* The « Défi du jour »: the themes, and the challenge of a day, fixed the first time it is asked for (a theme changed later does not change
-   a day already being flown). The featured theme is the Corniche, as decided for the launch; DAILY_ROTATE=1 alternates the themes by day. */
+   a day already being flown). Themes, sky and number come from src/daily.ts, shared with the home screen; the day is Marseille's (Europe/Paris). */
 import type { DB } from './db.ts';
 
-export const DAILY_THEMES = [
-  {
-    id: 'corniche-velodrome-cma',
-    title: 'Chrono IA · La Corniche (Vélodrome → CMA CGM)',
-    subtitle: 'Décollage du Vélodrome, toute la route de la Corniche Kennedy, viaduc du Vallon des Auffes, Pharo, MUCEM, La Major et Tour CMA CGM avant 00:00 !',
-    level: 'global',
-    lieu: 'velodrome',
-    courseId: 'corniche-velodrome-cma',
-    mode: 'race',
-    rivals: 2,
-    craft: 'quad',
-    ambiance: 'doree',
-    targetScore: 5000,
-    durationSec: 370,
-    km: 9.2,
-    gatesCount: 24,
-    spot: { x: 372.8, z: 767.2, yOffset: 10 },
-  },
-  {
-    id: 'grand-tour-chrono-ia',
-    title: 'Chrono IA · Grand Tour de Marseille',
-    subtitle: '24 portes de l’Ombrière à la Bonne Mère, Longchamp et l’arche de la Porte d’Aix contre le meilleur chrono IA !',
-    level: 'global',
-    lieu: 'vieux-port',
-    courseId: 'grand-tour-marseille',
-    mode: 'race',
-    rivals: 2,
-    craft: 'quad',
-    ambiance: 'mistral',
-    targetScore: 5000,
-    durationSec: 365,
-    km: 11.1,
-    gatesCount: 24,
-    spot: { x: -81.5, z: 93.6, yOffset: 10 },
-  },
-];
+import { DAILY_THEMES, dailyChallengeFor as themeOfDay, parisDayKey } from '../src/daily.ts';      // the same themes, rotation and numbering as the home screen
 
-export type DailyChallenge = (typeof DAILY_THEMES)[number] & { date: string };
+export { DAILY_THEMES, parisDayKey };
+export type DailyChallenge = ReturnType<typeof themeOfDay>;
 
 export function dailyChallengeFor(db: DB, day: string): DailyChallenge {
   const row = db.prepare('SELECT challenge FROM daily WHERE day = ?').get(day) as { challenge: string } | undefined;
   if (row) return JSON.parse(row.challenge) as DailyChallenge;
-  const idx = process.env.DAILY_ROTATE === '1' ? Math.floor(Date.parse(day + 'T00:00:00Z') / 86400_000) % DAILY_THEMES.length : 0;
-  const ch: DailyChallenge = { date: day, ...DAILY_THEMES[idx] };
+  const ch = themeOfDay(day);
   db.prepare('INSERT OR IGNORE INTO daily (day, challenge) VALUES (?, ?)').run(day, JSON.stringify(ch));
   return ch;
 }

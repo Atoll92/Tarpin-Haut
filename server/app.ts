@@ -14,7 +14,7 @@ import type { Config } from './config.ts';
 import { bump, cleanId, cleanKey, dayKey, hashKey, int, type DB } from './db.ts';
 import type { Course, GameData } from './gamedata.ts';
 import { checkRace, maxKmhCap, PHYS, readSamples, type Proof, type Status } from './anticheat.ts';
-import { dailyChallengeFor, dailyRaceScore } from './daily.ts';
+import { dailyChallengeFor, dailyRaceScore, parisDayKey } from './daily.ts';
 import { acceptName } from './names.ts';
 import { ipKey, makeLimits, type Buckets, type Limits } from './ratelimit.ts';
 import { makeCircuits } from './circuits.ts';
@@ -275,7 +275,7 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
   }
 
   api.get('/daily', (_req, res) => {
-    const day = dayKey(new Date(now()));
+    const day = parisDayKey(new Date(now()));
     const challenge = dailyChallengeFor(db, day);
     const st = dailyState(day);
     bump(db, 'home');
@@ -291,7 +291,7 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
     const { p, ok } = pilotFor(req, res, { create: true, bind: true });
     if (!ok) return;
     if (p && limited(res, limits.submitPilot, 'sub:' + p.id)) return;
-    const day = dayKey(new Date(now()));
+    const day = parisDayKey(new Date(now()));
     const ch = dailyChallengeFor(db, day);
     const course = ch.mode === 'race' ? game.courses.get(ch.courseId) : undefined;
     const proof = (body.proof && typeof body.proof === 'object' && !Array.isArray(body.proof) ? body.proof : null) as Proof | null;

@@ -173,6 +173,7 @@ function loadBegin(title) {
   for (const n of $('keys').children) { if (n.className === 'grp') { if (rows) break; k.append(n.cloneNode(true)); continue; } if (n.tagName === 'DT' && rows >= 6) break; k.append(n.cloneNode(true)); if (n.tagName === 'DD') rows++; }
   $('ld-keys').hidden = $('ld-h').hidden = LITE || touchAxes.active;                  // on a phone the keys mean nothing: the tips say enough
   loadUi.tip = Math.floor(Math.random() * LOAD_TIPS.length); loadTip(); clearInterval(loadUi.tipT); loadUi.tipT = setInterval(loadTip, 5200);
+  tutoLoading();                                                                   // a newcomer, or the tutorial on its way: its first step's controls (48-tuto.js)
   $('loading').hidden = false;
 }
 function loadBytes(which, got, total) {
