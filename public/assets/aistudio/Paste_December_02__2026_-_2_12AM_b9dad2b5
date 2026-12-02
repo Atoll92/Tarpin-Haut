@@ -1,0 +1,703 @@
+ Thought for 16s
+  Your current stack actually has two major strengths you should protect:
+  1. Zero UI-framework bloat: Plain DOM + Three.js + procedural Web Audio
+  keeps runtime overhead tiny and gives you direct control over shaders,
+  instancing, and the 120 Hz physics loop.
+  2. Custom geospatial .pack pipeline (tools/pipeline/): Packing IGN
+  LiDAR/OSM/Panoramax into typed binary arrays instead of shipping hundreds
+  of megabytes of .glb files is the right call for a 20 km² browser city.
+
+  Where the stack actively bottlenecks Marseille scale, mobile stability, and
+  developer velocity is in bundling, main-thread city building, GPU texture
+  format, and GitHub Pages hosting:
+  ──────
+  1. Asset Hosting & Delivery (Highest Real-World Impact)
+  • Move levels/ off Git + GitHub Pages to object storage + CDN (e.g.,
+  Cloudflare R2):
+      • levels/ is already ~300+ MB (levels/bb 110 MB, levels/global 114 MB,
+      outer districts ~85 MB, le-carton.spz 18 MB). GitHub Pages has soft
+      bandwidth/repo limits and short cache TTLs, so a single viral
+      TikTok/Instagram reel in Marseille can throttle asset fetches or blow
+      up your git history.
+      • R2 gives zero egress fees, Cache-Control: public, max-age=31536000,
+      immutable on versioned packs/atlases, and HTTP/3 multiplexing.
+  • **Stop base64-inlining data/marseille.pack into
+  drone-au-bureau/play.html**:
+      • drone-au-bureau/build.py:6-39 embeds data/marseille.pack (9.5 MB)
+      directly into <script id="data-marseille">, bloating
+      drone-au-bureau/play.html to 13.96 MB. Fetch it on demand only when the
+      user enters the marseille or monde level.
+  • Split city.pack into boot vs. streaming chunks:
+      • Right now levels/global/city.pack is a single 44 MB gzip blob that
+      must download, decompress, and parse completely before a single frame
+      renders. Splitting out terrain/collisions/roads (tiny, needed
+      immediately for spawn) from detailed roofs/high-res orthos lets players
+      start flying in ~1–2 seconds while details stream in.
+  2. GPU Memory & Texture Format (Fixes Mobile Crashes)
+
+  • Upgrade .jpg / .webp textures to GPU-compressed KTX2 (Basis Universal):
+      • In drone-au-bureau/src/07-city.js:36-45 and
+      drone-au-bureau/src/07-city.js:121-126, WebP/JPEG textures decode on
+      the CPU into raw uncompressed RGBA in VRAM—which is why full Marseille
+      BB exceeds 2 GB (drone-au-bureau/src/01-core.js:21-22) and forces LITE
+      mode on phones.
+      • Converting ortho, ctxOrtho, and the l*.webp/f*.webp facade atlases to
+      KTX2 (ETC1S/UASTC) via KTX2Loader keeps textures compressed in VRAM
+      (4×–8× less GPU memory), eliminates main-thread createImageBitmap
+      decode spikes, and lets smartphones enjoy pitched roofs and sharper
+      facades without crashing.
+  3. Move City Building Off the Main Thread (Web Worker)
+  • Currently, DecompressionStream, city.pack parsing, roof
+  smoothing/triangulation (THREE.ShapeUtils.triangulateShape), and addTiled
+  buffer generation in drone-au-bureau/src/07-city.js:322-670 all run
+  synchronously inside requestAnimationFrame
+  (drone-au-bureau/src/20-districts.js:62-69), causing the single-frame
+  freeze when crossing into an adjacent district.
+  • Upgrade: Move pack decompression + geometry buffer construction into a
+  Web Worker, returning raw Float32Array/Uint32Array attribute buffers as
+  zero-copy Transferables. The main thread only wraps them in THREE.
+  BufferGeometry and adds them to the scene (or spreads the LOD additions
+  across 3–4 frames).
+  4. JS Tooling: ES Modules + esbuild + Type Checking (Without Adding React)
+  • Replace concatenated global scripts with native ES Modules + esbuild:
+      • drone-au-bureau/build.py:7 currently concatenates 28 numbered files
+      into one shared scope (_v, _a, _ta, _e globals are fragile and hard to
+      refactor safely).
+      • Keep Python for the GIS pipeline, but bundle src/ with esbuild
+      (single fast binary, no framework overhead):
+          • Explicit import/export boundaries between physics, city builder,
+          districts, delivery, and audio.
+          • Minification + source maps (cutting ~6,650 lines of raw JS/CSS
+          roughly in half).
+          • Tree-shake and self-bundle three instead of relying on runtime
+          cdn.jsdelivr.net import maps (drone-au-bureau/build.py:34,
+	  drone-au-bureau/src/01-core.js:13), removing an external CDN
+          dependency and extra TLS round-trips.
+  • Add // @ts-check + JSDoc (or TypeScript compiled by esbuild):
+      • Running tsc --noEmit catches silent state/key bugs (like world.city
+      sharing 'marseille-italie' in drone-au-bureau/src/04-game.js:351 or
+      city.packs shape mismatches) at build time without changing runtime
+      behavior.
+
+  5. Automated CI & Lightweight Edge Layer
+  • GitHub Actions CI: There is currently no .github/ workflow. Wire build.py +
+  tools/tests/run.py (Playwright headless tests) into GitHub Actions so
+  district transitions, Livraison, Trott', and Course don't silently regress.
+  • Optional Tiny Edge API (Cloudflare Worker + KV/D1, zero login): Keep the
+  game 100% playable without accounts, and add just two lightweight endpoints
+  if you want Marseille neighborhood competition:
+      1. Leaderboards (top times per Marseille course + top 5-min Delivery €).
+      2. Telemetry & Error Reporting (enable COMPTEUR in
+      drone-au-bureau/index.html:317 and drone-au-bureau/src/25-lien.js:113,
+      plus minimal WebGL OOM/failure pings so you can see where real phones
+      struggle).
+
+  ──────
+  Recommended Order of Stack Upgrades
+  1. Quick wins (1 day): Un-inline data/marseille.pack, bundle/minify src/ +
+  three with esbuild, enable GoatCounter (COMPTEUR), add GitHub Actions CI
+  running tools/tests/run.py.
+  2. Medium lift (2–4 days): Move buildCity geometry generation into a Web
+  Worker (Transferable buffers) + move levels/ to Cloudflare R2 for fast
+  HTTP/3 caching.
+  3. High-leverage mobile unlock: Switch city/facade textures in
+  tools/pipeline/ + drone-au-bureau/src/07-city.js to KTX2, allowing mobile
+  browsers to render full Marseille without running out of VRAM.
+
+────────────────────────────────────────────────────────────
+> give complete and detailed instructions to sum up your audit recos so i can
+  prompt another agent with it, be very specific, you can add other creative
+  stuff don't be shy, do your very best as a product owner of drone game
+
+▸ Thought for 15s
+  Here is a complete, copy-pasteable Master Prompt & Product/Engineering
+  Specification you can feed directly into Claude 5.2. It combines every
+  verified bug, stack upgrade, UX fix, and creative Marseille game-design
+  feature into concrete tasks with file paths, symbol names, and acceptance
+  criteria.
+    # Role & Mission
+    You are acting as both **Lead Product Owner (Arcade / FPV Drone Game)**
+    and **Principal WebGL/Systems Engineer** on `Atoll92/drone-au-bureau`.
+
+    Your mission is to transform this already impressive 20 km² Marseille 3D
+    reconstruction into **a breakout viral hit in Marseille**—fast to boot,
+    seamless on both desktop and mobile, deeply replayable, legally safe to
+    scale, and packed with unmistakable Marseille flavor.
+
+    Always inspect files before editing, keep code clean and modular, and
+    verify changes by rebuilding `play.html` (`python3 build.py --release
+    --out play.html` for release, without `--release` for
+    `tools/tests/run.py` Playwright tests).
+
+    ---
+
+    ## PART 1 — CRITICAL BUGS & RELIABILITY FIXES (DO FIRST)
+
+    ### 1.1 Fix Shared Course Records Across City Levels (`src/04-game.js`)
+    - **Problem**: `bestKey()` (`src/04-game.js:351`) hardcodes
+    `'marseille-italie'` whenever `world.city` is true, so `marseille`, `bb`,
+    and `global` overwrite each other's `localStorage` records and split
+    deltas. Also, `medalFor(t)` (`src/04-game.js:354`) always returns `null`
+    when `world.city` is true.
+    - **Required Fix**:
+      - Key records by `world.cityId` (and course ID once multiple named
+      Marseille courses exist, e.g.,
+      `drone-bureau-record-${world.cityId}:${courseId}-${settings.craft}`).
+      - Add per-course Bronze / Silver / Gold medal thresholds (`or`,
+      `argent`, `bronze`) for city courses and render them in `#medals` and
+      `#result`.
+
+    ### 1.2 Fix Missing District Guard in `buildFete()` & `buildFeu()`
+    (`src/16-fete.js`)
+    - **Problem**: Unlike `buildConcert()` (`src/24-concert.js:10`, which
+    checks `if (key && dist.list && dist.cur !== 0) return;`), `buildFete()`
+    (`src/16-fete.js:8-11`) and `buildFeu()` (`src/16-fete.js:111-114`) do
+    not guard against `dist.cur !== 0`. If triggered while another district
+    (e.g., `global-sud`) is active, they compute `city.off` and query
+    `citySurf`/`world.groundAt` against the wrong district.
+    - **Required Fix**: Guard `buildFete()` and `buildFeu()` so they only
+    build when district 0 (`Centre`) is active (or explicitly resolve against
+    district 0's pack/offset), and ensure clean disposal/re-anchoring across
+    district swaps.
+
+    ### 1.3 Fix Cross-District Delivery Mode (`src/18-livraison.js`)
+    - **Problem**: `livPrepare()` (`src/18-livraison.js:16-22`) and
+    `livInPlay()` (`src/18-livraison.js:23-26`) only read
+    `city.data.head.restos`, `roads`, and `streetView.ix` of the single
+    active district. Crossing a district boundary during an order breaks
+    bounds/address validation.
+    - **Required Fix**:
+      - Maintain a unified or multi-district index across `DISTRICTS.global` 
+      (or across loaded/adjacent districts) so orders can span neighborhoods
+      (e.g., pick up at Cours Julien / Panier → deliver to Corniche / Prado /
+      Vélodrome).
+      - Never cancel or break an active delivery (`liv.state === 'drop'`) on
+      `districtSwap()`.
+
+    ### 1.4 Fix Memory Leaks & Network Storm (`src/07-city.js`,
+    `src/20-districts.js`, `src/06-replay.js`)
+    - **61 concurrent fetches**: `loadFacadePhotos(D)` (`src/07-city.js:121`)
+    uses `Promise.all(P.pages.map(...))` across all 61 pages
+    (`l0.webp`..`l60.webp`) at once. Replace with a bounded concurrency pool
+    (6–8 concurrent fetches) prioritized by distance to spawn/camera.
+    - **Leaked cloned normalMap**: `const grain =
+    city.tex.blind.normalMap.clone();` (`src/07-city.js:456`) is created per
+    `photoMesh` page and never disposed in `districtDrop()`
+    (`src/20-districts.js:58`). Either share one `channel = 1` texture across
+    all photo materials or set `grain.userData.own = true` so
+    `districtDrop()` disposes it.
+    - **Unbounded `city.packs` cache**: `city.packs[which]`
+    (`src/07-city.js:11, 34`) retains every decompressed pack +
+    `ortho`/`ctxOrtho`/`road`/`paint`/`photoTex` forever. Evict GPU textures
+    and pack buffers for non-active/dropped districts (keeping only
+    lightweight metadata/boxes) and dispose everything on `leaveCity()`.
+    - **Replay `corner` shot waste**: `makeShot('corner')`
+    (`src/06-replay.js:144-147`) runs `clearView()` at `0.08` step increments
+    (`src/06-replay.js:104`) across multi-kilometer `world.bounds` in city
+    levels. Disable `'corner'` shots when `world.city` is true (or replace
+    with a scenic aerial orbit/crane shot), and scale `clearView` step size
+    proportionally for long rays.
+
+    ---
+
+    ## PART 2 — VIRAL ENTRY POINT & MOBILE RESCUE
+
+    ### 2.1 Make Marseille the True Front Door (`index.html`,
+    `src/04-game.js`, `src/body.html`)
+    - **Problem**:
+      - Top-right `Jouer` in `index.html:199` links to `play.html` with no
+      params, landing players in `Bureau test` (`LEVEL_BUREAU`).
+      - `Bureau · niveau par défaut` is the first option in `#level-select`
+      (`src/04-game.js:297`), and `#menu` leads with office copy & `.spz`
+      scanning instructions.
+    - **Required Fix**:
+      - Update `index.html:199` to `play.html?lieu=vieux-port&nouveau=1`
+      (matching `L205` and `L299`).
+      - If someone opens `play.html` directly on desktop with no saved 
+      `drone-bureau-niveau`, default cleanly to Marseille (or present an
+      unmistakable one-click **"Décoller sur Marseille"** primary hero choice
+      while keeping `Bureau test` and `Charger un scan` secondary).
+
+    ### 2.2 Fix the Broken Mobile Viral Loop (`index.html`, `src/25-lien.js`,
+    `src/23-depart.js`)
+    - **Problem**:
+      - `index.html:348` hides street search (`#rue`) on every phone
+      (`form.hidden = true`).
+      - `src/25-lien.js:27` (`TELEPHONE_GRAND = false`) intercepts shared
+      `?lieu=...` and `?niveau=global&d=x,z` links on mobile (`LITE`) and
+      silently drops the user into rue d'Italie (`marseille`) with `pt =
+      null`.
+      - Even on desktop, opening `?lieu=velodrome` (`global-sud`, 19 MB) or
+      `?lieu=vallon-des-auffes` (`global-c2`, 10 MB) first downloads & builds
+      **all 44 MB of `levels/global/city.pack` (`Centre`)** in
+      `enterCity('global')` (`src/04-game.js:339`) before `departSync()`
+      (`src/23-depart.js:41`) loads the target district!
+    - **Required Fix**:
+      - **Direct-to-District Boot**: Refactor `enterCity('global',
+      initialDistrictIdx)` / `departSync()` so if `?lieu=` or `?d=` (or saved
+      start point) falls inside `DISTRICTS.global[j]`, **only district `j` is
+      downloaded and built first**. Load `Centre` only when needed or when
+      approaching its border.
+      - **Re-enable Mobile Street Search & Shared Links**: Remove the blanket
+      mobile hiding of `#rue` in `index.html:348` and enable
+      `TELEPHONE_GRAND` / `LITE` support for `global` districts (many outer
+      districts are only 5–19 MB!). Keep `marseille` only as a graceful
+      fallback if `LITE_SMALL` (`deviceMemory <= 4` or low-end WebGL) fails
+      or user opts into light mode, and show a clear retry/warning rather
+      than silently teleporting them away from their friend's link.
+
+    ### 2.3 Eliminate the 13.3 MiB `play.html` Boot Tax (`build.py`,
+    `src/07-city.js`)
+    - **Problem**: `build.py:6, 39` base64-encodes `data/marseille.pack` (9.5
+    MB) inside `play.html` (`13,959,153` bytes). Every user entering 
+    `Marseille global` downloads 13.3 MB of unused base64 HTML before
+    booting.
+    - **Required Fix**: Fetch `data/marseille.pack` dynamically via
+    `fetch('data/marseille.pack')` only when `marseille` or `monde` is loaded
+    (keep an optional `--inline` flag in `build.py` if standalone single-file
+    output is needed). This cuts `play.html` from ~13.3 MB to < 300 KB.
+
+    ---
+
+    ## PART 3 — STACK & ARCHITECTURE UPGRADES
+
+    ### 3.1 Move `buildCity()` & Pack Parsing to a Web Worker
+    - Currently `DecompressionStream`, pack unpacking, `buildCity()`
+    roof/wall/terrain meshing, and `ShapeUtils.triangulateShape`
+    (`src/07-city.js:322-670`) block the main thread, causing the
+    single-frame hitch documented in `README.md` when `districtBuild()`
+    (`src/20-districts.js:62`) runs.
+    - **Upgrade**: Offload pack decompression + typed-array geometry assembly
+    (`positions`, `normals`, `uvs`, `colors`, `indices`, collision
+    `segs`/`spheres`/`bOff`/`bIdx`) into a **Web Worker**, transferring
+    `ArrayBuffer`s with zero-copy `Transferable`s. Main thread only creates
+    `BufferGeometry` + `InstancedMesh` across a few frames.
+
+    ### 3.2 Upgrade JS Tooling (ES Modules + `esbuild` + Type Checking)
+    - Replace the fragile 28-file global concatenation in `build.py:7` with
+    **real ES modules (`import`/`export`) bundled & minified by `esbuild`**
+    (keep Python for `tools/pipeline/`).
+    - Bundle & tree-shake `three` directly (instead of relying solely on
+    `cdn.jsdelivr.net` import maps in `build.py:34`) to remove external CDN
+    cold-start latency.
+    - Add `// @ts-check` + JSDoc (or TypeScript compiled by `esbuild`) + a
+    GitHub Actions workflow running `tsc --noEmit`, `build.py`, and
+    `tools/tests/run.py`.
+
+    ### 3.3 GPU Texture & Asset Pipeline Upgrades (`tools/pipeline/`,
+    `levels/`)
+    - **KTX2 / Basis Universal (`KTX2Loader`)**: Encode `ortho`, `ctxOrtho`,
+    and `l*.webp`/`f*.webp` atlases as GPU-compressed KTX2 (`ETC1S` /
+    `UASTC`) to cut VRAM usage by **4×–8×** and eliminate CPU
+    `createImageBitmap` stalls—allowing phones to run much richer Marseille 
+    visuals without OOM crashes.
+    - **Split `city.pack` into `core.pack` (terrain/collisions/roads) + 
+    `detail.pack` (roofs/ortho/photos)** so players spawn in ~1–2 seconds
+    instead of waiting on 44 MB.
+    - **External CDN Hosting & Repo Hygiene**: Move `levels/` (~300 MB) to 
+    object storage + CDN (e.g., Cloudflare R2 with `Cache-Control:
+    immutable`), and deprecate duplicate `levels/bb/` assets (110 MB
+    overlapping `levels/global/` 114 MB) once `global` is stable on mobile.
+
+    ### 3.4 Clear Commercial Audio Copyrights (`levels/**/*.mp3`,
+    `src/body.html:141`)
+    - **Urgent Legal Risk**: `levels/bb/friche.mp3` (Mad Rey),
+    `levels/bb/plaine.mp3` (Casual Gabberz / Paul Seul),
+    `levels/global/concert.mp3` (Fonky Family – *Art de rue*, **not even
+    listed in `#credits`**), and `levels/global-sud/velodrome.mp3` (**also
+    unlisted in `#credits`**) are commercial tracks.
+    - **Action**: Replace with cleared Creative Commons / commissioned /
+    consenting local Marseille artists' stems (an incredible co-marketing
+    angle with Marseille indie labels/rappers/DJs!), or add a clean opt-in
+    streaming/licensing layer, and ensure `#credits` in `src/body.html:141`
+    is 100% accurate.
+
+    ---
+
+    ## PART 4 — PRODUCT OWNER ROADMAP: MAKING IT A BREAKOUT HIT IN MARSEILLE
+
+    Design and implement these high-ROI features to turn casual curiosity
+    (*"Wait, my street is in 3D?!"*) into daily play and social sharing.
+
+    ### 4.1 Streamline Onboarding & Surface the Best Game Modes
+    (`src/body.html`, `src/04-game.js`)
+    - **Simplify the Menu**: `#menu` currently stacks 15+ controls/toggles.
+    Group advanced/dev options (`Qualité`, `Charger un scan`, `Chien`,
+    `Combat`, `Adresse`) under a clean **"Options"** drawer or compact row,
+    and elevate the **3 core ways to play Marseille**:
+      1. **Vol libre** (Explore Marseille, find your street, switch crafts on
+      the fly)
+      2. **Course** (Named Marseille races with medals)
+      3. **Livraison** (Currently hidden & labeled `(expérimental)`! Promote
+      it to a primary mode—throwing parcels into green columns in front of 
+      real Marseille restos is instant arcade gold)
+    - **Quick Craft Switcher in Free Roam**: Let players swap between
+    **Drone**, **Trott'**, and **Avion** smoothly (or via a quick
+    radial/hotkey when grounded/hovering) so someone who spawns on their
+    street can test-fly their balcony *and* shred down La Canebière at 90
+    km/h on the Trott' in one session.
+    - **30-Second Guided First Flight (`?nouveau=1`)**: When a brand-new
+    player lands at Vieux-Port, trigger a subtle 3-step micro-checklist
+    overlay (non-blocking, dismissible):
+      1. *Passez sous l'Ombrière* (shows off the live mirror!)
+      2. *Montez vers la Bonne Mère* (or *Prenez une photo avec O*)
+      3. *Essayez la Trott' ou une Livraison*
+
+    ### 4.2 Named Marseille Courses & "Défi" Challenge Links (Zero-Backend
+    Social Loop)
+    - Replace the single generic city course with **5–6 curated, iconic
+    Marseille routes** selectable in Course mode (both Drone and Trott'
+    variants where applicable), each with Bronze/Silver/Gold medals:
+      1. **Le Grand Bleu (Vieux-Port → MUCEM → Passerelles → Villa
+      Méditerranée)**: Threading under the Fort Saint-Jean footbridges and
+      Villa Méditerranée cantilever.
+      2. **L'Ascension de la Bonne Mère**: Starting from the Vieux-Port/quai
+      de Rive-Neuve, weaving up the hill to circle the golden statue.
+      3. **Le Slalom du Panier**: Tight alleyways up to Place du Refuge
+      (through the rap concert).
+      4. **La Corniche & Vallon des Auffes**: High-speed coastal run (Drone +
+      Trott').
+      5. **Plongeon au Vélodrome**: Diving straight through the stadium's
+      open roof onto the pitch.
+      6. **Descente du Prado → David → Plages**: Built especially for 90 km/h
+      Trott' drifts and jumps!
+    - **URL Challenge Mode (`?defi=...`)**: When a player finishes a Course
+    or 5-min Delivery shift, add a **"Défier un pote"** button that encodes 
+    `{ course/mode, craft, time/euros, splits, pseudo }` into URL parameters.
+    When a friend opens that link, display a banner *"Défi de [Pseudo] : 
+    00:48.12 — Bats-le !"* and show live split deltas (`-0.42 s` / `+1.10 s`)
+    against the challenger's run!
+    - **(Optional Edge Leaderboard)**: If adding a tiny Cloudflare Worker +
+    KV/D1 endpoint, support zero-login global & daily top-10s per Marseille
+    course and per Delivery shift, plus *"Meilleur temps de
+    l'arrondissement"*.
+
+    ### 4.3 Upgrade Shareability for TikTok / Instagram / WhatsApp
+    - **Postcard / Photo Mode (`src/25-lien.js:83-107`)**:
+      - Add **one-click "Copier l'image"** (`ClipboardItem`) alongside `.jpg`
+      download on desktop.
+      - Add a toggleable **FPV Telemetry Badge** on photos (`"Alt 84 m · 72
+      km/h · Heure dorée"`) and a subtle *"Vole ici →
+      atoll92.github.io/drone-au-bureau"* footer.
+      - Ensure `photoTake()` works smoothly on mobile touch (add a dedicated 
+      camera icon button in the mobile HUD).
+    - **15-Second Auto-Highlight Clip / Replay Share**: Expand `06-replay.js`
+    so after a great run, crash, or 60m+ parcel throw (*"Dans le mille !"*),
+    players can hit **"Exporter vidéo"** (`canvas.captureStream(30)` +
+    `MediaRecorder` WebM/MP4) to save a 9:16 vertical or 16:9 clip ready for
+    TikTok/Reels/Shorts!
+    - **Enable Analytics (`COMPTEUR`)**: Wire GoatCounter (`index.html:317`,
+    `src/25-lien.js:113`) plus custom privacy-free events for `lieu` visits,
+    street searches, craft selection, and load-funnel drop-off.
+
+    ### 4.4 High-Impact Marseille World Polish & Cultural Hooks
+    - **Open the Vallon des Auffes Viaduct Arch**: In
+    `tools/pipeline/bb7/bridges.py` / `src/07-city.js` (`cutRects`), carve
+    out the main coastal bridge arches (starting with **Vallon des Auffes**)
+    so drones can fly *under* the bridge out to sea and boats/trott' can pass
+    underneath. This is arguably the #1 real-world FPV drone shot in
+    Marseille.
+    - **Living Marseille Traffic & Landmarks**:
+      - **Ferry Boat**: Add 1 animated Ferry Boat gliding back and forth
+      across the Vieux-Port entrance (Quai du Port ↔ Place aux Huiles), with
+      a gentle wake and collision box you can land on or skim!
+      - **Tramway T1/T2/T3**: Add 1–2 animated Marseille trams along La
+      Canebière / rue de Rome / boulevard Longchamp (`streetView` rail
+      splines already exist in OSM!).
+      - **Sardine Easter Egg / Vieux-Port Lore**: Connect the Trottinette's
+      collectible **sardines** (`src/14-trott.js`) with a playful Marseille
+      lore hook (e.g., collecting a full bank shouts *"Elle bouche le port
+      !"* or tracks total sardines caught across Marseille).
+      - **Match Night Atmosphere at Vélodrome (`src/21-velodrome.js`)**:
+      Currently match night only triggers in `Nuit` ambiance. Add a subtle 
+      **stadium tifo / flare smoke / "ALLEZ L'OM" or "MARSEILLE" chant
+      swell** when flying inside the bowl at night, and make sure `VELO`
+      match night is easy to reach in one click from `index.html` (already 
+      linked with `&ciel=nuit`—great, keep that!).
+    - **Drone & Scooter Feel Upgrades**:
+      - **FPV Drone**: Add an optional **"Acro / Freestyle"** preset with
+      clean rates + Expo tuning slider, plus **proximity / gap-skim bonus**
+      (*"Ras du mur"* / *"Rase-mottes"*) in Free Roam so FPV pilots get
+      feedback for threading narrow Panier alleys and skimming boats.
+      - **Delivery Mode (`src/18-livraison.js`)**: Add **Marseille-themed
+      orders** (e.g., *Panisses de l'Estaque, Pizza moitié-moitié, Navettes,
+      Bouillabaisse, Tacos*) based on `o.from.kind`, and add a subtle **combo
+      slow-mo + celebratory horn/crowd cheer** when landing a >50m parcel
+      throw!
+      - **Touch Controls (`src/02-drone.js:57-73`)**: Add an on-screen
+      **Trott' Jump/Drift/Turbo/Throw button** on mobile touch! Right now
+      `#touch` (`src/body.html:58-61`) only renders `#stick-l` and
+      `#stick-r`—mobile players have **no on-screen buttons** for `Space`
+      (Jump/Drift), `Shift` (Turbo), or `F` (Throw parcel / Fire cannon)!
+      Fixing mobile action buttons is mandatory for mobile playability.
+
+    ---
+
+    ## PART 5 — SUGGESTED EXECUTION SEQUENCE
+    1. **Milestone 1 (Mobile & Viral Core)**: Fix mobile action buttons
+    (`Jump/Drift/Turbo/Throw` in `#touch`), un-inline `data/marseille.pack`,
+    fix `bestKey()` + `buildFete()`/`buildFeu()` guards, implement
+    direct-to-district loading (`?lieu=velodrome` loads `global-sud`
+    directly), and re-enable mobile street search + shared links.
+    2. **Milestone 2 (Gameplay & Social Hooks)**: Promote `Livraison` +
+    `Trott'` in the menu, add 5 named Marseille courses with medals,
+    implement `?defi=` challenge URLs, add desktop clipboard photo copy +
+    WebM replay export, and enable `COMPTEUR` analytics.
+    3. **Milestone 3 (Architecture & Immersion)**: Move `src/` to ES modules
+    + `esbuild` + CI (`tools/tests/run.py`), offload `buildCity()` to a Web
+    Worker, migrate `levels/` to Cloudflare R2 + KTX2 textures, carve the
+    Vallon des Auffes arch, add Vieux-Port Ferry Boat + Tramway, and
+    clear/replace commercial `.mp3` tracks.
+  ──────
+  Two Quick Highlights Worth Emphasizing Before You Hand This Off
+
+  • The biggest hidden mobile showstopper I noticed while auditing src/body.
+  html + src/02-drone.js: #touch only has two thumbsticks (stick-l, stick-r)
+  and zero on-screen buttons for Jump/Drift (Space), Turbo (Shift), or Throw
+  Parcel / Fire (F)—so Milestone 1 includes adding touch action buttons right
+  away.
+  • The second biggest conversion win is direct-to-district loading: right
+  now clicking "Stade Vélodrome" on index.html downloads and builds all 44 MB
+  of Centre before it even starts downloading the 19 MB global-sud district.
+  Fixing that immediately halves load times for landmarks.`
+
+────────────────────────────────────────────────────────────
+> what would you add ? how would you sell this game ?
+
+▸ Thought for 28s
+  If I were stepping in as Product Owner on this project, I would treat the
+  current repo as an extraordinary tech demo that hasn’t yet unlocked its
+  hook. You already have 20 km² of real Marseille, 1,146 searchable streets,
+  1,427 restaurants, a custom scooter with Marseille slang, and live
+  events—now it’s about turning "Whoa, cool 3D map" into "Look, that’s
+  literally my balcony—beat my time!"
+  ──────
+  1. What I Would Add (Product & Game Design)
+  A. Turn Neighborhood Pride Into a Core Loop
+  • Create-Your-Own Street Circuit (Zero Backend): In Free Roam, let players
+  drop 5–8 gates anywhere (through their street, around Castellane, down the
+  Panier stairs) and copy a URL (?circuit=... encoding the gate coordinates
+  in the query/hash). Anyone opening the link races your custom Marseille
+  track immediately.
+  • "Guerre des Quartiers" (Live Neighborhood Scoreboard): Let players pick
+  their home quartier when they spawn (Panier, La Plaine, Endoume, Prado,
+  Belle de Mai, Catalans...) and aggregate kilometers flown, € delivered, and
+  sardines collected into a simple city-wide neighborhood ranking.
+  Marseillais will mobilize their group chats just to put their quartier #1.
+  • Freestyle Proximity Scoring for the Drone: Right now only the Trott'
+  (drone-au-bureau/src/14-trott.js) rewards style ("Au ras du mur", "Frôlé").
+  Give the Drone a subtle freestyle ticker in Free Roam ("Sous l'Ombrière",
+  "Rase-mottes sur le port", "Passage étroit", "Plongeon Vélodrome") so
+  exploration feels rewarding even without gates.
+
+  B. Unlock the Iconic Marseille "Reel Shots"
+  • Carve the Vallon des Auffes Viaduct Arch: Right now coastal bridges are
+  filled to the deck (README.md). Opening the arch at Vallon des Auffes lets
+  pilots dive off the Corniche, thread under the bridge over the boats, and
+  shoot out to sea—that single 5-second maneuver is the #1 FPV drone clip in
+  Marseille.
+  • Living Waterfront & Streets: Add one animated Ferry Boat crossing the
+  Vieux-Port (with a flat roof you can land on!) and one or two Tramways
+  gliding along La Canebière / rue de Rome (the OSM rail splines are already
+  in the data). It instantly makes 20 km² feel inhabited.
+  • Physical Mistral Wind: Currently Mistral in
+  drone-au-bureau/src/15-ambiance.js is visual + audio. Add subtle, readable
+  wind gusts around exposed ridges (like climbing up to Notre-Dame de la
+  Garde) and coastal gaps so weather changes how you pilot, not just how the
+  sky looks.
+  • "Zou Livraison" Personality: You already have 1,427 real restaurants and
+  parcel-throwing (drone-au-bureau/src/18-livraison.js). Pair venue types
+  with Marseille orders (panisses, navettes, pizza moitié-moitié, café serré),
+  add short Marseille reactions on 50m+ throws ("T'es un fada !"), and
+  trigger an optional instant replay on long-range deliveries.
+  C. Built-In Social Video Export
+  • You already have the street-plaque photo mode (O in
+  drone-au-bureau/src/25-lien.js:83-107) and an automatic multi-camera replay
+  director (drone-au-bureau/src/06-replay.js).
+  • Add a "Clip 9:16 (TikTok / Reel)" export button at the end of a run or
+  highlight (canvas.captureStream(30) + MediaRecorder), automatically framing
+  the replay with the blue Marseille street plaque and atoll92.github.io/...
+  watermark so players post straight to Instagram/TikTok without opening a
+  video editor.
+  ──────
+  2. How I Would Sell & Market This Game
+
+  Step 1: Fix the Positioning First
+
+  Stop leading publicly with "Drone au bureau".
+  • "Drone au bureau" sounds like a small office novelty; the actual product
+  people care about is "Marseille à vol de drone" (you already use this in
+  the <title> of drone-au-bureau/build.py:13).
+  • Keep "Le Carton / Bureau" as a cool origin-story bonus level inside the
+  menu, and pitch the game everywhere as:
+  │ « Tout Marseille en 3D dans votre navigateur : cherchez votre rue,
+  │ décollez, livrez ou ridez en trott' — gratuit, sans installation. »
+  Step 2: Launch Wave (Zero Budget, Maximum Local Virality in Marseille)
+
+  1. Before going public, clear the 4 commercial MP3s
+  (drone-au-bureau/src/16-fete.js, drone-au-bureau/src/21-velodrome.js,
+  drone-au-bureau/src/24-concert.js)—and turn that constraint into marketing:
+  partner with 2–3 local Marseille indie rappers, beatmakers, or DJs (La
+  Friche / Cours Julien scene) to feature their tracks legally on the Place
+  du Refuge & Friche stages with an in-game credit/link. They will promote
+  the game to their own local followers for free.
+  2. Drop 5 killer 15-second clips (captured with your cinematic camera tools
+  like drone-au-bureau/tools/tests/k19.py):
+      • Clip 1: Vieux-Port → under the Ombrière mirror → straight up to Bonne
+      Mère at Golden Hour.
+      • Clip 2: Diving into the Vélodrome at night mid-match.
+      • Clip 3: Typing a recognizable Marseille street → spawning right in
+      front of the building → throwing a delivery parcel 60 meters into the
+      green beam.
+      • Clip 4: 90 km/h Trottinette drift jumping parked cars down the
+      Corniche while catching sardines.
+      • Clip 5: Climbing out the office window on rue d'Italie into 1:1
+      Marseille.
+  3. Pitch Marseille media & local accounts (not generic tech press first):
+      • Made in Marseille, Marsactu, La Provence, France 3 Provence-Alpes,
+      BFM Marseille, France Bleu Provence love hyper-local tech stories ("Un
+      dev reconstruit 20 km² de Marseille grâce aux données publiques de
+      l'IGN").
+      • Send direct ?lieu= links tailored to each person/creator (e.g., send
+      a Panier creator play.html?lieu=refuge&ciel=nuit, an OM fan page play.
+      html?lieu=velodrome&ciel=nuit, a skate/trott' account the Prado
+      descent).
+
+  Step 3: How to Actually Monetize It (Without Ruining the Game)
+
+  Banner ads and Buy Me a Coffee (drone-au-bureau/index.html:313) rarely pay
+  real money on browser games. Keep Marseille Free Roam 100% free and ad-free
+  as your top-of-funnel showcase, and monetize through three much stronger
+  channels:
+  1. Event & Festival Activations in Marseille (B2B Sponsorships)
+      • Your engine already builds live stages, crowds, fireworks, and music!
+      Pitch Marseille festivals & venues (Delta Festival on the Prado beaches,
+      Marsatac, Fiesta des Suds, La Friche, local clubs/brands) to sponsor an
+      in-game stage, custom race circuit, or branded weekend delivery
+      challenge. One local sponsorship pays more than a year of coffee tips.
+  2. Interactive 3D Property / Venue Showcases (Using Your Scan-in-City Tech)
+      • Your Le Carton → Marseille feature
+      (drone-au-bureau/src/10-monde.js)—dropping a phone .spz Gaussian splat
+      inside 1:1 open-data Marseille—is a secret B2B product. Restaurants,
+      rooftop bars, hotels overlooking the Vieux-Port/Corniche, coworking
+      spaces, cultural venues, and real estate developers can pay for a
+      custom "Fly from the street straight inside our space" interactive web
+      showcase.
+  3. "FPV Trainer / Pro Pass" + Multi-City Expansion
+      • Your landing page already teaches Mode 2 sticks
+      (drone-au-bureau/index.html:231-242) and references DGAC rules. Partner
+      with French drone-pilot (télépilote) training schools, or offer an
+      optional €5–€12 "Pilote Pro" / Desktop Edition (custom RadioMaster/TBS
+      radio presets, PID/rate curves, unlimited custom circuits, 4K replay
+      export, and future cities) while Marseille stays free forever.
+      • Because tools/pipeline/ runs on French national open data (IGN LiDAR
+      HD, BD TOPO, BD ORTHO, BAN, Panoramax, OSM), Marseille is your proof of
+      concept for Paris, Lyon, Nice, Bordeaux, and Toulouse—each new city
+      relaunches the exact same local press cycle, or can be funded by local
+      sponsors/municipalities.
+
+────────────────────────────────────────────────────────────
+> i thought of selling much more detailed lyon and paris levels for like 2
+  euros
+
+▸ Thought for 22s
+  That can work really well as a business model—Free Marseille as the viral
+  magnet, paid Paris & Lyon as the revenue engine—provided you tune three
+  things: pricing/VAT math, what "more detailed" means in practice, and how
+  you gate the files without adding annoying accounts.
+  ──────
+  1. Pricing & Unit Economics: Don't Charge €2.00
+  €2.00 feels friendly, but at web scale the fees kill you:
+  • Payment fees eat ~20–27% of €2.00: Standard Stripe card fees (€0.25 + 1.
+  5–2.9%) take €0.30–€0.35 on every €2 sale—plus if you sell across Europe,
+  VAT compliance becomes a headache unless you use a Merchant of Record (like
+  Lemon Squeezy or Paddle, which also take a per-transaction fixed fee).
+  • Conversion psychology: Someone willing to pull out Apple Pay / Google Pay
+  for a browser game converts at nearly the exact same rate at €2.99–€3.99 as
+  at €2.00, while leaving 2×–3× more net profit.
+  • Better pricing ladder:
+      • Marseille (20 km²): 100% Free (your viral acquisition engine).
+      • Lyon: €2.99 (or €3.99)
+      • Paris: €3.99 (or €4.99)
+      • Pack France (Paris + Lyon + Marseille Pro / futures villes): €6.
+      99–€7.99 (most buyers pick the bundle—instant 2× AOV).
+  ──────
+  2. What "Much More Detailed" Should Actually Mean (Without Burning 6       
+  Months)
+  Be careful promising "much more detailed" across a huge city if every
+  landmark is hand-coded like drone-au-bureau/src/13-monuments.js and
+  drone-au-bureau/src/19-mucem.js. Look at the leverage points that actually
+  make players say "Wait, this looks incredible":
+
+  1. Fly-under bridges (non-negotiable for Paris & Lyon):
+      • In Marseille (README.md), road bridges are solid down to the ground
+      (bb7/bridges.py). In Paris (Seine) and Lyon (Rhône & Saône), flying
+      under Pont Alexandre III, Pont Neuf, Viaduc de Bir-Hakeim (with an
+      animated Métro line 6 crossing on top!), or Passerelle Palais de
+      Justice is the #1 thing players will test first.
+  2. Higher-res textures via KTX2 instead of LITE throttling:
+      • Right now, your ortho and Panoramax facade atlases have to be shrunk
+      or capped because WebP decodes to raw VRAM
+      (drone-au-bureau/src/01-core.js:21-23,
+      drone-au-bureau/src/07-city.js:36-45). Switching to KTX2 (Basis
+      Universal) lets you ship sharper 8K ground orthos + 2K facade atlases +
+      normal/window-reflection maps for the paid packs without crashing tabs.
+  3. Open 3D Municipal Datasets + Procedural Haussmann Roofs:
+      • Paris (Paris Open Data / APUR) and Grand Lyon actually publish richer
+      open building/3D datasets than most cities, and Panoramax coverage in
+      central Paris/Lyon is very dense.
+      • Upgrading your procedural roof & facade generator in
+      drone-au-bureau/src/07-city.js:160-258 to support Haussmann zinc/slate
+      mansard roofs + dormer windows + wrought-iron balconies automatically
+      upgrades thousands of Parisian blocks at once—way higher ROI than hand-
+      modeling 30 buildings!
+  4. Signature Local Set Pieces (Reuse Your Existing Systems!):
+      • Paris: Tour Eiffel (animated sparkles at night—reuse your night
+      emissive + amb.night system), Bateaux-Mouches on the Seine, Métro
+      aérien on Bir-Hakeim, 14 Juillet fireworks (reuse feuBurst from
+      drone-au-bureau/src/16-fete.js!).
+      • Lyon: Basilique de Fourvière, Confluence, Tour Part-Dieu ("Le
+      Crayon"), and a "Fête des Lumières" night ambiance (projection-mapped
+      facades & riverside lights using your existing ambWindows / ambiances
+      shader!).
+
+  ──────
+  3. How to Gate & Deliver Paid Levels (Zero Accounts, No GitHub Leaks)
+
+  Right now, levels/ lives in a public GitHub repo—anyone can inspect
+  play.html and fetch levels/global/city.pack for free. You don't need login
+  walls, but you do need real asset gating:
+
+  1. Host paid packs in a private Cloudflare R2 bucket (zero egress
+  fees—crucial when a 60–100 MB level is downloaded per buyer).
+  2. Accountless Magic-Link Checkout:
+      • Player clicks "Débloquer Paris · 3,99 €" → Lemon Squeezy / Paddle /
+      Stripe Checkout (Apple Pay / Google Pay in 10 seconds, auto-handles EU
+      VAT).
+      • Webhook issues a signed token (play.html?cle=...), emailed to the
+      buyer (so they keep access across devices) and saved in localStorage.
+      • A tiny Cloudflare Worker (~80 lines) verifies the token/HMAC and
+      serves signed URLs or streams levels/paris/* & levels/lyon/* chunks.
+  3. Always Include a Free 2-Minute "Essai gratuit" Over Paris / Lyon:
+      • Don't put up a blind paywall! Let anyone launch Paris (e.g., spawning
+      over the Seine / Eiffel Tower) or Lyon (Fourvière / Bellecour) for
+      90–120 seconds free. When the timer expires, pause smoothly with "Vous
+      venez de survoler Paris — débloquez toute la ville + courses +
+      livraison à vie pour 3,99 €".
+      • Free trial → Apple Pay impulse buy converts massively higher than a
+      locked menu button.
+
+  ──────
+  4. Bonus Distribution Channel: Package a €7.99–€9.99 Desktop Build on Steam
+  / itch.io
+
+  Since your app is already a self-contained HTML5/WebGL2 game with gamepad
+  support (readInput() in drone-au-bureau/src/02-drone.js:85-105), wrapping
+  it in Tauri or Electron with Marseille + Lyon + Paris bundled offline at
+  max quality (no browser VRAM/tab limits, full 60+ fps, native controller
+  support) gives you a clean €8–€10 Steam / itch.io release—where FPV sim
+  players (Liftoff, Uncrashed crowd) actively look to buy games.
+
+  The flywheel becomes:
+  Free Marseille on the web (TikTok/Reels/local press) → Try Paris/Lyon for 2
+  minutes → €3.99–€7.99 impulse unlock (or Steam edition).
