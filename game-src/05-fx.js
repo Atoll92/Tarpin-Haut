@@ -101,7 +101,18 @@ function setQuality(q, manual) {
     for (const p of passes) fx.composer.addPass(p);
   }
   syncFx(); resize(); fx.acc = 0; fx.frames = 0; if (amb.on && world.city) applyAmbiance(false);
-  const el = $('btn-quality'); if (el) el.textContent = `Qualité : ${fx.auto ? 'auto (' + QUALITY_LABEL[q] + ')' : QUALITY_LABEL[q]}`;
+  qualityUi();
+}
+/* the four buttons « Qualité d'image » of the settings: Auto (it says which level it chose), Haute, Moyenne, Basse */
+function qualityUi() {
+  const cur = fx.auto ? 'auto' : fx.quality;
+  for (const k of ['auto', 'high', 'medium', 'low']) { const b = $('q-' + k); if (b) b.setAttribute('aria-pressed', String(k === cur)); }
+  const a = $('q-auto'); if (a && a.lastElementChild) a.lastElementChild.textContent = fx.auto ? `Ici : ${QUALITY_LABEL[fx.quality]}` : "S'adapte à l'appareil";
+}
+function setQualityChoice(nx) {
+  fx.trial = null; fx.hold = false; fx.drs = 1; store.set('drone-bureau-qualite', nx);
+  if (nx === 'auto') setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false); else setQuality(nx, true);
+  toast(`Qualité d'image : ${nx === 'auto' ? 'automatique (' + QUALITY_LABEL[fx.quality] + ')' : QUALITY_LABEL[nx]}`);
 }
 function syncFx() { if (fx.gtao) fx.gtao.enabled = !IS_SOFTWARE_GL && QUALITY[fx.quality].ao && !world.isScan && !world.city;
   fx.bloom.strength = world.isScan && !world.city ? 0.16 : world.city ? AMBIANCES[amb.id].bloom * (world.isScan ? 0.7 : 1) : 0.26; }
@@ -117,11 +128,7 @@ function resize() {
   if (air.dust) air.dust.material.uniforms.uScale.value = h * renderer.getPixelRatio() / 620;
 }
 window.addEventListener('resize', resize);
-function cycleQuality() {
-  fx.trial = null; fx.hold = false; fx.drs = 1; const order = ['auto', 'high', 'medium', 'low'], cur = fx.auto ? 'auto' : fx.quality, nx = order[(order.indexOf(cur) + 1) % order.length];
-  store.set('drone-bureau-qualite', nx);
-  if (nx === 'auto') setQuality(LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high', false); else setQuality(nx, true);
-}
+function cycleQuality() { const order = ['auto', 'high', 'medium', 'low']; setQualityChoice(order[(order.indexOf(fx.auto ? 'auto' : fx.quality) + 1) % order.length]); }
 /* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
   if (!fx.auto || IS_SOFTWARE_GL || rawDt > 0.25 || document.visibilityState !== 'visible' || game.state !== 'play') return;

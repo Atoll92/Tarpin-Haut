@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execSync } from 'node:child_process';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = path.join(root, 'game-src');
@@ -17,7 +18,7 @@ export const GAME_MODULES = [
   '27-tram.js', '28-bateaux.js', '29-lampes.js', '30-bus.js',
   '31-trafic.js', '32-circuit.js', '33-freestyle.js', '34-vent.js',
   '35-quartier.js', '36-arche.js', '37-voitures.js', '38-pro.js',
-  '39-ecran.js', '40-colin.js', '41-ia.js', '41-viral.js', '04-game.js',
+  '39-ecran.js', '40-colin.js', '41-ia.js', '41-viral.js', '47-accueil.js', '04-game.js',
 ];
 
 export function assembleEngineJs() {
@@ -32,8 +33,20 @@ export function assembleEngineCss() {
   return fs.readFileSync(path.join(srcDir, 'style.css'), 'utf8');
 }
 
+/* What this build is: the commit it was made from and when. Written next to the page as version.json (Vite copies public/ into dist/),
+   read again by vite.config.ts so that the page knows its own version: a page left open after a new deploy sees that version.json
+   no longer matches and offers to reload (« Nouvelle version disponible »). */
+export function buildVersion() {
+  let commit = '';
+  try { commit = execSync('git rev-parse --short=10 HEAD', { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { /* no git here */ }
+  const date = new Date().toISOString();
+  return { id: commit ? commit + '-' + date.replace(/\D/g, '').slice(0, 12) : 'build-' + date.replace(/\D/g, '').slice(0, 14), commit, date };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   fs.mkdirSync(outDir, { recursive: true });
+  const version = buildVersion();
+  fs.writeFileSync(path.join(outDir, 'version.json'), JSON.stringify(version) + '\n', 'utf8');
   fs.writeFileSync(path.join(outDir, 'tarpin-engine.js'), assembleEngineJs(), 'utf8');
   fs.writeFileSync(path.join(outDir, 'tarpin-engine.css'), assembleEngineCss(), 'utf8');
   // the game's markup lives in game-src/body.html (also used by build.py for play.html and the tests): copied into play.html (the React page of the game; index.html is the landing page, in public/) so the two never drift
@@ -41,5 +54,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (open < 0 || rootDiv < 0) throw new Error('play.html: <body> or <div id="root"></div> not found');
   const body = fs.readFileSync(path.join(srcDir, 'body.html'), 'utf8').replace(/\s+$/, '').split('\n').map((l) => (l ? '    ' + l : l)).join('\n');
   fs.writeFileSync(idx, html.slice(0, open + 6) + '\n' + body + '\n    ' + html.slice(rootDiv), 'utf8');
-  console.log('Built public/tarpin-engine.js and public/tarpin-engine.css');
+  console.log(`Built public/tarpin-engine.js, public/tarpin-engine.css and public/version.json (${version.id})`);
 }

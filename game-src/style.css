@@ -429,3 +429,85 @@ a.link{text-decoration:none}
 #osd.fpv #liv{top:calc(max(17vh,104px) + 76px)}
 #quartier-row,#quartier-tally{display:none!important}
 
+
+/* ---------- the menu as three screens (04-game.js openMenu): home (m-home), pause (m-pause), result (m-done) ---------- */
+#menu-quick:empty{display:none}
+#menu.m-home>#credits,#menu.m-home>.note{order:3}
+#menu:is(.m-pause,.m-done) .actions .btn:not(.primary){font-size:17px;padding:7px 12px}
+#menu.m-done #btn-share{display:none}
+.menu-state{margin:-2px 0 0;font-family:var(--font-display);font-weight:800;font-size:30px;line-height:1;text-transform:uppercase;letter-spacing:.03em;color:var(--gate)}
+.menu-state[hidden]{display:none}
+#menu.m-pause>*,#menu.m-done>*{order:2}
+#menu.m-pause>#kicker,#menu.m-pause>h1,#menu.m-pause>#menu-state,#menu.m-done>#kicker,#menu.m-done>h1,#menu.m-done>#menu-state,#menu.m-done>#result{order:0}
+#menu.m-pause>.actions,#menu.m-done>.actions{order:1}
+#menu.m-pause>:is(.lede,#medals,label.level,#play-seg,#btn-start,#circ,.seg[aria-label="Engin"],#menu-quick,#credits,.note,#lnk-soutien,#keys,#result),
+#menu.m-done>:is(.lede,label.level,#play-seg,#btn-start,#circ,.seg[aria-label="Engin"],#mode-seg,#menu-quick,#credits,.note,#lnk-soutien,#keys){display:none!important}
+#menu:is(.m-pause,.m-done) .actions label[for="scan-file"]{display:none}
+#menu:is(.m-pause,.m-done) h1{font-size:clamp(30px,6vw,40px)}
+#menu:is(.m-pause,.m-done) .actions .btn.primary{flex:1 1 100%;font-size:26px;padding:11px 18px;text-align:center}
+#menu.m-done #result{padding:14px 16px}
+#menu.m-done #result strong{font-size:50px;line-height:1.05}
+#res-delta{display:block;font-weight:400;font-size:14px;letter-spacing:.04em;margin:2px 0}
+#res-delta:empty{display:none}
+#res-delta.good{color:var(--ok)}#res-delta.bad{color:var(--bad)}
+#result span{display:block}
+.actions .btn[hidden]{display:none}
+/* the settings, folded under one title */
+.more{border:1px solid var(--line);border-radius:4px;background:rgba(20,39,54,.35)}
+.more>summary{cursor:pointer;list-style:none;padding:9px 12px;display:flex;align-items:baseline;gap:9px;font-family:var(--font-display);font-weight:800;font-size:20px;text-transform:uppercase;letter-spacing:.03em}
+.more>summary::-webkit-details-marker{display:none}
+.more>summary::before{content:"";align-self:center;width:0;height:0;border-left:7px solid var(--gate);border-top:5px solid transparent;border-bottom:5px solid transparent;transition:transform .15s}
+.more[open]>summary::before{transform:rotate(90deg)}
+.more>summary small{font-family:var(--font-body);font-weight:400;font-size:12.5px;color:var(--muted);text-transform:none;letter-spacing:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.more>summary:hover{color:var(--gate)}
+.more>summary:focus-visible{outline:2px solid var(--gate);outline-offset:2px}
+.more-in{display:flex;flex-direction:column;gap:8px;padding:2px 10px 12px}
+
+/* ---------- the first flight (47-accueil.js): how to fly, what to do first ---------- */
+#bienvenue{position:fixed;left:50%;bottom:max(76px,calc(env(safe-area-inset-bottom) + 64px));transform:translateX(-50%);z-index:55;width:min(620px,calc(100% - 24px));pointer-events:none}
+#bienvenue[hidden]{display:none}
+#bienvenue.bv-menu{top:50%;bottom:auto;transform:translate(-50%,-50%);z-index:65}
+.bv-box{pointer-events:auto;background:rgba(9,17,24,.92);border:1px solid rgba(255,122,26,.65);border-radius:6px;box-shadow:0 10px 40px rgba(0,0,0,.55);padding:14px 16px 16px;display:grid;gap:10px;max-height:calc(100vh - 110px);overflow-y:auto}
+#bienvenue h2{margin:-4px 0 0;font-family:var(--font-display);font-weight:800;font-size:30px;line-height:1;text-transform:uppercase;letter-spacing:.02em}
+.bv-keys{font-size:13.5px}
+.bv-steps{margin:0;padding:0;list-style:none;counter-reset:bv;font-size:14px;line-height:1.35;display:grid;gap:6px;align-content:start}
+.bv-steps li{counter-increment:bv;position:relative;padding-left:26px}
+.bv-steps li::before{content:counter(bv);position:absolute;left:0;top:1px;width:18px;height:18px;border-radius:50%;background:var(--gate);color:#140a01;font-family:var(--font-osd);font-size:12px;line-height:18px;text-align:center}
+.bv-tabs button span{display:none}
+@media (min-width:760px){
+  #bienvenue{width:min(860px,calc(100% - 40px))}
+  .bv-box{grid-template-columns:1.1fr 1fr;column-gap:22px}
+  .bv-box>.kicker,.bv-box>h2,.bv-box>.bv-tabs,.bv-box>.bv-btns{grid-column:1/-1}
+  .bv-steps{border-left:1px solid var(--line);padding-left:18px}
+  #bienvenue.bv-menu{left:calc(204px + 50%)}
+  #bienvenue.bv-menu{width:min(820px,calc(100% - 448px))}
+  #bienvenue.bv-menu .bv-box{grid-template-columns:1fr}
+  #bienvenue.bv-menu .bv-steps{border-left:0;padding-left:0}
+}
+.bv-btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.bv-btns .btn[hidden],.bv-tabs button[hidden]{display:none}
+@media (pointer:coarse){
+  #bienvenue:not(.bv-menu){top:max(60px,calc(env(safe-area-inset-top) + 52px));bottom:auto}
+  #bienvenue:not(.bv-menu) .bv-box{max-height:calc(100vh - 250px)}
+}
+@media (max-height:500px){#bienvenue:not(.bv-menu) :is(.bv-tabs,.kicker,.bv-steps li:nth-child(3)){display:none}#bienvenue:not(.bv-menu) .bv-box{max-height:calc(100vh - 120px);padding:10px 14px;gap:6px;font-size:13px}#bienvenue:not(.bv-menu) h2{font-size:22px;margin:0}#bienvenue:not(.bv-menu) .bv-keys,#bienvenue:not(.bv-menu) .bv-steps{font-size:13px;gap:3px 10px}#bienvenue:not(.bv-menu) .bv-btns .btn{font-size:17px;padding:6px 14px}}
+
+/* ---------- in flight: the banner clear of the mini-map, the buttons of a phone on one row ---------- */
+#banner{white-space:normal;width:max-content;max-width:min(72vw,960px);text-align:center;font-size:clamp(26px,4.6vw,50px)}
+@media (max-width:520px){
+  .osd-btns{flex-wrap:nowrap;gap:4px}
+  .osd-btns button{font-size:11px;padding:5px 6px;letter-spacing:.03em}
+  #btn-clip,#btn-mode{display:none}
+  .corner.tl{padding-top:calc(max(10px,env(safe-area-inset-top)) + 38px)}
+  #style{top:calc(max(14px,env(safe-area-inset-top)) + 40px)}
+  #banner{max-width:92vw}
+}
+@media (max-height:500px) and (pointer:coarse){
+  .osd-btns button{font-size:11px;padding:5px 7px;letter-spacing:.03em}
+  #btn-clip,#btn-mode{display:none}
+}
+
+/* ---------- loading: a tip while the city comes ---------- */
+.ld-tip{margin:6px 0 0;font-size:14.5px;line-height:1.4;color:var(--paper);min-height:2.8em;transition:opacity .35s}
+.ld-tip b{font-family:var(--font-osd);font-weight:400;color:var(--gate);letter-spacing:.06em;text-transform:uppercase;font-size:12px;margin-right:6px}
+#ld-keys[hidden],.ld-h[hidden]{display:none}
