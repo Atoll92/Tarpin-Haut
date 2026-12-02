@@ -1,0 +1,13 @@
+node_modules
+dist
+.git
+.venv
+.test
+var
+levels
+vendor
+data
+landing
+tools
+*.log
+.env*

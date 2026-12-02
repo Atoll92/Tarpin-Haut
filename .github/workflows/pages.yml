@@ -42,6 +42,8 @@ jobs:
       - name: Build static bundle with levels & assets
         env:
           GITHUB_PAGES: "true"
+          # the scores server for this copy of the game (repository variable TARPIN_API_BASE, e.g. https://46-62-226-166.sslip.io); unset: scores on the device
+          VITE_API_BASE: ${{ vars.TARPIN_API_BASE }}
         run: npm run build
       - name: Verify Pages bundle assets
         run: |

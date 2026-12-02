@@ -146,6 +146,7 @@ export interface TarpinBridge {
   exportPostcard(opts?: { title?: string; scoreText?: string }): void;
   openOriginalMenu(): void;
   resumePlay(): void;
+  comm?: import('./communaute').CommApi;
 }
 
 declare global {

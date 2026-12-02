@@ -14,3 +14,4 @@ __pycache__/
 .test/
 .venv/
 public/version.json
+/var/

@@ -1,363 +1,50 @@
+/* Tarpin Haut's server: the API (server/app.ts) on a SQLite store (server/db.ts), the site from dist/ in production,
+   Vite and the engine assembled on the fly in development. Settings: server/config.ts (environment variables). */
+import 'dotenv/config';
 import express from 'express';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { assembleEngineCss, assembleEngineJs } from './scripts/build-game.mjs';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const isProd = process.env.NODE_ENV === 'production';
-
-const DAILY_THEMES = [
-  {
-    id: 'corniche-velodrome-cma',
-    title: 'Chrono IA · La Corniche (Vélodrome → CMA CGM)',
-    subtitle: 'Décollage du Vélodrome, toute la route de la Corniche Kennedy, viaduc du Vallon des Auffes, Pharo, MUCEM, La Major et Tour CMA CGM avant 00:00 !',
-    level: 'global',
-    lieu: 'velodrome',
-    courseId: 'corniche-velodrome-cma',
-    mode: 'race',
-    rivals: 2,
-    craft: 'quad',
-    ambiance: 'doree',
-    targetScore: 5000,
-    durationSec: 370,
-    km: 9.2,
-    gatesCount: 24,
-    spot: { x: 372.8, z: 767.2, yOffset: 10 },
-  },
-  {
-    id: 'grand-tour-chrono-ia',
-    title: 'Chrono IA · Grand Tour de Marseille',
-    subtitle: '24 portes de l’Ombrière à la Bonne Mère, Longchamp et l’arche de la Porte d’Aix contre le meilleur chrono IA !',
-    level: 'global',
-    lieu: 'vieux-port',
-    courseId: 'grand-tour-marseille',
-    mode: 'race',
-    rivals: 2,
-    craft: 'quad',
-    ambiance: 'mistral',
-    targetScore: 5000,
-    durationSec: 365,
-    km: 11.1,
-    gatesCount: 24,
-    spot: { x: -81.5, z: 93.6, yOffset: 10 },
-  },
-];
-
-interface PlayerStat {
-  pilotId: string;
-  pilotName: string;
-  km: number;
-  eur: number;
-  sard: number;
-  style: number;
-  bestCombo: number;
-  maxKmh: number;
-  updatedAt: string;
-}
-
-interface DailyRun {
-  pilotId: string;
-  pilotName: string;
-  score: number;
-  bestCombo: number;
-  maxKmh: number;
-  timeSec?: number;
-  timeLeft?: number;
-  gatesPassed?: number;
-  won?: boolean;
-  createdAt: string;
-}
-
-interface ViralStore {
-  players: Record<string, PlayerStat>;
-  daily: Record<string, { runs: DailyRun[]; ghost: number[][] | null; ghostPilot: string }>;
-}
-
-const STORE_PATH = path.join(__dirname, 'data', 'viral-store.json');
-
-function createEmptyStore(): ViralStore {
-  return { players: {}, daily: {} };
-}
-
-function loadStore(): ViralStore {
-  try {
-    if (fs.existsSync(STORE_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8')) as Partial<ViralStore>;
-      const base = createEmptyStore();
-      if (parsed.players && typeof parsed.players === 'object') {
-        for (const [id, p] of Object.entries(parsed.players)) {
-          if (!p || !id) continue;
-          base.players[id] = {
-            pilotId: id.slice(0, 64),
-            pilotName: (typeof p.pilotName === 'string' ? p.pilotName : 'Minot').slice(0, 24) || 'Minot',
-            km: Number(p.km) || 0,
-            eur: Number(p.eur) || 0,
-            sard: Math.round(Number(p.sard) || 0),
-            style: Math.round(Number(p.style) || 0),
-            bestCombo: Math.max(1, Math.round(Number(p.bestCombo) || 1)),
-            maxKmh: Math.max(0, Math.round(Number(p.maxKmh) || 0)),
-            updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString(),
-          };
-        }
-      }
-      if (parsed.daily && typeof parsed.daily === 'object') {
-        base.daily = parsed.daily;
-      }
-      return base;
-    }
-  } catch (err) {
-    console.warn('[store] Failed to read viral-store.json, resetting:', err);
-  }
-  return createEmptyStore();
-}
-
-let storeData: ViralStore = loadStore();
-
-function saveStore() {
-  try {
-    fs.mkdirSync(path.dirname(STORE_PATH), { recursive: true });
-    const tmp = STORE_PATH + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(storeData), 'utf8');
-    fs.renameSync(tmp, STORE_PATH);
-  } catch (err) {
-    console.warn('[store] Failed to save viral-store.json:', err);
-  }
-}
-
-function playerScore(p: PlayerStat): number {
-  return Math.round(p.style + p.km * 120 + p.eur * 15 + p.sard * 40);
-}
-
-function getRankedPlayers() {
-  return Object.values(storeData.players)
-    .map((p) => ({ ...p, score: playerScore(p) }))
-    .sort((a, b) => b.score - a.score || b.maxKmh - a.maxKmh || a.pilotName.localeCompare(b.pilotName, 'fr'))
-    .slice(0, 50);
-}
-
-function utcDayKey(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function dailyChallengeFor(dateStr: string) {
-  // Featured flagship Défi du Jour: La Corniche Vélodrome -> Tour CMA CGM AI Countdown!
-  return { date: dateStr, ...DAILY_THEMES[0] };
-}
-
-function sanitizePilotId(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-}
-
-function sanitizePilotName(raw: unknown, fallbackId: string): string {
-  const cleaned = (typeof raw === 'string' ? raw.trim() : '').slice(0, 24);
-  if (cleaned) return cleaned;
-  return fallbackId ? `Pilote-${fallbackId.slice(-4).toUpperCase()}` : 'Minot Anonyme';
-}
-
-let cachedRues: unknown = null;
+import { loadConfig } from './server/config.ts';
+import { applyRetention, importLegacyJson, openDb } from './server/db.ts';
+import { loadGameData } from './server/gamedata.ts';
+import { createApp } from './server/app.ts';
 
 async function startServer() {
-  const app = express();
-  app.use(express.json({ limit: '512kb' }));
-
-  // Static game assets (served before Vite so 400MB levels aren't duplicated)
-  const staticOpts = { maxAge: isProd ? '1d' : '0', fallthrough: true };
-  app.use('/levels', express.static(path.join(__dirname, 'levels'), staticOpts));
-  app.use('/vendor', express.static(path.join(__dirname, 'vendor'), staticOpts));
-  app.use('/data', express.static(path.join(__dirname, 'data'), staticOpts));
-  app.use('/landing', express.static(path.join(__dirname, 'landing'), staticOpts));
-
-  if (!isProd) {
-    app.get('/tarpin-engine.js', (_req, res) => {
-      res.type('application/javascript; charset=utf-8');
-      res.send(assembleEngineJs());
-    });
-    app.get('/tarpin-engine.css', (_req, res) => {
-      res.type('text/css; charset=utf-8');
-      res.send(assembleEngineCss());
-    });
-  }
-
-  // API: Street index for instant Quick-Drop street search
-  app.get('/api/rues', (_req, res) => {
+  const cfg = loadConfig();
+  const db = openDb(cfg.dbPath);
+  const imported = importLegacyJson(db, cfg.legacyJson);
+  if (imported) console.log(`[store] imported ${cfg.legacyJson}: ${imported.players} pilots, ${imported.runs} runs, ${imported.ghosts} ghosts`);
+  const retain = () => {
     try {
-      if (!cachedRues) {
-        const p = path.join(__dirname, 'levels', 'maps', 'global-rues.json');
-        cachedRues = JSON.parse(fs.readFileSync(p, 'utf8'));
-      }
-      res.json(cachedRues);
-    } catch {
-      res.status(404).json({ error: 'Rues non disponibles' });
-    }
-  });
+      const r = applyRetention(db, cfg);
+      if (Object.values(r).some((n) => n > 0)) console.log('[store] retention', r);
+    } catch (err) { console.warn('[store] retention failed', err); }
+  };
+  retain();
+  setInterval(retain, 6 * 3600_000).unref();
 
-  // API: Per-player persistent leaderboard
-  app.get('/api/players', (_req, res) => {
-    res.json({ players: getRankedPlayers() });
-  });
+  const game = loadGameData();
+  const root = express();
 
-  app.post('/api/players/sync', (req, res) => {
-    const body = req.body as Record<string, unknown>;
-    const pilotId = sanitizePilotId(body.pilotId);
-    if (!pilotId) {
-      return res.status(400).json({ error: 'pilotId requis' });
-    }
-
-    const clampNum = (v: unknown, max: number) => {
-      const n = Number(v);
-      return Number.isFinite(n) && n > 0 ? Math.min(n, max) : 0;
-    };
-
-    const km = clampNum(body.km, 50);
-    const eur = clampNum(body.eur, 2000);
-    const sard = Math.round(clampNum(body.sard, 200));
-    const style = Math.round(clampNum(body.style, 50000));
-    const maxKmh = Math.min(400, Math.round(clampNum(body.maxKmh, 400)));
-    const bestCombo = Math.max(1, Math.min(99, Math.round(Number(body.bestCombo) || 1)));
-    const rawName = typeof body.pilotName === 'string' ? body.pilotName.trim().slice(0, 24) : '';
-
-    const existing = storeData.players[pilotId] || {
-      pilotId,
-      pilotName: sanitizePilotName(rawName, pilotId),
-      km: 0,
-      eur: 0,
-      sard: 0,
-      style: 0,
-      bestCombo: 1,
-      maxKmh: 0,
-      updatedAt: new Date().toISOString(),
-    };
-
-    if (rawName) existing.pilotName = rawName;
-    existing.km = +(existing.km + km).toFixed(3);
-    existing.eur = +(existing.eur + eur).toFixed(2);
-    existing.sard += sard;
-    existing.style += style;
-    if (bestCombo > existing.bestCombo) existing.bestCombo = bestCombo;
-    if (maxKmh > existing.maxKmh) existing.maxKmh = maxKmh;
-    existing.updatedAt = new Date().toISOString();
-
-    storeData.players[pilotId] = existing;
-    saveStore();
-
-    const players = getRankedPlayers();
-    const rank = players.findIndex((p) => p.pilotId === pilotId) + 1;
-    res.json({ players, rank, score: playerScore(existing) });
-  });
-
-  // API: Daily Marseille Challenge + #1 Ghost Drone
-  app.get('/api/daily', (_req, res) => {
-    const day = utcDayKey();
-    const challenge = dailyChallengeFor(day);
-    const entry = storeData.daily[day] || { runs: [], ghost: null, ghostPilot: '' };
-    res.json({
-      challenge,
-      leaderboard: entry.runs.slice(0, 10),
-      ghost: entry.ghost,
-      ghostPilot: entry.ghostPilot,
-    });
-  });
-
-  app.post('/api/daily/submit', (req, res) => {
-    const day = utcDayKey();
-    const body = req.body as Record<string, unknown>;
-    const pilotId = sanitizePilotId(body.pilotId);
-    const pilotName = sanitizePilotName(body.pilotName, pilotId);
-    const score = Math.max(0, Math.min(500000, Math.round(Number(body.score) || 0)));
-    const bestCombo = Math.max(1, Math.min(99, Math.round(Number(body.bestCombo) || 1)));
-    const maxKmh = Math.max(0, Math.min(400, Math.round(Number(body.maxKmh) || 0)));
-    const timeSec = Number.isFinite(Number(body.timeSec)) ? Math.max(0, Math.min(3600, Number(body.timeSec))) : undefined;
-    const timeLeft = Number.isFinite(Number(body.timeLeft)) ? Math.max(0, Math.min(3600, Number(body.timeLeft))) : undefined;
-    const gatesPassed = Number.isFinite(Number(body.gatesPassed)) ? Math.max(0, Math.min(64, Math.round(Number(body.gatesPassed)))) : undefined;
-    const won = typeof body.won === 'boolean' ? body.won : undefined;
-
-    if (score <= 0) {
-      return res.status(400).json({ error: 'Score invalide' });
-    }
-
-    if (!storeData.daily[day]) {
-      storeData.daily[day] = { runs: [], ghost: null, ghostPilot: '' };
-    }
-    const bucket = storeData.daily[day];
-    const prevTop = bucket.runs[0]?.score ?? 0;
-
-    bucket.runs.push({
-      pilotId,
-      pilotName,
-      score,
-      bestCombo,
-      maxKmh,
-      timeSec,
-      timeLeft,
-      gatesPassed,
-      won,
-      createdAt: new Date().toISOString(),
-    });
-    bucket.runs.sort((a, b) => b.score - a.score || (a.timeSec ?? 9999) - (b.timeSec ?? 9999) || b.bestCombo - a.bestCombo);
-    bucket.runs = bucket.runs.slice(0, 25);
-
-    let isNewRecord = false;
-    if (score > prevTop && Array.isArray(body.ghost) && body.ghost.length >= 10) {
-      const sanitized: number[][] = [];
-      for (const f of body.ghost.slice(0, 900)) {
-        if (Array.isArray(f) && f.length === 8 && f.every((n) => typeof n === 'number' && Number.isFinite(n))) {
-          sanitized.push(f.map((n) => Math.round(n * 1000) / 1000));
-        }
-      }
-      if (sanitized.length >= 10) {
-        bucket.ghost = sanitized;
-        bucket.ghostPilot = pilotName;
-        isNewRecord = true;
-      }
-    }
-
-    if (pilotId) {
-      const existing = storeData.players[pilotId] || {
-        pilotId,
-        pilotName,
-        km: 0,
-        eur: 0,
-        sard: 0,
-        style: 0,
-        bestCombo: 1,
-        maxKmh: 0,
-        updatedAt: new Date().toISOString(),
-      };
-      existing.pilotName = pilotName;
-      existing.style += Math.min(score, 50000);
-      if (bestCombo > existing.bestCombo) existing.bestCombo = bestCombo;
-      if (maxKmh > existing.maxKmh) existing.maxKmh = maxKmh;
-      existing.updatedAt = new Date().toISOString();
-      storeData.players[pilotId] = existing;
-    }
-
-    saveStore();
-    res.json({
-      isNewRecord,
-      leaderboard: bucket.runs.slice(0, 10),
-      ghostPilot: bucket.ghostPilot,
-    });
-  });
-
-  if (!isProd) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    app.use(express.static(path.join(__dirname, 'dist')));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
-    });
+  if (!cfg.isProd) {
+    // the engine as it is in game-src/, assembled on each request
+    const { assembleEngineCss, assembleEngineJs } = await import('./scripts/build-game.mjs');
+    root.get('/tarpin-engine.js', (_req, res) => { res.type('application/javascript; charset=utf-8'); res.send(assembleEngineJs()); });
+    root.get('/tarpin-engine.css', (_req, res) => { res.type('text/css; charset=utf-8'); res.send(assembleEngineCss()); });
   }
 
-  app.listen(3000, '0.0.0.0', () => {
-    console.log('Tarpin Haut server listening on http://0.0.0.0:3000');
+  root.use(createApp({ cfg: { ...cfg, serveApp: cfg.isProd && cfg.serveApp }, db, game }));
+
+  if (!cfg.isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });
+    root.use(vite.middlewares);
+  }
+
+  const server = root.listen(cfg.port, cfg.host, () => {
+    console.log(`Tarpin Haut server listening on http://${cfg.host}:${cfg.port} (${cfg.isProd ? 'production' : 'development'}, db ${cfg.dbPath})`);
   });
+  const stop = () => { server.close(() => { db.close(); process.exit(0); }); setTimeout(() => process.exit(0), 5000).unref(); };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
 }
 
 startServer();

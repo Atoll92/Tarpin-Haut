@@ -1,0 +1,47 @@
+# Tarpin Haut: the scores API and the site, behind nginx (deploy/nginx/tarpin-haut.conf.tpl). Installed by deploy/remote-install.sh.
+[Unit]
+Description=Tarpin Haut (API des scores et site)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tarpin
+Group=tarpin
+WorkingDirectory=/opt/tarpin-haut/app
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/tarpin-haut/tarpin.env
+ExecStart=/opt/tarpin-haut/node/bin/node --disable-warning=ExperimentalWarning server.ts
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+
+# limits: the box also runs other sites
+MemoryMax=768M
+CPUQuota=150%
+TasksMax=64
+
+# hardening: writes only in /opt/tarpin-haut/var
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/tarpin-haut/var
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -35,7 +35,10 @@ const viral = {
     timer: 0,
     pilotId: '',
     pilotName: '',
+    deviceKey: '',
   },
+  /* the replay sample a race time is checked by on the scores server (server/anticheat.ts): [t, x, y, z] at each gate passed and every half second */
+  proof: { gates: [], frames: [], next: 0, lastT: -1, course: '', done: null },
 };
 
 try {
@@ -46,7 +49,50 @@ try {
   }
   viral.sync.pilotId = pid;
   viral.sync.pilotName = (store.get('tarpin-pilot-name') || '').slice(0, 24);
+  let dk = store.get('tarpin-device-key');                      // shown to no one, sent only to the scores server: whoever has it may speak for this pilot
+  if (!dk || dk.length < 16) {
+    const b = new Uint8Array(18); crypto.getRandomValues(b);
+    dk = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+    store.set('tarpin-device-key', dk);
+  }
+  viral.sync.deviceKey = dk;
 } catch { /* fallback */ }
+
+/* ---- 0. The replay sample of a race on an official course (Grand Tour, Corniche, Défi du jour) or on a community circuit got from the
+   server ('c:<id>', 42-communaute.js), for the scores server */
+function viralProofCourse() {
+  if (typeof circIsOn === 'function' && circIsOn()) return typeof commCourseId === 'function' ? commCourseId() : '';
+  return world.cityId === 'global' && settings.play === 'course' && !isCar() && typeof officialCourse !== 'undefined' ? officialCourse.cur : '';
+}
+/* « R » or a crash puts the craft back at its last gate: the next frame is sampled at once, so that the server sees it put back there
+   (a strong quad is far from the gate half a second later, server/anticheat.ts) */
+{
+  const viralRespawnWas = respawnDrone;
+  respawnDrone = function (asked) { viralRespawnWas(asked); if (viral.proof.lastT >= 0) viral.proof.lastT = Math.min(viral.proof.lastT, game.time - 0.5); };
+}
+function viralProofTick() {
+  const P = viral.proof;
+  if (game.next < P.next || game.time + 1e-6 < P.lastT || (!game.running && game.next === 0 && P.lastT >= 0)) {     // a new run
+    P.gates = []; P.frames = []; P.next = 0; P.lastT = -1; P.done = null;
+  }
+  // each gate passed since the last frame: its time from game.splits, the craft's place then from where it is now, back along its speed
+  while (P.next < game.next && P.next < game.splits.length) {
+    const t = game.splits[P.next], back = Math.max(0, game.time - t);
+    P.gates.push([+t.toFixed(3), +(drone.pos.x - drone.vel.x * back).toFixed(3), +(drone.pos.y - drone.vel.y * back).toFixed(3), +(drone.pos.z - drone.vel.z * back).toFixed(3)]);
+    P.next++;
+  }
+  if (!game.running) return;
+  P.course = viralProofCourse();
+  if (drone.state === 'fly' && game.time - P.lastT >= 0.5 && P.frames.length < 2400) {
+    P.lastT = game.time;
+    P.frames.push([+game.time.toFixed(3), +drone.pos.x.toFixed(2), +drone.pos.y.toFixed(2), +drone.pos.z.toFixed(2)]);
+  }
+}
+function viralProofTake() {
+  viralProofTick();
+  const P = viral.proof;
+  return P.course ? { v: 1, course: P.course, mode: settings.mode, pro: typeof pro !== 'undefined' && pro.on ? 1 : 0, gates: P.gates.slice(), frames: P.frames.slice() } : null;
+}
 
 const _vv1 = new V3();
 const _vq1 = new THREE.Quaternion();
@@ -388,8 +434,10 @@ function finishDailyRace(won) {
     }
   }
 
+  viral.proof.done = viralProofTake();
   const payload = {
     challenge: D.challenge,
+    proof: viral.proof.done,
     mode: 'race',
     won: !!won,
     timeSec: elapsed,
@@ -449,6 +497,8 @@ function flushPlayerSync(forceNameSync = false) {
     style: Math.round(S.style),
     bestCombo: viral.bestCombo,
     maxKmh: viral.maxKmh,
+    deviceKey: S.deviceKey,
+    quartier: typeof quartier !== 'undefined' ? quartier.id : '',
   };
   S.km = 0; S.eur = 0; S.sard = 0; S.style = 0;
   window.dispatchEvent(new CustomEvent('tarpin:player-sync', { detail: payload }));
@@ -459,6 +509,12 @@ let _lastUiState = '';
 function viralFrame(dt) {
   updateViralTrails(dt);
   updateDailyGhost(dt);
+  if (game.state === 'play' || game.next > viral.proof.next) viralProofTick();
+  // an official course finished outside the daily challenge: its time and sample, for whoever sends records to the server
+  if (!viral.daily.active && !viral.proof.done && world.gates.length && game.next >= world.gates.length && viral.proof.course) {
+    viral.proof.done = viralProofTake();
+    window.dispatchEvent(new CustomEvent('tarpin:course-finish', { detail: { courseId: viral.proof.course, craft: settings.craft, timeSec: +game.time.toFixed(2), maxKmh: viral.maxKmh, proof: viral.proof.done } }));
+  }
 
   if (game.state === 'play' && drone.state === 'fly') {
     const S = world.city && city.col ? city.col.S : 1;
@@ -870,6 +926,13 @@ window.__tarpin = {
     finishDailyChallenge();
   },
   flushPlayerSync,
+  /* what a POST to the scores server carries besides what the shell sends (fetchJsonSafe in src/App.tsx): the device key, and the replay
+     sample of the race just finished with a daily or course submission */
+  apiExtras(url) {
+    const out = { deviceKey: viral.sync.deviceKey };
+    if (/\/api\/(daily\/submit|runs)\b/.test(url) && viral.proof.done) out.proof = viral.proof.done;
+    return out;
+  },
   exportPostcard: exportMarseillePostcard,
   openOriginalMenu() {
     openMenu('menu');

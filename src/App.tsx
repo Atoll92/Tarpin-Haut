@@ -25,6 +25,9 @@ import type {
   StreetEntry,
   TarpinState,
 } from './types/tarpin';
+import { fetchJsonSafe, sendSync, submitDaily } from './serveur';
+import ServeurOverlay from './ServeurOverlay';
+import PiloteDonnees from './PiloteDonnees';
 
 type ActiveModal = 'none' | 'spots' | 'players' | 'daily' | 'daily-result' | 'grand-tour';
 
@@ -254,17 +257,6 @@ function writeLocalDailyBucket(day: string, bucket: LocalDailyBucket) {
   }
 }
 
-async function fetchJsonSafe<T>(url: string, init?: RequestInit): Promise<T | null> {
-  try {
-    const res = await fetch(url, init);
-    const ct = res.headers.get('content-type') || '';
-    if (!res.ok || !ct.includes('application/json')) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  }
-}
-
 let engineBootPromise: Promise<unknown> | null = null;
 function bootGameEngine(): Promise<unknown> {
   if (!engineBootPromise) {
@@ -326,7 +318,7 @@ export default function App() {
   });
   const [nameSaved, setNameSaved] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [submitResult, setSubmitResult] = useState<{ isNewRecord: boolean; done: boolean } | null>(null);
+  const [submitResult, setSubmitResult] = useState<{ isNewRecord: boolean; done: boolean; message?: string; refused?: boolean } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isStaticMode, setIsStaticMode] = useState(false);
 
@@ -428,12 +420,9 @@ export default function App() {
     };
     const onPlayerSync = async (ev: Event) => {
       const detail = (ev as CustomEvent<Record<string, unknown>>).detail;
-      const json = await fetchJsonSafe<{ players: PlayerRanked[] }>('./api/players/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(detail),
-      });
-      if (json && Array.isArray(json.players)) {
+      const json = await sendSync<PlayerRanked>(detail);
+      if (json === 'refused') return;                                     // kept for the next sync, the player told why (serveur.ts)
+      if (json) {
         if (alive) {
           setIsStaticMode(false);
           setPlayers(json.players);
@@ -622,27 +611,25 @@ export default function App() {
     setPilotName(cleanName);
     window.__tarpin?.setPilotName(cleanName);
     try {
-      const json = await fetchJsonSafe<{ isNewRecord: boolean }>('./api/daily/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pilotId,
-          pilotName: cleanName,
-          score: dailyFinish.score,
-          bestCombo: dailyFinish.bestCombo,
-          maxKmh: dailyFinish.maxKmh,
-          timeSec: dailyFinish.timeSec,
-          timeLeft: dailyFinish.timeLeft,
-          gatesPassed: dailyFinish.gatesPassed,
-          won: dailyFinish.won,
-          ghost: dailyFinish.ghost,
-        }),
+      const out = await submitDaily(dailyFinish, dailyData?.challenge, {
+        pilotId,
+        pilotName: cleanName,
+        score: dailyFinish.score,
+        bestCombo: dailyFinish.bestCombo,
+        maxKmh: dailyFinish.maxKmh,
+        timeSec: dailyFinish.timeSec,
+        timeLeft: dailyFinish.timeLeft,
+        gatesPassed: dailyFinish.gatesPassed,
+        won: dailyFinish.won,
+        ghost: dailyFinish.ghost,
       });
-      if (json) {
-        setSubmitResult({ isNewRecord: json.isNewRecord, done: true });
+      if (out.kind !== 'local') {
+        setSubmitResult(out.kind === 'published' ? { isNewRecord: out.isNewRecord, done: true }
+          : { isNewRecord: false, done: true, message: out.message, refused: out.kind === 'refused' });
         await Promise.all([refreshDaily(), refreshLeaderboard()]);
         return;
       }
+      const localNote = out.message;
 
       const day = dailyFinish.challenge?.date || utcDayKey();
       const bucket = readLocalDailyBucket(day);
@@ -694,7 +681,7 @@ export default function App() {
         writeLocalPlayers(map);
       }
 
-      setSubmitResult({ isNewRecord, done: true });
+      setSubmitResult({ isNewRecord, done: true, message: localNote });
       await Promise.all([refreshDaily(), refreshLeaderboard()]);
     } finally {
       setSubmitting(false);
@@ -739,6 +726,7 @@ export default function App() {
 
   return (
     <>
+      <ServeurOverlay />
       {/* Adrenaline Edge Vignette when AI Countdown tension rises */}
       {isRaceCountdown && stress > 0.05 && (
         <div
@@ -1245,6 +1233,7 @@ export default function App() {
                 </div>
               )}
             </div>
+            <PiloteDonnees />
           </div>
         </div>
       )}
@@ -1491,8 +1480,10 @@ export default function App() {
                 </button>
               </form>
             ) : (
-              <div className="mt-4 rounded border border-[#86dba8] bg-[#142736] p-3 text-center font-osd text-sm text-[#86dba8]">
-                {submitResult.isNewRecord
+              <div className={`mt-4 rounded border bg-[#142736] p-3 text-center font-osd text-sm ${submitResult.refused ? 'border-[#ffd23a] text-[#ffd23a]' : 'border-[#86dba8] text-[#86dba8]'}`}>
+                {submitResult.message
+                  ? submitResult.message
+                  : submitResult.isNewRecord
                   ? 'Nouveau record : votre vol devient le drone fantôme à battre.'
                   : 'Résultat ajouté au classement du jour et à votre profil de pilote.'}
               </div>
