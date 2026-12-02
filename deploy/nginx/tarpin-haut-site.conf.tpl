@@ -1,32 +1,13 @@
 # Tarpin Haut (__DOMAIN__). Written by deploy/remote-install.sh: edit the template in the repository, not this file.
-# Touches no other site: its own server_name, log files, rate-limit zone and variables (all named tarpin_*).
-
-limit_req_zone $binary_remote_addr zone=tarpin_api:10m rate=10r/s;
-
-# how long a browser keeps what it got
-map $uri $tarpin_cache {
-    ~^/api/                                  "";                                                   # the API says it itself (no-store)
-    ~^/levels/.+\.pack\.\d\d$                "public, max-age=31536000, immutable";                # asked as ...?v=<version>: a new map is a new address
-    ~\.parts\.json$                          "no-cache";                                           # names the version of the parts: always asked again
-    ~^/vendor/                               "public, max-age=2592000, stale-while-revalidate=604800";  # three.js r180 and add-ons: a month (not immutable: their addresses carry no version)
-    ~^/version\.json$                        "no-cache";                                           # the shell's « new version available » check
-    ~^/(levels|vendor|data|landing)/         "public, max-age=3600, stale-while-revalidate=86400"; # a plain address: an hour, then checked (ETag)
-    ~^/assets/                               "public, max-age=31536000, immutable";                # Vite's bundles, named by content
-    default                                  "no-cache";                                           # pages, tarpin-engine.js / .css
-}
-# the game's data may be read by the GitHub Pages copy of the game
-map $uri $tarpin_acao {
-    ~^/(levels|vendor|data|landing)/         "*";
-    default                                  "";
-}
-map $scheme $tarpin_hsts {
-    https                                    "max-age=31536000";
-    default                                  "";
-}
+# One file per domain (tarpin-haut--<domain>.conf): an older domain keeps answering, and keeps its certificate renewing, until its file is
+# removed. What the sites share (rate-limit zone, maps) is in tarpin-haut-commun.conf.
+# IPv6 (#V6 lines) is listened to only when another site of the box already listens on [::]:80 and [::]:443: otherwise this site would
+# become the box's only, hence default, IPv6 site and answer for the other names with its own certificate. No http2 here: on the shared
+# 443 socket it would switch HTTP/2 on for every site of the box.
 
 server {
     listen 80;
-    listen [::]:80;
+#V6_80    listen [::]:80;
     server_name __DOMAIN__;
 
     # Let's Encrypt's checks (certbot certonly --webroot -w /var/www/letsencrypt)
@@ -40,8 +21,8 @@ server {
 }
 
 #TLS server {
-#TLS     listen 443 ssl http2;
-#TLS     listen [::]:443 ssl http2;
+#TLS     listen 443 ssl;
+#V6_443     listen [::]:443 ssl;
 #TLS     server_name __DOMAIN__;
 #TLS
 #TLS     ssl_certificate /etc/letsencrypt/live/__DOMAIN__/fullchain.pem;

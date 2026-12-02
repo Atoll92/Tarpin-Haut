@@ -11,7 +11,7 @@ Navigateur ── https ──> nginx (déjà sur le serveur, ports 80/443, cert
                                                     + une copie gzip chaque nuit (14 gardées)
 ```
 
-Rien de ce qui existe sur le serveur n'est touché : ni turbogazette.fr, ni stats.turbogazette.fr (GoatCounter), ni la webradio, ni le Node du système. Le jeu a son utilisateur, son dossier (`/opt/tarpin-haut`), son Node, son service systemd, son fichier nginx à lui. nginx n'est rechargé qu'après un `nginx -t` réussi ; sinon l'ancien fichier est remis.
+Rien de ce qui existe sur le serveur n'est touché : ni turbogazette.fr, ni stats.turbogazette.fr (GoatCounter), ni la webradio, ni le Node du système. Le jeu a son utilisateur, son dossier (`/opt/tarpin-haut`), son Node, son service systemd, ses fichiers nginx à lui (`tarpin-haut-commun.conf` pour les réglages communs, `tarpin-haut--<domaine>.conf` par nom de domaine). Ils n'ajoutent ni `http2` ni écoute IPv6 qui changerait le comportement des autres sites : par défaut (`--ipv6 auto`), le jeu écoute en IPv6 sur un port seulement si un autre site du serveur le fait déjà. nginx n'est rechargé qu'après un `nginx -t` réussi ; sinon les anciens fichiers sont remis. root n'écrit jamais dans un dossier qui appartient à `tarpin` (le code est à root, seuls `var/` et `deps/` sont à `tarpin`).
 
 ## 1. La clé SSH (une fois, c'est toi qui le fais)
 
@@ -34,7 +34,8 @@ Depuis le dossier du dépôt, sur le Mac :
 deploy/deploy.sh root@46.62.226.166 --setup --certbot
 ```
 
-- `--setup` (la première fois) : crée l'utilisateur `tarpin`, installe Node 22 dans `/opt/tarpin-haut/node` (téléchargé de nodejs.org, somme SHA-256 vérifiée), et les paquets pour compiler `better-sqlite3` si besoin.
+- `--setup` (la première fois) : crée l'utilisateur `tarpin`, installe Node 22 dans `/opt/tarpin-haut/node` (téléchargé de nodejs.org, somme SHA-256 vérifiée). Aucun compilateur n'est installé sur le serveur : `better-sqlite3` arrive tout compilé pour Linux arm64 ; s'il ne se charge pas, le script s'arrête et écrit quoi faire.
+- `--ipv6 auto|1|0` : `auto` (par défaut) suit les autres sites du serveur, port par port.
 - `--certbot` : demande le certificat Let's Encrypt pour 46-62-226-166.sslip.io (méthode « webroot », sans toucher aux autres sites). Ajoute `--email toi@exemple.fr` pour recevoir les avertissements d'expiration.
 
 Ce que fait le script : vérifie les packs (`tools/check-packs.py`, il refuse de continuer s'ils sont abîmés), construit le jeu (`npm run build`), copie par rsync (seules les différences partent : la première fois ~450 Mo, ensuite quelques Mo), installe les dépendances, le service, le minuteur de sauvegarde, le site nginx, et termine par `https://…/api/health`.
@@ -54,7 +55,8 @@ Toujours la même commande, autant de fois qu'on veut. Le jeu est coupé une sec
 1. Chez le registraire : un enregistrement `A` de `tarpin-haut.fr` (par exemple) vers `46.62.226.166` (et `AAAA` vers l'IPv6 du serveur si tu veux).
 2. `deploy/deploy.sh root@46.62.226.166 --domain tarpin-haut.fr --certbot`
 
-C'est la seule variable à changer : le fichier nginx, le certificat et l'autorisation CORS suivent. L'ancien site sslip.io reste un fichier nginx à part que tu peux retirer (`/etc/nginx/sites-enabled/tarpin-haut.conf` est réécrit pour le nouveau nom).
+C'est la seule variable à changer : le fichier nginx du nouveau nom (`tarpin-haut--tarpin-haut.fr.conf`), le certificat et l'autorisation CORS suivent. L'ancien site sslip.io reste un fichier à part, qui continue de marcher ; pour le retirer : `rm /etc/nginx/sites-enabled/tarpin-haut--46-62-226-166.sslip.io.conf /etc/nginx/sites-available/tarpin-haut--46-62-226-166.sslip.io.conf && nginx -t && systemctl reload nginx`, puis `certbot delete --cert-name 46-62-226-166.sslip.io`.
+3. Mettre à jour la variable `TARPIN_API_BASE` de GitHub (§ 6) avec la nouvelle adresse, et le `VITE_API_BASE` d'une construction locale s'il y en a une.
 
 ## 5. Remplacer la webradio
 
@@ -68,31 +70,42 @@ Elle continue de se publier à chaque push sur `main`. Pour qu'elle envoie aussi
 
 - Chaque nuit vers 03:30, `tarpin-haut-backup.timer` fait une copie cohérente de la base (sauvegarde en ligne de SQLite, vérifiée par `integrity_check`), compressée, dans `/opt/tarpin-haut/var/backups/` ; les 14 dernières sont gardées. Voir : `systemctl list-timers tarpin-haut-backup.timer`, une copie à la main : `systemctl start tarpin-haut-backup`.
 - Hors du serveur (conseillé) :
-  - le plus simple, depuis le Mac de temps en temps : `rsync -a root@46.62.226.166:/opt/tarpin-haut/var/backups/ ~/Sauvegardes/tarpin-haut/` ;
-  - ou une Storage Box Hetzner (à partir de ~4 €/mois) : crée-la dans la console Hetzner, ajoute-lui une clé SSH faite pour l'utilisateur `tarpin` (`sudo -u tarpin ssh-keygen -t ed25519 -f /opt/tarpin-haut/.ssh/id_ed25519 -N ""`, puis la clé publique dans la Storage Box), puis dans `/opt/tarpin-haut/tarpin.env` : `BACKUP_RSYNC=u123456@u123456.your-storagebox.de:tarpin/`. Chaque copie de la nuit partira aussi là-bas.
+  - le plus simple, depuis le Mac de temps en temps : `rsync -a root@46.62.226.166:/opt/tarpin-haut/var/backups/ ~/Sauvegardes/tarpin-haut/` (sans `--delete` : le serveur n'en garde que 14 jours, le Mac garde tout ; pour les données effacées à la demande d'un joueur, voir § 9) ;
+  - ou une Storage Box Hetzner (à partir de ~4 €/mois) : crée-la dans la console Hetzner, puis une clé pour l'utilisateur `tarpin`, rangée dans `var/ssh` (le seul dossier où le service peut écrire) :
+    ```
+    sudo -u tarpin mkdir -p -m 700 /opt/tarpin-haut/var/ssh
+    sudo -u tarpin ssh-keygen -t ed25519 -f /opt/tarpin-haut/var/ssh/id_ed25519 -N ""
+    sudo -u tarpin sh -c 'ssh-keyscan -p 23 u123456.your-storagebox.de >> /opt/tarpin-haut/var/ssh/known_hosts'
+    ```
+    ajoute la clé publique (`id_ed25519.pub`) dans la Storage Box, puis dans `/opt/tarpin-haut/tarpin.env` : `BACKUP_RSYNC=u123456@u123456.your-storagebox.de:tarpin/` (port 23 par défaut, `BACKUP_SSH_PORT` sinon) et `systemctl restart tarpin-haut`. Sans `ssh-keyscan`, la première connexion accepte la clé du serveur et la retient. Seules les copies `tarpin-*.sqlite.gz` partent ; les copies écartées comme abîmées (`.corrupt`, 3 gardées) restent sur le serveur.
 - Restaurer : `systemctl stop tarpin-haut`, `gunzip -c /opt/tarpin-haut/var/backups/tarpin-….sqlite.gz > /opt/tarpin-haut/var/tarpin.sqlite`, `rm -f /opt/tarpin-haut/var/tarpin.sqlite-wal /opt/tarpin-haut/var/tarpin.sqlite-shm`, `chown tarpin:tarpin /opt/tarpin-haut/var/tarpin.sqlite`, `systemctl start tarpin-haut`.
 
 ## 8. Administrer (temps suspects, noms, suppressions)
 
-Le jeton d'administration est créé sur le serveur au premier déploiement ; il ne quitte pas le serveur : `sudo grep ADMIN_TOKEN /opt/tarpin-haut/tarpin.env`. Depuis le serveur (ou ailleurs, en https) :
+Le jeton d'administration est créé sur le serveur au premier déploiement ; il ne quitte pas le serveur : `sudo grep ADMIN_TOKEN /opt/tarpin-haut/tarpin.env`. L'administration ne se fait **que depuis le serveur lui-même** (nginx répond 404 à `/api/admin/` depuis l'extérieur). Connecte-toi (`ssh root@46.62.226.166`), puis — l'en-tête est passé par l'entrée standard, pour que le jeton n'apparaisse pas dans la liste des processus :
 
 ```
-T=$(sudo grep ^ADMIN_TOKEN /opt/tarpin-haut/tarpin.env | cut -d= -f2)
-curl -s -H "Authorization: Bearer $T" http://127.0.0.1:3100/api/admin/runs?status=suspect      # temps en attente, avec leurs raisons
-curl -s -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"status":"ok"}' http://127.0.0.1:3100/api/admin/runs/42   # valider le 42 (ou "rejected")
-curl -s -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"banned":true}' http://127.0.0.1:3100/api/admin/players/p-xxxx/ban
-curl -s -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"pilotName":"Minot"}' http://127.0.0.1:3100/api/admin/players/p-xxxx/rename
-curl -s -H "Authorization: Bearer $T" -X POST http://127.0.0.1:3100/api/admin/players/p-xxxx/delete   # effacement demandé par e-mail
-curl -s -H "Authorization: Bearer $T" http://127.0.0.1:3100/api/admin/stats?days=30              # compteurs du jour (aucune donnée personnelle)
+A() { sudo sed -n 's/^ADMIN_TOKEN=/Authorization: Bearer /p' /opt/tarpin-haut/tarpin.env | curl -s -H @- -H 'Content-Type: application/json' "$@"; echo; }
+U=http://127.0.0.1:3100/api/admin
+A $U/runs?status=suspect                                   # temps en attente, avec leurs raisons
+A -d '{"status":"ok"}' $U/runs/42                          # valider le 42 (ou "rejected")
+A -d '{"banned":true}' $U/players/p-xxxx/ban
+A -d '{"pilotName":"Minot"}' $U/players/p-xxxx/rename
+A -X POST $U/players/p-xxxx/delete                         # effacement demandé par e-mail
+A "$U/stats?days=30"                                       # compteurs du jour, circuits en attente et signalés (aucune donnée personnelle)
 ```
+
+Les circuits de la communauté se modèrent de la même façon (§ 16).
 
 ## 9. Ce que le serveur garde (RGPD), à reprendre dans les mentions légales
 
-- Un pilote = un identifiant tiré au hasard par l'appareil, le nom de pilote choisi, et l'empreinte (SHA-256) d'une seconde clé aléatoire de l'appareil. Pas d'e-mail, pas de compte, pas de cookie, pas d'adresse IP en base.
-- Ses chiffres (km, euros de livraison, sardines, style, vitesse et combo maxi), son quartier, ses temps de course, le « fantôme » (trajectoire échantillonnée) du meilleur temps du jour.
+- Un pilote = un identifiant tiré au hasard par l'appareil, le nom de pilote choisi, et ses « identités » : l'empreinte (SHA-256) de la clé aléatoire de chaque appareil lié (§ 17). Pas d'e-mail, pas de compte, pas de cookie.
+- Ses chiffres (km, euros de livraison, sardines, style, vitesse et combo maxi), son quartier, ses temps de course, le « fantôme » (trajectoire échantillonnée) du meilleur temps du jour, ses circuits publiés, ses « j'aime » et ses signalements.
 - Effacement automatique : pilote sans vol depuis **730 jours** (avec tout ce qui le concerne) ; classements quotidiens après **400 jours** ; fantômes du jour après 30 jours ; temps refusés après 30 jours ; compteurs agrégés après 3 ans.
-- Droits d'accès et d'effacement : l'appareil lui-même peut demander `POST /api/me/export` et `POST /api/me/delete` (avec son identifiant et sa clé ; un bouton dans le menu reste à faire côté interface). Pour un joueur qui a perdu son appareil : une adresse e-mail de contact dans les mentions légales, et la commande `…/delete` ci-dessus.
-- Les adresses IP ne servent qu'à limiter le débit, en mémoire. Les journaux d'accès de nginx (`/var/log/nginx/tarpin-haut.access.log`) en contiennent, comme pour tes autres sites ; Ubuntu les fait tourner chaque jour et en garde 14.
+- Effacement automatique aussi : codes « autre appareil » expirés ; traces des pilotes effacés (qui empêchent seulement de recréer le même identifiant) après 90 jours ; empreinte d'adresse des signalements après 90 jours ; circuits supprimés après 180 jours.
+- Droits d'accès et d'effacement : dans le jeu, le panneau des pilotes a une barre « Mes données » (Télécharger mes données, Effacer mes données, Confidentialité, Jouer sur un autre appareil), qui appelle `POST /api/me/export` et `POST /api/me/delete`. L'export comprend les identités, les circuits, les « j'aime » et les signalements. Pour un joueur qui a perdu son appareil : une adresse e-mail de contact (`VITE_CONTACT_EMAIL` à la construction ; tant qu'elle manque, la notice affiche « [adresse de contact à renseigner] »), et la commande `…/delete` du § 8. La base efface pour de bon (`secure_delete`) ; les copies de sauvegarde gardent les données effacées jusqu'à 14 jours de plus sur le serveur (plus longtemps dans une copie faite sur le Mac : à dire dans la notice si tu en gardes).
+- Les adresses IP ne servent qu'à limiter le débit, en mémoire (IPv6 comptée par /64). Seule exception : un signalement de circuit garde une empreinte salée (HMAC, sel tiré au hasard et gardé dans la base) de la partie réseau de l'adresse (/24 en IPv4, /64 en IPv6), pour compter des signalements venus de réseaux différents ; elle est effacée après 90 jours. Les journaux d'accès de nginx (`/var/log/nginx/tarpin-haut.access.log`) contiennent les adresses, comme pour tes autres sites ; Ubuntu les fait tourner chaque jour et en garde 14.
+- Brouillons à faire relire : `deploy/CGU-brouillon.md` et `deploy/mentions-legales-brouillon.md`. La notice du jeu est dans `src/PiloteDonnees.tsx` (`TexteConfidentialite`).
 
 ## 10. L'anti-triche, en bref
 
@@ -109,8 +122,8 @@ systemctl is-active fail2ban unattended-upgrades
 ss -tlnp            # ce qui écoute, et où
 ```
 
-- **SSH par clé seulement** : quand la connexion par clé marche (§ 1), dans `/etc/ssh/sshd_config.d/90-cles.conf` : `PasswordAuthentication no` et `PermitRootLogin prohibit-password`, puis `sshd -t && systemctl reload ssh`. Garde une session ouverte pendant le test d'une nouvelle connexion.
-- **Pare-feu** : `ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp`, *puis seulement* `ufw enable`. Les services en `127.0.0.1` (jeu, GoatCounter, webradio) n'ont pas besoin d'être ouverts. Si `ufw status` montre déjà des règles, ne rien enlever.
+- **SSH par clé seulement** : quand la connexion par clé marche (§ 1), dans `/etc/ssh/sshd_config.d/01-cles.conf` (le nom commence par `01` : sshd garde la *première* valeur lue, et Ubuntu, ou cloud-init, pose parfois `50-cloud-init.conf` avec `PasswordAuthentication yes`) : `PasswordAuthentication no`, `KbdInteractiveAuthentication no` et `PermitRootLogin prohibit-password`, puis `sshd -t && systemctl reload ssh`. Vérifie ensuite que c'est bien pris : `sshd -T | grep -E 'passwordauthentication|kbdinteractive|permitrootlogin'` doit montrer `no`, `no`, `without-password`. Garde une session ouverte pendant le test d'une nouvelle connexion.
+- **Pare-feu** : d'abord lire ce qui écoute (`ss -tlnp`) et sur quel port est SSH (`sshd -T | grep ^port`). Puis `ufw allow <port SSH>/tcp && ufw allow 80/tcp && ufw allow 443/tcp`, plus tout autre port qui écoute sur une adresse publique et doit le rester (la webradio, un flux Icecast…), *puis seulement* `ufw enable`, avec une seconde session SSH ouverte. Si l'accès est perdu : la console Hetzner (Cloud Console → le serveur → « Console ») marche sans SSH, `ufw disable` y suffit. Les services en `127.0.0.1` (jeu, GoatCounter) n'ont pas besoin d'être ouverts. Si `ufw status` montre déjà des règles, ne rien enlever.
 - **fail2ban** : `apt install fail2ban` (la prison `sshd` est active par défaut sur Ubuntu).
 - **Mises à jour de sécurité** : `apt install unattended-upgrades && dpkg-reconfigure -plow unattended-upgrades`.
 - Le service du jeu est déjà bridé (utilisateur sans shell, système en lecture seule sauf `/opt/tarpin-haut/var`, 768 Mo de mémoire au plus, 1,5 cœur) : voir `deploy/systemd/tarpin-haut.service`.
@@ -142,3 +155,35 @@ GoatCounter tourne déjà (127.0.0.1:8082, base SQLite, pour turbogazette.fr) et
 ## 15. Autre machine, avec Docker (option)
 
 Pour un serveur neuf où rien n'occupe les ports 80/443 : `DOMAIN=… ADMIN_TOKEN=$(openssl rand -hex 24) docker compose up -d --build` (Caddy obtient le certificat tout seul ; `Dockerfile`, `docker-compose.yml`, `deploy/Caddyfile`). Pas pour le serveur « webradio », où nginx tient déjà ces ports.
+
+## 16. Les circuits de la communauté
+
+Un joueur pose un circuit dans le jeu (touche X en vol libre) et peut le publier : tout le monde le court ensuite avec son propre classement. Le contrat complet de l'API est en tête de `server/circuits.ts` ; le client du jeu est `game-src/42-communaute.js` (`window.__tarpin.comm`).
+
+- **Prémodération** (par défaut) : un circuit publié attend (`en-attente`) ; il se joue déjà par son lien, mais n'entre dans les listes qu'une fois approuvé. Pour tout laisser passer : `CIRCUITS_PREMODERATION=0` dans `/opt/tarpin-haut/tarpin.env`, puis `systemctl restart tarpin-haut`.
+- **Les listes** : `selection` (tes choix, l'onglet par défaut), `recent`, `populaires` (« j'aime », puis courses), `records` (dernier record battu d'abord).
+- **Les records** ne viennent que des courses passées au contrôle anti-triche (§ 10), avec les portes du circuit pour référence : `POST /api/runs` avec `courseId` = `c:<id>`. Un temps mis de côté n'entre au classement qu'une fois validé (§ 8).
+- **Limites** : 2 à 64 portes, dans le niveau, 8 m au moins entre deux portes, 40 km au plus ; nom (40 caractères) et noms de portes passés au filtre des noms ; 5 circuits par pilote et par jour, 50 gardés ; `CIRCUITS_PER_HOUR` (60) pour tout le serveur.
+- **« J'aime »** : un par pilote, et seulement après avoir fini une course sur ce circuit. L'auteur ne peut ni aimer ni signaler le sien.
+- **Signalements** : raisons `injurieux`, `vie-privee`, `lieu-sensible`, `autre`. Un signalement ne compte que d'un pilote créé depuis au moins 24 h et qui a déjà volé, et une fois par réseau (/24 en IPv4, /64 en IPv6, gardé sous forme d'empreinte salée 90 jours). Trois qui comptent masquent le circuit jusqu'à ta décision.
+- **Modérer** (depuis le serveur, avec la fonction `A` du § 8) :
+  ```
+  A "$U/circuits?statut=en-attente"                       # aussi : signale, masque, visible, retire, supprime
+  A -d '{"action":"approuver"}' $U/circuits/12
+  A -d '{"action":"selection","label":"Circuit de la semaine"}' $U/circuits/12
+  A -d '{"action":"retirer","motif":"Nom injurieux"}' $U/circuits/12      # caché ; l'auteur lit le motif
+  A -d '{"action":"supprimer","motif":"Survole un site sensible"}' $U/circuits/12   # portes effacées ; motif gardé 180 jours
+  A -d '{"action":"restaurer"}' $U/circuits/12
+  ```
+  `retirer` et `supprimer` demandent un motif : le jeu le montre à l'auteur quand il rouvre ce circuit (`comm.get`, `comm.mine` ; la page « Mes circuits » est à faire côté interface). `A $U/stats` compte les circuits en attente et signalés.
+- **Conditions** : en publiant, le joueur permet au jeu d'utiliser son circuit (brouillon de CGU : `deploy/CGU-brouillon.md`, à faire relire par un juriste avant la sortie).
+
+## 17. Un pilote, plusieurs appareils (« Jouer sur un autre appareil »)
+
+Un pilote peut voler depuis plusieurs appareils. Chaque appareil lié est une « identité » (table `pilot_identities` : l'empreinte de sa clé ; voir l'en-tête de `server/identity.ts`).
+
+- Dans le jeu : panneau des pilotes → « Mes données » → « Jouer sur un autre appareil » : un code de 8 caractères (« K7Q-M2X-9P », sans 0/O ni 1/I/L), valable **15 minutes**, une seule fois, avec son QR code (fait dans la page, sans service extérieur) qui ouvre `…/play.html?transfert=CODE`. Sur l'autre appareil, le jeu demande « Lier cet appareil au pilote « X » ? ».
+- Si l'autre appareil avait déjà son propre pilote, ses chiffres, ses courses, ses circuits et ses appareils rejoignent le premier, et l'ancien pilote disparaît.
+- Limites : 5 codes de suite par pilote, puis 5 par heure ; 5 codes faux par adresse, puis un par heure (même le bon est alors refusé), et 200 par heure pour tout le serveur.
+- La liste « Appareils de ce pilote » permet d'en retirer un (jamais le dernier). L'export et l'effacement (§ 9) couvrent les identités.
+- Édition de bureau (Electron / Steam, prévue pour 2027) : une identité `steam` est prévue, pas encore branchée (`verifySteamTicket` dans `server/identity.ts`). Il faudra alors, dans `tarpin.env` : `STEAM_WEB_API_KEY=` (une clé Web API d'éditeur, à créer sur le compte Steamworks, jamais dans le dépôt) et `STEAM_APP_ID=`.

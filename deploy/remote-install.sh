@@ -4,15 +4,18 @@
 #   PORT     where server.ts listens on 127.0.0.1 (default 3100; the box's « webradio » app has 3000)
 #   CERTBOT  1: ask Let's Encrypt for a certificate if there is none yet (webroot, touches no other site)
 #   EMAIL    optional, for Let's Encrypt's expiry mails
-# It only ever writes: /opt/tarpin-haut/*, /etc/systemd/system/tarpin-haut*, /etc/nginx/sites-available/tarpin-haut.conf (+ its link in
-# sites-enabled), /etc/nginx/tarpin-haut/, /etc/letsencrypt/renewal-hooks/deploy/tarpin-haut-nginx.sh. nginx is reloaded only after
-# `nginx -t` passes; if it does not, the previous file is put back.
+# It only ever writes: /opt/tarpin-haut/* (as root only what is root's: the code, the settings, .lockhash; tarpin's var/ and deps/ are
+# written by tarpin), /etc/systemd/system/tarpin-haut*, /etc/nginx/sites-available/tarpin-haut-commun.conf and tarpin-haut--<domain>.conf
+# (+ their links in sites-enabled), /etc/nginx/tarpin-haut/, /etc/letsencrypt/renewal-hooks/deploy/tarpin-haut-nginx.sh. nginx is
+# reloaded only after `nginx -t` passes; if it does not, the previous files are put back.
+#   IPV6     auto (default): listen on [::] only if another enabled site already does (on [::]:80 and on [::]:443 each); 1: always; 0: never
 set -euo pipefail
 
 DOMAIN=${DOMAIN:-46-62-226-166.sslip.io}
 PORT=${PORT:-3100}
 CERTBOT=${CERTBOT:-0}
 EMAIL=${EMAIL:-}
+IPV6=${IPV6:-auto}
 BASE=/opt/tarpin-haut
 APP=$BASE/app
 NODE=$BASE/node/bin
@@ -24,14 +27,33 @@ ENVF=$BASE/tarpin.env
 [[ "$PORT" =~ ^[0-9]+$ ]] || { echo "PORT invalide : $PORT"; exit 1; }
 
 echo "== fichiers et dépendances"
-chown -R tarpin:tarpin "$APP"
+for d in "$BASE" "$APP"; do [ -L "$d" ] && { echo "$d est un lien symbolique : arrêt"; exit 1; }; done
+chown root:root "$BASE" "$APP"; chmod 755 "$BASE" "$APP"
+# the code is root's (deploy.sh copies without owners); a deploy of before 2 December 2026 had given it to tarpin
+find "$APP" -path "$APP/node_modules" -prune -o \( ! -user root -o ! -group root \) -exec chown -h root:root {} +
+[ -L "$BASE/deps" ] && { echo "$BASE/deps est un lien symbolique : arrêt"; exit 1; }
+[ -d "$BASE/deps" ] || install -d -o tarpin -g tarpin -m 755 "$BASE/deps"
+[ -d "$BASE/var" ] || install -d -o tarpin -g tarpin -m 700 "$BASE/var"
+# node_modules: installed by tarpin in its own deps/ with every package's scripts off (better-sqlite3 13 ships its linux-arm64 binary);
+# the lock's hash is kept in a file of root's, in a folder of root's
+LOCKF=$BASE/.lockhash
 lockhash=$(sha256sum "$APP/package-lock.json" | cut -c1-16)
-if [ ! -d "$APP/node_modules" ] || [ "$(cat "$BASE/var/.lockhash" 2>/dev/null)" != "$lockhash" ]; then
-  (cd "$APP" && sudo -u tarpin env PATH="$NODE:/usr/bin:/bin" HOME="$BASE" npm ci --omit=dev --legacy-peer-deps --no-audit --no-fund)
-  echo "$lockhash" > "$BASE/var/.lockhash"; chown tarpin:tarpin "$BASE/var/.lockhash"
+if [ ! -e "$BASE/deps/node_modules/better-sqlite3/package.json" ] || [ "$(cat "$LOCKF" 2>/dev/null)" != "$lockhash" ]; then
+  sudo -u tarpin env PATH="$NODE:/usr/bin:/bin" HOME="$BASE/deps" npm_config_cache="$BASE/deps/.npm" sh -c \
+    "cd '$BASE/deps' && cp '$APP/package.json' '$APP/package-lock.json' . && npm ci --omit=dev --legacy-peer-deps --no-audit --no-fund --ignore-scripts"
+  echo "$lockhash" > "$LOCKF"
 fi
-(cd "$APP" && sudo -u tarpin env PATH="$NODE:/usr/bin:/bin" node -e "require('better-sqlite3')(':memory:').prepare('select 1').get()") \
-  || { echo "better-sqlite3 ne se charge pas sur cette machine"; exit 1; }
+if [ ! -L "$APP/node_modules" ] || [ "$(readlink "$APP/node_modules")" != "$BASE/deps/node_modules" ]; then
+  rm -rf "$APP/node_modules"
+  ln -s "$BASE/deps/node_modules" "$APP/node_modules"
+fi
+(cd "$APP" && sudo -u tarpin env PATH="$NODE:/usr/bin:/bin" node -e "require('better-sqlite3')(':memory:').prepare('select 1').get()") || {
+  echo "better-sqlite3 ne se charge pas sur cette machine (pas de binaire tout fait pour elle)."
+  echo "À faire soi-même, en connaissance de cause (compilateurs ; needrestart peut redémarrer des services) :"
+  echo "  sudo NEEDRESTART_MODE=l apt-get install --no-install-recommends build-essential python3"
+  echo "  sudo -u tarpin env PATH=$NODE:/usr/bin:/bin HOME=$BASE/deps sh -c 'cd $BASE/deps && npm rebuild better-sqlite3 --build-from-source'"
+  exit 1
+}
 
 echo "== réglages ($ENVF)"
 if [ ! -f "$ENVF" ]; then
@@ -54,6 +76,11 @@ ADMIN_TOKEN=$(openssl rand -hex 24)
 # a won race sent without a replay sample: suspect (held for review) or reject
 PROOF_MISSING=suspect
 # BACKUP_RSYNC=u123456@u123456.your-storagebox.de:tarpin/
+# community circuits: 1 = a new circuit is playable by its link at once but enters the public lists only once approved (LISEZ-MOI § 16)
+CIRCUITS_PREMODERATION=1
+CIRCUITS_PER_HOUR=60
+NEW_PILOTS_PER_HOUR=600
+# the desktop edition (2027): STEAM_WEB_API_KEY= and STEAM_APP_ID= (server/identity.ts; not used yet)
 EOF
 fi
 sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN/; s/^PORT=.*/PORT=$PORT/" "$ENVF"
@@ -84,33 +111,54 @@ if grep -RlE "server_name[^;]*[[:space:]]$DOMAIN[[:space:];]" /etc/nginx/sites-e
   echo "un autre site nginx sert déjà $DOMAIN : arrêt"; exit 1
 fi
 if grep -q 'sites-enabled' /etc/nginx/nginx.conf; then AVAIL=/etc/nginx/sites-available; ENAB=/etc/nginx/sites-enabled; else AVAIL=/etc/nginx/conf.d; ENAB=""; fi
-CONF=$AVAIL/tarpin-haut.conf
+COMMON=$AVAIL/tarpin-haut-commun.conf
+CONF=$AVAIL/tarpin-haut--$DOMAIN.conf
+OLD=$AVAIL/tarpin-haut.conf                     # one file for everything, before 2 December 2026
 install -d -m 755 /etc/nginx/tarpin-haut /var/www/letsencrypt
 
+# IPv6: as the box's other sites do (nginx -T without Tarpin Haut's own files)
+v6_80=0; v6_443=0
+others=$(nginx -T 2>/dev/null | awk '/^# configuration file /{skip = ($4 ~ /tarpin-haut/)} !skip' || true)
+echo "$others" | grep -Eq '^[[:space:]]*listen[[:space:]]+\[::\]:80([[:space:];]|$)' && v6_80=1
+echo "$others" | grep -Eq '^[[:space:]]*listen[[:space:]]+\[::\]:443([[:space:];]|$)' && v6_443=1
+case "$IPV6" in 1) v6_80=1; v6_443=1;; 0) v6_80=0; v6_443=0;; esac
+echo "IPv6 : port 80 $([ $v6_80 = 1 ] && echo oui || echo non), port 443 $([ $v6_443 = 1 ] && echo oui || echo non) (IPV6=$IPV6)"
+
 render() {   # $1: tls | http
-  local mode=$1 tmp
-  tmp=$(mktemp)
+  local mode=$1 tmp keep_conf="" keep_inc="" keep_common="" keep_old=""
+  tmp=$(mktemp -d)
   if [ "$mode" = tls ]; then
-    sed -e 's/^#TLS //; s/^#TLS$//' -e '/^#HTTP_ONLY/d' "$APP/deploy/nginx/tarpin-haut.conf.tpl"
+    sed -e 's/^#TLS //; s/^#TLS$//' -e '/^#HTTP_ONLY/d' "$APP/deploy/nginx/tarpin-haut-site.conf.tpl"
   else
-    sed -e 's/^#HTTP_ONLY//' -e '/^#TLS/d' "$APP/deploy/nginx/tarpin-haut.conf.tpl"
-  fi | sed -e "s|__DOMAIN__|$DOMAIN|g" > "$tmp"
-  sed -e "s|__APP__|$APP|g; s|__PORT__|$PORT|g" "$APP/deploy/nginx/tarpin-haut.locations.inc" > "$tmp.inc"
-  local backup_conf="" backup_inc=""
-  [ -f "$CONF" ] && { backup_conf=$(mktemp); cp -p "$CONF" "$backup_conf"; }
-  [ -f /etc/nginx/tarpin-haut/locations.inc ] && { backup_inc=$(mktemp); cp -p /etc/nginx/tarpin-haut/locations.inc "$backup_inc"; }
-  install -m 644 "$tmp.inc" /etc/nginx/tarpin-haut/locations.inc
-  install -m 644 "$tmp" "$CONF"
-  [ -n "$ENAB" ] && ln -sfn "$CONF" "$ENAB/tarpin-haut.conf"
-  rm -f "$tmp" "$tmp.inc"
+    sed -e 's/^#HTTP_ONLY//' -e '/^#TLS/d' -e '/^#V6_443/d' "$APP/deploy/nginx/tarpin-haut-site.conf.tpl"
+  fi | sed -e "s|__DOMAIN__|$DOMAIN|g" \
+       -e "$([ $v6_80 = 1 ] && echo 's/^#V6_80//' || echo '/^#V6_80/d')" \
+       -e "$([ $v6_443 = 1 ] && echo 's/^#V6_443//' || echo '/^#V6_443/d')" > "$tmp/site"
+  cp "$APP/deploy/nginx/tarpin-haut-commun.conf.tpl" "$tmp/common"
+  sed -e "s|__APP__|$APP|g; s|__PORT__|$PORT|g" "$APP/deploy/nginx/tarpin-haut.locations.inc" > "$tmp/inc"
+  [ -f "$CONF" ] && { keep_conf=$tmp/keep_conf; cp -p "$CONF" "$keep_conf"; }
+  [ -f "$COMMON" ] && { keep_common=$tmp/keep_common; cp -p "$COMMON" "$keep_common"; }
+  [ -f /etc/nginx/tarpin-haut/locations.inc ] && { keep_inc=$tmp/keep_inc; cp -p /etc/nginx/tarpin-haut/locations.inc "$keep_inc"; }
+  [ -f "$OLD" ] && { keep_old=$tmp/keep_old; cp -p "$OLD" "$keep_old"; }
+  install -m 644 "$tmp/inc" /etc/nginx/tarpin-haut/locations.inc
+  install -m 644 "$tmp/common" "$COMMON"
+  install -m 644 "$tmp/site" "$CONF"
+  rm -f "$OLD"; [ -n "$ENAB" ] && rm -f "$ENAB/tarpin-haut.conf"
+  if [ -n "$ENAB" ]; then ln -sfn "$COMMON" "$ENAB/tarpin-haut-commun.conf"; ln -sfn "$CONF" "$ENAB/tarpin-haut--$DOMAIN.conf"; fi
   if nginx -t 2>&1; then
     systemctl reload nginx
-    rm -f "$backup_conf" "$backup_inc"
-    echo "nginx : site tarpin-haut ($mode) en place"
+    echo "nginx : site tarpin-haut ($mode, $DOMAIN) en place"
+    rm -rf "$tmp"
   else
     echo "nginx -t a échoué : la configuration précédente est remise"
-    if [ -n "$backup_conf" ]; then mv "$backup_conf" "$CONF"; else rm -f "$CONF"; [ -n "$ENAB" ] && rm -f "$ENAB/tarpin-haut.conf"; fi
-    if [ -n "$backup_inc" ]; then mv "$backup_inc" /etc/nginx/tarpin-haut/locations.inc; fi
+    if [ -n "$keep_conf" ]; then cp -p "$keep_conf" "$CONF"; else rm -f "$CONF"; [ -n "$ENAB" ] && rm -f "$ENAB/tarpin-haut--$DOMAIN.conf"; fi
+    if [ -n "$keep_common" ]; then cp -p "$keep_common" "$COMMON"; else rm -f "$COMMON"; [ -n "$ENAB" ] && rm -f "$ENAB/tarpin-haut-commun.conf"; fi
+    if [ -n "$keep_inc" ]; then cp -p "$keep_inc" /etc/nginx/tarpin-haut/locations.inc; fi
+    if [ -n "$keep_old" ]; then
+      cp -p "$keep_old" "$OLD"; [ -n "$ENAB" ] && ln -sfn "$OLD" "$ENAB/tarpin-haut.conf"
+      rm -f "$COMMON"; [ -n "$ENAB" ] && rm -f "$ENAB/tarpin-haut-commun.conf"
+    fi
+    rm -rf "$tmp"
     nginx -t >/dev/null 2>&1 || echo "ATTENTION : nginx -t échoue encore, sans rapport avec Tarpin Haut ?"
     exit 1
   fi
@@ -137,4 +185,6 @@ if [ -d /etc/letsencrypt/renewal-hooks/deploy ]; then
   chmod 755 "$HOOK"
 fi
 
+others_t=$(ls "$AVAIL"/tarpin-haut--*.conf 2>/dev/null | grep -v -- "--$DOMAIN.conf" || true)
+[ -n "$others_t" ] && echo "Autres domaines du jeu encore servis (à retirer quand ils ne servent plus, voir LISEZ-MOI § 4) : $others_t"
 echo "== fait. Santé publique : curl -fsS https://$DOMAIN/api/health"

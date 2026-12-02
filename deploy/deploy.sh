@@ -7,11 +7,12 @@
 #     --certbot  ask Let's Encrypt for the certificate (the first time, once the name points at the server)
 #     --setup    run deploy/setup-server.sh first (the first time: user « tarpin », Node 22 in /opt/tarpin-haut/node)
 #     --no-build reuse dist/ as it is
+#     --ipv6     auto (default: as the box's other sites), 1 or 0
 # Copies only to /opt/tarpin-haut/app; on the server, deploy/remote-install.sh does the rest (see its head for what it may write).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-HOST="" DOMAIN=46-62-226-166.sslip.io PORT=3100 CERTBOT=0 EMAIL="" SETUP=0 BUILD=1
+HOST="" DOMAIN=46-62-226-166.sslip.io PORT=3100 CERTBOT=0 EMAIL="" SETUP=0 BUILD=1 IPV6=auto
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN=$2; shift 2;;
@@ -20,12 +21,14 @@ while [ $# -gt 0 ]; do
     --email) EMAIL=$2; shift 2;;
     --setup) SETUP=1; shift;;
     --no-build) BUILD=0; shift;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0;;
+    --ipv6) IPV6=$2; shift 2;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0;;
     -*) echo "option inconnue : $1"; exit 1;;
     *) HOST=$1; shift;;
   esac
 done
-[ -n "$HOST" ] || { sed -n '2,11p' "$0"; exit 1; }
+[ -n "$HOST" ] || { sed -n '2,12p' "$0"; exit 1; }
+[[ "$IPV6" =~ ^(auto|0|1)$ ]] || { echo "--ipv6 auto | 0 | 1"; exit 1; }
 
 echo "== vérifications locales"
 python3 tools/check-packs.py
@@ -46,14 +49,15 @@ if [ $SETUP = 1 ]; then
 fi
 
 echo "== copie vers /opt/tarpin-haut/app"
-# only these paths; --delete removes, inside them, what the repository no longer has (node_modules and the database are elsewhere)
-rsync -azR --delete --stats --rsync-path="sudo rsync" \
+# only these paths; --delete removes, inside them, what the repository no longer has (node_modules and the database are elsewhere).
+# No owners or groups (-a would keep the Mac's uid): on the server the code is root's, read by the service.
+rsync -rlptDzR --delete --stats --rsync-path="sudo rsync" \
   --exclude 'data/viral-store.json*' --exclude '.DS_Store' \
   dist server server.ts scripts game-src package.json package-lock.json levels vendor data landing deploy \
   "$HOST:/opt/tarpin-haut/app/"
 
 echo "== installation sur le serveur"
-ssh "$HOST" "sudo DOMAIN='$DOMAIN' PORT='$PORT' CERTBOT='$CERTBOT' EMAIL='$EMAIL' bash /opt/tarpin-haut/app/deploy/remote-install.sh"
+ssh "$HOST" "sudo DOMAIN='$DOMAIN' PORT='$PORT' CERTBOT='$CERTBOT' EMAIL='$EMAIL' IPV6='$IPV6' bash /opt/tarpin-haut/app/deploy/remote-install.sh"
 
 echo "== contrôle depuis l'extérieur"
 if curl -fsS --max-time 10 "https://$DOMAIN/api/health"; then echo; echo "En ligne : https://$DOMAIN/play.html"
