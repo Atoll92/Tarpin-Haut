@@ -39,12 +39,12 @@ const GRAND_TOUR_STAGES = [
 const CORNICHE_STAGES = [
   '01–02 · Envol du Stade Vélodrome & Toit Vague',
   '03–05 · Avenue du Prado, Parc Borély & Statue de David',
-  '06–08 · Plages du Prado → Anse & Plage du Prophète',
-  '09–10 · Corniche Kennedy & Anse de la Fausse-Monnaie',
-  '11–13 · Passage SOUS l’Arche du Vallon des Auffes',
-  "14–16 · Armée d'Orient, Malmousque & Plage des Catalans",
-  '17–20 · Cap du Pharo, Fort Saint-Jean, MUCEM & La Major',
-  '21–24 · Docks, La Marseillaise & Sommet Tour CMA CGM',
+  '06–10 · Prado, Roucas-Blanc & Virages du Prophète',
+  '11–14 · Banc de la Corniche, Fausse-Monnaie & Cap Endoume',
+  '15–18 · Viaduc du Vallon des Auffes, Malmousque & Catalans',
+  '19–20 · Palais du Pharo, Fort Saint-Jean & MUCEM',
+  '21–22 · Esplanade J4 · Paquebot & Cathédrale de la Major',
+  '23–24 · Les Docks · La Joliette & Sommet Tour CMA CGM',
 ];
 
 interface SpotCard {
@@ -145,7 +145,7 @@ const DAILY_THEMES = [
   {
     id: 'corniche-velodrome-cma',
     title: 'Chrono IA · La Corniche (Vélodrome → CMA CGM)',
-    subtitle: 'Décollage du Vélodrome, arche du Vallon des Auffes, Pharo, MUCEM et ascension finale de la tour CMA CGM avant 00:00 !',
+    subtitle: 'Décollage du Vélodrome, toute la route de la Corniche Kennedy, viaduc du Vallon des Auffes, Pharo, MUCEM, La Major et Tour CMA CGM avant 00:00 !',
     level: 'global',
     lieu: 'velodrome',
     courseId: 'corniche-velodrome-cma' as OfficialCourseId,
@@ -154,8 +154,8 @@ const DAILY_THEMES = [
     craft: 'quad' as const,
     ambiance: 'doree',
     targetScore: 5000,
-    durationSec: 390,
-    km: 9.7,
+    durationSec: 370,
+    km: 9.2,
     gatesCount: 24,
     spot: { x: 372.8, z: 767.2, yOffset: 10 },
   },
@@ -702,7 +702,7 @@ export default function App() {
   const isRaceCountdown = inFlight && !!gameState?.dailyActive && gameState?.dailyMode === 'race';
   const stress = isRaceCountdown ? (gameState?.dailyStress ?? 0) : 0;
   const cdLeft = gameState?.dailyTimeLeft ?? 0;
-  const cdTarget = Math.max(1, gameState?.dailyTargetSec ?? 390);
+  const cdTarget = Math.max(1, gameState?.dailyTargetSec ?? 370);
   const cdCritical = isRaceCountdown && cdLeft <= 15 && !!gameState?.dailyRunning;
   const cdWarn = isRaceCountdown && cdLeft <= 35 && !cdCritical && !!gameState?.dailyRunning;
   const paceDelta = gameState?.dailyPaceDelta ?? 0;
@@ -710,7 +710,7 @@ export default function App() {
   const aiPct = Math.min(100, Math.max(0, ((cdTarget - cdLeft) / cdTarget) * 100));
   const dailyAiTargetSec = dailyData?.challenge?.courseId === 'grand-tour-marseille'
     ? (gameState?.grandTourAiBest ?? dailyData?.challenge?.durationSec ?? 365)
-    : (gameState?.cornicheAiBest ?? dailyData?.challenge?.durationSec ?? 390);
+    : (gameState?.cornicheAiBest ?? dailyData?.challenge?.durationSec ?? 370);
 
   return (
     <>
@@ -1287,7 +1287,7 @@ export default function App() {
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
                   <div className="text-[11px] uppercase text-[#9fb2bf]">Parcours</div>
                   <div className="mt-0.5 text-xl text-[#86dba8]">
-                    {dailyData.challenge.gatesCount ?? 24} portes · {dailyData.challenge.km ?? 9.7} km
+                    {dailyData.challenge.gatesCount ?? 24} portes · {dailyData.challenge.km ?? 9.2} km
                   </div>
                 </div>
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
@@ -1300,7 +1300,7 @@ export default function App() {
 
               <div className="rounded border border-[#ff7a1a]/40 bg-[#141a22] p-3.5 text-xs text-[#d6dfe5] leading-relaxed">
                 <strong className="font-osd uppercase tracking-wider text-[#ff7a1a]">Règle haute tension : </strong>
-                Le compte à rebours se déclenche dès votre décollage du Stade Vélodrome, calibré sur le meilleur temps IA. Enchaînez les 24 portes le long de la Corniche — dont le passage <b>sous l’arche du Vallon des Auffes</b> — jusqu’au sommet de la <b>Tour CMA CGM</b> avant <b>00:00.00</b> !
+                Le compte à rebours se déclenche dès votre décollage du Stade Vélodrome, calibré sur le meilleur temps IA. Enchaînez les 24 portes au ras de la <b>route de la Corniche Kennedy</b> — Roucas-Blanc, Prophète, banc de la Corniche, viaduc du Vallon des Auffes, Catalans, Pharo, MUCEM, paquebot &amp; La Major — jusqu’au sommet de la <b>Tour CMA CGM</b> avant <b>00:00.00</b> !
               </div>
 
               <div>
@@ -1450,7 +1450,7 @@ export default function App() {
                 </div>
                 <div className="mt-0.5 text-xl text-[#f3efe4]">
                   {dailyFinish.mode === 'race'
-                    ? formatRaceTime(dailyFinish.targetSec ?? 390)
+                    ? formatRaceTime(dailyFinish.targetSec ?? 370)
                     : dailyFinish.score >= dailyFinish.challenge.targetScore
                       ? 'VALIDÉ'
                       : `${dailyFinish.challenge.targetScore} pts`}
@@ -1536,7 +1536,7 @@ export default function App() {
         const isCorniche = selectedCourse === 'corniche-velodrome-cma';
         const stages = isCorniche ? CORNICHE_STAGES : GRAND_TOUR_STAGES;
         const bestSec = isCorniche ? gameState?.cornicheBest : gameState?.grandTourBest;
-        const aiSec = isCorniche ? (gameState?.cornicheAiBest ?? 390) : (gameState?.grandTourAiBest ?? 365);
+        const aiSec = isCorniche ? (gameState?.cornicheAiBest ?? 370) : (gameState?.grandTourAiBest ?? 365);
         return (
           <div
             className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
@@ -1550,7 +1550,7 @@ export default function App() {
                 <div>
                   <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#86dba8]">
                     {isCorniche
-                      ? 'Nouveau Circuit Littoral · 24 Portes · 9,7 km · 8 Quartiers'
+                      ? 'Circuit Littoral · 24 Portes · 9,2 km · 8 Quartiers'
                       : 'Circuit Officiel · 24 Portes · 11,1 km'}
                   </div>
                   <h2 className="font-display text-3xl font-black uppercase">
@@ -1558,7 +1558,7 @@ export default function App() {
                   </h2>
                   <p className="mt-1 text-sm text-[#9fb2bf]">
                     {isCorniche
-                      ? 'Décollage depuis la pelouse du Vélodrome, plages du Prado, David, Prophète, passage sous l’arche du Vallon des Auffes, Pharo, MUCEM, La Major et final vertical au sommet de la Tour CMA CGM.'
+                      ? 'Décollage du Vélodrome, Prado, David, puis plein gaz au ras des virages et parapets de la Corniche Kennedy : Prophète, banc de la Corniche, viaduc du Vallon des Auffes, Catalans, Pharo, MUCEM, paquebot, La Major, Docks et sommet de la Tour CMA CGM.'
                       : 'Départ sous l’Ombrière, rase-mottes sur le Vieux-Port, ascension de la Bonne Mère, Palais Longchamp, La Friche et passage dans l’arche de la Porte d’Aix.'}
                   </p>
                 </div>
@@ -1585,7 +1585,7 @@ export default function App() {
                   >
                     <div className="flex items-center justify-between font-osd text-[10px] uppercase tracking-wider">
                       <span className="text-[#ff7a1a]">Nouveau · Défi du Jour</span>
-                      <span className="text-[#9fb2bf]">9,7 km</span>
+                      <span className="text-[#9fb2bf]">9,2 km</span>
                     </div>
                     <div className="mt-0.5 font-display text-xl font-bold uppercase text-[#f3efe4]">
                       La Corniche (Vélodrome → CMA CGM)
@@ -1614,7 +1614,7 @@ export default function App() {
                   <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
                     <div className="text-[11px] uppercase text-[#ffd23a]">Médaille d’Or</div>
                     <div className="mt-0.5 text-xl text-[#ffd23a]">
-                      {isCorniche ? '06:15' : '06:00'}
+                      {isCorniche ? '05:55' : '06:00'}
                     </div>
                   </div>
                   <div className="rounded border border-[#ff3b3b]/50 bg-[#1e1217] p-3">

@@ -48,49 +48,51 @@ const GRAND_TOUR = {
     [-124, 0.9, 89, 1.042, 'Arrivée Vieux-Port'],
   ],
 };
-/* Curated 24-gate Corniche seafront course (9.7 km real scale, 8 contiguous coastal districts):
-   Stade Vélodrome pitch launch -> over the white wave roof -> Avenue du Prado -> Parc Borély -> Statue de David -> Plages du Prado
-   -> Plage du Prophète -> Corniche Kennedy -> Anse de la Fausse-Monnaie -> straight through the middle open stone arch of
-   Viaduc du Vallon des Auffes -> Monument aux Héros de l'Armée d'Orient -> Anse de Malmousque -> Plage des Catalans
-   -> Cap du Pharo -> Fort Saint-Jean & MUCEM -> Esplanade J4 -> Cathédrale de la Major -> Les Docks · La Joliette
-   -> Quai d'Arenc -> Tour La Marseillaise -> vertical climb finale atop Tour CMA CGM (147 m). */
+/* Curated 24-gate Corniche Kennedy course (9.2 km real scale, 8 contiguous coastal districts):
+   100% hugging the real seafront road and monuments (zero gates out over open sea):
+   Stade Vélodrome pitch launch -> white wave roof -> Avenue du Prado -> Parc Borély -> Statue de David
+   -> Promenade du Prado -> Corniche · Roucas-Blanc -> Virage de la Corniche -> Plage du Prophète -> Anse du Prophète
+   -> Le Banc de la Corniche -> Anse de la Fausse-Monnaie -> Corniche Kennedy · Endoume -> Cap Endoume
+   -> Viaduc du Vallon des Auffes -> Corniche · Armée d'Orient -> Corniche · Malmousque -> Plage des Catalans
+   -> Palais du Pharo -> Fort Saint-Jean & MUCEM -> Esplanade J4 · Paquebot -> Cathédrale de la Major
+   -> Les Docks · La Joliette -> vertical climb finale atop Tour CMA CGM (147 m). */
 const CORNICHE_TOUR = {
   id: 'corniche-velodrome-cma',
   title: 'La Corniche · Vélodrome → CMA CGM',
   shortTitle: 'La Corniche',
-  km: 9.7,
+  km: 9.2,
   spawn: [372.8, 767.2],
   spawnDistrict: 1,
   spawnFallbackY: -1.28,
-  aiBestSec: 390,
+  aiBestSec: 370,
   medals: {
-    quad: { or: 375, argent: 445, bronze: 540 },
+    quad: { or: 355, argent: 425, bronze: 520 },
   },
   gates: [
     [370.0, 16.5, 771.0, -0.635, 'Envol du Vélodrome'],
     [334.0, 20.0, 822.0, -0.615, 'Toit du Vélodrome'],
     [215.0, 7.5, 912.0, -0.923, 'Avenue du Prado'],
     [78.0, 6.0, 972.0, -1.158, 'Parc Borély'],
-    [-54.0, 2.2, 1008.0, -1.305, 'Statue de David · Prado'],
-    [-170.0, 1.2, 955.0, -1.999, 'Plages du Prado'],
-    [-275.0, 1.6, 842.0, -2.393, 'Anse du Prophète'],
-    [-365.0, 2.4, 720.0, -2.506, 'Plage du Prophète'],
-    [-454.0, 4.2, 585.0, -2.559, 'Corniche Kennedy'],
-    [-614.0, 7.2, 456.0, -2.249, 'Anse de la Fausse-Monnaie'],
-    [-588.0, 1.4, 346.0, 2.909, 'Entrée Vallon des Auffes'],
-    [-561.53, -1.95, 361.89, 1.023, 'Arche du Vallon des Auffes'],
-    [-551.3, 2.4, 368.1, 1.025, 'Port du Vallon des Auffes'],
-    [-578.0, 5.6, 330.0, -2.530, "Héros de l'Armée d'Orient"],
-    [-578.0, 2.4, 238.0, 3.142, 'Anse de Malmousque'],
-    [-522.0, 4.2, 182.0, 2.356, 'Plage des Catalans'],
-    [-448.0, 10.2, 122.0, 2.252, 'Cap du Pharo'],
-    [-366.0, 5.0, 62.0, 2.202, 'Fort Saint-Jean & MUCEM'],
-    [-348.0, 5.2, -6.0, 2.883, 'Esplanade J4 · Paquebot'],
-    [-298.0, 9.5, -78.0, 2.535, 'Cathédrale de la Major'],
-    [-274.0, 8.5, -245.0, 2.999, 'Les Docks · La Joliette'],
-    [-268.0, 15.5, -395.0, 3.102, "Quai d'Arenc"],
-    [-264.0, 26.5, -432.0, 3.034, 'Tour La Marseillaise'],
-    [-276.6, 36.2, -470.6, -2.826, 'Sommet Tour CMA CGM'],
+    [-56.0, 1.8, 994.0, -1.408, 'Statue de David · Prado'],
+    [-86.0, 1.8, 910.0, -2.799, 'Promenade du Prado'],
+    [-148.0, 6.2, 814.0, -2.568, 'Corniche · Roucas-Blanc'],
+    [-228.0, 9.5, 796.0, -1.792, 'Virage de la Corniche'],
+    [-301.0, 7.6, 748.0, -2.153, 'Plage du Prophète'],
+    [-358.0, 5.6, 640.0, -2.656, 'Anse du Prophète'],
+    [-452.0, 6.2, 570.0, -2.211, 'Le Banc de la Corniche'],
+    [-501.0, 10.6, 499.0, -2.538, 'Anse de la Fausse-Monnaie'],
+    [-558.0, 9.4, 436.0, -2.406, 'Corniche Kennedy · Endoume'],
+    [-577.5, 8.6, 388.0, -2.756, 'Corniche · Cap Endoume'],
+    [-561.5, 5.8, 361.9, 2.592, 'Viaduc du Vallon des Auffes'],
+    [-542.0, 6.8, 326.0, 2.644, "Corniche · Armée d'Orient"],
+    [-486.0, 5.4, 256.0, 2.467, 'Corniche · Malmousque'],
+    [-459.0, 4.6, 192.0, 2.742, 'Plage des Catalans'],
+    [-422.0, 12.0, 130.0, 2.604, 'Palais du Pharo'],
+    [-358.0, 5.8, 46.0, 2.491, 'Fort Saint-Jean & MUCEM'],
+    [-320.0, 6.2, -22.0, 2.632, 'Esplanade J4 · Paquebot'],
+    [-288.0, 11.2, -84.0, 2.665, 'Cathédrale de la Major'],
+    [-266.0, 13.5, -265.0, 3.021, 'Les Docks · La Joliette'],
+    [-276.6, 36.2, -470.6, -3.090, 'Sommet Tour CMA CGM'],
   ],
 };
 const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR];

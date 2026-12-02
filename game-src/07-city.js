@@ -923,7 +923,9 @@ async function enterCity(which = 'marseille', first = 0) {
   city.off.set(d1 ? d1.off[0] : 0, 0, d1 ? d1.off[1] : 0); city.group.position.copy(city.off); world.cityId = which;
   const C = city.col, lim = C.hg - 1.5, top = cityTop(D);                     // a hill with a basilica on it needs a higher ceiling
   const bx = D.head.box, x0 = bx ? Math.max(-lim, bx[0] + 1.5) : -lim, z0 = bx ? Math.max(-lim, bx[1] + 1.5) : -lim, x1 = bx ? Math.min(lim, bx[2] - 1.5) : lim, z1 = bx ? Math.min(lim, bx[3] - 1.5) : lim;   // the playable rectangle: where the square holds real data
-  const ann = D.head.boxes || (D.head.box2 ? [D.head.box2] : []), east = ann.filter((b) => b[0] >= bx[2] - 1), west = ann.filter((b) => b[2] <= bx[0] + 1);   // annexes of real data against the east edge (Palais Longchamp) or the west one (MUCEM): walls close the corners left out
+  const annRaw = D.head.boxes || (D.head.box2 ? [D.head.box2] : []);
+  const ann = D.head.id === 'global' ? annRaw.map((b) => (b[0] <= -400 && b[2] <= -299 && b[1] > -100 ? [b[0], -C.hg, b[2], b[3]] : b)) : annRaw;
+  const east = ann.filter((b) => b[0] >= bx[2] - 1), west = ann.filter((b) => b[2] <= bx[0] + 1);   // annexes of real data against the east edge (Palais Longchamp) or the west one (MUCEM): walls close the corners left out
   const X1 = east.length ? Math.min(lim, Math.max(...east.map((b) => b[2])) - 1.5) : x1, X0 = west.length ? Math.max(-lim, Math.min(...west.map((b) => b[0])) + 1.5) : x0;
   world.bounds.min.set(X0, C.gmin - 0.5, z0); world.bounds.max.set(X1, top, z1);
   addCollider(X0 - 4, -50, z0 - 4, X1 + 4, top + 50, z0, true); addCollider(X0 - 4, -50, z1, X1 + 4, top + 50, z1 + 4, true);

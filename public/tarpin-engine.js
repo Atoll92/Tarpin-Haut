@@ -3235,7 +3235,9 @@ async function enterCity(which = 'marseille', first = 0) {
   city.off.set(d1 ? d1.off[0] : 0, 0, d1 ? d1.off[1] : 0); city.group.position.copy(city.off); world.cityId = which;
   const C = city.col, lim = C.hg - 1.5, top = cityTop(D);                     // a hill with a basilica on it needs a higher ceiling
   const bx = D.head.box, x0 = bx ? Math.max(-lim, bx[0] + 1.5) : -lim, z0 = bx ? Math.max(-lim, bx[1] + 1.5) : -lim, x1 = bx ? Math.min(lim, bx[2] - 1.5) : lim, z1 = bx ? Math.min(lim, bx[3] - 1.5) : lim;   // the playable rectangle: where the square holds real data
-  const ann = D.head.boxes || (D.head.box2 ? [D.head.box2] : []), east = ann.filter((b) => b[0] >= bx[2] - 1), west = ann.filter((b) => b[2] <= bx[0] + 1);   // annexes of real data against the east edge (Palais Longchamp) or the west one (MUCEM): walls close the corners left out
+  const annRaw = D.head.boxes || (D.head.box2 ? [D.head.box2] : []);
+  const ann = D.head.id === 'global' ? annRaw.map((b) => (b[0] <= -400 && b[2] <= -299 && b[1] > -100 ? [b[0], -C.hg, b[2], b[3]] : b)) : annRaw;
+  const east = ann.filter((b) => b[0] >= bx[2] - 1), west = ann.filter((b) => b[2] <= bx[0] + 1);   // annexes of real data against the east edge (Palais Longchamp) or the west one (MUCEM): walls close the corners left out
   const X1 = east.length ? Math.min(lim, Math.max(...east.map((b) => b[2])) - 1.5) : x1, X0 = west.length ? Math.max(-lim, Math.min(...west.map((b) => b[0])) + 1.5) : x0;
   world.bounds.min.set(X0, C.gmin - 0.5, z0); world.bounds.max.set(X1, top, z1);
   addCollider(X0 - 4, -50, z0 - 4, X1 + 4, top + 50, z0, true); addCollider(X0 - 4, -50, z1, X1 + 4, top + 50, z1 + 4, true);
@@ -5922,7 +5924,7 @@ function buildTour(M, g, K) {                                                // 
    first district; the others are placed with `city.off`, as the scanned office places Marseille under its window. */
 // off: where the district's own origin stands in the axes of the first one (game units); box: its rectangle there, known before its pack is fetched.
 // South district: frame centre 1000 m east and 2526 m south of the first one, half 876 m.
-const DISTRICTS = { global: [{ id: 'global', off: [0, 0], box: [-300, -412.5, 300, 412.5], boxes: [[300, -262.5, 412.5, -112.5], [-412.5, -37.5, -300, 200]], name: 'Centre' },      // the first one's rectangles too: the level can open on another district, before this pack is fetched
+const DISTRICTS = { global: [{ id: 'global', off: [0, 0], box: [-300, -412.5, 300, 412.5], boxes: [[300, -262.5, 412.5, -112.5], [-412.5, -412.5, -300, 200]], name: 'Centre' },      // the first one's rectangles too: the level can open on another district, before this pack is fetched
   { id: 'global-sud', off: [250, 631.5], box: [62.5, 412.5, 437.5, 850], name: 'Prado · Vélodrome' },
   { id: 'global-c1', off: [-531.25, 125], box: [-650, -37.5, -412.5, 287.5], name: 'Catalans · Pharo' }, { id: 'global-c2', off: [-531.25, 450], box: [-650, 287.5, -412.5, 612.5], name: 'Corniche · Vallon des Auffes' },
   { id: 'global-s1', off: [-175, 631.25], box: [-412.5, 412.5, 62.5, 850], name: 'Endoume · Roucas-Blanc · Prophète' }, { id: 'global-s2', off: [-200, 962.5], box: [-412.5, 850, 12.5, 1075], name: 'Plages du Prado · David' }, { id: 'global-s3', off: [225, 962.5], box: [12.5, 850, 437.5, 1075], name: 'Prado 2 · Borély · Cité radieuse' },
@@ -5935,7 +5937,12 @@ function citySet(s) { for (const k of CITY_KEYS) city[k] = s[k]; city.toSun.copy
 function districtGhost(s, on) { for (const o of [s.sky, s.far && s.far.mesh, s.sea]) if (o) o.visible = !on; }          // a neighbour shows neither its own sky, nor its sea, nor its far relief
 function districtRects(d, i) {
   const D = i === dist.cur ? city.data : d.state ? d.state.data : d.data, o = d.off; if (!D) return d.box ? [d.box, ...(d.boxes || [])] : [];
-  const H = D.head, g = H.half / H.S; return [H.box || [-g, -g, g, g], ...(H.boxes || (H.box2 ? [H.box2] : []))].filter(Boolean).map((b) => [b[0] + o[0], b[1] + o[1], b[2] + o[0], b[3] + o[1]]);
+  const H = D.head, g = H.half / H.S;
+  const raw = [H.box || [-g, -g, g, g], ...(H.boxes || (H.box2 ? [H.box2] : []))].filter(Boolean);
+  return raw.map((b) => {
+    const z0 = (H.id === 'global' && b[0] <= -400 && b[2] <= -299 && b[1] > -100) ? -g : b[1];          // open the harbour & esplanade between the J4 liner and La Major (real terrain/ortho already fills this strip)
+    return [b[0] + o[0], z0 + o[1], b[2] + o[0], b[3] + o[1]];
+  });
 }
 /* the play area: the rectangles of every district that is built; walls close whatever lies between them inside their bounding box */
 function districtWalls() {
@@ -7141,49 +7148,51 @@ const GRAND_TOUR = {
     [-124, 0.9, 89, 1.042, 'Arrivée Vieux-Port'],
   ],
 };
-/* Curated 24-gate Corniche seafront course (9.7 km real scale, 8 contiguous coastal districts):
-   Stade Vélodrome pitch launch -> over the white wave roof -> Avenue du Prado -> Parc Borély -> Statue de David -> Plages du Prado
-   -> Plage du Prophète -> Corniche Kennedy -> Anse de la Fausse-Monnaie -> straight through the middle open stone arch of
-   Viaduc du Vallon des Auffes -> Monument aux Héros de l'Armée d'Orient -> Anse de Malmousque -> Plage des Catalans
-   -> Cap du Pharo -> Fort Saint-Jean & MUCEM -> Esplanade J4 -> Cathédrale de la Major -> Les Docks · La Joliette
-   -> Quai d'Arenc -> Tour La Marseillaise -> vertical climb finale atop Tour CMA CGM (147 m). */
+/* Curated 24-gate Corniche Kennedy course (9.2 km real scale, 8 contiguous coastal districts):
+   100% hugging the real seafront road and monuments (zero gates out over open sea):
+   Stade Vélodrome pitch launch -> white wave roof -> Avenue du Prado -> Parc Borély -> Statue de David
+   -> Promenade du Prado -> Corniche · Roucas-Blanc -> Virage de la Corniche -> Plage du Prophète -> Anse du Prophète
+   -> Le Banc de la Corniche -> Anse de la Fausse-Monnaie -> Corniche Kennedy · Endoume -> Cap Endoume
+   -> Viaduc du Vallon des Auffes -> Corniche · Armée d'Orient -> Corniche · Malmousque -> Plage des Catalans
+   -> Palais du Pharo -> Fort Saint-Jean & MUCEM -> Esplanade J4 · Paquebot -> Cathédrale de la Major
+   -> Les Docks · La Joliette -> vertical climb finale atop Tour CMA CGM (147 m). */
 const CORNICHE_TOUR = {
   id: 'corniche-velodrome-cma',
   title: 'La Corniche · Vélodrome → CMA CGM',
   shortTitle: 'La Corniche',
-  km: 9.7,
+  km: 9.2,
   spawn: [372.8, 767.2],
   spawnDistrict: 1,
   spawnFallbackY: -1.28,
-  aiBestSec: 390,
+  aiBestSec: 370,
   medals: {
-    quad: { or: 375, argent: 445, bronze: 540 },
+    quad: { or: 355, argent: 425, bronze: 520 },
   },
   gates: [
     [370.0, 16.5, 771.0, -0.635, 'Envol du Vélodrome'],
     [334.0, 20.0, 822.0, -0.615, 'Toit du Vélodrome'],
     [215.0, 7.5, 912.0, -0.923, 'Avenue du Prado'],
     [78.0, 6.0, 972.0, -1.158, 'Parc Borély'],
-    [-54.0, 2.2, 1008.0, -1.305, 'Statue de David · Prado'],
-    [-170.0, 1.2, 955.0, -1.999, 'Plages du Prado'],
-    [-275.0, 1.6, 842.0, -2.393, 'Anse du Prophète'],
-    [-365.0, 2.4, 720.0, -2.506, 'Plage du Prophète'],
-    [-454.0, 4.2, 585.0, -2.559, 'Corniche Kennedy'],
-    [-614.0, 7.2, 456.0, -2.249, 'Anse de la Fausse-Monnaie'],
-    [-588.0, 1.4, 346.0, 2.909, 'Entrée Vallon des Auffes'],
-    [-561.53, -1.95, 361.89, 1.023, 'Arche du Vallon des Auffes'],
-    [-551.3, 2.4, 368.1, 1.025, 'Port du Vallon des Auffes'],
-    [-578.0, 5.6, 330.0, -2.530, "Héros de l'Armée d'Orient"],
-    [-578.0, 2.4, 238.0, 3.142, 'Anse de Malmousque'],
-    [-522.0, 4.2, 182.0, 2.356, 'Plage des Catalans'],
-    [-448.0, 10.2, 122.0, 2.252, 'Cap du Pharo'],
-    [-366.0, 5.0, 62.0, 2.202, 'Fort Saint-Jean & MUCEM'],
-    [-348.0, 5.2, -6.0, 2.883, 'Esplanade J4 · Paquebot'],
-    [-298.0, 9.5, -78.0, 2.535, 'Cathédrale de la Major'],
-    [-274.0, 8.5, -245.0, 2.999, 'Les Docks · La Joliette'],
-    [-268.0, 15.5, -395.0, 3.102, "Quai d'Arenc"],
-    [-264.0, 26.5, -432.0, 3.034, 'Tour La Marseillaise'],
-    [-276.6, 36.2, -470.6, -2.826, 'Sommet Tour CMA CGM'],
+    [-56.0, 1.8, 994.0, -1.408, 'Statue de David · Prado'],
+    [-86.0, 1.8, 910.0, -2.799, 'Promenade du Prado'],
+    [-148.0, 6.2, 814.0, -2.568, 'Corniche · Roucas-Blanc'],
+    [-228.0, 9.5, 796.0, -1.792, 'Virage de la Corniche'],
+    [-301.0, 7.6, 748.0, -2.153, 'Plage du Prophète'],
+    [-358.0, 5.6, 640.0, -2.656, 'Anse du Prophète'],
+    [-452.0, 6.2, 570.0, -2.211, 'Le Banc de la Corniche'],
+    [-501.0, 10.6, 499.0, -2.538, 'Anse de la Fausse-Monnaie'],
+    [-558.0, 9.4, 436.0, -2.406, 'Corniche Kennedy · Endoume'],
+    [-577.5, 8.6, 388.0, -2.756, 'Corniche · Cap Endoume'],
+    [-561.5, 5.8, 361.9, 2.592, 'Viaduc du Vallon des Auffes'],
+    [-542.0, 6.8, 326.0, 2.644, "Corniche · Armée d'Orient"],
+    [-486.0, 5.4, 256.0, 2.467, 'Corniche · Malmousque'],
+    [-459.0, 4.6, 192.0, 2.742, 'Plage des Catalans'],
+    [-422.0, 12.0, 130.0, 2.604, 'Palais du Pharo'],
+    [-358.0, 5.8, 46.0, 2.491, 'Fort Saint-Jean & MUCEM'],
+    [-320.0, 6.2, -22.0, 2.632, 'Esplanade J4 · Paquebot'],
+    [-288.0, 11.2, -84.0, 2.665, 'Cathédrale de la Major'],
+    [-266.0, 13.5, -265.0, 3.021, 'Les Docks · La Joliette'],
+    [-276.6, 36.2, -470.6, -3.090, 'Sommet Tour CMA CGM'],
   ],
 };
 const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR];

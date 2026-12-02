@@ -6,7 +6,7 @@
    first district; the others are placed with `city.off`, as the scanned office places Marseille under its window. */
 // off: where the district's own origin stands in the axes of the first one (game units); box: its rectangle there, known before its pack is fetched.
 // South district: frame centre 1000 m east and 2526 m south of the first one, half 876 m.
-const DISTRICTS = { global: [{ id: 'global', off: [0, 0], box: [-300, -412.5, 300, 412.5], boxes: [[300, -262.5, 412.5, -112.5], [-412.5, -37.5, -300, 200]], name: 'Centre' },      // the first one's rectangles too: the level can open on another district, before this pack is fetched
+const DISTRICTS = { global: [{ id: 'global', off: [0, 0], box: [-300, -412.5, 300, 412.5], boxes: [[300, -262.5, 412.5, -112.5], [-412.5, -412.5, -300, 200]], name: 'Centre' },      // the first one's rectangles too: the level can open on another district, before this pack is fetched
   { id: 'global-sud', off: [250, 631.5], box: [62.5, 412.5, 437.5, 850], name: 'Prado · Vélodrome' },
   { id: 'global-c1', off: [-531.25, 125], box: [-650, -37.5, -412.5, 287.5], name: 'Catalans · Pharo' }, { id: 'global-c2', off: [-531.25, 450], box: [-650, 287.5, -412.5, 612.5], name: 'Corniche · Vallon des Auffes' },
   { id: 'global-s1', off: [-175, 631.25], box: [-412.5, 412.5, 62.5, 850], name: 'Endoume · Roucas-Blanc · Prophète' }, { id: 'global-s2', off: [-200, 962.5], box: [-412.5, 850, 12.5, 1075], name: 'Plages du Prado · David' }, { id: 'global-s3', off: [225, 962.5], box: [12.5, 850, 437.5, 1075], name: 'Prado 2 · Borély · Cité radieuse' },
@@ -19,7 +19,12 @@ function citySet(s) { for (const k of CITY_KEYS) city[k] = s[k]; city.toSun.copy
 function districtGhost(s, on) { for (const o of [s.sky, s.far && s.far.mesh, s.sea]) if (o) o.visible = !on; }          // a neighbour shows neither its own sky, nor its sea, nor its far relief
 function districtRects(d, i) {
   const D = i === dist.cur ? city.data : d.state ? d.state.data : d.data, o = d.off; if (!D) return d.box ? [d.box, ...(d.boxes || [])] : [];
-  const H = D.head, g = H.half / H.S; return [H.box || [-g, -g, g, g], ...(H.boxes || (H.box2 ? [H.box2] : []))].filter(Boolean).map((b) => [b[0] + o[0], b[1] + o[1], b[2] + o[0], b[3] + o[1]]);
+  const H = D.head, g = H.half / H.S;
+  const raw = [H.box || [-g, -g, g, g], ...(H.boxes || (H.box2 ? [H.box2] : []))].filter(Boolean);
+  return raw.map((b) => {
+    const z0 = (H.id === 'global' && b[0] <= -400 && b[2] <= -299 && b[1] > -100) ? -g : b[1];          // open the harbour & esplanade between the J4 liner and La Major (real terrain/ortho already fills this strip)
+    return [b[0] + o[0], z0 + o[1], b[2] + o[0], b[3] + o[1]];
+  });
 }
 /* the play area: the rectangles of every district that is built; walls close whatever lies between them inside their bounding box */
 function districtWalls() {
