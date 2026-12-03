@@ -69,9 +69,9 @@ await page.evaluate("""(() => {
     M.whine.frequency.setTargetAtTime(f * 5.9, t, 0.035); M.wg.gain.setTargetAtTime(0.25 * power, t, 0.05);
     M.filt.frequency.setTargetAtTime(650 + power * 1700, t, 0.05);
     M.gain.gain.setTargetAtTime(loud * (0.016 + power * 0.03), t, 0.05); M.ng.gain.setTargetAtTime(loud * power * 0.04, t, 0.05); };
-  S.render = async (fr, which, vol) => { const sr = 44100, ctx = new OfflineAudioContext(2, sr * fr.length / 60, sr), B = S.bus(ctx), off = { on: false, d: 99, dop: 1, pan: 0, p: 0 };
+  S.render = async (fr, which, vol, lite = false) => { const sr = 44100, ctx = new OfflineAudioContext(2, sr * fr.length / 60, sr), B = S.bus(ctx), off = { on: false, d: 99, dop: 1, pan: 0, p: 0 };
     if (which === 'avant') { const M = S.oldBuild(ctx, B); fr.forEach((f, k) => S.oldSet(M, f, k / 60)); }
-    else { const Gr = __game.sonBuild(ctx, B.master, B.wet, B.nb), st = { m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ ...off })) };
+    else { const Gr = __game.sonBuild(ctx, B.master, B.wet, B.nb, lite), st = { m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ ...off })) };
       fr.forEach((f, k) => { Object.assign(st, f, { rate: 1, vol, m: st.m, riv: st.riv }); for (let i = 0; i < 4; i++) st.m[i] = f.m[i]; for (let i = 0; i < 3; i++) Object.assign(st.riv[i], f.riv ? f.riv[i] : off); __game.sonApply(Gr, st, k / 60); }); }
     const t0 = performance.now(), buf = await ctx.startRendering(), ms = performance.now() - t0;
     const L = buf.getChannelData(0), R = buf.getChannelData(1), n = L.length, i16 = new Int16Array(n * 2); let clip = 0;
@@ -109,9 +109,15 @@ for name, js in SCEN:
     print(name, json.dumps(res, ensure_ascii=False))
 (SON_OUT / 'mesures.json').write_text(json.dumps(results, indent=1, ensure_ascii=False))
 print('LOGS', [l[:300] for l in logs if 'ERR_FAILED' not in l and 'ReadPixels' not in l][:8])
+# the audio thread on a phone's graph (LITE: one low-pass, no motor compressor), the last flight rendered again; and the time to build each graph
+lite = await page.evaluate("S.render(S.fr, 'apres', %s, true).then((r) => r.ms)" % vol)
+build = await J("""(() => { const ctx = new AudioContext(), B = S.bus(ctx), r = {}; let t = performance.now(); S.oldBuild(ctx, B); r.old_motor_ms = +(performance.now() - t).toFixed(2);
+  t = performance.now(); __game.sonBuild(ctx, B.master, B.wet, B.nb); r.son_ms = +(performance.now() - t).toFixed(2); t = performance.now(); __game.sonBuild(ctx, B.master, B.wet, B.nb, true); r.son_lite_ms = +(performance.now() - t).toFixed(2);
+  const ctx2 = new AudioContext(); t = performance.now(); const G2 = __game.sonBuild(ctx2, ctx2.destination, null, B.nb); G2.mkRiv(); r.son_with_rivals_ms = +(performance.now() - t).toFixed(2); ctx.close(); ctx2.close(); return r; })()""")
+print('lite render ms (last flight)', lite, '| build', build)
 # the main thread's share: sonRead + sonApply a frame, with the game's own audio context (opened here), speed and turn varying
 cost = await J("""(() => { const G = __game; G.initAudio(); const A = G.audio; if (!A.son) return { error: 'no audio' }; const d = G.drone; G.setCraft('quad'); G.setMode('assist'); G.startGame();
-  const t0 = A.ctx.currentTime; let t = performance.now(); const N = 6000;
+  const t0 = A.ctx.currentTime; let t = performance.now(); const N = 6000; const ti = performance.now(); A.ctx.close(); A.ctx = null; A.son = null; G.initAudio(); const initMs = performance.now() - ti; t = performance.now();
   for (let i = 0; i < N; i++) { d.vel.set(Math.sin(i / 50) * 6, 0, 3); d.thrust = 9.81 * (1 + 0.5 * Math.sin(i / 30)); d.rr = Math.sin(i / 20) * 4; G.sonApply(A.son, G.sonRead(G.son.st, 0.4 + 0.3 * Math.sin(i / 40), 1, false, 1), t0 + i / 60); }
-  const ms = (performance.now() - t) / N; return { ms_per_frame: +ms.toFixed(4), nodes_built_once: true }; })()""")
+  const ms = (performance.now() - t) / N; return { ms_per_frame: +ms.toFixed(4), rivals_built: !!G.audio.son.riv, initAudio_ms: +initMs.toFixed(1) }; })()""")
 print('main thread', cost)

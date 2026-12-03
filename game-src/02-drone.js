@@ -183,7 +183,7 @@ function initAudio() {
     const tf = ctx.createBiquadFilter(); tf.type = 'lowpass'; tf.frequency.value = 220; const tg = ctx.createGain(); tg.gain.value = 0.05; loop().connect(tf); tf.connect(tg); tg.connect(master);
     const hum = ctx.createOscillator(); hum.frequency.value = 100; const hg = ctx.createGain(); hg.gain.value = 0.004; hum.connect(hg); hg.connect(master); hum.start();
     Object.assign(audio, { ctx, master, comp, wet, noiseBuf: nb });
-    audio.son = sonBuild(ctx, master, wet, nb);                       // motors, air and rivals (53-son.js)
+    audio.son = sonBuild(ctx, master, wet, nb, LITE);                       // motors, air and rivals (53-son.js)
   } catch { /* no audio available */ }
 }
 /* Opening the audio device takes some 250 ms of the main thread: never in the task that starts a flight. The context is made at idle after
