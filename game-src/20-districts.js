@@ -150,25 +150,40 @@ function cityGunzip(gz) {
   return new Promise((ok, no) => { _gzWait.set(id, { ok, no, gz: keep }); _gzW.postMessage([id, b], [b]); });
 }
 /* A large picture (2048 px and more) is sent to the card in bands of rows, a few a frame (texBands): sent whole, a 4096 × 4096 picture
-   held its frame 130-185 ms in texSubImage2D. The texture's storage is made first (every mipmap level), the rows are copied into it from
-   the ImageBitmap (copyTextureToTexture with a source rectangle), and the mipmaps are made after the last band. Pictures and pixels are
-   the same as a whole upload (checked by reading both back, levels 0 and 3). */
+   held its frame 130-185 ms in texSubImage2D. The texture's storage is made first (initTexture with source.dataReady false: every mipmap
+   level, no pixels), the rows are copied into it from the ImageBitmap (texSubImage2D with UNPACK_ROW_LENGTH / SKIP_ROWS), and the mipmaps
+   are made after the last band. Pictures and pixels are the same as a whole upload (read back, levels 0 and 3). Plain GL calls, not three's
+   copyTextureToTexture: it asks getParameter five times a call, and each waits for the GPU (up to 220 ms a frame). */
 const TEX_BAND = 128, TEX_BUDGET = 5;
-function texBandable(t) { const b = t && t.image; return !IS_SOFTWARE_GL && typeof ImageBitmap !== 'undefined' && b instanceof ImageBitmap && b.width * b.height >= 2048 * 2048 && !t.flipY && t.userData.own && !t.isDataTexture && !t.isCompressedTexture && !!renderer.copyTextureToTexture && !renderer.properties.get(t.source).__version; }
+function texBandable(t) { const b = t && t.image; return !IS_SOFTWARE_GL && typeof ImageBitmap !== 'undefined' && b instanceof ImageBitmap && b.width * b.height >= 2048 * 2048 && !t.flipY && t.userData.own && !t.isDataTexture && !t.isCompressedTexture && (t.format === THREE.RGBAFormat || t.format === THREE.RedFormat) && t.type === THREE.UnsignedByteType && !renderer.properties.get(t.source).__version; }
 function texBands(t) {
-  const bmp = t.image, W = bmp.width, H = bmp.height, src = new THREE.Texture(bmp), mip = t.generateMipmaps, box = new THREE.Box2(), at = new THREE.Vector2(); src.flipY = false;
+  const bmp = t.image, W = bmp.width, H = bmp.height, mip = t.generateMipmaps, gl = renderer.getContext(), fmt = t.format === THREE.RedFormat ? gl.RED : gl.RGBA;
   t.image = { width: W, height: H }; t.source.dataReady = false; renderer.initTexture(t);         // storage only: no pixels sent
+  const tex = renderer.properties.get(t).__webglTexture; if (!tex) throw new Error('texBands: no texture');
   let y = 0;
   const job = {
     done: false,
-    step() { if (job.done) return true; const h = Math.min(TEX_BAND, H - y), last = y + h >= H; box.min.set(0, y); box.max.set(W, y + h); at.set(0, y); t.generateMipmaps = mip && last;
-      try { renderer.copyTextureToTexture(src, t, box, at); } finally { t.generateMipmaps = mip; }
+    step() { if (job.done) return true; const h = Math.min(TEX_BAND, H - y), last = y + h >= H;
+      renderer.state.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, t.unpackAlignment);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, W); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
+      try { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, W, h, fmt, gl.UNSIGNED_BYTE, bmp); }
+      finally { gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0); }
+      if (last && mip) gl.generateMipmap(gl.TEXTURE_2D);
+      renderer.state.unbindTexture();
       y += h; if (last) job.end(); return job.done; },
     end() { job.done = true; t.source.dataReady = true; try { bmp.close(); } catch { /* gone */ } },
     finish() { while (!job.done) job.step(); },
     abort() { if (!job.done) { job.done = true; try { bmp.close(); } catch { /* gone */ } } },      // the district was let go meanwhile
   };
   return job;
+}
+/* the same for a picture on its own (a full façade page fetched in flight, updateFacadeLod): done() once the card has it all */
+function texSendLater(t, done) {
+  let j = null; if (texBandable(t)) { try { j = texBands(t); } catch { j = null; } }
+  if (!j) { done(); return; }
+  const step = () => { const t0 = performance.now(); while (!j.done && performance.now() - t0 < TEX_BUDGET) j.step(); if (j.done) done(); else requestAnimationFrame(step); };
+  requestAnimationFrame(step);
 }
 /* A neighbour just built is not put in the scene at once: its shaders are compiled in the background (compileAsync), then its textures are
    sent to the card (initTexture, or in bands for the large ones: TEX_BUDGET ms a frame), and only then is its group added. Each of those took
