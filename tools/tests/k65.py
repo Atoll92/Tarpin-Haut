@@ -9,7 +9,7 @@
 # (legs planned, splices, routes published, ms) and the frame cost of iaFrame and of the rivals' physics.
 # Checks (FOLLOW=1): every rival done, no crash, no timeout respawn, the strong lead rival on the Corniche within 400 s. About 2 minutes a level.
 import json, os
-COURSE = {'corniche': 'corniche-velodrome-cma', 'grand': 'grand-tour-marseille'}[os.environ.get('COURSE', 'corniche')]
+_C = os.environ.get('COURSE', 'corniche'); COURSE = {'corniche': 'corniche-velodrome-cma', 'grand': 'grand-tour-marseille'}.get(_C, _C)      # or any id of OFFICIAL_COURSES (the sprints)
 FOLLOW = os.environ.get('FOLLOW', '1') == '1'
 LEVELS = os.environ.get('LEVELS', 'facile,moyen,fort').split(',')
 LIMIT = float(os.environ.get('LIMIT', '1500'))

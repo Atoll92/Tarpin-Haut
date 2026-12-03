@@ -1,4 +1,4 @@
-export type OfficialCourseId = 'grand-tour-marseille' | 'corniche-velodrome-cma';
+export type OfficialCourseId = 'grand-tour-marseille' | 'corniche-velodrome-cma' | 'sprint-bonne-mere' | 'sprint-panier-major' | 'sprint-auffes-pharo';
 
 export interface TarpinState {
   state: 'menu' | 'play' | 'paused' | 'replay';
@@ -39,6 +39,7 @@ export interface TarpinState {
   cornicheBest?: number;
   grandTourAiBest?: number;
   cornicheAiBest?: number;
+  courses?: { id: OfficialCourseId; best: number; ai: number; gold: number; gates: number; km: number; sprint: boolean }[];      // every official course (41-viral.js)
   iaRivals?: number;
   iaRank?: number;
   iaTotal?: number;

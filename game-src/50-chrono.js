@@ -8,7 +8,7 @@
    The way a run was flown (chrono.flight): 'assist' | 'mouse' | 'manual' | 'acro' | 'trott', the most assisted mode used during the run;
    sent with the run to the scores server (apiExtras, commSendRun) and shown as a badge on the boards. */
 const CHRONO = { DT: 0.25, MAX: 2600, SHOW: 1.8, RANK: { assist: 0, mouse: 1, manual: 2, acro: 3 } };
-const chrono = { ref: null, kind: '', pb: null, pbOn: store.get('tarpin-fantome-record') !== '0', rec: [], recT: 0, key: '', mesh: null, t: 0, flight: 'assist', last: null };
+const chrono = { ref: null, kind: '', green: 0, pb: null, pbOn: store.get('tarpin-fantome-record') !== '0', rec: [], recT: 0, key: '', mesh: null, t: 0, flight: 'assist', last: null };
 const chronoFmt = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
 const chronoMode = () => (isCar() ? 'trott' : CHRONO.RANK[settings.mode] === undefined ? 'assist' : settings.mode);
 /* the gates' times when a whole course of `total` seconds is flown at an even pace: by distance from the start through every gate */
@@ -34,15 +34,16 @@ function chronoRef() {
 }
 const chronoPbKey = () => bestKey() + '-fantome';
 function chronoReset() {                                                   // from resetRun: a new run
-  [chrono.ref, chrono.kind] = chronoRef(); chrono.rec = []; chrono.recT = 0; chrono.flight = chronoMode(); chrono.last = null;
+  [chrono.ref, chrono.kind] = chronoRef(); chrono.rec = []; chrono.recT = 0; chrono.flight = chronoMode(); chrono.last = null; chrono.green = 0;
   chrono.key = chronoPbKey(); chrono.pb = null;
   if (!freeRoam() && world.gates.length) try { const f = JSON.parse(store.get(chrono.key) || 'null'); if (Array.isArray(f) && f.length > 1 && f.every((r) => Array.isArray(r) && r.length === 8)) chrono.pb = f; } catch { /* none */ }
   chronoHide();
 }
 /* a gate just passed (game.next already counts it): the big delta. quiet: no tone (the daily challenge sounds its own, against the AI) */
 function chronoGate(quiet) {
+  succGate(world.gates[game.next - 1]);                                  // the named gates with an achievement (51-succes.js)
   const ref = chrono.ref, i = game.next - 1; if (!ref || typeof ref[i] !== 'number') return null;
-  const d = game.time - ref[i]; chrono.last = d;
+  const d = game.time - ref[i]; chrono.last = d; if (d <= 0 && chrono.kind === 'record') chrono.green++;
   const sub = chrono.kind === 'record' ? 'record' : chrono.kind === 'lien' ? 'temps à battre' : 'IA';
   chronoShow(d, sub);
   if (rec.on && game.state === 'play') rec.events.push([rec.t, '@delta', [d, sub]]);       // seen again in « Vue pilote » (06-replay.js)

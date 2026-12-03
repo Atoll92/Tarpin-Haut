@@ -409,7 +409,7 @@ async function editPublish(linkOnly) {
     try { res = await comm.commPublish(payload); } catch (e) { res = { ok: false, reason: 'hors-ligne', message: e && e.message }; }
     edit.busy = false; $('ed-pub-go').disabled = false;
     if (res && res.ok && res.data && res.data.id != null) {
-      d.pubId = String(res.data.id); statut = res.data.statut || res.data.status || ''; editSave(); c.id = d.pubId;
+      d.pubId = String(res.data.id); statut = res.data.statut || res.data.status || ''; editSave(); c.id = d.pubId; succ('parcours-publie');
       const L = editMiens().filter((m) => m.id !== d.pubId); L.unshift({ id: d.pubId, slug: res.data.slug || '', nom, niveau: world.cityId, gates: d.gates.length, km: editKm(), created: new Date().toISOString(), statut }); store.set('tarpin-commu-miens', JSON.stringify(L.slice(0, 100)));
       window.dispatchEvent(new CustomEvent('tarpin:circuit-publie', { detail: { id: d.pubId, niveau: world.cityId } }));
     } else if (res && res.reason === 'refus') { msg('Publication refusée' + (res.message ? ' : ' + res.message : '.') + ' Le lien, lui, marche toujours.'); }

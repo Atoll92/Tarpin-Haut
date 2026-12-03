@@ -11,6 +11,7 @@ import { applyRetention, importLegacyJson, migrate, openDb, type DB } from '../d
 import { communityCourse, loadGameData, type Course } from '../gamedata.ts';
 import { ipKey, ipPrefix, makeLimits } from '../ratelimit.ts';
 import { acceptName, acceptText } from '../names.ts';
+import { dailyChallengeFor as themeOfDay } from '../../src/daily.ts';
 
 const game = loadGameData();
 const CORNICHE = game.courses.get('corniche-velodrome-cma')!;
@@ -22,7 +23,7 @@ interface Srv { url: string; db: DB; clock: { t: number }; close: () => Promise<
 
 async function start(over: Partial<ReturnType<typeof loadConfig>> = {}): Promise<Srv> {
   const db = openDb(':memory:');
-  const clock = { t: Date.parse('2026-12-03T10:00:00Z') };      // challenge n° 3: the Corniche (themes alternate by day, src/daily.ts)
+  const clock = { t: Date.parse('2026-12-05T10:00:00Z') };      // challenge n° 5, a Saturday: the Corniche (sprints on weekdays, src/daily.ts)
   const cfg = loadConfig({ isProd: true, serveApp: false, serveAssets: false, adminToken: ADMIN, corsOrigins: ['https://atoll92.github.io'], ...over });
   const app = createApp({ cfg, db, game, limits: makeLimits(() => clock.t), now: () => clock.t });
   const server = app.listen(0, '127.0.0.1');
@@ -90,6 +91,17 @@ describe('game data', () => {
     assert.ok(GT.minPath > 2700 && GT.minPath < 2800, String(GT.minPath));
     assert.equal(game.quartiers.size, 22);
     assert.ok(game.levels.get('global')!.rects.length >= 12);
+  });
+  test('the three sprints are official courses, and the daily challenge runs them on weekdays', () => {
+    for (const id of ['sprint-bonne-mere', 'sprint-panier-major', 'sprint-auffes-pharo']) {
+      const c = game.courses.get(id);
+      assert.ok(c && c.gates.length >= 7, id);
+      assert.ok(c!.minPath * 4 > 1000 && c!.minPath * 4 < 2500, `${id}: ${c!.minPath * 4} m`);
+    }
+    const days = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13'].map((d) => themeOfDay(d));
+    assert.deepEqual(days.map((d) => d.courseId), ['sprint-bonne-mere', 'sprint-panier-major', 'sprint-auffes-pharo', 'sprint-bonne-mere', 'sprint-panier-major', 'corniche-velodrome-cma', 'grand-tour-marseille']);
+    assert.deepEqual(days.map((d) => d.number), [7, 8, 9, 10, 11, 12, 13]);
+    for (const d of days) assert.ok(game.courses.has(d.courseId), d.courseId);
   });
 });
 
@@ -198,7 +210,7 @@ describe('daily challenge: submissions and cheating', () => {
   test('the day is the Corniche', async () => {
     const r = await call(s, 'GET', '/api/daily');
     assert.equal(r.json.challenge.courseId, CORNICHE.id);
-    assert.equal(r.json.challenge.date, '2026-12-03');
+    assert.equal(r.json.challenge.date, '2026-12-05');
   });
 
   test('an honest race is taken, scored by the server, and its ghost kept', async () => {

@@ -339,7 +339,7 @@ function tutoNextStep() {
 }
 function tutoLanded() {
   const t = (performance.now() - tuto.t0) / 1000;
-  store.set(TUTO_KEY, 'fait'); store.set(TUTO_BADGE, JSON.stringify({ date: new Date().toISOString().slice(0, 10), t: +t.toFixed(1), crashes: tuto.crashes, where: tuto.variant }));
+  succ('brevet'); store.set(TUTO_KEY, 'fait'); store.set(TUTO_BADGE, JSON.stringify({ date: new Date().toISOString().slice(0, 10), t: +t.toFixed(1), crashes: tuto.crashes, where: tuto.variant }));
   if (!store.get(TUTO_TRAIL)) store.set(TUTO_TRAIL, 'or');            // the reward: a golden trail, worn at once (it can be put away)
   tutoEvent('finish', { t: +t.toFixed(1), crashes: tuto.crashes, variant: tuto.variant });
   sfx.finish(); fanfare(); osd.bannerT = Math.min(osd.bannerT, 0.01);      // the card says it: no banner behind it

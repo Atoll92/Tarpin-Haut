@@ -62,6 +62,16 @@ await page.evaluate("__game.chronoSetPb(true)")
 fl = await J("(() => { const G = __game; G.setMode('acro'); G.chronoFrame(1 / 60); const a = G.chrono.flight; G.setMode('assist'); G.chronoFrame(1 / 60); const b = G.chrono.flight; G.setMode('acro'); G.chronoFrame(1 / 60); return [a, b, G.chrono.flight, __tarpin.apiExtras('./api/runs').flight]; })()")
 print('flight', fl); check(fl[1] == 'assist' and fl[2] == 'assist' and fl[3] == 'assist', 'the run keeps its most assisted mode, sent with the run')
 await page.evaluate("__game.setMode('assist')")
+# achievements (51-succes.js): those of run 1, then a backflip in acro put together on the attitude
+got = await J("(() => JSON.parse(localStorage.getItem('tarpin-succes') || '[]'))()")
+print('achievements after run 1', got)
+check(all(k in got for k in ['premier-parcours', 'porte-orient', 'sommet-cma']), 'run 1: premier-parcours, porte-orient, sommet-cma')
+flip = await J("""(() => { const G = __game, d = G.drone, Q = G.THREE.Quaternion, V = G.THREE.Vector3; G.setMode('acro'); d.state = 'fly'; const got = []; const on = (e) => got.push(e.detail.id); window.addEventListener('tarpin:succes', on);
+  for (let k = 0; k <= 60; k++) { d.quat.setFromAxisAngle(new V(1, 0, 0), (k / 60) * 2 * Math.PI); G.succFrame(1 / 60); }
+  const back = got.includes('acro-backflip'); G.succ_.sent.delete('acro-backflip');
+  got.length = 0; for (let k = 0; k <= 60; k++) { d.quat.setFromAxisAngle(new V(1, 0, 0), -(k / 60) * 2 * Math.PI); G.succFrame(1 / 60); }
+  const front = got.includes('acro-backflip'); window.removeEventListener('tarpin:succes', on); d.quat.set(0, 0, 0, 1); G.setMode('assist'); return { back, front }; })()""")
+print('flip', flip); check(flip['back'] and not flip['front'], 'a backflip (nose up first) counts, a front flip does not')
 errs = [l for l in logs if 'pageerror' in l]
 check(not errs, 'no page error ' + str(errs[:3]))
 print('FAIL' if fails else 'PASS', fails)
