@@ -549,10 +549,10 @@ function* buildCityGen(D, opt = {}) {
   if (city.built) disposeCity();
   buildFacadeLibrary(); const CU = Hd.cu || 100, CM = Hd.cs / 0.5, TILES = Math.max(3, Math.round(2 * Hd.half / 180)), BT = Math.max(3, Math.round(2 * Hd.half / 420)), LODD = 300 / S;      // TILES: 180 m tiles for trees and street furniture; BT: 420 m tiles for ground, walls and roofs (a draw call costs the processor more than a few thousand triangles cost the graphics card)      // footprint units to the metre; cell size against the 50 cm the roof rules were written for
   const kq = Hd.kiosque ? Hd.kiosque.i : -1, ids = D.ids.slice(), LM = Hd.landmarks || {}, om = LM.ombriere ? LM.ombriere.i : -1, ghost = new Set([...(LM.ndg ? LM.ndg.hide : []), ...(LM.hide || [])]), gone = new Set([kq, om, ...(LM.open || [])]); gone.delete(-1); let mute = false;
-  if (gone.size) for (let i = 0; i < n * n; i++) if (ids[i] && gone.has(ids[i] - 1)) ids[i] = 0;   // the kiosk is replaced, see below
+  if (gone.size) for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (ids[i] && gone.has(ids[i] - 1)) ids[i] = 0; }   // the kiosk is replaced, see below
   yield;
   const gnd = new Float32Array(n * n), roof = new Float32Array(n * n).fill(-1e9);
-  for (let i = 0; i < n * n; i++) gnd[i] = (z0 + D.dtm[i] / 100) / S;
+  for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; gnd[i] = (z0 + D.dtm[i] / 100) / S; }
   yield;
   if (opt.flatten) { const F = opt.flatten, xs = F.poly.map((p) => p[0]), zs = F.poly.map((p) => p[1]);   // under the scanned office the ground steps down out of sight
     const c0 = Math.max(0, Math.floor((Math.min(...xs) + hg) / cg) - 1), c1 = Math.min(n - 1, Math.ceil((Math.max(...xs) + hg) / cg) + 1), r0 = Math.max(0, Math.floor((Math.min(...zs) + hg) / cg) - 1), r1 = Math.min(n - 1, Math.ceil((Math.max(...zs) + hg) / cg) + 1);
@@ -571,18 +571,18 @@ function* buildCityGen(D, opt = {}) {
     Bs.push({ eave: eave / S, base: base / S, floors, usage, rings, r0: n, r1: -1, c0: n, c1: -1 }); if ((Bs.length & 1023) === 0) yield;
   }
   yield;
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const id = ids[r * n + c]; if (!id) continue; const b = Bs[id - 1]; if (r < b.r0) b.r0 = r; if (r > b.r1) b.r1 = r; if (c < b.c0) b.c0 = c; if (c > b.c1) b.c1 = c; }
+  for (let r = 0; r < n; r++) { if ((r & 255) === 255) yield; for (let c = 0; c < n; c++) { const id = ids[r * n + c]; if (!id) continue; const b = Bs[id - 1]; if (r < b.r0) b.r0 = r; if (r > b.r1) b.r1 = r; if (c < b.c0) b.c0 = c; if (c > b.c1) b.c1 = c; } }
   yield;
   // roof heights: the surface model inside each footprint, never far below the eave (unmapped courtyards become terraces)
-  for (let i = 0; i < n * n; i++) if (ids[i]) { const b = Bs[ids[i] - 1]; roof[i] = clamp((z0 + D.dsm[i] / 100) / S, b.eave - 1.5 / S, b.eave + 5 / S); }
+  for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (ids[i]) { const b = Bs[ids[i] - 1]; roof[i] = clamp((z0 + D.dsm[i] / 100) / S, b.eave - 1.5 / S, b.eave + 5 / S); } }
   yield;
   { // distance to the edge of the footprint, in cells: a roof may only rise so fast from its eave (the photo would smear down a cliff otherwise)
     const dist = new Uint8Array(n * n).fill(255); let front = [];
-    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; if (r === 0 || c === 0 || r === n - 1 || c === n - 1 || ids[i - 1] !== id || ids[i + 1] !== id || ids[i - n] !== id || ids[i + n] !== id) { dist[i] = 1; front.push(i); } }
+    for (let r = 0; r < n; r++) { if ((r & 255) === 255) yield; for (let c = 0; c < n; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; if (r === 0 || c === 0 || r === n - 1 || c === n - 1 || ids[i - 1] !== id || ids[i + 1] !== id || ids[i - n] !== id || ids[i + n] !== id) { dist[i] = 1; front.push(i); } } }
     yield;
     for (let d = 2; d <= 6 && front.length; d++) { const next = []; for (const i of front) for (const j of [i - 1, i + 1, i - n, i + n]) if (j >= 0 && j < n * n && ids[j] === ids[i] && dist[j] === 255) { dist[j] = d; next.push(j); } front = next; }
     yield;
-    for (let i = 0; i < n * n; i++) if (ids[i] && dist[i] <= 6) { const e = Bs[ids[i] - 1].eave; roof[i] = clamp(roof[i], e - dist[i] * 0.5 * CM / S, e + (dist[i] - 0.5) * 0.45 * CM / S); }
+    for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (ids[i] && dist[i] <= 6) { const e = Bs[ids[i] - 1].eave; roof[i] = clamp(roof[i], e - dist[i] * 0.5 * CM / S, e + (dist[i] - 0.5) * 0.45 * CM / S); } }
     const med = roof.slice(), w9 = new Float32Array(9);                                             // chimneys and aerials come out as needles at 50 cm: a median takes them off
     yield;
     for (let r = 1; r < n - 1; r++) { for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let k = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const j = i + dr * n + dc; w9[k++] = ids[j] === id ? med[j] : med[i]; } w9.sort(); roof[i] = w9[4]; } if ((r & 63) === 63) yield; }
@@ -594,19 +594,19 @@ function* buildCityGen(D, opt = {}) {
   { /* Clean roofs. The LiDAR at this grain gives lumps where Marseille has plain tiled slopes, so each roof is redrawn the way the town builds
        them: it rises from the outer edge of the block at the pitch the LiDAR measures for that building, up to the ridge height it measures,
        and stays flat where the building is flat. Rows of houses share one long ridge; the photo and the tile grain do the rest. */
-    const dd = new Float32Array(n * n), BIG = 1e6; for (let i = 0; i < n * n; i++) dd[i] = ids[i] ? BIG : 0;
+    const dd = new Float32Array(n * n), BIG = 1e6; for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; dd[i] = ids[i] ? BIG : 0; }
     yield;
-    for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i - 1] + 1, dd[i - n] + 1, dd[i - n - 1] + 1.414, dd[i - n + 1] + 1.414); }
+    for (let r = 1; r < n - 1; r++) { if ((r & 255) === 255) yield; for (let c = 1; c < n - 1; c++) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i - 1] + 1, dd[i - n] + 1, dd[i - n - 1] + 1.414, dd[i - n + 1] + 1.414); } }
     yield;
-    for (let r = n - 2; r > 0; r--) for (let c = n - 2; c > 0; c--) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i + 1] + 1, dd[i + n] + 1, dd[i + n + 1] + 1.414, dd[i + n - 1] + 1.414); }
+    for (let r = n - 2; r > 0; r--) { if ((r & 255) === 0) yield; for (let c = n - 2; c > 0; c--) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i + 1] + 1, dd[i + n] + 1, dd[i + n + 1] + 1.414, dd[i + n - 1] + 1.414); } }
     yield;
     const rise = Bs.map(() => []), pitch = Bs.map(() => []);
-    for (let i = 0; i < n * n; i++) { const id = ids[i]; if (!id || dd[i] >= BIG) continue; const b = Bs[id - 1], v = (z0 + D.dsm[i] / 100) / S - b.eave; rise[id - 1].push(v); if (dd[i] >= 2 && v > 0.25 / S) pitch[id - 1].push(v / ((dd[i] - 0.5) * cg)); }
+    for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; { const id = ids[i]; if (!id || dd[i] >= BIG) continue; const b = Bs[id - 1], v = (z0 + D.dsm[i] / 100) / S - b.eave; rise[id - 1].push(v); if (dd[i] >= 2 && v > 0.25 / S) pitch[id - 1].push(v / ((dd[i] - 0.5) * cg)); } }
     yield;
     const pct = (a, q) => { if (!a.length) return 0; a.sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(a.length * q))]; };
     for (let bi = 0; bi < Bs.length; bi++) { if ((bi & 255) === 255) yield; const b = Bs[bi]; const big = b.usage === 2, h = clamp(pct(rise[bi], big ? 0.8 : 0.7), 0, (big ? 9 : 3.6) / S), t = pitch[bi].length > 6 ? clamp(pct(pitch[bi], 0.5), 0.18, big ? 0.9 : 0.42) : 0.33; /* canal tiles do not hold on more than a gentle slope: what the LiDAR shows above that is a set-back storey, not a roof */ b.ridge = h < 0.7 / S ? 0 : h; b.pitch = t; b.flat = h < 0.7 / S ? clamp(pct(rise[bi], 0.5), 0, 1 / S) : 0; }
     yield;
-    for (let i = 0; i < n * n; i++) { const id = ids[i]; if (!id) continue; const b = Bs[id - 1]; roof[i] = b.eave + (b.ridge ? Math.min(Math.max(0, dd[i] - 0.6) * cg * b.pitch, b.ridge) : b.flat); }
+    for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; { const id = ids[i]; if (!id) continue; const b = Bs[id - 1]; roof[i] = b.eave + (b.ridge ? Math.min(Math.max(0, dd[i] - 0.6) * cg * b.pitch, b.ridge) : b.flat); } }
   }
   yield;
 

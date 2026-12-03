@@ -52,10 +52,15 @@ function districtFar() {
   // what a district draws itself: its whole square for a level's first district (its margins carry the context photo), its rectangles of real data for the others
   const drawn = (H, ox, oz) => { const g = H.half / H.S; return (H.district ? [H.box, ...(H.boxes || [])].filter(Boolean) : [[-g, -g, g, g]]).map((b) => [b[0] + ox, b[1] + oz, b[2] + ox, b[3] + oz]); };
   const holes = dist.list ? dist.list.flatMap((d, i) => i !== dist.cur && d.state ? drawn(d.state.data.head, d.off[0] - o.x, d.off[1] - o.z) : []) : [], own = city.data.head.district ? drawn(city.data.head, 0, 0) : null;
-  for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) {
-    const a = r * m + c, x0 = pos[a * 3], z0 = pos[a * 3 + 2], xm = x0 + cc / 2, zm = z0 + cc / 2, inR = (h) => xm > h[0] && xm < h[2] && zm > h[1] && zm < h[3];
-    if ((own ? own.some(inR) : Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0), Math.abs(z0 + cc)) <= hg) || holes.some(inR) || c < B[0] || r < B[1] || c + 1 >= B[2] || r + 1 >= B[3]) continue;      // nor where it has no photograph (farSea)
-    idx[n++] = a; idx[n++] = a + m; idx[n++] = a + 1; idx[n++] = a + 1; idx[n++] = a + m; idx[n++] = a + m + 1;
+  const rects = own ? own.concat(holes) : holes, act = [];                // row by row: the rectangles a row crosses, then the cells (a closure a cell cost 13-16 ms a call)
+  for (let r = Math.max(0, B[1]); r < Math.min(m - 1, B[3] - 1); r++) {
+    const z0 = pos[r * m * 3 + 2], zm = z0 + cc / 2; act.length = 0; for (const h of rects) if (zm > h[1] && zm < h[3]) act.push(h);
+    for (let c = Math.max(0, B[0]); c < Math.min(m - 1, B[2] - 1); c++) {
+      const a = r * m + c, x0 = pos[a * 3], xm = x0 + cc / 2;
+      if (!own && Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0), Math.abs(z0 + cc)) <= hg) continue;
+      let cut = false; for (let q = 0; q < act.length; q++) { const h = act[q]; if (xm > h[0] && xm < h[2]) { cut = true; break; } } if (cut) continue;      // nor where it has no photograph (farSea)
+      idx[n++] = a; idx[n++] = a + m; idx[n++] = a + 1; idx[n++] = a + 1; idx[n++] = a + m; idx[n++] = a + m + 1;
+    }
   }
   F.ix.clearUpdateRanges(); F.ix.addUpdateRange(0, n); F.ix.needsUpdate = true; if (geo.index !== F.ix) geo.setIndex(F.ix); geo.setDrawRange(0, n);
   ilesOwnUpdate();                                 // an island a built district draws itself is hidden from the far scenery (42-iles.js)
@@ -154,7 +159,7 @@ function cityGunzip(gz) {
    level, no pixels), the rows are copied into it from the ImageBitmap (texSubImage2D with UNPACK_ROW_LENGTH / SKIP_ROWS), and the mipmaps
    are made after the last band. Pictures and pixels are the same as a whole upload (read back, levels 0 and 3). Plain GL calls, not three's
    copyTextureToTexture: it asks getParameter five times a call, and each waits for the GPU (up to 220 ms a frame). */
-const TEX_BAND = 128, TEX_BUDGET = 5;
+const TEX_BAND = 128, TEX_BUDGET = 5, TEX_FRAME = 2;      // rows a band (2 MB at 4096 px), ms and bands a frame: more bands a frame filled the GPU's transfer buffer, and a band then waited 30-80 ms for it
 function texBandable(t) { const b = t && t.image; return !IS_SOFTWARE_GL && typeof ImageBitmap !== 'undefined' && b instanceof ImageBitmap && b.width * b.height >= 2048 * 2048 && !t.flipY && t.userData.own && !t.isDataTexture && !t.isCompressedTexture && (t.format === THREE.RGBAFormat || t.format === THREE.RedFormat) && t.type === THREE.UnsignedByteType && !renderer.properties.get(t.source).__version; }
 function texBands(t) {
   const bmp = t.image, W = bmp.width, H = bmp.height, mip = t.generateMipmaps, gl = renderer.getContext(), fmt = t.format === THREE.RedFormat ? gl.RED : gl.RGBA;
@@ -182,7 +187,7 @@ function texBands(t) {
 function texSendLater(t, done) {
   let j = null; if (texBandable(t)) { try { j = texBands(t); } catch { j = null; } }
   if (!j) { done(); return; }
-  const step = () => { const t0 = performance.now(); while (!j.done && performance.now() - t0 < TEX_BUDGET) j.step(); if (j.done) done(); else requestAnimationFrame(step); };
+  const step = () => { const t0 = performance.now(); let k = 0; while (!j.done && k++ < TEX_FRAME && performance.now() - t0 < TEX_BUDGET) j.step(); if (j.done) done(); else requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
 /* A neighbour just built is not put in the scene at once: its shaders are compiled in the background (compileAsync), then its textures are
@@ -201,9 +206,9 @@ function districtStage(d) {
     let cur = null;
     const step = () => {
       if (d.state !== st || st.shown) { if (!st.shown) for (const j of jobs) j.abort(); return res(); }
-      const t0 = performance.now();
+      const t0 = performance.now(); let k = 0;
       do {
-        if (cur) { if (cur.step()) cur = null; continue; }
+        if (cur) { if (k++ >= TEX_FRAME) break; if (cur.step()) cur = null; continue; }
         const t = list.shift(); if (!t) { st.show(); return res(); }
         if (texBandable(t)) { try { cur = texBands(t); jobs.push(cur); } catch { cur = null; } }
         else { try { renderer.initTexture(t); } catch { /* sent on first sight */ } break; }      // a small picture: one a frame, as before
