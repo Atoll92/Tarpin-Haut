@@ -1,0 +1,751 @@
+{
+ "about": "The calanques districts of Marseille global after global-cal1 (tools/pipeline/calanques/districts.py, 3 December 2026). Metres: x east, z south of the first district's centre; lambert_box and make_args: y north (y = -z). districts_js: game units (metres / 4) for game-src/20-districts.js.",
+ "order": [
+  "global-cal2",
+  "global-cal3",
+  "global-cal4",
+  "global-cal5",
+  "global-cal6",
+  "global-cal7",
+  "global-ile1",
+  "global-ile2"
+ ],
+ "built": [
+  {
+   "id": "global-s5",
+   "name": "Pointe Rouge",
+   "box": [
+    -1650,
+    5300,
+    250,
+    6600
+   ],
+   "status": "built"
+  },
+  {
+   "id": "global-cal0",
+   "name": "Montredon · Mont Rose",
+   "box": [
+    -2700,
+    6600,
+    -800,
+    8100
+   ],
+   "status": "built",
+   "half": 954
+  },
+  {
+   "id": "global-cal1",
+   "name": "Les Goudes · Callelongue · Maïre",
+   "box": [
+    -4100,
+    8100,
+    -900,
+    10200
+   ],
+   "status": "in progress (another agent)",
+   "half": 1602
+  }
+ ],
+ "commune": {
+  "source": "IGN BD TOPO V3, commune (Marseille 13055, Cassis 13022), Licence Ouverte 2.0, 2026-12-03",
+  "line_meets_sea": [
+   11003.8,
+   10795.3
+  ],
+  "cal7_east_edge": 11100,
+  "marseille_left_out_east_ha": 42.0,
+  "note": "The commune line meets the sea at the Pointe de Cacau (x 11004, z 10795). East edge 11100: the box keeps Port-Pin and Cacau and leaves out 42.0 ha of Marseille's plateau north-east of it (Cadeiron, Mussuguières, z 8600..9750, no coast); east of the line inside the box lie 3.5 ha (the west shore of Port-Miou, Cassis), cut away by clipcommune.py (buildings, roads, addresses, OpenStreetMap) and shown as the ground of the far relief only. Edges tried: 11000 (no Cassis, but cuts Port-Pin beach and Cacau, 60 ha of Marseille left out), 11200 (10.6 ha of Cassis), 11650 (42.6 ha of Cassis)."
+ },
+ "districts": [
+  {
+   "id": "global-cal2",
+   "key": "cal2",
+   "name": "Marseilleveyre",
+   "status": "planned",
+   "box": [
+    -900,
+    8100,
+    1300,
+    10200
+   ],
+   "size_m": [
+    2200,
+    2100
+   ],
+   "area_km2": 4.62,
+   "lambert_box": [
+    -900,
+    -10200,
+    1300,
+    -8100
+   ],
+   "frame": {
+    "centre": [
+     200.0,
+     9150.0
+    ],
+    "ox": 200.0,
+    "oy": -9150.0,
+    "half": 1101,
+    "n": 1468,
+    "cs": 1.5
+   },
+   "districts_js": {
+    "off": [
+     50.0,
+     2287.5
+    ],
+    "box": [
+     -225.0,
+     2025.0,
+     325.0,
+     2550.0
+    ],
+    "line": "{ id: 'global-cal2', off: [50, 2287.5], box: [-225, 2025, 325, 2550], name: 'Marseilleveyre' }"
+   },
+   "ortho": "ORTHOIMAGERY.ORTHOPHOTOS2023",
+   "clip": null,
+   "joins": [
+    {
+     "id": "global-cal0",
+     "edge": "z = 8100",
+     "span": [
+      -900,
+      -800
+     ],
+     "length": 100
+    },
+    {
+     "id": "global-cal1",
+     "edge": "x = -900",
+     "span": [
+      8100,
+      10200
+     ],
+     "length": 2100
+    },
+    {
+     "id": "global-cal3",
+     "edge": "x = 1300",
+     "span": [
+      8100,
+      10100
+     ],
+     "length": 2000
+    },
+    {
+     "id": "global-ile1",
+     "edge": "z = 10200",
+     "span": [
+      -900,
+      -100
+     ],
+     "length": 800
+    }
+   ],
+   "why": "x from the east edge of cal1 (-900) to the Calanque de l'Escu; z 8100 like cal1 (north of it, x -900..-800 is cal0): the summit (433 m, z 8301) is in, its north slopes towards Pastré are not.",
+   "commune": {
+    "marseille_land_ha": 378.3,
+    "east_of_line_ha": 0.0
+   },
+   "make_args": [
+    "global-cal2",
+    200.0,
+    -9150.0,
+    1101,
+    -900,
+    -10200,
+    1300,
+    -8100,
+    "Marseilleveyre"
+   ]
+  },
+  {
+   "id": "global-cal3",
+   "key": "cal3",
+   "name": "Cortiou",
+   "status": "planned",
+   "box": [
+    1300,
+    7900,
+    3400,
+    10100
+   ],
+   "size_m": [
+    2100,
+    2200
+   ],
+   "area_km2": 4.62,
+   "lambert_box": [
+    1300,
+    -10100,
+    3400,
+    -7900
+   ],
+   "frame": {
+    "centre": [
+     2350.0,
+     9000.0
+    ],
+    "ox": 2350.0,
+    "oy": -9000.0,
+    "half": 1101,
+    "n": 1468,
+    "cs": 1.5
+   },
+   "districts_js": {
+    "off": [
+     587.5,
+     2250.0
+    ],
+    "box": [
+     325.0,
+     1975.0,
+     850.0,
+     2525.0
+    ],
+    "line": "{ id: 'global-cal3', off: [587.5, 2250], box: [325, 1975, 850, 2525], name: 'Cortiou' }"
+   },
+   "ortho": "ORTHOIMAGERY.ORTHOPHOTOS2023",
+   "clip": null,
+   "joins": [
+    {
+     "id": "global-cal2",
+     "edge": "x = 1300",
+     "span": [
+      8100,
+      10100
+     ],
+     "length": 2000
+    },
+    {
+     "id": "global-cal4",
+     "edge": "x = 3400",
+     "span": [
+      8200,
+      10100
+     ],
+     "length": 1900
+    }
+   ],
+   "why": "Cortiou, the cirques of the Walkyries and of Coulon, the col de Sormiou (the road to Sormiou crosses into cal4 near z 9100).",
+   "commune": {
+    "marseille_land_ha": 344.6,
+    "east_of_line_ha": 0.0
+   },
+   "make_args": [
+    "global-cal3",
+    2350.0,
+    -9000.0,
+    1101,
+    1300,
+    -10100,
+    3400,
+    -7900,
+    "Cortiou"
+   ]
+  },
+  {
+   "id": "global-cal4",
+   "key": "cal4",
+   "name": "Sormiou",
+   "status": "planned",
+   "box": [
+    3400,
+    8200,
+    5300,
+    10500
+   ],
+   "size_m": [
+    1900,
+    2300
+   ],
+   "area_km2": 4.37,
+   "lambert_box": [
+    3400,
+    -10500,
+    5300,
+    -8200
+   ],
+   "frame": {
+    "centre": [
+     4350.0,
+     9350.0
+    ],
+    "ox": 4350.0,
+    "oy": -9350.0,
+    "half": 1152,
+    "n": 1536,
+    "cs": 1.5
+   },
+   "districts_js": {
+    "off": [
+     1087.5,
+     2337.5
+    ],
+    "box": [
+     850.0,
+     2050.0,
+     1325.0,
+     2625.0
+    ],
+    "line": "{ id: 'global-cal4', off: [1087.5, 2337.5], box: [850, 2050, 1325, 2625], name: 'Sormiou' }"
+   },
+   "ortho": "ORTHOIMAGERY.ORTHOPHOTOS2023",
+   "clip": null,
+   "joins": [
+    {
+     "id": "global-cal3",
+     "edge": "x = 3400",
+     "span": [
+      8200,
+      10100
+     ],
+     "length": 1900
+    },
+    {
+     "id": "global-cal5",
+     "edge": "x = 5300",
+     "span": [
+      8200,
+      10500
+     ],
+     "length": 2300
+    }
+   ],
+   "why": "Sormiou, the Bec de Sormiou (z 10343) with 150 m of sea, Cap Redon, the anse de la Palée, the col de Morgiou road (z 8257).",
+   "commune": {
+    "marseille_land_ha": 321.4,
+    "east_of_line_ha": 0.0
+   },
+   "make_args": [
+    "global-cal4",
+    4350.0,
+    -9350.0,
+    1152,
+    3400,
+    -10500,
+    5300,
+    -8200,
+    "Sormiou"
+   ]
+  },
+  {
+   "id": "global-cal5",
+   "key": "cal5",
+   "name": "Morgiou · Sugiton",
+   "status": "planned",
+   "box": [
+    5300,
+    8100,
+    7200,
+    10700
+   ],
+   "size_m": [
+    1900,
+    2600
+   ],
+   "area_km2": 4.94,
+   "lambert_box": [
+    5300,
+    -10700,
+    7200,
+    -8100
+   ],
+   "frame": {
+    "centre": [
+     6250.0,
+     9400.0
+    ],
+    "ox": 6250.0,
+    "oy": -9400.0,
+    "half": 1302,
+    "n": 1736,
+    "cs": 1.5
+   },
+   "districts_js": {
+    "off": [
+     1562.5,
+     2350.0
+    ],
+    "box": [
+     1325.0,
+     2025.0,
+     1800.0,
+     2675.0
+    ],
+    "line": "{ id: 'global-cal5', off: [1562.5, 2350], box: [1325, 2025, 1800, 2675], name: 'Morgiou · Sugiton' }"
+   },
+   "ortho": "ORTHOIMAGERY.ORTHOPHOTOS2023",
+   "clip": null,
+   "joins": [
+    {
+     "id": "global-cal4",
+     "edge": "x = 5300",
+     "span": [
+      8200,
+      10500
+     ],
+     "length": 2300
+    },
+    {
+     "id": "global-cal6",
+     "edge": "x = 7200",
+     "span": [
+      8100,
+      10400
+     ],
+     "length": 2300
+    }
+   ],
+   "why": "Morgiou and its port, Cap Morgiou (z 10544), Sugiton and the Torpilleur, Mont Puget (563 m, z 8202) and the Falaise des Toits. Taller than wide (2.6 km): the cape and the summit both.",
+   "commune": {
+    "marseille_land_ha": 316.2,
+    "east_of_line_ha": 0.0
+   },
+   "make_args": [
+    "global-cal5",
+    6250.0,
+    -9400.0,
+    1302,
+    5300,
+    -10700,
+    7200,
+    -8100,
+    "Morgiou · Sugiton"
+   ]
+  },
+  {
+   "id": "global-cal6",
+   "key": "cal6",
+   "name": "Candelle · Devenson",
+   "status": "planned",
+   "box": [
+    7200,
+    8100,
+    9200,
+    10400
+   ],
+   "size_m": [
+    2000,
+    2300
+   ],
+   "area_km2": 4.6,
+   "lambert_box": [
+    7200,
+    -10400,
+    9200,
+    -8100
+   ],
+   "frame": {
+    "centre": [
+     8200.0,
+     9250.0
+    ],
+    "ox": 8200.0,
+    "oy": -9250.0,
+    "half": 1152,
+    "n": 1536,
+    "cs": 1.5
+   },
+   "districts_js": {
+    "off": [
+     2050.0,
+     2312.5
+    ],
+    "box": [
+     1800.0,
+     2025.0,
+     2300.0,
+     2600.0
+    ],
+    "line": "{ id: 'global-cal6', off: [2050, 2312.5], box: [1800, 2025, 2300, 2600], name: 'Candelle · Devenson' }"
+   },
+   "ortho": "ORTHOIMAGERY.ORTHOPHOTOS2023",
+   "clip": null,
+   "joins": [
+    {
+     "id": "global-cal5",
+     "edge": "x = 7200",
+     "span": [
+      8100,
+      10400
+     ],
+     "length": 2300
+    },
+    {
+     "id": "global-cal7",
+     "edge": "x = 9200",
+     "span": [
+      8600,
+      10400
+     ],
+     "length": 1800
+    }
+   ],
+   "why": "The Grande Candelle, Cap Gros, the Œil de Verre, the Devenson cliffs to the Aiguille de l'Eissadon (x 9242 goes to cal7 with its calanque).",
+   "commune": {
+    "marseille_land_ha": 369.8,
+    "east_of_line_ha": 0.0
+   },
+   "make_args": [
+    "global-cal6",
+    8200.0,
+    -9250.0,
+    1152,
+    7200,
+    -10400,
+    9200,
+    -8100,
+    "Candelle · Devenson"
+   ]
+  },
+  {
+   "id": "global-cal7",
+   "key": "cal7",
+   "name": "En-Vau",
+   "status": "planned",
+   "box": [
+    9200,
+    8600,
+    11100,
+    10950
+   ],
+   "size_m": [
+    1900,
+    2350
+   ],
+   "area_km2": 4.46,
+   "lambert_box": [
+    9200,
+    -10950,
+    11100,
+    -8600
+   ],
+   "frame": {
+    "centre": [
+     10150.0,
+     9775.0
+    ],
+    "ox": 10150.0,
+    "oy": -9775.0,
+    "half": 1176,
+    "n": 1568,
+    "cs": 1.5
+   },
+   "districts_js": {
+    "off": [
+     2537.5,
+     2443.75
+    ],
+    "box": [
+     2300.0,
+     2150.0,
+     2775.0,
+     2737.5
+    ],
+    "line": "{ id: 'global-cal7', off: [2537.5, 2443.75], box: [2300, 2150, 2775, 2737.5], name: 'En-Vau' }"
+   },
+   "ortho": "ORTHOIMAGERY.ORTHOPHOTOS2023",
+   "clip": "commune",
+   "joins": [
+    {
+     "id": "global-cal6",
+     "edge": "x = 9200",
+     "span": [
+      8600,
+      10400
+     ],
+     "length": 1800
+    }
+   ],
+   "why": "L'Eissadon, l'Oule, En-Vau, Port-Pin, the Pointe de Castelvieil (z 10871) and Cacau, where the commune line meets the sea (11004, 10795). East edge 11100: see commune.",
+   "commune": {
+    "marseille_land_ha": 359.9,
+    "east_of_line_ha": 3.5
+   },
+   "make_args": [
+    "global-cal7",
+    10150.0,
+    -9775.0,
+    1176,
+    9200,
+    -10950,
+    11100,
+    -8600,
+    "En-Vau"
+   ]
+  },
+  {
+   "id": "global-ile1",
+   "key": "ile1",
+   "name": "Jarre",
+   "status": "planned",
+   "box": [
+    -1700,
+    10200,
+    -100,
+    11700
+   ],
+   "size_m": [
+    1600,
+    1500
+   ],
+   "area_km2": 2.4,
+   "lambert_box": [
+    -1700,
+    -11700,
+    -100,
+    -10200
+   ],
+   "frame": {
+    "centre": [
+     -900.0,
+     10950.0
+    ],
+    "ox": -900.0,
+    "oy": -10950.0,
+    "half": 801,
+    "n": 1068,
+    "cs": 1.5
+   },
+   "districts_js": {
+    "off": [
+     -225.0,
+     2737.5
+    ],
+    "box": [
+     -425.0,
+     2550.0,
+     -25.0,
+     2925.0
+    ],
+    "line": "{ id: 'global-ile1', off: [-225, 2737.5], box: [-425, 2550, -25, 2925], name: 'Jarre' }"
+   },
+   "ortho": "ORTHOIMAGERY.ORTHOPHOTOS2023",
+   "clip": null,
+   "joins": [
+    {
+     "id": "global-cal1",
+     "edge": "z = 10200",
+     "span": [
+      -1700,
+      -900
+     ],
+     "length": 800
+    },
+    {
+     "id": "global-cal2",
+     "edge": "z = 10200",
+     "span": [
+      -900,
+      -100
+     ],
+     "length": 800
+    },
+    {
+     "id": "global-ile2",
+     "edge": "z = 11700",
+     "span": [
+      -500,
+      -100
+     ],
+     "length": 400
+    }
+   ],
+   "why": "Jarre and Jarron, the Pierre de Briançon; its north edge is the south edge of cal1 and cal2 (z 10200), so the craft flies across the strait.",
+   "commune": {
+    "marseille_land_ha": 20.6,
+    "east_of_line_ha": 0.0
+   },
+   "make_args": [
+    "global-ile1",
+    -900.0,
+    -10950.0,
+    801,
+    -1700,
+    -11700,
+    -100,
+    -10200,
+    "Jarre"
+   ]
+  },
+  {
+   "id": "global-ile2",
+   "key": "ile2",
+   "name": "Plane · Riou",
+   "status": "planned",
+   "box": [
+    -500,
+    11700,
+    2450,
+    14300
+   ],
+   "size_m": [
+    2950,
+    2600
+   ],
+   "area_km2": 7.67,
+   "lambert_box": [
+    -500,
+    -14300,
+    2450,
+    -11700
+   ],
+   "frame": {
+    "centre": [
+     975.0,
+     13000.0
+    ],
+    "ox": 975.0,
+    "oy": -13000.0,
+    "half": 1476,
+    "n": 1968,
+    "cs": 1.5
+   },
+   "districts_js": {
+    "off": [
+     243.75,
+     3250.0
+    ],
+    "box": [
+     -125.0,
+     2925.0,
+     612.5,
+     3575.0
+    ],
+    "line": "{ id: 'global-ile2', off: [243.75, 3250], box: [-125, 2925, 612.5, 3575], name: 'Plane · Riou' }"
+   },
+   "ortho": "ORTHOIMAGERY.ORTHOPHOTOS2023",
+   "clip": null,
+   "joins": [
+    {
+     "id": "global-ile1",
+     "edge": "z = 11700",
+     "span": [
+      -500,
+      -100
+     ],
+     "length": 400
+    }
+   ],
+   "why": "Plane (Calseraigne), Riou, Moyade and Moyadon, the Congloué rocks and the Impérials (to z 14207); reached from Jarre across x -500..-100 at z 11700.",
+   "commune": {
+    "marseille_land_ha": 105.5,
+    "east_of_line_ha": 0.0
+   },
+   "make_args": [
+    "global-ile2",
+    975.0,
+    -13000.0,
+    1476,
+    -500,
+    -14300,
+    2450,
+    -11700,
+    "Plane · Riou"
+   ]
+  }
+ ]
+}
