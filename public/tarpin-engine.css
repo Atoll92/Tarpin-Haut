@@ -663,3 +663,8 @@ a.link{text-decoration:none}
 #chrono-delta.good b{color:var(--ok)}
 #chrono-delta.bad b{color:var(--bad)}
 @media (max-width:700px){#chrono-delta{top:calc(22% + 70px)}}
+/* nature: the one-line banner of the core of the Parc national des Calanques (52-nature.js) */
+#nature-parc { position: fixed; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 30; max-width: min(92vw, 860px); padding: 6px 14px; border-radius: 8px;
+  background: rgba(18, 38, 30, 0.82); color: #eaf3e6; font: 600 13px/1.35 system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
+#nature-parc[hidden] { display: none; }
+@media (max-width: 700px) { #nature-parc { white-space: normal; font-size: 12px; } }

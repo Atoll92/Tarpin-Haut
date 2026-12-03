@@ -166,7 +166,7 @@ function labelSticks() {
 
 /* ------------------------------------------------------------------ sound: everything is synthesised
    Dry sounds go to the master bus and to a small-room reverb, so barks and impacts sit in the office. */
-const audio = { ctx: null, master: null, comp: null, motor: null, wet: null };
+const audio = { ctx: null, master: null, comp: null, son: null, wet: null };
 function initAudio() {
   if (audio.ctx) { audio.ctx.resume?.(); return; }
   try {
@@ -179,29 +179,19 @@ function initAudio() {
     const conv = ctx.createConvolver(); conv.buffer = ir; const wet = ctx.createGain(); wet.gain.value = 0.5; wet.connect(conv); conv.connect(master);
     const nb = ctx.createBuffer(1, sr * 2, sr), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
     const loop = () => { const n = ctx.createBufferSource(); n.buffer = nb; n.loop = true; n.start(); return n; };
-    // motors: four detuned saws, a higher whine, and prop wash
-    const filt = ctx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 1400; filt.Q.value = 0.8;
-    const gain = ctx.createGain(); gain.gain.value = 0; filt.connect(gain); gain.connect(master); gain.connect(wet);
-    const oscs = [0, 9, -7, 14].map((det) => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.detune.value = det * 5; o.connect(filt); o.start(); return o; });
-    const whine = ctx.createOscillator(); whine.type = 'triangle'; const wg = ctx.createGain(); wg.gain.value = 0; whine.connect(wg); wg.connect(gain); whine.start();
-    const nf = ctx.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 2600; nf.Q.value = 0.5; const ng = ctx.createGain(); ng.gain.value = 0; loop().connect(nf); nf.connect(ng); ng.connect(master);
     // room tone: ventilation rumble and a faint mains hum
     const tf = ctx.createBiquadFilter(); tf.type = 'lowpass'; tf.frequency.value = 220; const tg = ctx.createGain(); tg.gain.value = 0.05; loop().connect(tf); tf.connect(tg); tg.connect(master);
     const hum = ctx.createOscillator(); hum.frequency.value = 100; const hg = ctx.createGain(); hg.gain.value = 0.004; hum.connect(hg); hg.connect(master); hum.start();
-    Object.assign(audio, { ctx, master, comp, wet, motor: { oscs, gain, filt, ng, whine, wg }, noiseBuf: nb });
+    Object.assign(audio, { ctx, master, comp, wet, noiseBuf: nb });
+    audio.son = sonBuild(ctx, master, wet, nb, LITE);                       // motors, air and rivals (53-son.js)
   } catch { /* no audio available */ }
 }
 /* Opening the audio device takes some 250 ms of the main thread: never in the task that starts a flight. The context is made at idle after
    the player's first key or click (sticky activation lets it play), or at idle after take-off; every sound waits for audio.ctx. */
 function initAudioSoon() { if (audio.ctx) { initAudio(); return; } if (audio.soon) return; audio.soon = true; (window.requestIdleCallback || ((f) => setTimeout(f, 200)))(() => { audio.soon = false; initAudio(); }, { timeout: 1200 }); }
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => initAudioSoon(), { once: true, passive: true });
-function setMotorSound(power, loud, high = false, rate = 1) {        // high: the scooter's motor, a higher note than the drone's
-  const a = audio; if (!a.ctx) return;
-  const t = a.ctx.currentTime, f = (high ? 150 + power * 250 : 92 + power * 165) * rate, strain = Math.abs(drone.pr) + Math.abs(drone.rr);
-  a.motor.oscs.forEach((o, i) => o.frequency.setTargetAtTime(f * (i > 1 ? 2 : 1) * (1 + (i % 2 ? 1 : -1) * Math.min(0.06, strain * 0.01)), t, 0.035));
-  a.motor.whine.frequency.setTargetAtTime(f * 5.9, t, 0.035); a.motor.wg.gain.setTargetAtTime(0.25 * power, t, 0.05);
-  a.motor.filt.frequency.setTargetAtTime(650 + power * 1700, t, 0.05);
-  a.motor.gain.gain.setTargetAtTime(loud * (0.016 + power * 0.03), t, 0.05); a.motor.ng.gain.setTargetAtTime(loud * power * 0.04, t, 0.05);
+function setMotorSound(power, loud, high = false, rate = 1) {        // high: the scooter's motor, a higher note than the drone's; the sound itself is 53-son.js
+  if (audio.ctx) sonFrame(power, loud, high, rate);
 }
 function out(node, wetAmt = 0.6) { node.connect(audio.master); if (wetAmt) { const g = audio.ctx.createGain(); g.gain.value = wetAmt; node.connect(g); g.connect(audio.wet); } }
 function blip(freq, dur, type = 'sine', vol = 0.2, slide = 0, when = 0, wetAmt = 0.5) {
