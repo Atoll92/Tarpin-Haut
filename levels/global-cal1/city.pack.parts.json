@@ -1,0 +1,16 @@
+{
+  "total": 15810874,
+  "v": "8db347a94fd3",
+  "parts": [
+    {
+      "file": "city.pack.00",
+      "offset": 0,
+      "size": 12582912
+    },
+    {
+      "file": "city.pack.01",
+      "offset": 12582912,
+      "size": 3227962
+    }
+  ]
+}

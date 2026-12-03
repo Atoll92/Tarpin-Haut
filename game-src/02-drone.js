@@ -497,7 +497,7 @@ function driveCar(dt) {
 function updateDrone(dt) {
   const d = drone, car = isCar(); d.t += dt;
   if (d.state === 'held') return;
-  if (d.state === 'fly') { if (car) driveCar(dt); else flyQuad(dt); ventPush(dt); }
+  if (d.state === 'fly') { if (car) { const px = d.pos.x, pz = d.pos.z; driveCar(dt); natureCarKeep(px, pz); } else flyQuad(dt); ventPush(dt); }
   else {                                          // crashed: free fall, tumbling
     d.vel.y -= G * dt; d.vel.multiplyScalar(1 - 0.4 * dt);
     _q.setFromEuler(_e.set(d.spin.x * dt, d.spin.y * dt, d.spin.z * dt)); d.quat.multiply(_q);

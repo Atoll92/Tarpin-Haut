@@ -208,6 +208,7 @@ function findLock() {
   cannon.lock = best;
 }
 function fire() {
+  if (natureNoFire()) return;                                               // not in the core of the Parc national (52-nature.js)
   const p = muzzle(_cMuz).clone(), dir = cannonAim(_cAim).clone(), t = cannon.lock;
   const spd = SHELL_SPEED * (world.city ? 1.45 : 1);
   if (t) {                                                       // lead the target and allow for the drop
