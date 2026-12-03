@@ -29,7 +29,7 @@ function ilesFetch() {
   if (!iles.load) iles.load = (async () => {
     const pic = async (u, raw) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return createImageBitmap(await r.blob(), raw ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {}); };
     const meta = await (await fetch('levels/global/iles.json')).json(), out = {};
-    for (const k of ILES_GRIDS) { if (!meta[k]) continue; const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
+    for (const k of ILES_GRIDS) { if (!meta[k] || (LITE && k !== 'frioul' && k !== 'if')) continue;      /* a light build: the Frioul and If only */ const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
       const c = newCanvas(h.width, h.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(h, 0, 0); out[k] = { ...meta[k], px: g.getImageData(0, 0, h.width, h.height).data, photo: p }; h.close?.(); }
     return { grids: out, castle: meta.castle };
   })().catch((e) => { console.warn('îles :', e.message); return null; });
@@ -83,17 +83,29 @@ function ilesAttach(D, far, S) {
     ilesSinkFar(far, Hd, S); ilesOwnUpdate();
   });
 }
-/* the far relief of a district goes under the sea where the calanques' islands stand (the Frioul's is sunk by its box, ilesSink) */
+/* the far relief of a district goes under the sea where the calanques' islands stand (the Frioul's is sunk by its box, ilesSink). The relief
+   is a regular grid (row r along z, column c along x): only the cells round each island are visited and only the normals of the vertices
+   whose triangles changed are summed again, as computeVertexNormals would (area-weighted). Was 40 ms a call over the whole grid; now ~1 ms. */
 function ilesSinkFar(far, Hd, S) {
-  const geo = far.geometry, pos = geo.attributes.position, a = pos.array, [ox, oz] = ilesOff(Hd), low = (FAR_SEA_DOWN - Hd.alt0) / S; let n = 0;
-  for (const m of iles.grids.children) { const k = m.userData.ile, at = m.userData.at; if (!at || k === 'frioul' || k === 'if') continue; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); const G = m.geometry.boundingBox;
-    const x0 = G.min.x * S - 30, x1 = G.max.x * S + 30, z0 = G.min.z * S - 30, z1 = G.max.z * S + 30;
-    for (let i = 0; i < a.length; i += 3) { const x = a[i] * S + ox, z = a[i + 2] * S + oz; if (x < x0 || x > x1 || z < z0 || z > z1 || a[i + 1] <= low) continue;
-      if (Math.max(at(x, z), at(x + 12, z), at(x - 12, z), at(x, z + 12), at(x, z - 12)) > -3.9) { a[i + 1] = low; n++; } } }
-  if (!n) return; pos.needsUpdate = true;
-  const m = Math.round(Math.sqrt(a.length / 3)), all = new Uint32Array((m - 1) * (m - 1) * 6); let k = 0;      // normals over every cell again, as districtFar makes them
-  for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const q = r * m + c; all[k++] = q; all[k++] = q + m; all[k++] = q + 1; all[k++] = q + 1; all[k++] = q + m; all[k++] = q + m + 1; }
-  const old = geo.index; geo.setIndex(new THREE.BufferAttribute(all, 1)); geo.computeVertexNormals(); geo.setIndex(old); geo.computeBoundingSphere();
+  const t0 = performance.now(), geo = far.geometry, pos = geo.attributes.position, a = pos.array, [ox, oz] = ilesOff(Hd), low = (FAR_SEA_DOWN - Hd.alt0) / S;
+  const m = Math.round(Math.sqrt(a.length / 3)); if (m < 2 || m * m * 3 !== a.length) return;
+  const gx = a[0], gz = a[2], cc = a[3] - a[0]; if (!(cc > 0)) return;
+  let r0 = m, r1 = -1, c0 = m, c1 = -1;
+  for (const mi of iles.grids.children) { const k = mi.userData.ile, at = mi.userData.at; if (!at || k === 'frioul' || k === 'if') continue; if (!mi.geometry.boundingBox) mi.geometry.computeBoundingBox(); const G = mi.geometry.boundingBox;
+    const ca = Math.max(0, Math.floor((G.min.x - 30 / S - ox / S - gx) / cc)), cb = Math.min(m - 1, Math.ceil((G.max.x + 30 / S - ox / S - gx) / cc));
+    const ra = Math.max(0, Math.floor((G.min.z - 30 / S - oz / S - gz) / cc)), rb = Math.min(m - 1, Math.ceil((G.max.z + 30 / S - oz / S - gz) / cc));
+    for (let r = ra; r <= rb; r++) for (let c = ca; c <= cb; c++) { const i = (r * m + c) * 3; if (a[i + 1] <= low) continue; const x = a[i] * S + ox, z = a[i + 2] * S + oz;
+      if (Math.max(at(x, z), at(x + 12, z), at(x - 12, z), at(x, z + 12), at(x, z - 12)) > -3.9) { a[i + 1] = low; if (r < r0) r0 = r; if (r > r1) r1 = r; if (c < c0) c0 = c; if (c > c1) c1 = c; } } }
+  if (r1 >= 0) { pos.needsUpdate = true;
+    const nrm = geo.attributes.normal, N = nrm.array, R0 = Math.max(0, r0 - 1), R1 = Math.min(m - 1, r1 + 1), C0 = Math.max(0, c0 - 1), C1 = Math.min(m - 1, c1 + 1);
+    for (let r = R0; r <= R1; r++) N.fill(0, (r * m + C0) * 3, (r * m + C1 + 1) * 3);
+    const tri = (p, q, w) => { const ax = a[p * 3], ay = a[p * 3 + 1], az = a[p * 3 + 2], ux = a[q * 3] - ax, uy = a[q * 3 + 1] - ay, uz = a[q * 3 + 2] - az, vx = a[w * 3] - ax, vy = a[w * 3 + 1] - ay, vz = a[w * 3 + 2] - az;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;       // (q - p) x (w - p), the same as three.js's cb x ab
+      for (const v of [p, q, w]) { const r = (v / m) | 0, c = v - r * m; if (r < R0 || r > R1 || c < C0 || c > C1) continue; N[v * 3] += nx; N[v * 3 + 1] += ny; N[v * 3 + 2] += nz; } };
+    for (let r = Math.max(0, R0 - 1); r <= Math.min(m - 2, R1); r++) for (let c = Math.max(0, C0 - 1); c <= Math.min(m - 2, C1); c++) { const q = r * m + c; tri(q, q + m, q + 1); tri(q + 1, q + m, q + m + 1); }
+    for (let r = R0; r <= R1; r++) for (let c = C0; c <= C1; c++) { const i = (r * m + c) * 3, l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; }
+    nrm.needsUpdate = true; }
+  (iles.ms || (iles.ms = [])).push(+(performance.now() - t0).toFixed(2));
 }
 /* an island drawn by a district of its own: hidden in every copy while that district is the city or a built neighbour */
 function ilesOwnUpdate() {
@@ -101,3 +113,4 @@ function ilesOwnUpdate() {
   const hide = (o) => { const k = o.userData.ile; if (k && ILES_OWN[k]) o.visible = !built.has(ILES_OWN[k]); };
   scene.traverse((o) => { if (o.name === 'iles') o.children.forEach(hide); });
 }
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { iles, ilesSinkFar }); });

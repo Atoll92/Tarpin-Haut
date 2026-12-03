@@ -13,7 +13,8 @@ const DISTRICTS = { global: [{ id: 'global', off: [0, 0], box: [-300, -412.5, 30
   { id: 'global-n1', off: [-175, -575], box: [-412.5, -737.5, 62.5, -412.5], name: 'Arenc · Joliette · tour CMA CGM' }, { id: 'global-c3', off: [-356.25, 306.25], box: [-412.5, 200, -300, 412.5], name: 'Saint-Lambert · Saint-Victor' },
   { id: 'global-s4', off: [-175, 1200], box: [-412.5, 1075, 62.5, 1325], name: 'Bonneveine · Vieille-Chapelle' }, { id: 'global-s5', off: [-175, 1487.5], box: [-412.5, 1325, 62.5, 1650], name: 'Pointe Rouge' },
   { id: 'global-s6', off: [250, 1150], box: [62.5, 1075, 437.5, 1225], name: 'Borély · Sainte-Anne' },
-  { id: 'global-cal0', off: [-437.5, 1837.5], box: [-675, 1650, -200, 2025], name: 'Montredon · Mont Rose' }] };      // 3 December 2026: south of the Pointe Rouge to z = 8100 m, where Les Goudes (global-cal1) will begin
+  { id: 'global-cal0', off: [-437.5, 1837.5], box: [-675, 1650, -200, 2025], name: 'Montredon · Mont Rose' },
+  { id: 'global-cal1', off: [-625, 2287.5], box: [-1025, 2025, -225, 2550], name: 'Les Goudes · Callelongue · Maïre' }] };      // 3 December 2026: x −4100..−900, z 8100..10200 m; frame centre (−2500, 9150) m, half 1602 (52-nature.js draws its garrigue, pines, trails and cliffs)      // 3 December 2026: south of the Pointe Rouge to z = 8100 m, where Les Goudes (global-cal1) will begin
 const dist = { list: null, cur: 0, t: 0, near: 600, far: 1700, pending: false };             // far: beyond it a neighbour that is not the first district is let go (built again on the way back)                        // near: metres from a border at which the neighbour is fetched and built
 const CITY_KEYS = ['data', 'built', 'key', 'group', 'col', 'sky', 'photoMesh', 'photoQuads', 'stats', 'cars', 'carGrid', 'furniture', 'kiosque', 'mirror', 'far', 'sea', 'tiers'];
 function cityState() { const s = { toSun: city.toSun.clone(), off: city.off.clone(), night: amb.night.slice(), gulls: amb.gulls, skyMat: amb.sky, street: streetView.ix }; for (const k of CITY_KEYS) s[k] = city[k]; return s; }
@@ -94,7 +95,7 @@ function districtsLeave() {
 }
 function districtDrop(d) {
   if (!d.state) return; const g = d.state.group, D = d.state.data;
-  cityGroupFree(g, [...Object.values(city.mat || {}), d.state.skyMat]); scene.remove(g);
+  natureDrop(g); cityGroupFree(g, [...Object.values(city.mat || {}), d.state.skyMat]); scene.remove(g);
   d.state = null; d.told = false;
   if (D && D !== city.data) { cityPackFree(D); d.data = null; }           // its pictures left main memory with the upload: the pack is fetched again on the way back
 }
@@ -118,14 +119,14 @@ function districtJobStep(budget) {
   citySet(J.st);
   try { do { if (J.gen.next().done) { done = true; break; } } while (performance.now() - t < budget); }
   catch (e) { console.error(e); d.failed = true; J.st = cityState(); citySet(keep); districtJobCancel(); return; }
-  J.ms += performance.now() - t;
+  const sl = performance.now() - t; J.ms += sl; J.mx = Math.max(J.mx || 0, sl); J.n = (J.n || 0) + 1;
   if (!done) { J.st = cityState(); citySet(keep); return; }
   dist.job = null;
   city.group.position.copy(city.off); applyAmbiance(false);
   d.state = cityState(); districtGhost(d.state, true); world.bounds.max.y = Math.max(world.bounds.max.y, cityTop(d.data)); world.bounds.min.y = Math.min(world.bounds.min.y, d.state.col.gmin - 0.5);      // a neighbour with a higher hill raises the ceiling
   citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (J.i === 0) districtAdopt(d);
   districtStage(d);
-  dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0) };
+  dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0), slices: J.n, worst: Math.round(J.mx) };
 }
 function districtBuild(i) {
   if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } districtJobStep(Infinity); }
