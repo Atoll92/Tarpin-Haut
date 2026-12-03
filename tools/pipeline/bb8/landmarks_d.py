@@ -1,7 +1,7 @@
 # A district without hand models of its own: buildings standing under a model of a neighbour are kept for collisions but not drawn.
 # usage: landmarks_d.py <pack> <district dir> [osm way id ...]
 import sys, os, json, gzip, struct, numpy as np, cv2
-DD = sys.argv[2]; os.environ['GEO_CFG'] = DD + '/in/meta.json'; sys.path.insert(0, '/home/claude/pano_tools')
+DD = sys.argv[2]; os.environ['GEO_CFG'] = DD + '/in/meta.json'; sys.path.insert(0, os.environ.get('PANO_TOOLS', '/home/claude/pano_tools'))
 import geo, city
 pack = sys.argv[1]; head, part, B, _ = city.load(pack); B0 = json.load(open(DD + '/out/buildings.json')); E = {(e['type'], e['id']): e for e in json.load(open(DD + '/osm/osm.json'))['elements']}; hide = []
 for wid in sys.argv[3:]:

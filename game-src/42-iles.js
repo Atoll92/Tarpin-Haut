@@ -7,9 +7,15 @@
    round its court, the three round towers (the great tower Saint-Jaume to the north-west, 44 m above the sea), parapets and merlons;
    sizes measured on the surface model at 50 cm, its look after pictures of Wikimedia Commons. Out of the level's walls: no collisions.
    Each district of the level hangs a copy (shared geometry) under its own far relief, which a neighbour hides (districtGhost): only the
-   active district's copy shows. Where a district's far relief reaches the islands (Catalans, Corniche…), its cells there are sunk under the sea. */
+   active district's copy shows. Where a district's far relief reaches the islands (Catalans, Corniche…), its cells there are sunk under the sea.
+   The calanques' islands (3 December 2026): Tiboulen de Maïre, Maïre, Jarre and Jarron, Plane, Riou and the Congloué rocks, five more
+   grids of 2 to 4 m with the June 2023 photograph, their land cut to the BD TOPO's coast. The far relief of a district that reaches them
+   is lowered under the sea where they stand once their grids have come (ilesSinkFar). An island that a district of the level carries in
+   its own pack (ILES_OWN) is hidden while that district is built (ilesOwnUpdate, from districtFar). */
 const ILES_SEA = [-8300, 400, -3900, 5050];                  // frame metres (x east, z south): all sea but the islands; the far relief is sunk there
 const ILES_TOWER_TOP = [44.2, 37.0, 35.4];                  // the tops of the towers of If (north-west, north-east, south-east), metres above the sea, from the surface model
+const ILES_GRIDS = ['frioul', 'if', 'tiboulen', 'maire', 'jarre', 'plane', 'riou'];
+const ILES_OWN = { tiboulen: 'global-cal1', maire: 'global-cal1' };     // island -> the district whose own pack draws it (Les Goudes · Callelongue · Maïre, the next one)
 const iles = { load: null, grids: null, castle: null, S: 0 };
 function ilesOf(D) { const H = D && D.head; return !!H && (H.id === 'global' || (H.district && H.district.of === 'global')); }
 function ilesOff(Hd) { const o = Hd.district ? Hd.district.off : [0, 0]; return [o[0], -o[1]]; }      // the district's origin in the frame: east, south (metres)
@@ -23,7 +29,7 @@ function ilesFetch() {
   if (!iles.load) iles.load = (async () => {
     const pic = async (u, raw) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return createImageBitmap(await r.blob(), raw ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {}); };
     const meta = await (await fetch('levels/global/iles.json')).json(), out = {};
-    for (const k of ['frioul', 'if']) { const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
+    for (const k of ILES_GRIDS) { if (!meta[k]) continue; const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
       const c = newCanvas(h.width, h.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(h, 0, 0); out[k] = { ...meta[k], px: g.getImageData(0, 0, h.width, h.height).data, photo: p }; h.close?.(); }
     return { grids: out, castle: meta.castle };
   })().catch((e) => { console.warn('îles :', e.message); return null; });
@@ -70,7 +76,28 @@ function ilesAttach(D, far, S) {
   if (!ilesOf(D)) return; const Hd = D.head;
   ilesFetch().then((I) => {
     if (!I || !far.parent) return;
-    if (!iles.grids || iles.S !== S) { iles.S = S; iles.grids = new THREE.Group(); const mf = ilesMesh(I.grids.frioul, S), mi = ilesMesh(I.grids['if'], S); iles.grids.add(mf, mi); iles.grids.add(ilesCastle(I.castle, mi.userData.at, S)); }
+    if (!iles.grids || iles.S !== S) { iles.S = S; iles.grids = new THREE.Group();
+      for (const k of ILES_GRIDS) if (I.grids[k]) { const m = ilesMesh(I.grids[k], S); m.name = 'ile-' + k; m.userData.ile = k; iles.grids.add(m); }
+      const mi = iles.grids.getObjectByName('ile-if'); if (mi) iles.grids.add(ilesCastle(I.castle, mi.userData.at, S)); }
     const [ox, oz] = ilesOff(Hd), g = iles.grids.clone(); g.position.set(-ox / S, -Hd.alt0 / S - far.position.y, -oz / S); g.name = 'iles'; g.traverse((o) => { o.userData.shared = true; }); far.add(g);
+    ilesSinkFar(far, Hd, S); ilesOwnUpdate();
   });
+}
+/* the far relief of a district goes under the sea where the calanques' islands stand (the Frioul's is sunk by its box, ilesSink) */
+function ilesSinkFar(far, Hd, S) {
+  const geo = far.geometry, pos = geo.attributes.position, a = pos.array, [ox, oz] = ilesOff(Hd), low = (FAR_SEA_DOWN - Hd.alt0) / S; let n = 0;
+  for (const m of iles.grids.children) { const k = m.userData.ile, at = m.userData.at; if (!at || k === 'frioul' || k === 'if') continue; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); const G = m.geometry.boundingBox;
+    const x0 = G.min.x * S - 30, x1 = G.max.x * S + 30, z0 = G.min.z * S - 30, z1 = G.max.z * S + 30;
+    for (let i = 0; i < a.length; i += 3) { const x = a[i] * S + ox, z = a[i + 2] * S + oz; if (x < x0 || x > x1 || z < z0 || z > z1 || a[i + 1] <= low) continue;
+      if (Math.max(at(x, z), at(x + 12, z), at(x - 12, z), at(x, z + 12), at(x, z - 12)) > -3.9) { a[i + 1] = low; n++; } } }
+  if (!n) return; pos.needsUpdate = true;
+  const m = Math.round(Math.sqrt(a.length / 3)), all = new Uint32Array((m - 1) * (m - 1) * 6); let k = 0;      // normals over every cell again, as districtFar makes them
+  for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const q = r * m + c; all[k++] = q; all[k++] = q + m; all[k++] = q + 1; all[k++] = q + 1; all[k++] = q + m; all[k++] = q + m + 1; }
+  const old = geo.index; geo.setIndex(new THREE.BufferAttribute(all, 1)); geo.computeVertexNormals(); geo.setIndex(old); geo.computeBoundingSphere();
+}
+/* an island drawn by a district of its own: hidden in every copy while that district is the city or a built neighbour */
+function ilesOwnUpdate() {
+  if (!iles.grids) return; const L = dist.list, built = new Set(L ? L.filter((d, i) => i === dist.cur || d.state).map((d) => d.id) : [world.cityId]);
+  const hide = (o) => { const k = o.userData.ile; if (k && ILES_OWN[k]) o.visible = !built.has(ILES_OWN[k]); };
+  scene.traverse((o) => { if (o.name === 'iles') o.children.forEach(hide); });
 }

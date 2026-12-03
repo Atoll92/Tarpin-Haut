@@ -1,10 +1,10 @@
 # The overview map of Marseille global (levels/maps/global.webp) grown to the districts of bb9: the map as it was, set in a taller
 # picture (x -2600..1750, y -6600..2950 metres in the axes of the first district, 3 m a pixel), the wide photos of the new boxes
 # under it, the new districts' own photos over it. usage: mkmap9.py <work dir with n, p, q, g>
-import sys, json
+import sys, os, json
 from PIL import Image
 Image.MAX_IMAGE_PIXELS = None
-R = '/home/claude/drone-au-bureau/levels/maps/global.webp'; W9 = sys.argv[1]; C0 = (893107.82, 6247205.64)
+R = os.environ.get('LEVELS', '/home/claude/drone-au-bureau/levels') + '/maps/global.webp'; W9 = sys.argv[1]; C0 = (893107.82, 6247205.64)
 X0, Y0, X1, Y1, MPP = -2600, -6600, 1750, 2950, 3.0; W, H = int((X1 - X0) / MPP), int(round((Y1 - Y0) / MPP)); M = Image.new('RGB', (W, H), (30, 52, 68))
 def paste(img, cx, cy, half, crop=None):
     k = img.size[0] / (2 * half); b = crop or [cx - half, cy - half, cx + half, cy + half]

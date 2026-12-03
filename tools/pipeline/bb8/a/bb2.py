@@ -1,5 +1,5 @@
 # Stage 2: course, spawn, building edges, pack.
-import sys, json, gzip, struct, io, math, unicodedata, re, numpy as np, cv2
+import sys, os, json, gzip, struct, io, math, unicodedata, re, numpy as np, cv2
 from PIL import Image, ImageDraw
 from scipy import ndimage as ndi
 d, out, dest = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -48,7 +48,8 @@ def snap(x, y, alt_above, rad=9.0, need=2.6):
 sx, sy, scl = snap(OX + 4, OY - 2, 1.0, 7); alt0 = float(bil(mnt, sx, sy)); print('spawn', sx, sy, 'clear', scl, 'alt0', alt0)
 DIST = meta.get('district')                                             # a district of a larger level: same zero altitude and same sun as the first one, so that nothing jumps at the border
 if DIST:
-    r_ = gzip.decompress(open('/home/claude/drone/levels/%s/city.pack' % DIST['of'], 'rb').read()); h0_ = json.loads(r_[4:4 + struct.unpack('<I', r_[:4])[0]]); alt0 = float(h0_['alt0']); AZ, EL = h0_['sun']['az'], h0_['sun']['el']; del r_; print('district of', DIST['of'], 'alt0', alt0, 'sun', AZ, EL)
+    L_ = os.environ.get('LEVELS', '/home/claude/drone/levels') + '/' + DIST['of']; r_ = gzip.decompress(open(L_ + '/city.pack', 'rb').read() if os.path.exists(L_ + '/city.pack') else b''.join(open(L_ + '/' + p['file'], 'rb').read() for p in json.load(open(L_ + '/city.pack.parts.json'))['parts']));      # LEVELS: the levels folder; a pack cut in parts is joined
+    h0_ = json.loads(r_[4:4 + struct.unpack('<I', r_[:4])[0]]); alt0 = float(h0_['alt0']); AZ, EL = h0_['sun']['az'], h0_['sun']['el']; del r_; print('district of', DIST['of'], 'alt0', alt0, 'sun', AZ, EL)
 # ---- courses: rough waypoints (x east, y north, metres above ground) snapped to the middle of the free space
 # the grand tour: office, rue de Rome, up the Canebiere to the Reformes, Saint-Charles and its stairs, Porte d'Aix, the Panier and the Major, the Vieux-Port, Notre-Dame de la Garde, Castellane, La Plaine, home
 AIR = [(270, -800, 8), (157, -650, 10), (19, -350, 10), (60, -88, 10), (300, 33, 10), (440, 122, 12), (300, 150, 10), (165, 190, 10), (136, 400, 10), (138, 495, 10), (420, 880, 16), (880, 1385, 26), (600, 1110, 18), (60, 700, 30), (-325, 400, 8), (-892, 264, 22), (-1085, 100, 15), (-700, -225, 8), (-480, -300, 6), (-700, -480, 12), (-640, -900, 25), (-581, -1460, 40), (-300, -1250, 30), (500, -1330, 14), (430, -1250, 10), (478, -982, 10), (440, -590, 10), (640, -310, 10), (380, -650, 9), (310, -840, 6)]

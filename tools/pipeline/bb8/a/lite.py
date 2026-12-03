@@ -1,7 +1,7 @@
 # Small copies of the three big pictures of the pack, for the light build on phones (decoding an 8192 px picture takes 270 MB before it can be shrunk):
 # ortho_m (4096 px JPEG), road_m and paint_m (2048 px PNG).
 import sys, os, io, json, gzip, struct
-sys.path.insert(0, '/home/claude/pano_tools'); os.environ.setdefault('GEO_CFG', '/home/claude/bb8/a/in/meta.json')
+sys.path.insert(0, os.environ.get('PANO_TOOLS', '/home/claude/pano_tools')); os.environ.setdefault('GEO_CFG', os.environ.get('BB8_WORK', '/home/claude/bb8/a') + '/in/meta.json')
 import city
 from PIL import Image
 Image.MAX_IMAGE_PIXELS = None

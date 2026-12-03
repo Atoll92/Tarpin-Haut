@@ -30,7 +30,7 @@ need = {trips[t]['shape_id'] for t in reps}; shapes = collections.defaultdict(li
 for r in rd('shapes.txt'):
     if r['shape_id'] in need: shapes[r['shape_id']].append((int(r['shape_pt_sequence']), float(r['shape_pt_lon']), float(r['shape_pt_lat'])))
 P = lambda lo, la: (lambda e, n: (e - E0, -(n - N0)))(*T.transform(lo, la))
-BOX = (-2650, -3000, 1800, 6650); inb = lambda p: BOX[0] < p[0] < BOX[2] and BOX[1] < p[1] < BOX[3]
+BOX = (-2650, -3000, 1800, 8150); inb = lambda p: BOX[0] < p[0] < BOX[2] and BOX[1] < p[1] < BOX[3]
 def simp(pts, tol=1.0):
     if len(pts) < 3: return pts
     a, b = pts[0], pts[-1]; dx, dz = b[0] - a[0], b[1] - a[1]; L = math.hypot(dx, dz) or 1e-9; bi, bh = 0, 0

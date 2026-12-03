@@ -19,7 +19,8 @@ acc = {}
 names_d = {}
 for m in re.finditer(r"id: '(global[a-z0-9-]*)', off: [^}]*?name: '([^']+)'", src): names_d[m.group(1)] = m.group(2).split(' · ')[0]
 for di, (lv, off, box) in enumerate(D):
-    raw = gzip.open(f'{root}/levels/{lv}/city.pack').read()
+    import os; L_ = f'{root}/levels/{lv}'      # a level cut in parts (levels/global) is joined
+    raw = gzip.decompress(open(L_ + '/city.pack', 'rb').read() if os.path.exists(L_ + '/city.pack') else b''.join(open(L_ + '/' + p['file'], 'rb').read() for p in json.load(open(L_ + '/city.pack.parts.json'))['parts']))
     hl = struct.unpack('<I', raw[:4])[0]; H = json.loads(raw[4:4 + hl]); S = H['S']; g = H['half'] / S
     boxes = [box] if box else [H.get('box') or [-g, -g, g, g]] + (H.get('boxes') or ([H['box2']] if H.get('box2') else []))
     if not box: boxes = [[b[0], b[1], b[2], b[3]] for b in boxes]

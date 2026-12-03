@@ -2,7 +2,7 @@
 # the wall between them into a ramp of smeared aerial photo), the line of the wall is traced and stored with its foot and top levels; the game builds battered
 # stone walls on it. head.walls = [[closed, [x, z, bottom, top], ...], ...] in metres (z south, heights above alt0).
 import sys, os, json, gzip, struct, numpy as np, cv2
-DD = sys.argv[2]; os.environ['GEO_CFG'] = DD + '/in/meta.json'; sys.path.insert(0, '/home/claude/pano_tools')
+DD = sys.argv[2]; os.environ['GEO_CFG'] = DD + '/in/meta.json'; sys.path.insert(0, os.environ.get('PANO_TOOLS', '/home/claude/pano_tools'))
 import geo, city
 from scipy import ndimage as ndi
 pack = sys.argv[1]; head, part, B, _ = city.load(pack); alt0 = head['alt0']; HF = float(head['half']); n5 = int(HF * 4); META = json.load(open(DD + '/in/meta.json')); DATA = META['data']
