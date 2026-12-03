@@ -382,12 +382,12 @@ function startGame() {
   if (world.city && settings.weather && amb.played) { const id = rollAmbiance(); if (id !== amb.id || settings.ambChoice === 'alea') setAmbiance(id); } amb.played = true;      // a new flight, another sky
   showCraft(); resetRun(); recStart(); game.state = 'play';
   $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
-  initAudio(); if (usesMouse()) lockMouse(); canvas.focus?.();
+  initAudioSoon(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);
   bienvFlight();                                             // the very first flight of this device: the controls and what to do first (47-accueil.js)
 }
 const usesMouse = () => !isCar() && settings.mode === 'mouse';
-function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudio(); if (usesMouse()) lockMouse(); }
+function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudioSoon(); if (usesMouse()) lockMouse(); }
 function openMenu(kind) {
   game.state = kind === 'pause' ? 'paused' : kind === 'finished' ? 'finished' : 'menu'; game.menuKind = kind;
   unlockMouse(); renderKeys(); $('btn-replay').hidden = !hasReplay(); $('replay').hidden = true;
