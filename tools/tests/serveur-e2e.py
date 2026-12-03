@@ -128,7 +128,7 @@ async def devices_and_circuits(page):
     await page.evaluate("window.__game.startGame()")
     await page.wait_for_function("window.__game.game.state === 'play' && window.__game.world.gates.length === 4", timeout=30000)
     check('raced in the page, its course is c:' + str(cid), ok and await page.evaluate(C + '.courseId()') == f'c:{cid}')
-    async with page.expect_response(lambda x: x.url.endswith('/api/runs') and x.request.method == 'POST', timeout=30000) as resp:
+    async with page.expect_response(lambda x: x.url.endswith('/api/runs') and x.request.method == 'POST', timeout=240000) as resp:   # the flight is inside: minutes on the software renderer
         fl = await page.evaluate(FLY, [SPEED])
     rr = await resp.value
     print('circuit flight:', fl)
@@ -154,7 +154,7 @@ async def devices_and_circuits(page):
         await page.evaluate(f"(async () => {{ const r = await {C}.get({c2}); {C}.race(r.data); }})()")
     await page.evaluate("window.__game.startGame()")
     await page.wait_for_function("window.__game.game.state === 'play' && window.__game.world.gates.length === 4", timeout=30000)
-    async with page.expect_response(lambda x: x.url.endswith('/api/runs') and x.request.method == 'POST', timeout=30000) as resp:
+    async with page.expect_response(lambda x: x.url.endswith('/api/runs') and x.request.method == 'POST', timeout=240000) as resp:   # the flight is inside: minutes on the software renderer
         await page.evaluate(FLY, [SPEED])
         await page.evaluate(f"window.dispatchEvent(new CustomEvent('tarpin:circuit-fini', {{ detail: {{ courseId: 'c:{c2}', id: {c2}, sec: window.__game.game.time, splits: [], crashes: 0, gates: 4, record: true }} }}))")
     rr = await resp.value
@@ -170,6 +170,20 @@ async def devices_and_circuits(page):
 
     r = await page.evaluate(f'{C}.delete({cid})')
     check('its author removes it', r['ok'] and r['data']['deleted'])
+
+async def official_run(page, course, n_gates):
+    """the day's course raced again from the launcher, outside the daily challenge: its run goes to POST /api/runs once"""
+    runs = []
+    page.on('request', lambda q: runs.append(q) if q.url.endswith('/api/runs') and q.method == 'POST' else None)
+    await page.evaluate("window.__game.game.state = 'menu'")
+    await page.evaluate('(c) => window.__tarpin.startDefaultRace({ courseId: c, withRivals: 0 })', course)
+    await page.wait_for_function("(n) => window.__game.world.gates.length === n && window.__game.game.state === 'play'", arg=n_gates, timeout=240000)
+    await page.wait_for_timeout(1500)
+    fl = await page.evaluate(FLY, [SPEED])
+    print('official flight:', fl)
+    await page.wait_for_timeout(8000)
+    body = json.loads(runs[0].post_data) if runs else {}
+    check('an official course’s run is sent once', len(runs) == 1 and body.get('courseId') == course, (len(runs), body.get('courseId')))
 
 async def main():
     srv = start_server() if OWN else None
@@ -234,6 +248,7 @@ async def run():
         check('the daily run is taken', res.status == 200 and body.get('status') == 'ok', body.get('reasons'))
         await devices_and_circuits(page)
         await page.screenshot(path=str(OUT / 'serveur-4-circuit.png'))
+        await official_run(page, daily['challenge']['courseId'], n_gates)
         await b.close()
 
 asyncio.run(main())
