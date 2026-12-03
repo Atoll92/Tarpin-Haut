@@ -163,7 +163,7 @@ function natureTile(set, t) {
     if (kind === 1) { const ch = Math.max(h * 0.32, w * 0.55), cy = y + h - ch * 0.6;
       crown.setMatrixAt(ip, _nm.compose(_npp.set(x, cy, z), _nqq, _nsc.set(w, ch, w * (0.85 + (i % 7) * 0.04)))); _nc3.setRGB(0.26 + sh * 0.12, 0.33 + sh * 0.12, 0.22 + sh * 0.08); crown.setColorAt(ip, _nc3);
       const tr = Math.max(0.12 / S, w * 0.07); trunk.setMatrixAt(ip, _nm.compose(_npp.set(x, y, z), _nqq, _nsc.set(tr, Math.max(0.1 / S, cy - y), tr))); ip++; }
-    else { if (lite > 1 && (i & 1)) continue; bush.setMatrixAt(ib, _nm.compose(_npp.set(x, y - 0.05 / S, z), _nqq, _nsc.set(w, h, w * (0.8 + (i % 5) * 0.1)))); _nc3.setRGB(0.07 + sh * 0.08, 0.09 + sh * 0.08, 0.06 + sh * 0.05); bush.setColorAt(ib, _nc3);      // dark grey-green (kermes oak, lentisk, rosemary), as dark as the photograph's own garrigue ib++; } }
+    else { if (lite > 1 && (i & 1)) continue; bush.setMatrixAt(ib, _nm.compose(_npp.set(x, y - 0.05 / S, z), _nqq, _nsc.set(w, h, w * (0.8 + (i % 5) * 0.1)))); _nc3.setRGB(0.07 + sh * 0.08, 0.09 + sh * 0.08, 0.06 + sh * 0.05); bush.setColorAt(ib, _nc3); /* dark grey-green (kermes oak, lentisk, rosemary), as dark as the photograph's own garrigue */ ib++; } }
   for (const m of [bush, crown, trunk]) if (m) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.computeBoundingSphere(); m.receiveShadow = true; m.castShadow = m !== bush; m.matrixAutoUpdate = false; g.add(m); }
   g.matrixAutoUpdate = false; g.userData.shared = true; return g;
 }
