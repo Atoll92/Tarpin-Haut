@@ -2,7 +2,7 @@
    A full-screen map of the level (its aerial photo, levels/maps/<level>.webp) on which a tap picks the place. The start is set on the
    nearest street (or the nearest free, dry ground), in whichever district it falls: that district is fetched and made the active one
    before take-off. The choice is kept per level. A course always starts at the level's own start. */
-const MAPS = { global: { src: 'levels/maps/global.webp', box: [-650, -737.5, 437.5, 2550] }, bb: { src: 'levels/maps/bb.webp' }, marseille: { src: 'levels/maps/marseille.webp' } };
+const MAPS = { global: { src: 'levels/maps/global.webp', box: [-1025, -737.5, 437.5, 2925] }, bb: { src: 'levels/maps/bb.webp' }, marseille: { src: 'levels/maps/marseille.webp' } };
 const depart = { at: null, want: null, label: '', busy: false, token: 0, home: new V3(), homeYaw: 0, img: null, imgFor: '', imgFail: false, pick: null, view: { x: 0, z: 0, k: 1 }, ptr: new Map(), moved: false, pinch: 0, open: false };
 const departKey = () => 'drone-bureau-depart-' + world.cityId;
 function departSaved() { try { const p = JSON.parse(store.get(departKey()) || 'null'); return p && Number.isFinite(p.x) && Number.isFinite(p.z) ? { x: p.x, z: p.z } : null; } catch { return null; } }

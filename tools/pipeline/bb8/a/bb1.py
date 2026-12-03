@@ -73,7 +73,7 @@ for i, b in enumerate(B):
     b['eave_dsm'] = e_dsm; b['roofmed'] = float(np.median(mnsw[m])); b['cells'] = int(m.sum()); b['base'] = float(mntw[m].min())
     b['eave'] = float(e_dsm if e_dsm is not None else (b['zroof'] if b['zroof'] else g + 3))
 dif = [b['eave_dsm'] - b['zroof'] for b in B if b.get('eave_dsm') and b['zroof']]
-print('eave dsm - bdtopo: median %.2f  p10 %.2f p90 %.2f  n %d' % (np.median(dif), np.percentile(dif, 10), np.percentile(dif, 90), len(dif)))
+if dif: print('eave dsm - bdtopo: median %.2f  p10 %.2f p90 %.2f  n %d' % (np.median(dif), np.percentile(dif, 10), np.percentile(dif, 90), len(dif)))      # none on an island without buildings (Jarre)
 print('no dsm eave', sum(1 for b in B if not b.get('eave_dsm')))
 # ---- sun: brute-force the direction whose DSM shadows best explain dark ground
 lum = o640.mean(-1); print('eaves done', flush=True)

@@ -5,7 +5,7 @@
 #   --dry-run  checks everything (manifest, scripts, Python modules, disk, network, neighbours) and prints the commands, fetches nothing.
 #   --keep     keeps the raw data and the work folder (deleted by default once the pack is made).
 #   --force    builds again over an existing pack.
-# Settings: REPO (default: this repository), PY (a Python with numpy, scipy, pyproj, pillow, opencv-python-headless; default the
+# Settings: KEEPPHOTO (default 1: the photograph as it is, see bb1.py), REPO (default: this repository), PY (a Python with numpy, scipy, pyproj, pillow, opencv-python-headless; default the
 # repository's .venv), CAL_WORK (raw data and work folder; default /private/tmp/tarpin-cal/<id>), MIN_FREE_MB (free disk asked on top of the
 # district's peak, default 800), LAMP_CSV (« Marseille - Eclairage 2023 » already fetched as CSV, else fetched: 6.4 MB), MAP_MAX, MAP_MPP
 # (mkmap-cal.py).
@@ -66,10 +66,11 @@ run "$PY" -I "$HERE/osmbati.py" "$RAW" "$W/osm/osm.json"
 
 # ---- the pack
 say "3. the pack (bb9/make.sh)"
-run env REPO="$REPO" PY="$PY" sh "$T/bb9/make.sh" "$RAW" "$W" "$ID" "$OX" "$OY" "$HALF" "$LX0" "$LY0" "$LX1" "$LY1" "$NAME"
+run env REPO="$REPO" PY="$PY" KEEPPHOTO="${KEEPPHOTO:-1}" sh "$T/bb9/make.sh" "$RAW" "$W" "$ID" "$OX" "$OY" "$HALF" "$LX0" "$LY0" "$LX1" "$LY1" "$NAME"
 if [ -f "$T/cal/nature.py" ]; then say "3b. vegetation and trails (cal/nature.py)"; run "$PY" -I "$T/cal/nature.py" "$RAW" "$W/osm/osm.json" "$REPO/levels/$ID" "$OX" "$OY" "$HALF"; fi
-say "3c. humps at sea (flatwater.py --dry: if it finds cells, run it without --dry before the split)"
-run "$PY" -I "$T/sea/flatwater.py" "$P" --dry
+say "3c. humps at sea (flatwater.py: the made-up heights of the ground model over the water go down to their basin; nothing when there are none)"
+run "$PY" -I "$T/sea/flatwater.py" "$P"
+run rm -f "$REPO/levels/$ID/roadmask_view.jpg"      # ground.py's picture for checking by eye, not served
 say "4. size, parts, lock"
 if [ $DRY = 0 ]; then
   sz=$(stat -f %z "$P" 2>/dev/null || stat -c %s "$P"); echo "city.pack: $((sz / 1048576)) MiB ($sz bytes)"
