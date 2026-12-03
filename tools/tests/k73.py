@@ -2,7 +2,7 @@
 # and ?lieu=montredon (cal0 the city), read what colinVillage did in each district (wall triangles recoloured, triangles whose building was not
 # found, buildings given the Callelongue mix, ms of work), and check the sémaphore's mast is there and solid (a sphere of 0.2 units set 6 m up the mast, above the roof, is pushed out; the mast is one merged mesh).
 # Pass: at least 95 % of the library's wall triangles matched to a building in both districts; the mast found and blocking.
-# Run: GL=gpu .venv/bin/python tools/tests/run.py tools/tests/k72.py
+# Run: GL=gpu .venv/bin/python tools/tests/run.py tools/tests/k73.py
 import json
 async def J(js):
     v = await page.evaluate("(async () => JSON.stringify(await (" + js + ")))()"); return json.loads(v) if v else None
