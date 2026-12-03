@@ -56,6 +56,7 @@ function districtFar() {
     idx[n++] = a; idx[n++] = a + m; idx[n++] = a + 1; idx[n++] = a + 1; idx[n++] = a + m; idx[n++] = a + m + 1;
   }
   F.ix.clearUpdateRanges(); F.ix.addUpdateRange(0, n); F.ix.needsUpdate = true; if (geo.index !== F.ix) geo.setIndex(F.ix); geo.setDrawRange(0, n);
+  ilesOwnUpdate();                                 // an island a built district draws itself is hidden from the far scenery (42-iles.js)
 }
 function districtAmb(P) { if (dist.list) for (const d of dist.list) if (d.state) for (const n of d.state.night) n.mat[n.key] = lerp(n.day, n.night, P.night); }
 function districtsEnter(which, first = 0) {
