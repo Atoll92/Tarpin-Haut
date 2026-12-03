@@ -6,7 +6,7 @@ export const DAILY_THEMES = [
   {
     id: 'corniche-velodrome-cma',
     title: 'Chrono IA · La Corniche (Vélodrome → CMA CGM)',
-    subtitle: 'Décollage du Vélodrome, toute la route de la Corniche Kennedy, viaduc du Vallon des Auffes, Pharo, MUCEM, La Major et Tour CMA CGM avant 00:00 !',
+    subtitle: 'Décollage du Vélodrome, crête du Roucas-Blanc, la Corniche Kennedy au ras du parapet, le Vallon des Auffes, la Porte de l’Orient, le Pharo, le Vieux-Port et la tour CMA CGM avant 00:00 !',
     level: 'global',
     lieu: 'velodrome',
     courseId: 'corniche-velodrome-cma' as const,
@@ -15,9 +15,9 @@ export const DAILY_THEMES = [
     craft: 'quad' as const,
     ambiance: 'doree',
     targetScore: 5000,
-    durationSec: 370,
-    km: 9.2,
-    gatesCount: 24,
+    durationSec: 380,
+    km: 10.5,
+    gatesCount: 26,
     spot: { x: 372.8, z: 767.2, yOffset: 10 },
   },
   {

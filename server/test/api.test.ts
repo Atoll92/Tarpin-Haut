@@ -66,7 +66,7 @@ function fly(course: Course, speed: number, opts: { jumpAt?: number; offset?: nu
 
 function dailyBody(pilotId: string, f: ReturnType<typeof fly>, over: Record<string, unknown> = {}) {
   return { pilotId, deviceKey: 'k'.repeat(20) + pilotId.replace(/[^a-z0-9]/gi, ''), pilotName: 'Minot du Panier', score: 999999, bestCombo: 3, maxKmh: 120,
-    timeSec: f.timeSec, timeLeft: Math.max(0, 370 - f.timeSec), gatesPassed: 24, won: true, ghost: f.ghost,
+    timeSec: f.timeSec, timeLeft: Math.max(0, CORNICHE.aiBestSec - f.timeSec), gatesPassed: CORNICHE.gates.length, won: true, ghost: f.ghost,
     proof: { v: 1, course: CORNICHE.id, mode: 'manual', gates: f.gates, frames: f.frames }, ...over };
 }
 
@@ -74,7 +74,7 @@ after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
 describe('game data', () => {
   test('courses and quarters are read from game-src', () => {
-    assert.equal(CORNICHE.gates.length, 24);
+    assert.equal(CORNICHE.gates.length, 26);
     assert.equal(GT.gates.length, 24);
     assert.ok(GT.minPath > 2700 && GT.minPath < 2800, String(GT.minPath));
     assert.equal(game.quartiers.size, 22);

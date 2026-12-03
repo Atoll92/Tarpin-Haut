@@ -47,13 +47,14 @@ const GRAND_TOUR_STAGES = [
 
 const CORNICHE_STAGES = [
   '01–02 · Envol du Stade Vélodrome & Toit Vague',
-  '03–05 · Avenue du Prado, Parc Borély & Statue de David',
-  '06–10 · Prado, Roucas-Blanc & Virages du Prophète',
-  '11–14 · Banc de la Corniche, Fausse-Monnaie & Cap Endoume',
-  '15–18 · Viaduc du Vallon des Auffes, Malmousque & Catalans',
-  '19–20 · Palais du Pharo, Fort Saint-Jean & MUCEM',
-  '21–22 · Esplanade J4 · Paquebot & Cathédrale de la Major',
-  '23–24 · Les Docks · La Joliette & Sommet Tour CMA CGM',
+  '03–04 · Avenue du Prado & Statue de David',
+  '05–06 · Montée et crête du Roucas-Blanc',
+  '07–10 · Plongeon sur le Prophète, Vallon de l’Oriol, Banc de la Corniche & Fausse-Monnaie',
+  '11–13 · Malmousque, église d’Endoume & plongeon dans le Vallon des Auffes',
+  '14–17 · Sous le viaduc des Auffes & à travers la Porte de l’Orient',
+  '18–20 · Corniche Kennedy, Plage des Catalans & Jardins du Pharo',
+  '21–23 · Passe du Vieux-Port, Rive-Neuve & Hôtel de Ville',
+  '24–26 · La Major, Les Docks & Sommet Tour CMA CGM',
 ];
 
 interface SpotCard {
@@ -698,7 +699,7 @@ export default function App() {
   const aiPct = Math.min(100, Math.max(0, ((cdTarget - cdLeft) / cdTarget) * 100));
   const dailyAiTargetSec = dailyData?.challenge?.courseId === 'grand-tour-marseille'
     ? (gameState?.grandTourAiBest ?? dailyData?.challenge?.durationSec ?? 365)
-    : (gameState?.cornicheAiBest ?? dailyData?.challenge?.durationSec ?? 370);
+    : (gameState?.cornicheAiBest ?? dailyData?.challenge?.durationSec ?? 380);
 
   return (
     <>
@@ -1266,7 +1267,7 @@ export default function App() {
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
                   <div className="text-[11px] uppercase text-[#9fb2bf]">Parcours</div>
                   <div className="mt-0.5 text-xl text-[#86dba8]">
-                    {dailyData.challenge.gatesCount ?? 24} portes · {dailyData.challenge.km ?? 9.2} km
+                    {dailyData.challenge.gatesCount ?? 24} portes · {dailyData.challenge.km ?? 10.5} km
                   </div>
                 </div>
                 <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
@@ -1281,7 +1282,7 @@ export default function App() {
                 <strong className="font-osd uppercase tracking-wider text-[#ff7a1a]">La règle : </strong>
                 {dailyData.challenge.courseId === 'grand-tour-marseille'
                   ? <>le compte à rebours part au décollage sous l’<b>Ombrière</b>, réglé sur le meilleur temps de l’IA. Passez les 24 portes du <b>Grand Tour</b> (Bonne Mère, Castellane, La Plaine, Longchamp, Porte d’Aix, La Major) avant qu’il n’arrive à zéro.</>
-                  : <>le compte à rebours part au décollage du Stade Vélodrome, réglé sur le meilleur temps de l’IA. Passez les 24 portes le long de la <b>Corniche Kennedy</b> (Roucas-Blanc, Prophète, viaduc du Vallon des Auffes, Catalans, Pharo, MUCEM, La Major) jusqu’au sommet de la <b>tour CMA CGM</b> avant qu’il n’arrive à zéro.</>}
+                  : <>le compte à rebours part au décollage du Stade Vélodrome, réglé sur le meilleur temps de l’IA. Passez les 26 portes : crête du <b>Roucas-Blanc</b>, puis la <b>Corniche Kennedy</b> (Prophète, Vallon des Auffes, Porte de l’Orient, Catalans, Pharo, Vieux-Port, La Major) jusqu’au sommet de la <b>tour CMA CGM</b> avant qu’il n’arrive à zéro.</>}
                 {' '}Le fantôme du meilleur pilote du jour vole avec vous ; un nouveau défi chaque jour à minuit.
               </div>
 
@@ -1335,7 +1336,7 @@ export default function App() {
                           {typeof run.timeSec === 'number' && run.won ? (
                             <span className="text-[#ffd23a]">{formatRaceTime(run.timeSec)}</span>
                           ) : typeof run.gatesPassed === 'number' ? (
-                            <span className="text-[#9fb2bf]">{run.gatesPassed}/24 portes</span>
+                            <span className="text-[#9fb2bf]">{run.gatesPassed}/{dailyData?.challenge?.gatesCount ?? 24} portes</span>
                           ) : null}
                           <span className="text-[#9fb2bf]">{run.maxKmh} km/h</span>
                           <span className="text-sm text-[#86dba8]">{run.score} pts</span>
@@ -1488,7 +1489,7 @@ export default function App() {
                     scoreText: dailyFinish.mode === 'race'
                       ? dailyFinish.won
                         ? `IA BATTUE · ${formatRaceTime(dailyFinish.timeSec ?? 0)}`
-                        : `${dailyFinish.gatesPassed ?? 0}/24 PORTES · ${dailyFinish.maxKmh} KM/H`
+                        : `${dailyFinish.gatesPassed ?? 0}/${dailyFinish.challenge.gatesCount ?? 24} PORTES · ${dailyFinish.maxKmh} KM/H`
                       : `${dailyFinish.score} PTS · COMBO ×${dailyFinish.bestCombo}`,
                   })
                 }
@@ -1523,7 +1524,7 @@ export default function App() {
         const isCorniche = selectedCourse === 'corniche-velodrome-cma';
         const stages = isCorniche ? CORNICHE_STAGES : GRAND_TOUR_STAGES;
         const bestSec = isCorniche ? gameState?.cornicheBest : gameState?.grandTourBest;
-        const aiSec = isCorniche ? (gameState?.cornicheAiBest ?? 370) : (gameState?.grandTourAiBest ?? 365);
+        const aiSec = isCorniche ? (gameState?.cornicheAiBest ?? 380) : (gameState?.grandTourAiBest ?? 365);
         return (
           <div
             className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
@@ -1537,7 +1538,7 @@ export default function App() {
                 <div>
                   <div className="font-osd text-xs uppercase tracking-[0.14em] text-[#86dba8]">
                     {isCorniche
-                      ? 'Circuit Littoral · 24 Portes · 9,2 km · 8 Quartiers'
+                      ? 'Circuit Littoral · 26 Portes · 10,5 km · 8 Quartiers'
                       : 'Circuit Officiel · 24 Portes · 11,1 km'}
                   </div>
                   <h2 className="font-display text-3xl font-black uppercase">
@@ -1545,7 +1546,7 @@ export default function App() {
                   </h2>
                   <p className="mt-1 text-sm text-[#9fb2bf]">
                     {isCorniche
-                      ? 'Décollage du Vélodrome, Prado, David, puis plein gaz au ras des virages et parapets de la Corniche Kennedy : Prophète, banc de la Corniche, viaduc du Vallon des Auffes, Catalans, Pharo, MUCEM, paquebot, La Major, Docks et sommet de la Tour CMA CGM.'
+                      ? 'Décollage du Vélodrome, le Prado jusqu’au David, puis montée au-dessus des villas et des pins du Roucas-Blanc. De la crête, face à la mer et au Frioul, plongeon sur la plage du Prophète. Ensuite la Corniche Kennedy au ras du parapet : Vallon de l’Oriol, Fausse-Monnaie, Malmousque. Piqué depuis l’église d’Endoume dans le Vallon des Auffes, sous le viaduc et à travers la Porte de l’Orient. Enfin les Catalans, le Pharo, l’entrée dans le Vieux-Port face à la Bonne Mère, La Major, les Docks et le sommet de la tour CMA CGM.'
                       : 'Départ sous l’Ombrière, rase-mottes sur le Vieux-Port, ascension de la Bonne Mère, Palais Longchamp, La Friche et passage dans l’arche de la Porte d’Aix.'}
                   </p>
                 </div>
@@ -1573,7 +1574,7 @@ export default function App() {
                   >
                     <div className="flex items-center justify-between font-osd text-[10px] uppercase tracking-wider">
                       <span className="text-[#ff7a1a]">Littoral</span>
-                      <span className="text-[#9fb2bf]">9,2 km</span>
+                      <span className="text-[#9fb2bf]">10,5 km</span>
                     </div>
                     <div className="mt-0.5 font-display text-xl font-bold uppercase text-[#f3efe4]">
                       La Corniche (Vélodrome → CMA CGM)
@@ -1602,7 +1603,7 @@ export default function App() {
                   <div className="rounded border border-[#2b4558] bg-[#142736] p-3">
                     <div className="text-[11px] uppercase text-[#ffd23a]">Médaille d’or</div>
                     <div className="mt-0.5 text-xl text-[#ffd23a]">
-                      {isCorniche ? '05:55' : '06:00'}
+                      {isCorniche ? '06:05' : '06:00'}
                     </div>
                   </div>
                   <div className="rounded border border-[#ff3b3b]/50 bg-[#1e1217] p-3">
@@ -1621,7 +1622,7 @@ export default function App() {
 
                 <div>
                   <div className="mb-2 font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
-                    Les 24 portes, dans l’ordre
+                    Les {isCorniche ? 26 : 24} portes, dans l’ordre
                   </div>
                   <div className="grid gap-1.5 sm:grid-cols-2">
                     {stages.map((stage) => (

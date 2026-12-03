@@ -7278,50 +7278,57 @@ const GRAND_TOUR = {
     [-124, 0.9, 89, 1.042, 'Arrivée Vieux-Port'],
   ],
 };
-/* Curated 24-gate Corniche Kennedy course (9.2 km real scale, 8 contiguous coastal districts):
-   100% hugging the real seafront road and monuments (zero gates out over open sea):
-   Stade Vélodrome pitch launch -> white wave roof -> Avenue du Prado -> Parc Borély -> Statue de David
-   -> Promenade du Prado -> Corniche · Roucas-Blanc -> Virage de la Corniche -> Plage du Prophète -> Anse du Prophète
-   -> Le Banc de la Corniche -> Anse de la Fausse-Monnaie -> Corniche Kennedy · Endoume -> Cap Endoume
-   -> Viaduc du Vallon des Auffes -> Corniche · Armée d'Orient -> Corniche · Malmousque -> Plage des Catalans
-   -> Palais du Pharo -> Fort Saint-Jean & MUCEM -> Esplanade J4 · Paquebot -> Cathédrale de la Major
-   -> Les Docks · La Joliette -> vertical climb finale atop Tour CMA CGM (147 m). */
+/* Curated 26-gate Corniche course (10.5 km gate to gate, 10.6 km on the AI's line, 8 districts), rebuilt on 3 December 2026
+   after the owner said the old one spent « trop de temps au-dessus de la mer au lieu de longer la Corniche, survoler le Roucas ».
+   Three designs were validated in the engine and judged; this one merges them and was validated again: every hoop clear, every leg
+   flown straight in clear air (trees included), place names checked against OpenStreetMap, no leg over more than ~300 m of water.
+   Stade Vélodrome launch -> white wave roof -> Avenue du Prado -> Statue de David -> climb over the villas and pines of the Roucas-Blanc
+   to its crest (sea and Frioul ahead) -> dive onto the Plage du Prophète -> Corniche Kennedy at parapet height: Vallon de l'Oriol, the
+   long bench at the marégraphe, Anse de la Fausse-Monnaie, Malmousque -> up to the church of Endoume -> dive down the Vallon des Auffes
+   to its little port -> under the viaduct -> through the arch of the monument to the Armée d'Orient (one gate just outside each face, on
+   its axis) -> Corniche Kennedy -> Plage des Catalans -> Jardins du Pharo -> into the Vieux-Port between the forts -> Rive-Neuve -> Hôtel
+   de Ville -> over the Panier to La Major -> Les Docks -> past the Silo -> vertical climb atop Tour CMA CGM (147 m).
+   AI at base settings, each leg planned with its district built: easy 10:45, medium 8:10, strong 6:18, no crash.
+   The Ombrière (Foster, 2013) and the Silo gates were dropped: copyright of recent works in promotional shots, and rivals stuck there. */
 const CORNICHE_TOUR = {
   id: 'corniche-velodrome-cma',
   title: 'La Corniche · Vélodrome → CMA CGM',
   shortTitle: 'La Corniche',
-  km: 9.2,
+  km: 10.5,
   spawn: [372.8, 767.2],
   spawnDistrict: 1,
   spawnFallbackY: -1.28,
-  aiBestSec: 370,
+  aiBestSec: 380,
+  aiKeyV: 2,                                   // the 3 December 2026 route: AI times kept for the old one are not read
   medals: {
-    quad: { or: 355, argent: 425, bronze: 520 },
+    quad: { or: 365, argent: 435, bronze: 535 },
   },
   gates: [
     [370.0, 16.5, 771.0, -0.635, 'Envol du Vélodrome'],
-    [334.0, 20.0, 822.0, -0.615, 'Toit du Vélodrome'],
-    [215.0, 7.5, 912.0, -0.923, 'Avenue du Prado'],
-    [78.0, 6.0, 972.0, -1.158, 'Parc Borély'],
-    [-56.0, 1.8, 994.0, -1.408, 'Statue de David · Prado'],
-    [-86.0, 1.8, 910.0, -2.799, 'Promenade du Prado'],
-    [-148.0, 6.2, 814.0, -2.568, 'Corniche · Roucas-Blanc'],
-    [-228.0, 9.5, 796.0, -1.792, 'Virage de la Corniche'],
-    [-301.0, 7.6, 748.0, -2.153, 'Plage du Prophète'],
-    [-358.0, 5.6, 640.0, -2.656, 'Anse du Prophète'],
-    [-452.0, 6.2, 570.0, -2.211, 'Le Banc de la Corniche'],
-    [-501.0, 10.6, 499.0, -2.538, 'Anse de la Fausse-Monnaie'],
-    [-558.0, 9.4, 436.0, -2.406, 'Corniche Kennedy · Endoume'],
-    [-577.5, 8.6, 388.0, -2.756, 'Corniche · Cap Endoume'],
-    [-561.5, 5.8, 361.9, 2.592, 'Viaduc du Vallon des Auffes'],
-    [-542.0, 6.8, 326.0, 2.644, "Corniche · Armée d'Orient"],
-    [-486.0, 5.4, 256.0, 2.467, 'Corniche · Malmousque'],
-    [-459.0, 4.6, 192.0, 2.742, 'Plage des Catalans'],
-    [-422.0, 12.0, 130.0, 2.604, 'Palais du Pharo'],
-    [-358.0, 5.8, 46.0, 2.491, 'Fort Saint-Jean & MUCEM'],
-    [-320.0, 6.2, -22.0, 2.632, 'Esplanade J4 · Paquebot'],
-    [-288.0, 11.2, -84.0, 2.665, 'Cathédrale de la Major'],
-    [-266.0, 13.5, -265.0, 3.021, 'Les Docks · La Joliette'],
+    [336.0, 19.0, 790.0, 1.772, 'Toit du Vélodrome'],
+    [150.0, 2.0, 815.0, -1.130, 'Avenue du Prado'],
+    [-44.0, 2.0, 995.0, -1.845, 'Statue de David'],
+    [-110.0, 22.0, 760.0, -2.676, 'Montée du Roucas-Blanc'],
+    [-195.0, 34.0, 650.0, -1.851, 'Crête du Roucas-Blanc'],
+    [-312.0, 2.0, 693.0, -1.774, 'Plage du Prophète'],
+    [-387.0, 2.5, 622.0, -2.300, "Vallon de l'Oriol"],
+    [-470.0, 5.0, 552.0, -2.413, 'Le Banc de la Corniche'],
+    [-500.0, 8.7, 507.0, -2.565, 'Anse de la Fausse-Monnaie'],
+    [-545.0, 6.55, 436.0, -3.121, 'Corniche · Malmousque'],
+    [-515.0, 14.0, 384.0, 3.002, "Église d'Endoume"],
+    [-520.0, 2.8, 364.0, -2.152, 'Vallon des Auffes'],
+    [-549.0, -1.8, 368.7, -2.119, 'Port du Vallon des Auffes'],
+    [-563.2, -2.0, 360.9, -2.119, 'Sous le viaduc des Auffes'],
+    [-569.3, 1.3, 344.8, 1.443, "Monument de l'Armée d'Orient"],
+    [-560.3, 1.3, 345.9, 1.443, "Porte de l'Orient"],
+    [-531.0, 4.5, 297.0, 2.539, 'Corniche Kennedy'],
+    [-466.0, 1.0, 214.0, 2.642, 'Plage des Catalans'],
+    [-436.0, 10.0, 128.0, 2.270, 'Jardins du Pharo'],
+    [-315.0, 0.0, 108.0, 1.575, 'Passe du Vieux-Port'],
+    [-245.0, 0.5, 119.0, 1.810, 'Quai de Rive-Neuve'],
+    [-192.0, 3.0, 80.0, 2.938, 'Quai du Port · Hôtel de Ville'],
+    [-288.0, 16.0, -84.0, -2.937, 'Cathédrale de la Major'],
+    [-266.0, 13.5, -265.0, 3.107, 'Les Docks · La Joliette'],
     [-276.6, 36.2, -470.6, -3.090, 'Sommet Tour CMA CGM'],
   ],
 };
@@ -7338,11 +7345,12 @@ function officialCourseBestKey(courseId, craft) {
   if (c.id === GRAND_TOUR.id) return `drone-bureau-record-ville-global-${craft}`;
   return `drone-bureau-record-ville-global-${c.id}-${craft}`;
 }
+const officialAiKey = (c) => 'tarpin-ia-best-' + c.id + (c.aiKeyV ? '-' + c.aiKeyV : '');
 function officialAiBestSec(courseOrId) {
   const c = typeof courseOrId === 'string' ? officialCourseById(courseOrId) : (courseOrId || activeOfficialCourse());
   let best = c.aiBestSec || 365;
   try {
-    const saved = parseFloat(store.get('tarpin-ia-best-' + c.id) || '0');
+    const saved = parseFloat(store.get(officialAiKey(c)) || '0');
     if (Number.isFinite(saved) && saved >= 60 && saved < best) best = saved;
   } catch { /* ignore */ }
   return Math.round(best * 10) / 10;
@@ -7352,7 +7360,7 @@ function officialRecordAiTime(courseId, sec) {
   if (!Number.isFinite(sec) || sec < 60 || sec > c.aiBestSec * 1.5) return;
   const cur = officialAiBestSec(c);
   if (sec < cur) {
-    try { store.set('tarpin-ia-best-' + c.id, sec.toFixed(2)); } catch { /* ignore */ }
+    try { store.set(officialAiKey(c), sec.toFixed(2)); } catch { /* ignore */ }
   }
 }
 function officialGateSplits(course, totalSec) {
@@ -9706,7 +9714,7 @@ const viral = {
     mode: 'race',
     courseId: 'corniche-velodrome-cma',
     challenge: null,
-    targetSec: 390,
+    targetSec: 380,
     timeLeft: 0,
     gateSplits: null,
     paceDelta: 0,
@@ -10389,7 +10397,7 @@ window.__tarpin = {
       grandTourBest,
       cornicheBest,
       grandTourAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(GRAND_TOUR) : 365,
-      cornicheAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(CORNICHE_TOUR) : 390,
+      cornicheAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(CORNICHE_TOUR) : 380,
       iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
       iaRank: rankPair ? rankPair[0] : 1,
       iaTotal: rankPair ? rankPair[1] : 1,
