@@ -119,6 +119,7 @@ function natureMats() {
   const trunk = new THREE.CylinderGeometry(0.5, 1, 1, 5); trunk.translate(0, 0.5, 0);
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), pine = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); ambSway(pine, 0.6);
   const bark = flat(0x5b4a3c, 0.95), trail = new THREE.MeshStandardMaterial({ color: 0xcdc1b2, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, opacity: 0.78, depthWrite: false });
+  for (const o of [bush, crown, trunk, mat, pine, bark, trail]) o.userData.shared = true;          // shared by every district: cityGroupFree never frees them (a freed one would be sent and compiled again in flight)
   return (nature.mats = { bush, crown, trunk, mat, pine, bark, trail });
 }
 /* fetched with the pack (loadCityData), so that a city built in one go has them too */
@@ -150,7 +151,10 @@ function* natureBuildGen(D, Hd, G, groundAt, S, hg) {
   }
 }
 /* a district's group freed (districtDrop, disposeCity): its vegetation is forgotten */
-function natureDrop(G) { nature.sets = nature.sets.filter((s) => s.group.parent !== G && s.group !== G); }
+function natureDrop(G) {
+  nature.sets = nature.sets.filter((s) => { if (s.group.parent !== G && s.group !== G) return true;
+    for (const g of s.live.values()) { s.group.remove(g); g.children.forEach((m) => m.dispose()); } s.live.clear(); return false; });   // the tiles' instance buffers freed here
+}
 /* one tile of vegetation as instanced meshes: cushions, pine crowns and trunks */
 const _nm = new THREE.Matrix4(), _nqq = new THREE.Quaternion(), _nsc = new V3(), _npp = new V3(), _nc3 = new THREE.Color(), _ne = new THREE.Euler();
 function natureTile(set, t) {

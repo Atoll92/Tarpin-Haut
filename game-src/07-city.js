@@ -458,7 +458,7 @@ function cityGroupFree(g, keepMats) {
   const usedM = new Set(keepMats), usedT = new Set(), tex = (m) => { for (const k in m) { const v = m[k]; if (v && v.isTexture) usedT.add(v); } if (m.uniforms) for (const u of Object.values(m.uniforms)) if (u && u.value && u.value.isTexture) usedT.add(u.value); };
   const walk = (o) => { if (o === g) return; if (o.material) for (const m of [].concat(o.material)) if (!usedM.has(m)) { usedM.add(m); tex(m); } for (const c of o.children) walk(c); };
   walk(scene); for (const m of keepMats) if (m) tex(m);
-  const mats = new Set(); g.traverse((o) => { if (o.userData.shared) return; if (o.geometry) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) if (!usedM.has(m)) mats.add(m); });
+  const mats = new Set(); const free = (o) => { if (o.userData.shared) return; if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) if (!usedM.has(m) && !m.userData.shared) mats.add(m); for (const c of o.children) free(c); }; free(g);      // a shared object is skipped with all it holds
   for (const m of mats) { for (const k in m) { const v = m[k]; if (v && v.isTexture && !usedT.has(v) && (v.userData.own || v.isCanvasTexture || (v.image && v.image.getContext))) v.dispose(); } m.dispose(); }
 }
 function disposeCity() {

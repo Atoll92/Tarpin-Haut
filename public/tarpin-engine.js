@@ -1499,7 +1499,7 @@ function driveCar(dt) {
 function updateDrone(dt) {
   const d = drone, car = isCar(); d.t += dt;
   if (d.state === 'held') return;
-  if (d.state === 'fly') { if (car) driveCar(dt); else flyQuad(dt); ventPush(dt); }
+  if (d.state === 'fly') { if (car) { const px = d.pos.x, pz = d.pos.z; driveCar(dt); natureCarKeep(px, pz); } else flyQuad(dt); ventPush(dt); }
   else {                                          // crashed: free fall, tumbling
     d.vel.y -= G * dt; d.vel.multiplyScalar(1 - 0.4 * dt);
     _q.setFromEuler(_e.set(d.spin.x * dt, d.spin.y * dt, d.spin.z * dt)); d.quat.multiply(_q);
@@ -2365,6 +2365,7 @@ const city = { data: null, built: false, key: '', off: new V3(), group: new THRE
 city.group.visible = false; scene.add(city.group);
 const CITY_PALETTE = [0xe9dcc3, 0xdfc79d, 0xe5cbb8, 0xdcd6c8, 0xecdcab, 0xe7e3da, 0xdbb093, 0xd9c9b0, 0xe8d3bd, 0xcfd3d0];
 
+const PACK_PARTS = new Set(['global-cal1']);                             // district packs over 12 MiB, cut in parts (tools/split-pack.py)
 async function loadCityData(which = 'marseille', activate = true) {
   city.packs = city.packs || {};
   const had = city.packs[which];                                           // a pack whose pictures went to the card and left main memory (spent) is fetched again, unless it is the city on show
@@ -2387,7 +2388,7 @@ async function loadCityData(which = 'marseille', activate = true) {
       }
     };
     let loadedSplit = false;
-    if (which === 'global' || which === 'bb') {
+    if (which === 'global' || which === 'bb' || PACK_PARTS.has(which)) {
       const mr = await fetch(`${dir}/city.pack.parts.json`, { cache: 'no-cache' });           // always asked again: it names the version of the parts
       if (mr.ok) {
         const manifest = await mr.json();
@@ -2423,8 +2424,8 @@ async function loadCityData(which = 'marseille', activate = true) {
   const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
   const fit = (max) => (big ? { resizeWidth: max, resizeHeight: max, resizeQuality: 'medium' } : {});
   const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), max ? fit(max) : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
-  head.id = which;
-  const DD = city.packs[which] = {
+  head.id = which; const natD = await natureFetch(which);                  // a calanque's vegetation and trails (52-nature.js), beside its pack
+  const DD = city.packs[which] = { nature: natD,
     head, dsm: new Uint16Array(part.dsm.buffer), dtm: new Uint16Array(part.dtm.buffer), ids: new Uint16Array(part.ids.buffer), coords: new Int16Array(part.coords.buffer), flags: part.flags,
     trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: await image(big && part.ortho_m ? part.ortho_m : part.ortho, big ? (LITE_SMALL ? 2048 : 4096) : 0), ctxOrtho: await image(part.ctxortho),
     photo: part.photo ? new Float32Array(part.photo.buffer) : null, photoTex: [], road: null, paint: null, boats: part.boats ? new Float32Array(part.boats.buffer) : null, addr: part.addr ? new Int16Array(part.addr.buffer) : null,
@@ -2540,11 +2541,12 @@ function seaMaterial(col, R, sky, land, S = 4) {
 }
 /* Where the disc of the sea lies under land: a small picture of the disc, north at the top, white for land. Inside the square of the
    far relief (the part of it that is drawn: `box`, from farSea) it is all sea (the relief itself is the land there, and its sea cells are under the disc). Beyond it, SEA_COAST: the
-   mainland around Marseille as one outline, in hectometres of the frame of « Marseille global » (x east, z south), traced from the sea
-   cells of the eleven districts' far reliefs put together (150 m fine) and, past them, from a coast drawn by hand: the Côte Bleue to
-   the west, the calanques as far as Cassis to the east; the islands are left out. SEA_FRAME: where the centre of a level lies in that
+   mainland around Marseille as one outline, in hectometres of the frame of « Marseille global » (x east, z south), from the Côte Bleue
+   to La Ciotat: the BD TOPO's line between land and sea (IGN, Licence Ouverte 2.0), filled on a grid of 10 m, jetties under 50 m
+   opened away, simplified to 120 m (tools/pipeline/sea/mkcoast.py, 3 December 2026; until then its two ends were drawn by hand from
+   memory); the islands are left out (42-iles.js draws them). SEA_FRAME: where the centre of a level lies in that
    frame, metres (a district adds its own offset); a level that has no entry is taken to stand in the middle of the land. */
-const SEA_COAST = [-600,-600,-600,-30,-149,-33,-100,-42,-76,-64,-58,-67,-47,-58,-39,-57,-38,-53,-43,-49,-39,-49,-36,-44,-31,-44,-31,-41,-34,-41,-16,-14,-14,-7,-15,3,-19,4,-19,10,-26,19,-20,20,-7,34,-6,40,-1,43,-1,47,-4,48,-3,59,-11,59,-13,69,-22,76,-24,91,-31,94,-16,99,-1,99,12,95,24,94,33,99,33,96,57,94,63,106,67,96,101,103,133,90,184,114,600,114,600,-600];
+const SEA_COAST = [-600,-600,-600,-33,-158,-34,-153,-31,-148,-31,-148,-36,-146,-35,-147,-34,-139,-31,-129,-33,-129,-30,-111,-34,-102,-42,-98,-41,-97,-46,-93,-46,-93,-48,-89,-50,-75,-64,-67,-65,-71,-66,-61,-69,-58,-68,-59,-69,-54,-68,-55,-66,-53,-66,-49,-63,-47,-65,-44,-63,-47,-61,-52,-64,-55,-61,-49,-56,-52,-60,-48,-58,-51,-62,-46,-58,-45,-61,-44,-59,-30,-50,-33,-50,-30,-49,-33,-50,-33,-47,-40,-52,-42,-51,-35,-45,-30,-44,-28,-42,-31,-42,-30,-41,-23,-40,-22,-38,-28,-38,-24,-36,-26,-34,-24,-34,-22,-30,-22,-28,-19,-29,-18,-27,-20,-25,-17,-26,-17,-28,-14,-26,-17,-26,-18,-23,-15,-22,-17,-20,-15,-20,-15,-17,-12,-18,-15,-15,-12,-15,-13,-8,-12,-7,-14,-5,-12,-5,-14,-3,-13,-1,-16,1,-13,4,-5,2,-4,4,-11,6,-19,4,-20,6,-19,10,-26,19,-23,21,-20,20,-13,27,-12,31,-6,34,-5,36,-7,36,-8,38,-6,38,-6,40,-4,40,-4,42,-1,45,-4,48,-2,49,-4,51,-2,58,-5,59,-6,58,-7,59,-10,58,-7,60,-8,62,-10,61,-10,58,-13,69,-23,77,-22,79,-25,85,-23,92,-27,91,-26,93,-32,93,-31,95,-23,95,-20,97,-18,96,-19,98,-14,100,-11,99,-9,101,-4,101,-2,98,-1,100,4,97,10,97,12,95,20,95,22,93,43,104,42,101,37,96,43,96,49,100,53,99,56,102,58,101,61,104,63,104,63,106,65,104,59,99,57,94,64,97,65,94,66,95,67,94,73,97,76,97,77,100,83,102,88,100,94,104,96,102,97,105,102,109,106,107,100,103,108,106,111,101,110,108,113,104,112,100,118,94,113,101,114,102,130,89,129,91,132,91,134,94,138,93,138,96,142,96,140,103,142,111,162,134,175,138,180,143,182,140,182,143,183,142,186,600,600,600,600,-600];
 const SEA_FRAME = { global: [0, 0], bb: [0, 0], marseille: [300, 870] };
 function seaLand(Hd, id, R, box) {
   const N = 256, c = newCanvas(N, N), g = c.getContext('2d'), S = Hd.S, F = SEA_FRAME[Hd.district ? Hd.district.of : id], k = N / (2 * R), hh = Hd.ctx.half / S, cc = Hd.ctx.cs / S;
@@ -2590,20 +2592,20 @@ function farSea(D, C) {
       if (wetRim * 2 >= rim && rim) for (const i of part) sea[i] = 1; } }
   return { sea, col: n > 200 ? col.map((v) => v / n) : FAR_SEA_COL, box };
 }
-function groundLayers(mat, mask, span, paint, seaY = -1e9) {
+function groundLayers(mat, mask, span, paint, seaY = -1e9, pave = 1) {
   groundTextures();
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight; sh.uniforms.uWind = amb.uni.uWind; sh.uniforms.uSeaY = { value: seaY };
+    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uPave = { value: pave }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight; sh.uniforms.uWind = amb.uni.uWind; sh.uniforms.uSeaY = { value: seaY };
     const U = city.sky && city.sky.material.uniforms; sh.uniforms.uHorizon = U ? U.uHorizon : { value: new THREE.Color(0.7, 0.8, 0.9) }; sh.uniforms.uZenith = U ? U.uZenith : { value: new THREE.Color(0.3, 0.5, 0.8) };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGW = (modelMatrix * vec4(position, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uSpan, uWet, uTime, uNight, uWind, uSeaY; uniform vec3 uHorizon, uZenith; varying vec3 vGW; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0, gSea = 0.0;\n' + SEA_WAVES)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uPave; uniform float uSpan, uWet, uTime, uNight, uWind, uSeaY; uniform vec3 uHorizon, uZenith; varying vec3 vGW; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0, gSea = 0.0;\n' + SEA_WAVES)
       .replace('#include <map_fragment>', `#include <map_fragment>
       { vec3 photo = sqrt(max(diffuseColor.rgb, 0.0)); vec3 lay = texture2D(uRoad, vMapUv).rgb; vec2 m = vMapUv * uSpan; float water = 0.0; ${paint ? 'water = lay.g; lay.g = texture2D(uPaint, vMapUv).r;' : ''}
         float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), shade = clamp(0.74 + lum * 1.2, 0.74, 1.15);
         vec3 big = texture2D(uAsphalt, m / 23.0 + 0.37).rgb;
         vec3 asp = texture2D(uAsphalt, m / 3.3).rgb * (0.95 + 1.5 * big.g) * shade;
         vec3 pav = texture2D(uPaving, m / 2.4).rgb * (0.66 + 0.6 * big.r) * shade;
-        diffuseColor.rgb = mix(diffuseColor.rgb, pav, lay.b);
+        diffuseColor.rgb = mix(diffuseColor.rgb, pav, lay.b * uPave);
         diffuseColor.rgb = mix(diffuseColor.rgb, asp, lay.r);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.82, 0.78) * min(shade, 1.0), lay.g * (0.6 + 1.6 * big.b));
         gWater = water * (1.0 - smoothstep(0.34, 0.55, lum));                                    // the harbour: dark, glossy water; boats and pontoons (bright in the photo) stay
@@ -2816,7 +2818,7 @@ function cityGroupFree(g, keepMats) {
   for (const m of mats) { for (const k in m) { const v = m[k]; if (v && v.isTexture && !usedT.has(v) && (v.userData.own || v.isCanvasTexture || (v.image && v.image.getContext))) v.dispose(); } m.dispose(); }
 }
 function disposeCity() {
-  cityGroupFree(city.group, [city.sky?.material, ...Object.values(city.mat || {})]);
+  natureDrop(city.group); cityGroupFree(city.group, [city.sky?.material, ...Object.values(city.mat || {})]);
   const old = city.packs && city.packs[city.key.split(':')[0]]; if (old && old !== city.data) cityPackFree(old);      // the level left: its pack goes (fetched again on the way back)
   city.group.clear(); city.built = false; city.kiosque = null; city.col = null; city.key = '';
 }
@@ -2937,13 +2939,16 @@ function* buildCityGen(D, opt = {}) {
     // a district of a larger level keeps its ground inside its rectangles of real data (its neighbours cover the rest): rows next to an edge are moved onto it
     const trim = Hd.district ? [Hd.box, ...(Hd.boxes || [])].filter(Boolean) : null, step = cg * gs, snap = (v, es) => { for (const e of es) if (Math.abs(v - e) <= step * 0.5001) return e; return v; };
     const ex = trim ? trim.flatMap((b) => [b[0], b[2]]) : [], ez = trim ? trim.flatMap((b) => [b[1], b[3]]) : [], inData = (x, z) => !trim || trim.some((b) => x > b[0] && x < b[2] && z > b[1] && z < b[3]);
-    for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) { const x = c === 0 ? -hg : c === m - 1 ? hg : snap(-hg + (c + 0.5) * cg * gs, ex), z = r === 0 ? -hg : r === m - 1 ? hg : snap(-hg + (r + 0.5) * cg * gs, ez), i = r * m + c; pos[i * 3] = x;      // the last rows reach the edge of the frame: a neighbouring district starts there
-      pos[i * 3 + 1] = AR ? archMeshY(AR, x, z, groundAt(x, z)) : groundAt(x, z); pos[i * 3 + 2] = z; uv[i * 2] = uvOf(x); uv[i * 2 + 1] = uvOf(z); }
+    for (let r = 0; r < m; r++) { for (let c = 0; c < m; c++) { const x = c === 0 ? -hg : c === m - 1 ? hg : snap(-hg + (c + 0.5) * cg * gs, ex), z = r === 0 ? -hg : r === m - 1 ? hg : snap(-hg + (r + 0.5) * cg * gs, ez), i = r * m + c; pos[i * 3] = x;      // the last rows reach the edge of the frame: a neighbouring district starts there
+      pos[i * 3 + 1] = AR ? archMeshY(AR, x, z, groundAt(x, z)) : groundAt(x, z); pos[i * 3 + 2] = z; uv[i * 2] = uvOf(x); uv[i * 2 + 1] = uvOf(z); } if ((r & 255) === 255) yield; }      // a slice every 256 rows (cal1's ground is 1068 rows: 0.4 s in one slice)
     for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const a = r * m + c; if (trim && !inData((pos[a * 3] + pos[(a + 1) * 3]) / 2, (pos[a * 3 + 2] + pos[(a + m) * 3 + 2]) / 2)) continue; idx[k++] = a; idx[k++] = a + m; idx[k++] = a + 1; idx[k++] = a + 1; idx[k++] = a + m; idx[k++] = a + m + 1; }
+    yield;
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(new THREE.BufferAttribute(trim ? idx.slice(0, k) : idx, 1)); geo.computeVertexNormals();
+    yield;
     const tar = surfaceMaterial('beton', 0x8f8f8f, 2 * hg * S, 2 * hg * S);                // fine grain under the photo, which is only 5 cm per texel at this scale
     const mat = new THREE.MeshStandardMaterial({ map: D.ortho, normalMap: tar.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.93, metalness: 0 });
-    if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint, (2.5 - Hd.alt0) / S);
+    if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint, (2.5 - Hd.alt0) / S, natureOn(Hd) ? 0 : 1);      // the calanques: the paths are not paved (52-nature.js draws them)
+    if (NATURE.rock.has(Hd.id)) mat.color.setRGB(...NATURE.ground);                 // bare limestone in the June sun turned white as snow on the slopes facing it (52-nature.js)
     if (AR) archDeck(AR, G, mat, uvOf, D);
     const cs4 = gs === 4 ? 2 : 4, ci = []; for (let r = 0; r + cs4 < m; r += cs4) for (let c = 0; c + cs4 < m; c += cs4) { const a = r * m + c; ci.push(a, a + cs4 * m, a + cs4, a + cs4, a + cs4 * m, a + cs4 * m + cs4); }
     const far = new THREE.BufferGeometry(); for (const nm of ['position', 'uv', 'normal']) far.setAttribute(nm, geo.attributes[nm]); far.setIndex(trim ? geo.index : new THREE.BufferAttribute(new Uint32Array(ci), 1));
@@ -3221,6 +3226,7 @@ function* buildCityGen(D, opt = {}) {
     if (LMk.ndg) cs.push([LMk.ndg.x / S, (LMk.ndg.top - 8) / S, LMk.ndg.z / S, 90 / S, 9]);
     if (!cs.length) cs.push([Hd.spawn[0], 45 / S, Hd.spawn[1], 120 / S, 8]);
     amb.gulls = null; buildGulls(G, cs, S); }
+  yield* natureBuildGen(D, Hd, G, groundAt, S, hg);                         // the calanques: garrigue, pines, trails (52-nature.js)
   mute = false; buildLandmarks(D, G, groundAt, segs, spheres, S); buildMonuments(D, G, groundAt, segs, spheres, S); colinExtras(D, G, S, Bs, segs); buildStreetIndex(D, Hd);
   yield;
 
@@ -3229,9 +3235,11 @@ function* buildCityGen(D, opt = {}) {
   const wet = farSea(D, Hd.ctx);
   { const C = Hd.ctx, m = C.n, cc = C.cs / S, hh = C.half / S, zc = C.zmin - Hd.alt0, pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx = [];
     for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) { const i = r * m + c, x = -hh + (c + 0.5) * cc, z = -hh + (r + 0.5) * cc; pos[i * 3] = x; pos[i * 3 + 1] = (wet.sea[i] ? Math.min(zc + D.ctx[i] / 10, FAR_SEA_DOWN - Hd.alt0) : zc + D.ctx[i] / 10) / S; pos[i * 3 + 2] = z; uv[i * 2] = (x + hh) / (2 * hh); uv[i * 2 + 1] = (z + hh) / (2 * hh); }
+    { const B = wet.box || [0, 0, m, m], low = (FAR_SEA_DOWN - Hd.alt0 - 40) / S;      // the rim of the far relief goes down under the sea: its last row seen side-on from the coast showed as land afloat over the sky
+      for (let r = Math.max(0, B[1]); r < Math.min(m, B[3]); r++) for (let c = Math.max(0, B[0]); c < Math.min(m, B[2]); c++) if (r === Math.max(0, B[1]) || c === Math.max(0, B[0]) || r === Math.min(m, B[3]) - 1 || c === Math.min(m, B[2]) - 1) pos[(r * m + c) * 3 + 1] = low; }
     for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const a = r * m + c, x0 = pos[a * 3], z0b = pos[a * 3 + 2]; if (Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0b), Math.abs(z0b + cc)) <= hg || c < wet.box[0] || r < wet.box[1] || c + 1 >= wet.box[2] || r + 1 >= wet.box[3]) continue; idx.push(a, a + m, a + 1, a + 1, a + m, a + m + 1); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
-    const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); far.position.y = -0.12; G.add(far);
+    const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); if (NATURE.rock.has(Hd.id)) far.material.color.setRGB(...NATURE.ground); far.position.y = -0.12; G.add(far);
     city.far = { mesh: far, m, cc, hg, box: wet.box }; ilesAttach(D, far, S); }          // the Frioul and If beyond it (42-iles.js)
 
   yield;
@@ -3248,18 +3256,20 @@ function* buildCityGen(D, opt = {}) {
     ? { t: 2, cx: s[1], cz: s[2], y0: s[3], y1: s[4], hx: s[5], hz: s[6], ca: s[7], sa: s[8], ax: Math.abs(s[7]) * s[5] + Math.abs(s[8]) * s[6], az: Math.abs(s[8]) * s[5] + Math.abs(s[7]) * s[6] }
     : { t: 0, ax: s[0], az: s[1], bx: s[2], bz: s[3], y0: s[4], y1: s[5], r: s[6] || 0 });
   for (const s of spheres) if (s[3] > 0) items.push({ t: 1, x: s[0], y: s[1], z: s[2], r: s[3] });
+  const cliff = natureCliffs(Hd, gnd, n, cg, hg, CELL, items);                 // the calanques: steep ground as triangles of the collision grid (52-nature.js); null elsewhere
   // the items of each 4 m cell, as one list of indices and where each cell starts in it (two passes: count, then fill)
   const bOff = new Uint32Array(gw * gw + 1), span = (it, fn) => {
     let x0, x1, z0b, z1;
     if (it.t === 1) { const pad = 0.25 + it.r; x0 = it.x - pad; x1 = it.x + pad; z0b = it.z - pad; z1 = it.z + pad; }
     else if (it.t === 2) { x0 = it.cx - it.ax - 0.25; x1 = it.cx + it.ax + 0.25; z0b = it.cz - it.az - 0.25; z1 = it.cz + it.az + 0.25; }
+    else if (it.t === 3) { x0 = it.x0 + 0.01; x1 = it.x1 - 0.01; z0b = it.z0 + 0.01; z1 = it.z1 - 0.01; }
     else { const pad = 0.25 + (it.r || 0); x0 = Math.min(it.ax, it.bx) - pad; x1 = Math.max(it.ax, it.bx) + pad; z0b = Math.min(it.az, it.bz) - pad; z1 = Math.max(it.az, it.bz) + pad; }
     for (let k = clamp(Math.floor((z0b + hg) / CELL), 0, gw - 1); k <= clamp(Math.floor((z1 + hg) / CELL), 0, gw - 1); k++) for (let j = clamp(Math.floor((x0 + hg) / CELL), 0, gw - 1); j <= clamp(Math.floor((x1 + hg) / CELL), 0, gw - 1); j++) fn(k * gw + j);
   };
   items.forEach((it) => span(it, (c) => { bOff[c + 1]++; })); for (let c = 0; c < gw * gw; c++) bOff[c + 1] += bOff[c];
   const bIdx = new Uint32Array(bOff[gw * gw]), bFill = bOff.slice(0, gw * gw); items.forEach((it, i) => span(it, (c) => { bIdx[bFill[c]++] = i; }));
   let gmin = 1e9; for (let i = 0; i < n * n; i++) if (gnd[i] < gmin) gmin = gnd[i];
-  city.col = { n, cg, hg, gnd, roof, ids, groundAt, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, arche: AR };
+  city.col = { n, cg, hg, gnd, roof, ids, groundAt: cliff ? natureGround(gnd, n, cg, hg, cliff) : groundAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, arche: AR };
   city.built = true; city.key = opt.key || Hd.id + ':S' + S; landmarkCollision(D, city.col, S);
   // the working lists of this function would live as long as the ground function kept in city.col (same scope): several hundred megabytes of plain arrays. Emptied here.
   for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0;
@@ -3283,6 +3293,7 @@ function cityCollide(p, r, onHit) {
   const j0 = clamp(Math.floor((p.x - r + C.hg) / C.CELL), 0, C.gw - 1), j1 = clamp(Math.floor((p.x + r + C.hg) / C.CELL), 0, C.gw - 1), k0 = clamp(Math.floor((p.z - r + C.hg) / C.CELL), 0, C.gw - 1), k1 = clamp(Math.floor((p.z + r + C.hg) / C.CELL), 0, C.gw - 1);
   for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let q = C.bOff[k * C.gw + j], qe = C.bOff[k * C.gw + j + 1]; q < qe; q++) { const ii = C.bIdx[q];
     if (C.stamp[ii] === mark) continue; C.stamp[ii] = mark; const it = C.items[ii];
+    if (it.t === 3) { natureCollide(C, it, p, r, onHit); continue; }
     if (it.t === 1) {
       const dx = p.x - it.x, dy = p.y - it.y, dz = p.z - it.z, rr = r + it.r, d2 = dx * dx + dy * dy + dz * dz;
       if (d2 >= rr * rr || d2 < 1e-12) continue;
@@ -3795,6 +3806,7 @@ function findLock() {
   cannon.lock = best;
 }
 function fire() {
+  if (natureNoFire()) return;                                               // not in the core of the Parc national (52-nature.js)
   const p = muzzle(_cMuz).clone(), dir = cannonAim(_cAim).clone(), t = cannon.lock;
   const spd = SHELL_SPEED * (world.city ? 1.45 : 1);
   if (t) {                                                       // lead the target and allow for the drop
@@ -5746,6 +5758,7 @@ function livInPlay(x, z) {
 }
 /* the spot on the roadway in front of a door: on the nearest street, on the door's side of it */
 function livStreet(x, z) {
+  if (natureCoreLocal(x, z)) return null;                                  // no kitchen and no customer in the core of the Parc national (52-nature.js)
   const S = city.col.S, G = liv.segs; let best = 60 / S, px = 0, pz = 0, w = 5;
   for (let i = 0; i < G.length; i += 5) {
     const ax = G[i], az = G[i + 1], ex = G[i + 2] - ax, ez = G[i + 3] - az, L2 = ex * ex + ez * ez || 1e-9, t = clamp(((x - ax) * ex + (z - az) * ez) / L2, 0, 1), qx = ax + ex * t, qz = az + ez * t, d = Math.hypot(x - qx, z - qz);
@@ -6122,7 +6135,9 @@ const DISTRICTS = { global: [{ id: 'global', off: [0, 0], box: [-300, -412.5, 30
   { id: 'global-s1', off: [-175, 631.25], box: [-412.5, 412.5, 62.5, 850], name: 'Endoume · Roucas-Blanc · Prophète' }, { id: 'global-s2', off: [-200, 962.5], box: [-412.5, 850, 12.5, 1075], name: 'Plages du Prado · David' }, { id: 'global-s3', off: [225, 962.5], box: [12.5, 850, 437.5, 1075], name: 'Prado 2 · Borély · Cité radieuse' },
   { id: 'global-n1', off: [-175, -575], box: [-412.5, -737.5, 62.5, -412.5], name: 'Arenc · Joliette · tour CMA CGM' }, { id: 'global-c3', off: [-356.25, 306.25], box: [-412.5, 200, -300, 412.5], name: 'Saint-Lambert · Saint-Victor' },
   { id: 'global-s4', off: [-175, 1200], box: [-412.5, 1075, 62.5, 1325], name: 'Bonneveine · Vieille-Chapelle' }, { id: 'global-s5', off: [-175, 1487.5], box: [-412.5, 1325, 62.5, 1650], name: 'Pointe Rouge' },
-  { id: 'global-s6', off: [250, 1150], box: [62.5, 1075, 437.5, 1225], name: 'Borély · Sainte-Anne' }] };
+  { id: 'global-s6', off: [250, 1150], box: [62.5, 1075, 437.5, 1225], name: 'Borély · Sainte-Anne' },
+  { id: 'global-cal0', off: [-437.5, 1837.5], box: [-675, 1650, -200, 2025], name: 'Montredon · Mont Rose' },
+  { id: 'global-cal1', off: [-625, 2287.5], box: [-1025, 2025, -225, 2550], name: 'Les Goudes · Callelongue · Maïre' }] };      // 3 December 2026: x −4100..−900, z 8100..10200 m; frame centre (−2500, 9150) m, half 1602 (52-nature.js draws its garrigue, pines, trails and cliffs)      // 3 December 2026: south of the Pointe Rouge to z = 8100 m, where Les Goudes (global-cal1) will begin
 const dist = { list: null, cur: 0, t: 0, near: 600, far: 1700, pending: false };             // far: beyond it a neighbour that is not the first district is let go (built again on the way back)                        // near: metres from a border at which the neighbour is fetched and built
 const CITY_KEYS = ['data', 'built', 'key', 'group', 'col', 'sky', 'photoMesh', 'photoQuads', 'stats', 'cars', 'carGrid', 'furniture', 'kiosque', 'mirror', 'far', 'sea', 'tiers'];
 function cityState() { const s = { toSun: city.toSun.clone(), off: city.off.clone(), night: amb.night.slice(), gulls: amb.gulls, skyMat: amb.sky, street: streetView.ix }; for (const k of CITY_KEYS) s[k] = city[k]; return s; }
@@ -6166,6 +6181,7 @@ function districtFar() {
     idx[n++] = a; idx[n++] = a + m; idx[n++] = a + 1; idx[n++] = a + 1; idx[n++] = a + m; idx[n++] = a + m + 1;
   }
   F.ix.clearUpdateRanges(); F.ix.addUpdateRange(0, n); F.ix.needsUpdate = true; if (geo.index !== F.ix) geo.setIndex(F.ix); geo.setDrawRange(0, n);
+  ilesOwnUpdate();                                 // an island a built district draws itself is hidden from the far scenery (42-iles.js)
 }
 function districtAmb(P) { if (dist.list) for (const d of dist.list) if (d.state) for (const n of d.state.night) n.mat[n.key] = lerp(n.day, n.night, P.night); }
 function districtsEnter(which, first = 0) {
@@ -6202,7 +6218,7 @@ function districtsLeave() {
 }
 function districtDrop(d) {
   if (!d.state) return; const g = d.state.group, D = d.state.data;
-  cityGroupFree(g, [...Object.values(city.mat || {}), d.state.skyMat]); scene.remove(g);
+  natureDrop(g); cityGroupFree(g, [...Object.values(city.mat || {}), d.state.skyMat]); scene.remove(g);
   d.state = null; d.told = false;
   if (D && D !== city.data) { cityPackFree(D); d.data = null; }           // its pictures left main memory with the upload: the pack is fetched again on the way back
 }
@@ -6226,14 +6242,14 @@ function districtJobStep(budget) {
   citySet(J.st);
   try { do { if (J.gen.next().done) { done = true; break; } } while (performance.now() - t < budget); }
   catch (e) { console.error(e); d.failed = true; J.st = cityState(); citySet(keep); districtJobCancel(); return; }
-  J.ms += performance.now() - t;
+  const sl = performance.now() - t; J.ms += sl; J.mx = Math.max(J.mx || 0, sl); J.n = (J.n || 0) + 1;
   if (!done) { J.st = cityState(); citySet(keep); return; }
   dist.job = null;
   city.group.position.copy(city.off); applyAmbiance(false);
   d.state = cityState(); districtGhost(d.state, true); world.bounds.max.y = Math.max(world.bounds.max.y, cityTop(d.data)); world.bounds.min.y = Math.min(world.bounds.min.y, d.state.col.gmin - 0.5);      // a neighbour with a higher hill raises the ceiling
   citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (J.i === 0) districtAdopt(d);
   districtStage(d);
-  dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0) };
+  dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0), slices: J.n, worst: Math.round(J.mx) };
 }
 function districtBuild(i) {
   if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } districtJobStep(Infinity); }
@@ -6444,7 +6460,7 @@ function buildDavid(M, g, K) {
    A full-screen map of the level (its aerial photo, levels/maps/<level>.webp) on which a tap picks the place. The start is set on the
    nearest street (or the nearest free, dry ground), in whichever district it falls: that district is fetched and made the active one
    before take-off. The choice is kept per level. A course always starts at the level's own start. */
-const MAPS = { global: { src: 'levels/maps/global.webp', box: [-650, -737.5, 437.5, 1650] }, bb: { src: 'levels/maps/bb.webp' }, marseille: { src: 'levels/maps/marseille.webp' } };
+const MAPS = { global: { src: 'levels/maps/global.webp', box: [-650, -737.5, 437.5, 2025] }, bb: { src: 'levels/maps/bb.webp' }, marseille: { src: 'levels/maps/marseille.webp' } };
 const depart = { at: null, want: null, label: '', busy: false, token: 0, home: new V3(), homeYaw: 0, img: null, imgFor: '', imgFail: false, pick: null, view: { x: 0, z: 0, k: 1 }, ptr: new Map(), moved: false, pinch: 0, open: false };
 const departKey = () => 'drone-bureau-depart-' + world.cityId;
 function departSaved() { try { const p = JSON.parse(store.get(departKey()) || 'null'); return p && Number.isFinite(p.x) && Number.isFinite(p.z) ? { x: p.x, z: p.z } : null; } catch { return null; } }
@@ -6656,7 +6672,9 @@ const LIEUX = [                                                      // slug, na
   ['vallon-des-auffes', 'Vallon des Auffes', -560, 357], ['plages-du-prado', 'Plages du Prado · David', -59.3, 1052], ['cite-radieuse', 'Cité radieuse', 373.8, 1004.6], ['chateau-borely', 'Château Borély', 100, 1110], ['archipel', 'Résidence Archipel · rue Callelongue', 240, 1110], ['longchamp', 'Palais Longchamp', 299.2, -180.4],
   ['panier', 'Le Panier', -230.9, -49], ['la-plaine', 'La Plaine', 151.1, 91], ['cours-julien', 'Cours Julien', 97.2, 123.2], ['saint-charles', 'Gare Saint-Charles', 28.9, -122.2], ['canebiere', 'La Canebière', 6.8, 23.1],
   ['pharo', 'Palais du Pharo', -386, 129.4], ['borely', 'Parc Borély', 98.3, 1035.2], ['catalans', 'Plage des Catalans', -462.6, 215.1], ['castellane', 'Place Castellane', 111.4, 325.8], ['major', 'La Major', -283.2, -32.1],
-  ['friche', 'Friche la Belle de Mai', 227.3, -342.2], ['opera', 'Opéra', -46.9, 127.6], ['prefecture', 'Préfecture', 11, 228.7], ['reformes', 'Les Réformés', 138.9, -42.1], ['prophete', 'Plage du Prophète', -312.3, 691.6], ['refuge', 'Place du Refuge', -232.8, -17.4]];
+  ['friche', 'Friche la Belle de Mai', 227.3, -342.2], ['opera', 'Opéra', -46.9, 127.6], ['prefecture', 'Préfecture', 11, 228.7], ['reformes', 'Les Réformés', 138.9, -42.1], ['prophete', 'Plage du Prophète', -312.3, 691.6], ['refuge', 'Place du Refuge', -232.8, -17.4],
+  ['montredon', 'La Madrague de Montredon', -428, 1845], ['mont-rose', 'Le Mont Rose', -490, 1890],
+  ['goudes', 'Les Goudes', -608, 2205], ['callelongue', 'Callelongue', -452, 2378]];
 MAPS.global.rues = 'levels/maps/global-rues.json';
 const TELEPHONE_GRAND = false;                                      // true once the whole city has been seen to hold on real phones: links then open it there too
 const lien = { note: '', rues: null, ruesFor: '', ruesFail: false };
@@ -11391,9 +11409,15 @@ window.__tarpin.comm = {
    round its court, the three round towers (the great tower Saint-Jaume to the north-west, 44 m above the sea), parapets and merlons;
    sizes measured on the surface model at 50 cm, its look after pictures of Wikimedia Commons. Out of the level's walls: no collisions.
    Each district of the level hangs a copy (shared geometry) under its own far relief, which a neighbour hides (districtGhost): only the
-   active district's copy shows. Where a district's far relief reaches the islands (Catalans, Corniche…), its cells there are sunk under the sea. */
+   active district's copy shows. Where a district's far relief reaches the islands (Catalans, Corniche…), its cells there are sunk under the sea.
+   The calanques' islands (3 December 2026): Tiboulen de Maïre, Maïre, Jarre and Jarron, Plane, Riou and the Congloué rocks, five more
+   grids of 2 to 4 m with the June 2023 photograph, their land cut to the BD TOPO's coast. The far relief of a district that reaches them
+   is lowered under the sea where they stand once their grids have come (ilesSinkFar). An island that a district of the level carries in
+   its own pack (ILES_OWN) is hidden while that district is built (ilesOwnUpdate, from districtFar). */
 const ILES_SEA = [-8300, 400, -3900, 5050];                  // frame metres (x east, z south): all sea but the islands; the far relief is sunk there
 const ILES_TOWER_TOP = [44.2, 37.0, 35.4];                  // the tops of the towers of If (north-west, north-east, south-east), metres above the sea, from the surface model
+const ILES_GRIDS = ['frioul', 'if', 'tiboulen', 'maire', 'jarre', 'plane', 'riou'];
+const ILES_OWN = { tiboulen: 'global-cal1', maire: 'global-cal1' };     // island -> the district whose own pack draws it (Les Goudes · Callelongue · Maïre, the next one)
 const iles = { load: null, grids: null, castle: null, S: 0 };
 function ilesOf(D) { const H = D && D.head; return !!H && (H.id === 'global' || (H.district && H.district.of === 'global')); }
 function ilesOff(Hd) { const o = Hd.district ? Hd.district.off : [0, 0]; return [o[0], -o[1]]; }      // the district's origin in the frame: east, south (metres)
@@ -11407,7 +11431,7 @@ function ilesFetch() {
   if (!iles.load) iles.load = (async () => {
     const pic = async (u, raw) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return createImageBitmap(await r.blob(), raw ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {}); };
     const meta = await (await fetch('levels/global/iles.json')).json(), out = {};
-    for (const k of ['frioul', 'if']) { const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
+    for (const k of ILES_GRIDS) { if (!meta[k] || (LITE && k !== 'frioul' && k !== 'if')) continue;      /* a light build: the Frioul and If only */ const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
       const c = newCanvas(h.width, h.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(h, 0, 0); out[k] = { ...meta[k], px: g.getImageData(0, 0, h.width, h.height).data, photo: p }; h.close?.(); }
     return { grids: out, castle: meta.castle };
   })().catch((e) => { console.warn('îles :', e.message); return null; });
@@ -11454,10 +11478,44 @@ function ilesAttach(D, far, S) {
   if (!ilesOf(D)) return; const Hd = D.head;
   ilesFetch().then((I) => {
     if (!I || !far.parent) return;
-    if (!iles.grids || iles.S !== S) { iles.S = S; iles.grids = new THREE.Group(); const mf = ilesMesh(I.grids.frioul, S), mi = ilesMesh(I.grids['if'], S); iles.grids.add(mf, mi); iles.grids.add(ilesCastle(I.castle, mi.userData.at, S)); }
+    if (!iles.grids || iles.S !== S) { iles.S = S; iles.grids = new THREE.Group();
+      for (const k of ILES_GRIDS) if (I.grids[k]) { const m = ilesMesh(I.grids[k], S); m.name = 'ile-' + k; m.userData.ile = k; iles.grids.add(m); }
+      const mi = iles.grids.getObjectByName('ile-if'); if (mi) iles.grids.add(ilesCastle(I.castle, mi.userData.at, S)); }
     const [ox, oz] = ilesOff(Hd), g = iles.grids.clone(); g.position.set(-ox / S, -Hd.alt0 / S - far.position.y, -oz / S); g.name = 'iles'; g.traverse((o) => { o.userData.shared = true; }); far.add(g);
+    ilesSinkFar(far, Hd, S); ilesOwnUpdate();
   });
 }
+/* the far relief of a district goes under the sea where the calanques' islands stand (the Frioul's is sunk by its box, ilesSink). The relief
+   is a regular grid (row r along z, column c along x): only the cells round each island are visited and only the normals of the vertices
+   whose triangles changed are summed again, as computeVertexNormals would (area-weighted). Was 40 ms a call over the whole grid; now ~1 ms. */
+function ilesSinkFar(far, Hd, S) {
+  const t0 = performance.now(), geo = far.geometry, pos = geo.attributes.position, a = pos.array, [ox, oz] = ilesOff(Hd), low = (FAR_SEA_DOWN - Hd.alt0) / S;
+  const m = Math.round(Math.sqrt(a.length / 3)); if (m < 2 || m * m * 3 !== a.length) return;
+  const gx = a[0], gz = a[2], cc = a[3] - a[0]; if (!(cc > 0)) return;
+  let r0 = m, r1 = -1, c0 = m, c1 = -1;
+  for (const mi of iles.grids.children) { const k = mi.userData.ile, at = mi.userData.at; if (!at || k === 'frioul' || k === 'if') continue; if (!mi.geometry.boundingBox) mi.geometry.computeBoundingBox(); const G = mi.geometry.boundingBox;
+    const ca = Math.max(0, Math.floor((G.min.x - 30 / S - ox / S - gx) / cc)), cb = Math.min(m - 1, Math.ceil((G.max.x + 30 / S - ox / S - gx) / cc));
+    const ra = Math.max(0, Math.floor((G.min.z - 30 / S - oz / S - gz) / cc)), rb = Math.min(m - 1, Math.ceil((G.max.z + 30 / S - oz / S - gz) / cc));
+    for (let r = ra; r <= rb; r++) for (let c = ca; c <= cb; c++) { const i = (r * m + c) * 3; if (a[i + 1] <= low) continue; const x = a[i] * S + ox, z = a[i + 2] * S + oz;
+      if (Math.max(at(x, z), at(x + 12, z), at(x - 12, z), at(x, z + 12), at(x, z - 12)) > -3.9) { a[i + 1] = low; if (r < r0) r0 = r; if (r > r1) r1 = r; if (c < c0) c0 = c; if (c > c1) c1 = c; } } }
+  if (r1 >= 0) { pos.needsUpdate = true;
+    const nrm = geo.attributes.normal, N = nrm.array, R0 = Math.max(0, r0 - 1), R1 = Math.min(m - 1, r1 + 1), C0 = Math.max(0, c0 - 1), C1 = Math.min(m - 1, c1 + 1);
+    for (let r = R0; r <= R1; r++) N.fill(0, (r * m + C0) * 3, (r * m + C1 + 1) * 3);
+    const tri = (p, q, w) => { const ax = a[p * 3], ay = a[p * 3 + 1], az = a[p * 3 + 2], ux = a[q * 3] - ax, uy = a[q * 3 + 1] - ay, uz = a[q * 3 + 2] - az, vx = a[w * 3] - ax, vy = a[w * 3 + 1] - ay, vz = a[w * 3 + 2] - az;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;       // (q - p) x (w - p), the same as three.js's cb x ab
+      for (const v of [p, q, w]) { const r = (v / m) | 0, c = v - r * m; if (r < R0 || r > R1 || c < C0 || c > C1) continue; N[v * 3] += nx; N[v * 3 + 1] += ny; N[v * 3 + 2] += nz; } };
+    for (let r = Math.max(0, R0 - 1); r <= Math.min(m - 2, R1); r++) for (let c = Math.max(0, C0 - 1); c <= Math.min(m - 2, C1); c++) { const q = r * m + c; tri(q, q + m, q + 1); tri(q + 1, q + m, q + m + 1); }
+    for (let r = R0; r <= R1; r++) for (let c = C0; c <= C1; c++) { const i = (r * m + c) * 3, l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; }
+    nrm.needsUpdate = true; }
+  (iles.ms || (iles.ms = [])).push(+(performance.now() - t0).toFixed(2));
+}
+/* an island drawn by a district of its own: hidden in every copy while that district is the city or a built neighbour */
+function ilesOwnUpdate() {
+  if (!iles.grids) return; const L = dist.list, built = new Set(L ? L.filter((d, i) => i === dist.cur || d.state).map((d) => d.id) : [world.cityId]);
+  const hide = (o) => { const k = o.userData.ile; if (k && ILES_OWN[k]) o.visible = !built.has(ILES_OWN[k]); };
+  scene.traverse((o) => { if (o.name === 'iles') o.children.forEach(hide); });
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { iles, ilesSinkFar }); });
 
 /* === 43-vie.js === */
 /* ------------------------------------------------------------------ people on the pavements, boats under sail in the bay (2 December 2026)
@@ -13358,6 +13416,191 @@ function succFrame(dt) {                                                   // fr
   }
 }
 
+/* === 52-nature.js === */
+/* ------------------------------------------------------------------ nature: the calanques (3 December 2026, step 1: global-cal1)
+   What a district of wild ground needs and a district of streets does not, for the districts listed in NATURE.ids:
+   - cliffs: a quad of the 1.5 m ground grid steeper than 50° is a cliff; its two triangles are elements {t: 3} of the collision grid
+     (natureCliffs, from buildCityGen; natureCollide, from cityCollide: sphere against triangle, pushed out along the face) and the ground
+     under a cliff quad is its lowest corner (natureGround), so that the ground no longer lifts a craft flying into a wall to its top;
+   - vegetation: garrigue cushions and Aleppo pines from the pipeline's levels/<id>/nature.bin (tools/pipeline/cal/nature.py: LiDAR
+     classes, canopy height and the June 2023 photograph), drawn as InstancedMeshes made by tiles of 64 m only round the camera
+     (NATURE.reach by quality, less under LITE) and dropped behind it;
+   - trails: OpenStreetMap paths, tracks and steps (levels/<id>/sentiers.json, no names, no waymarks) draped on the ground as pale ribbons;
+   - the core of the Parc national (levels/global/parc-coeur.json, BD TOPO): a one-line banner when the craft enters it (real drones are
+     forbidden there under 1 000 m), the scooter keeps to the roads inside it, no cannon and no delivery points there.
+   Top-level names start with nature / NATURE (one shared scope). */
+const NATURE = { ids: new Set(['global-cal1']), rock: new Set(['global-cal0', 'global-cal1']), ground: [0.36, 0.355, 0.34],      // rock: the districts whose ground and far relief are darkened (limestone in June light)
+  tan: Math.tan(50 * Math.PI / 180), TILE: 64, reach: { ultra: 260, high: 200, medium: 140, low: 90 }, liteReach: 90, perFrame: 3,
+  BANNER: 'Cœur du Parc national des Calanques : vol possible ici dans le jeu seulement — en vrai, les drones y sont interdits sous 1 000 m.' };
+const nature = { parc: null, parcLoad: null, inCore: false, shown: -1e9, t: 0, sets: [], geo: null, mats: null, msgT: -1e9 };
+function natureOn(Hd) { return !!Hd && NATURE.ids.has(Hd.id); }
+
+/* ---- cliffs */
+function natureCliffs(Hd, gnd, n, cg, hg, CELL, items) {
+  if (!natureOn(Hd)) return null;
+  const lim = cg * NATURE.tan, mask = new Uint8Array(n * n), X = (c) => -hg + (c + 0.5) * cg, cells = new Map(); let nq = 0;
+  for (let r = 0; r < n - 1; r++) for (let c = 0; c < n - 1; c++) {
+    const i = r * n + c, a = gnd[i], b = gnd[i + 1], d = gnd[i + n], e = gnd[i + n + 1], lo = Math.min(a, b, d, e), hi = Math.max(a, b, d, e);
+    if (hi - lo <= lim) continue; mask[i] = 1; nq++;
+    const k = Math.floor((X(c) + hg) / CELL) + Math.floor((X(r) + hg) / CELL) * 65536; let q = cells.get(k);
+    if (!q) cells.set(k, q = { t: 3, c0: c, c1: c, r0: r, r1: r, y0: lo, y1: hi });
+    else { if (c < q.c0) q.c0 = c; if (c > q.c1) q.c1 = c; if (r < q.r0) q.r0 = r; if (r > q.r1) q.r1 = r; if (lo < q.y0) q.y0 = lo; if (hi > q.y1) q.y1 = hi; } }
+  for (const q of cells.values()) { q.x0 = X(q.c0); q.x1 = X(q.c1 + 1); q.z0 = X(q.r0); q.z1 = X(q.r1 + 1); items.push(q); }
+  nature.lastCliffs = { quads: nq, items: cells.size };
+  return mask;
+}
+/* the ground: bilinear as the city's, but the lowest corner on a cliff quad */
+function natureGround(gnd, n, cg, hg, mask) {
+  return (x, z) => {
+    const fc = clamp((x + hg) / cg - 0.5, 0, n - 1.001), fr = clamp((z + hg) / cg - 0.5, 0, n - 1.001), c = fc | 0, r = fr | 0, a = fc - c, b = fr - r, i = r * n + c;
+    if (mask[i]) return Math.min(gnd[i], gnd[i + 1], gnd[i + n], gnd[i + n + 1]);
+    return (gnd[i] * (1 - a) + gnd[i + 1] * a) * (1 - b) + (gnd[i + n] * (1 - a) + gnd[i + n + 1] * a) * b;
+  };
+}
+const _nq = new V3(), _nN = new V3(), _nA = new V3(), _nB = new V3(), _nC = new V3(), _nab = new V3(), _nac = new V3(), _nap = new V3();
+/* closest point of triangle abc to p (Ericson, Real-Time Collision Detection 5.1.5) into out; returns true when it is inside the face */
+function natureClosest(p, a, b, c, out) {
+  _nab.subVectors(b, a); _nac.subVectors(c, a); _nap.subVectors(p, a);
+  const d1 = _nab.dot(_nap), d2 = _nac.dot(_nap); if (d1 <= 0 && d2 <= 0) { out.copy(a); return false; }
+  const bp = _nq.subVectors(p, b), d3 = _nab.dot(bp), d4 = _nac.dot(bp); if (d3 >= 0 && d4 <= d3) { out.copy(b); return false; }
+  const vc = d1 * d4 - d3 * d2; if (vc <= 0 && d1 >= 0 && d3 <= 0) { out.copy(a).addScaledVector(_nab, d1 / (d1 - d3)); return false; }
+  const cp = _nq.subVectors(p, c), d5 = _nab.dot(cp), d6 = _nac.dot(cp); if (d6 >= 0 && d5 <= d6) { out.copy(c); return false; }
+  const vb = d5 * d2 - d1 * d6; if (vb <= 0 && d2 >= 0 && d6 <= 0) { out.copy(a).addScaledVector(_nac, d2 / (d2 - d6)); return false; }
+  const va = d3 * d6 - d5 * d4; if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); out.copy(b).addScaledVector(_nq.subVectors(c, b), w); return false; }
+  const den = 1 / (va + vb + vc); out.copy(a).addScaledVector(_nab, vb * den).addScaledVector(_nac, vc * den); return true;
+}
+const _nOut = new V3(), _nD = new V3(), _nDv = new V3();
+function natureTri(p, r, a, b, c, onHit) {
+  _nN.subVectors(b, a).cross(_nD.subVectors(c, a)).normalize(); if (_nN.y < 0) _nN.negate();              // the face's normal, out of the rock (up the slope)
+  const s = _nD.subVectors(p, a).dot(_nN); if (s >= r || s < -2) return;
+  const inside = natureClosest(p, a, b, c, _nOut); _nD.subVectors(p, _nOut); const d2 = _nD.lengthSq();
+  if (s >= 0) { if (d2 >= r * r) return; const d = Math.sqrt(d2); if (d > 1e-6) _nD.multiplyScalar(1 / d); else _nD.copy(_nN); p.addScaledVector(_nD, r - d); onHit(_nD); }
+  else if (inside) { p.addScaledVector(_nN, r - s); onHit(_nN); }                                          // behind the face: inside the rock, out the way it faces
+}
+function natureCollide(C, it, p, r, onHit) {
+  if (p.y - r > it.y1 || p.y + r < it.y0) return;
+  const n = C.n, cg = C.cg, hg = C.hg, g = C.gnd, m = C.cliff, X = (c) => -hg + (c + 0.5) * cg;
+  const ca = Math.max(it.c0, Math.floor((p.x - r + hg) / cg - 0.5)), cb = Math.min(it.c1, Math.floor((p.x + r + hg) / cg - 0.5));
+  const ra = Math.max(it.r0, Math.floor((p.z - r + hg) / cg - 0.5)), rb = Math.min(it.r1, Math.floor((p.z + r + hg) / cg - 0.5));
+  for (let rr = ra; rr <= rb; rr++) for (let c = ca; c <= cb; c++) { const i = rr * n + c; if (!m[i]) continue;
+    _nA.set(X(c), g[i], X(rr)); _nB.set(X(c + 1), g[i + 1], X(rr)); _nC.set(X(c), g[i + n], X(rr + 1)); const D = _nDv.set(X(c + 1), g[i + n + 1], X(rr + 1));
+    natureTri(p, r, _nA, D, _nB, onHit); natureTri(p, r, _nA, _nC, D, onHit); }
+}
+
+/* ---- the park's core */
+function natureParc() {
+  if (!nature.parcLoad) nature.parcLoad = fetch('levels/global/parc-coeur.json').then((r) => r.ok ? r.json() : null).then((j) => { nature.parc = j && j.rings; return nature.parc; }).catch(() => null);
+  return nature.parcLoad;
+}
+/* x, z in metres of the frame of Marseille global (x east, z south of the first district's centre): inside the core (holes are not) */
+function natureCore(xm, zm) {
+  const R = nature.parc; if (!R) return false; let inn = false;
+  for (const ring of R) { const P = ring.p; let o = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > zm) !== (b[1] > zm) && xm < (b[0] - a[0]) * (zm - a[1]) / (b[1] - a[1]) + a[0]) o = !o; } if (o) inn = !inn; }
+  return inn;
+}
+function natureGlobal() { return world.city && /^global/.test(world.cityId || '') && city.col; }
+function natureCoreWorld(x, z) { return natureGlobal() && natureCore(x * city.col.S, z * city.col.S); }        // world units (the first district's axes)
+function natureCoreLocal(x, z) { return natureGlobal() && natureCore((x + city.off.x) * city.col.S, (z + city.off.z) * city.col.S); }      // the active city's own axes
+function natureNearRoad(x, z, R) {                                     // the active city's axes: a road of the pack within R
+  const X = streetView.ix; if (!X) return true; const c0 = Math.floor((x + X.half) / X.cs), r0 = Math.floor((z + X.half) / X.cs);
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const c = c0 + dc, r = r0 + dr; if (c < 0 || r < 0 || c >= X.nc || r >= X.nc) continue; const list = X.roadCell.get(r * X.nc + c); if (!list) continue;
+    for (const id of list) { const ax = X.segs[id * 5], az = X.segs[id * 5 + 1], ex = X.segs[id * 5 + 2] - ax, ez = X.segs[id * 5 + 3] - az, L2 = ex * ex + ez * ez || 1e-9, t = clamp(((x - ax) * ex + (z - az) * ez) / L2, 0, 1);
+      if (Math.hypot(x - ax - ex * t, z - az - ez * t) < R) return true; } }
+  return false;
+}
+/* the scooter, after its step (02-drone.js): inside the core, only on a road */
+function natureCarKeep(px, pz) {
+  if (!nature.parc || !natureGlobal()) return; const d = drone, S = city.col.S;
+  if (!natureCoreWorld(d.pos.x, d.pos.z) || natureNearRoad(d.pos.x - city.off.x, d.pos.z - city.off.z, 7 / S)) return;
+  if (natureCoreWorld(px, pz) && !natureNearRoad(px - city.off.x, pz - city.off.z, 7 / S)) return;        // already off the road there (a respawn): let it ride back
+  d.pos.x = px; d.pos.z = pz; d.vel.x *= -0.2; d.vel.z *= -0.2; natureSay('La trottinette reste sur les routes dans le cœur du Parc.');
+}
+function natureSay(t) { if (performance.now() - nature.msgT < 4000) return; nature.msgT = performance.now(); toast(t); }
+function natureNoFire() { if (!natureCoreWorld(drone.pos.x, drone.pos.z)) return false; natureSay('Pas de canon dans le cœur du Parc national.'); return true; }
+/* the banner: once on entering the core, again after a minute out of it */
+function natureBanner(dt) {
+  nature.t += dt; if (nature.t < 0.4) return; nature.t = 0;
+  if (!natureGlobal()) { nature.inCore = false; return; }
+  if (!nature.parc) { natureParc(); return; }
+  const inn = game.state === 'play' && natureCoreWorld(drone.pos.x, drone.pos.z), el = $('nature-parc');
+  if (inn && !nature.inCore && performance.now() - nature.shown > 60000) { nature.shown = performance.now(); if (el) { el.textContent = NATURE.BANNER; el.hidden = false; clearTimeout(nature.hideT); nature.hideT = setTimeout(() => { el.hidden = true; }, 9000); } }
+  if (!inn && el && !el.hidden && performance.now() - nature.shown > 3000) el.hidden = true;
+  nature.inCore = inn;
+}
+
+/* ---- vegetation and trails, built with the district (buildCityGen yields between the parts) */
+function natureMats() {
+  if (nature.mats) return nature.mats;
+  const bush = new THREE.IcosahedronGeometry(1, 1), p = bush.attributes.position; let sd = 11; const rn = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i), k = 0.82 + rn() * 0.3; p.setXYZ(i, p.getX(i) * k, Math.max(-0.15, y) * k, p.getZ(i) * k); } bush.computeVertexNormals();       // a cushion: lumpy, its underside flat
+  const crown = new THREE.IcosahedronGeometry(1, 1), q = crown.attributes.position;                                                                                     // an Aleppo pine's crown: flat, open, uneven
+  for (let i = 0; i < q.count; i++) { const k = 0.7 + rn() * 0.5; q.setXYZ(i, q.getX(i) * k, q.getY(i) * (0.55 + rn() * 0.25), q.getZ(i) * k); } crown.computeVertexNormals();
+  const trunk = new THREE.CylinderGeometry(0.5, 1, 1, 5); trunk.translate(0, 0.5, 0);
+  const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), pine = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); ambSway(pine, 0.6);
+  const bark = flat(0x5b4a3c, 0.95), trail = new THREE.MeshStandardMaterial({ color: 0xcdc1b2, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, opacity: 0.78, depthWrite: false });
+  return (nature.mats = { bush, crown, trunk, mat, pine, bark, trail });
+}
+/* fetched with the pack (loadCityData), so that a city built in one go has them too */
+async function natureFetch(which) {
+  if (!NATURE.ids.has(which)) return null; const dir = `levels/${which}`; natureParc();
+  const [bin, sent] = await Promise.all([fetch(`${dir}/nature.bin`).then((r) => r.ok ? r.arrayBuffer() : null).catch(() => null), fetch(`${dir}/sentiers.json`).then((r) => r.ok ? r.json() : null).catch(() => null)]);
+  return { bin, sent };
+}
+function* natureBuildGen(D, Hd, G, groundAt, S, hg) {
+  if (!natureOn(Hd)) return;
+  const out = new THREE.Group(); out.name = 'nature'; G.add(out);
+  const { bin, sent } = D.nature || {}, M = natureMats();
+  // trails: one draped ribbon mesh (a few thousand triangles), 1.4 m wide on paths, 3 m on tracks
+  if (sent && sent.w) { const P = [], I = []; let v = 0;
+    for (const w of sent.w) { const half = (w[0] === 1 ? 1.5 : 0.7) / S; for (let k = 1; k + 3 < w.length; k += 2) {
+      const ax = w[k] / S, az = w[k + 1] / S, bx = w[k + 2] / S, bz = w[k + 3] / S, L = Math.hypot(bx - ax, bz - az); if (L < 1e-4) continue; const nx = -(bz - az) / L * half, nz = (bx - ax) / L * half, steps = Math.max(1, Math.ceil(L * S / 3));
+      for (let s = 0; s <= steps; s++) { const x = ax + (bx - ax) * s / steps, z = az + (bz - az) * s / steps; P.push(x + nx, groundAt(x + nx, z + nz) + 0.06 / S, z + nz, x - nx, groundAt(x - nx, z - nz) + 0.06 / S, z - nz); if (s) I.push(v - 2, v - 1, v, v - 1, v + 1, v); v += 2; } } }
+    if (I.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals(); const m = new THREE.Mesh(g, M.trail); m.name = 'sentiers'; m.renderOrder = 1; m.receiveShadow = true; out.add(m); }
+    nature.lastTrails = { ways: sent.w.length, tris: I.length / 3 }; }
+  yield;
+  // vegetation: 8 bytes an item (x, z: int16 decimetres from the frame centre, x east, z south; h, w: decimetres; shade; kind 0 cushion, 1 pine), sorted into tiles
+  if (bin) { const N = bin.byteLength >> 3, dv = new DataView(bin), T = NATURE.TILE / S, nt = Math.ceil(2 * hg / T), cnt = new Uint32Array(nt * nt), tile = new Uint32Array(N);
+    for (let i = 0; i < N; i++) { const x = dv.getInt16(i * 8, true) / 10 / S, z = dv.getInt16(i * 8 + 2, true) / 10 / S; tile[i] = clamp(Math.floor((z + hg) / T), 0, nt - 1) * nt + clamp(Math.floor((x + hg) / T), 0, nt - 1); cnt[tile[i]]++; }
+    const start = new Uint32Array(nt * nt + 1); for (let t = 0; t < nt * nt; t++) start[t + 1] = start[t] + cnt[t]; const fill = start.slice(0, nt * nt), order = new Uint32Array(N); for (let i = 0; i < N; i++) order[fill[tile[i]]++] = i;
+    yield;
+    const Y = new Float32Array(N); for (let i = 0; i < N; i++) { Y[i] = groundAt(dv.getInt16(i * 8, true) / 10 / S, dv.getInt16(i * 8 + 2, true) / 10 / S); if ((i & 16383) === 16383) yield; }      // the ground under each, while the city's ground is at hand
+    const set = { dv, N, Y, nt, T, hg, S, start, order, live: new Map(), group: out, d: Hd.id };
+    out.userData.nature = set; nature.sets.push(set); nature.lastVeg = { items: N, tiles: nt * nt };
+  }
+}
+/* a district's group freed (districtDrop, disposeCity): its vegetation is forgotten */
+function natureDrop(G) { nature.sets = nature.sets.filter((s) => s.group.parent !== G && s.group !== G); }
+/* one tile of vegetation as instanced meshes: cushions, pine crowns and trunks */
+const _nm = new THREE.Matrix4(), _nqq = new THREE.Quaternion(), _nsc = new V3(), _npp = new V3(), _nc3 = new THREE.Color(), _ne = new THREE.Euler();
+function natureTile(set, t) {
+  const M = natureMats(), { dv, Y, S, start, order } = set, a = start[t], b = start[t + 1]; let nb = 0, np = 0;
+  const lite = LITE ? 2 : 1;                                             // a light build draws one cushion in two
+  for (let k = a; k < b; k++) { const i = order[k]; if (dv.getUint8(i * 8 + 7) === 1) np++; else if (!(lite > 1 && (i & 1))) nb++; }
+  const g = new THREE.Group(), bush = nb ? new THREE.InstancedMesh(M.bush, M.mat, nb) : null, crown = np ? new THREE.InstancedMesh(M.crown, M.pine, np) : null, trunk = np ? new THREE.InstancedMesh(M.trunk, M.bark, np) : null; let ib = 0, ip = 0;
+  for (let k = a; k < b; k++) { const i = order[k], x = dv.getInt16(i * 8, true) / 10 / S, z = dv.getInt16(i * 8 + 2, true) / 10 / S, h = dv.getUint8(i * 8 + 4) / 10 / S, w = dv.getUint8(i * 8 + 5) / 10 / S, sh = dv.getUint8(i * 8 + 6) / 255, kind = dv.getUint8(i * 8 + 7), y = Y[i];
+    const rot = ((i * 2654435761) >>> 0) / 4294967296 * 6.283; _nqq.setFromEuler(_ne.set(0, rot, 0));
+    if (kind === 1) { const ch = Math.max(h * 0.32, w * 0.55), cy = y + h - ch * 0.6;
+      crown.setMatrixAt(ip, _nm.compose(_npp.set(x, cy, z), _nqq, _nsc.set(w, ch, w * (0.85 + (i % 7) * 0.04)))); _nc3.setRGB(0.26 + sh * 0.12, 0.33 + sh * 0.12, 0.22 + sh * 0.08); crown.setColorAt(ip, _nc3);
+      const tr = Math.max(0.12 / S, w * 0.07); trunk.setMatrixAt(ip, _nm.compose(_npp.set(x, y, z), _nqq, _nsc.set(tr, Math.max(0.1 / S, cy - y), tr))); ip++; }
+    else { if (lite > 1 && (i & 1)) continue; bush.setMatrixAt(ib, _nm.compose(_npp.set(x, y - 0.05 / S, z), _nqq, _nsc.set(w, h, w * (0.8 + (i % 5) * 0.1)))); _nc3.setRGB(0.07 + sh * 0.08, 0.09 + sh * 0.08, 0.06 + sh * 0.05); bush.setColorAt(ib, _nc3); /* dark grey-green (kermes oak, lentisk, rosemary), as dark as the photograph's own garrigue */ ib++; } }
+  for (const m of [bush, crown, trunk]) if (m) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.computeBoundingSphere(); m.receiveShadow = true; m.castShadow = m !== bush; m.matrixAutoUpdate = false; g.add(m); }
+  g.matrixAutoUpdate = false; g.userData.shared = true; return g;
+}
+/* each frame (from updateTrafic's caller): the tiles of every built nature district within reach of the camera are made, the far ones freed */
+function natureFrame(dt) {
+  natureBanner(dt);
+  if (!world.city) return; const reach = (LITE ? NATURE.liteReach : NATURE.reach[fx.quality] || 200), cam = camera.position; let made = 0;
+  for (const set of nature.sets) { if (!set.group.parent || !set.group.parent.parent) continue;        // a neighbour still being built, or set aside
+    const S = set.S, R = reach / S, Rout = R * 1.25, gp = set.group.parent ? set.group.parent.position : _npp.set(0, 0, 0), lx = cam.x - gp.x, lz = cam.z - gp.z, T = set.T, nt = set.nt;
+    for (const [t, g] of set.live) { const cx = -set.hg + ((t % nt) + 0.5) * T, cz = -set.hg + (((t / nt) | 0) + 0.5) * T; if (Math.hypot(cx - lx, cz - lz) > Rout + T * 0.71) { set.group.remove(g); g.children.forEach((m) => m.dispose()); set.live.delete(t); } }
+    const c0 = Math.max(0, Math.floor((lx - R + set.hg) / T)), c1 = Math.min(nt - 1, Math.floor((lx + R + set.hg) / T)), r0 = Math.max(0, Math.floor((lz - R + set.hg) / T)), r1 = Math.min(nt - 1, Math.floor((lz + R + set.hg) / T));
+    const want = []; for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const t = r * nt + c; if (set.live.has(t) || set.start[t] === set.start[t + 1]) continue; const d = Math.hypot(-set.hg + (c + 0.5) * T - lx, -set.hg + (r + 0.5) * T - lz); if (d < R + T * 0.71) want.push([d, t]); }
+    want.sort((a, b) => a[0] - b[0]);
+    for (const [, t] of want) { if (made >= NATURE.perFrame) break; const g = natureTile(set, t); set.group.add(g); g.updateMatrixWorld(true); set.live.set(t, g); made++; }
+  }
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { nature, NATURE, natureCore, natureCoreWorld, natureGround, natureCollide, natureFrame, natureTile, natureParc }); });
+
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
    A Gaussian-splat file is loaded with Spark, then the level is derived from it:
@@ -14109,7 +14352,7 @@ function frame(now) {
   watchFrameRate(raw); pf('fx', () => { updateCannonFx(dt); if (world.city) animateKiosque(dt); trottFx(dt); });
   if (world.city) {
     pf('facadeLod', () => updateFacadeLod(dt)); pf('streetOsd', () => updateStreetOsd(dt)); pf('ambiance', () => updateAmbiance(dt, now));
-    pf('places', () => { updateFete(dt); updateFeu(dt); updateLongchamp(dt); updateVelodrome(dt); updateConcert(dt); updatePort(); updateTram(dt); updateBateaux(dt); updateLampes(dt); updateBus(dt); updateTrafic(dt); });
+    pf('places', () => { updateFete(dt); updateFeu(dt); updateLongchamp(dt); updateVelodrome(dt); updateConcert(dt); updatePort(); updateTram(dt); updateBateaux(dt); updateLampes(dt); updateBus(dt); updateTrafic(dt); natureFrame(dt); });
     pf('delivery', () => updateDeliveryHud(dt)); pf('districts', () => { districtUpdate(dt); updateTiers(dt); });
   }
   if (game.state === 'play') {
