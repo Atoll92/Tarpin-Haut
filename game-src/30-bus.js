@@ -54,13 +54,14 @@ function updateBus(dt) {
   const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, hl = BUS.L / 2 - 0.4; let bi = 0;
   for (const P of T.lines) for (const c of P.cars) {
     if (moving) { if (c.wait > 0) { c.wait -= step; if (c.wait <= 0 && c.away) { c.away = false; c.s = hl + 1; c.v = BUS.vmax * 0.6; c.next = 0; } }
-      else { const end = c.next >= P.stops.length, tgt = end ? P.len - hl - 1 : P.stops[c.next], d = tgt - c.s, k = Math.min(P.n - 1, Math.round(c.s / TRAM.step)), want = end ? P.v[k] : Math.min(P.v[k], Math.sqrt(2 * BUS.brk * 0.85 * Math.max(0, d - 0.25)));
-        c.v += clamp(want - c.v, -BUS.brk * 1.4 * step, BUS.acc * step); c.s += c.v * step;
+      else { const end = c.next >= P.stops.length, tgt = end ? P.len - hl - 1 : P.stops[c.next], d = tgt - c.s, k = Math.min(P.n - 1, Math.round(c.s / TRAM.step)); let want = end ? P.v[k] : Math.min(P.v[k], Math.sqrt(2 * BUS.brk * 0.85 * Math.max(0, d - 0.25)));
+        let ahead = 1e9; if (c.hx !== undefined) { ahead = traficAhead(c.px, c.pz, c.hx, c.hz, BUS.W / 2, 32) - BUS.L / 2; if (ahead < 30) want = Math.min(want, Math.sqrt(2 * BUS.brk * Math.max(0, ahead - 2.5))); }      // a car of the traffic in its way (31-trafic.js)
+        c.v += clamp(want - c.v, -BUS.brk * 1.4 * step, BUS.acc * step); if (ahead < 1.5) c.v = 0; c.s += c.v * step;
         if (end ? d < 1 : (d < 0.6 && c.v < 0.5)) { if (end) { c.away = true; c.wait = P.gap; c.v = 0; } else { c.v = 0; c.s = tgt; c.wait = BUS.dwell; c.next++; } } } }
     if (c.away || !tramAt(P, c.s + hl, _ta2) || !tramAt(P, c.s - hl, _tb2)) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
     const dx = _ta2.x - _tb2.x, dy = _ta2.y - _tb2.y, dz = _ta2.z - _tb2.z, l = Math.hypot(dx, dz) || 1; _trp.set((_ta2.x + _tb2.x) / 2 - dz / l * BUS.side * u, (_ta2.y + _tb2.y) / 2 + 0.03 * u, (_ta2.z + _tb2.z) / 2 + dx / l * BUS.side * u);
     if (cam.distanceTo(_trp) > 1300 * u) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
-    _trq.setFromEuler(_tre.set(0, Math.atan2(-dz, dx), Math.atan2(dy, l), 'YZX')); _trm.compose(_trp, _trq, _trs); T.mesh.setMatrixAt(c.ix, _trm);
+    _trq.setFromEuler(_tre.set(0, Math.atan2(-dz, dx), Math.atan2(dy, l), 'YZX')); _trm.compose(_trp, _trq, _trs); T.mesh.setMatrixAt(c.ix, _trm); c.px = _trp.x; c.pz = _trp.z; c.hx = dx / l; c.hz = dz / l;
     if (bi < 10 && drone.pos.distanceTo(_trp) < 55 * u) { let b = T.boxes[bi]; if (!b) { b = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(b); } bi++; setObb(b, _trp.x, _trp.z, _trp.y + 0.15 * u, _trp.y + (0.28 + BUS.H) * u, BUS.L * 0.49 * u, BUS.W * 0.49 * u, dx / l, dz / l); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }

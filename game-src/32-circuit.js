@@ -102,7 +102,78 @@ const CORNICHE_TOUR = {
     [-276.6, 36.2, -470.6, -3.090, 'Sommet Tour CMA CGM'],
   ],
 };
-const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR];
+/* Three sprints of about a minute (3 December 2026, after an outside review: « short tracks for the time trial »), each in one or two
+   districts, designed and checked with tools/tests/k69.py (every hoop clear, every leg straight in clear air, trees included) and raced by
+   the AI rivals with tools/tests/k65.py at every level without a crash. Medals from the strong rival's time (AI_STRONG_SEC of
+   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45. */
+const SPRINT_BONNE_MERE = {
+  id: 'sprint-bonne-mere',
+  title: 'Sprint · Descente de la Bonne Mère',
+  shortTitle: 'Descente de la Bonne Mère',
+  sprint: true,
+  km: 1.9,
+  spawn: [-140, 372],
+  spawnDistrict: 0,
+  spawnFallbackY: 31.3,
+  aiBestSec: 66,
+  medals: { quad: { or: 64, argent: 77, bronze: 95 } },
+  gates: [
+    [-143.0, 31.5, 358.0, -2.930, 'Parvis de la Bonne Mère'],
+    [-175.0, 23.0, 318.0, -2.467, "Montée de l'Oratoire"],
+    [-255.0, 12.0, 225.0, -2.431, 'Abbaye Saint-Victor'],
+    [-285.0, 3.0, 190.0, -2.433, 'Bassin de Carénage'],
+    [-245.0, 2.5, 119.0, 2.629, 'Quai de Rive-Neuve'],
+    [-192.0, 3.0, 80.0, 2.205, 'Quai du Port · Hôtel de Ville'],
+    [-110.0, 1.0, 96.0, 1.378, 'Quai des Belges'],
+  ],
+};
+const SPRINT_PANIER = {
+  id: 'sprint-panier-major',
+  title: 'Sprint · Slalom du Panier',
+  shortTitle: 'Slalom du Panier',
+  sprint: true,
+  km: 1.5,
+  spawn: [-160, 55],
+  spawnDistrict: 0,
+  spawnFallbackY: -3.4,
+  aiBestSec: 64,
+  medals: { quad: { or: 61, argent: 74, bronze: 92 } },
+  gates: [
+    [-200.0, 3.5, 56.0, -1.546, 'Quai du Port'],
+    [-198.0, 1.5, 38.0, 0.110, 'Place Villeneuve-Bargemon'],
+    [-218.0, 10.0, 22.0, -0.896, 'Montée des Accoules'],
+    [-245.0, 12.0, 5.0, -1.009, 'Les toits du Panier'],
+    [-232.8, 8.0, -17.4, 2.641, 'Place du Refuge'],
+    [-314.0, 4.8, -22.0, -1.627, 'Cathédrale de la Major'],
+    [-338.0, 3.6, 32.0, -0.418, 'Esplanade du J4'],
+    [-344.0, 3.2, 58.0, -0.227, 'Fort Saint-Jean'],
+    [-282.0, 3.4, 77.0, 1.273, 'Passe des Forts'],
+  ],
+};
+const SPRINT_AUFFES = {
+  id: 'sprint-auffes-pharo',
+  title: 'Sprint · Vallon des Auffes → Pharo',
+  shortTitle: 'Auffes → Pharo',
+  sprint: true,
+  km: 1.9,
+  spawn: [-500, 355],
+  spawnDistrict: 3,
+  spawnFallbackY: 0.8,
+  aiBestSec: 73,
+  medals: { quad: { or: 71, argent: 85, bronze: 106 } },
+  gates: [
+    [-520.0, 2.8, 364.0, -2.152, 'Vallon des Auffes'],
+    [-549.0, -1.8, 368.7, -2.119, 'Port du Vallon des Auffes'],
+    [-563.2, -2.0, 360.9, -2.119, 'Sous le viaduc des Auffes'],
+    [-569.3, 1.3, 344.8, 1.443, "Monument de l'Armée d'Orient"],
+    [-560.3, 1.3, 345.9, 1.443, "Porte de l'Orient"],
+    [-531.0, 4.5, 297.0, 2.539, 'Corniche Kennedy'],
+    [-466.0, 1.0, 214.0, 2.642, 'Plage des Catalans'],
+    [-436.0, 10.0, 128.0, 2.270, 'Jardins du Pharo'],
+    [-315.0, 0.0, 108.0, 1.575, 'Passe du Vieux-Port'],
+  ],
+};
+const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR, SPRINT_BONNE_MERE, SPRINT_PANIER, SPRINT_AUFFES];
 const officialCourse = { cur: GRAND_TOUR.id };
 function officialCourseById(id) {
   return OFFICIAL_COURSES.find((c) => c.id === id) || GRAND_TOUR;
@@ -121,13 +192,13 @@ function officialAiBestSec(courseOrId) {
   let best = c.aiBestSec || 365;
   try {
     const saved = parseFloat(store.get(officialAiKey(c)) || '0');
-    if (Number.isFinite(saved) && saved >= 60 && saved < best) best = saved;
+    if (Number.isFinite(saved) && saved >= Math.min(60, best * 0.6) && saved < best) best = saved;          // a sprint lasts about a minute
   } catch { /* ignore */ }
   return Math.round(best * 10) / 10;
 }
 function officialRecordAiTime(courseId, sec) {
   const c = officialCourseById(courseId);
-  if (!Number.isFinite(sec) || sec < 60 || sec > c.aiBestSec * 1.5) return;
+  if (!Number.isFinite(sec) || sec < Math.min(60, c.aiBestSec * 0.6) || sec > c.aiBestSec * 1.5) return;
   const cur = officialAiBestSec(c);
   if (sec < cur) {
     try { store.set(officialAiKey(c), sec.toFixed(2)); } catch { /* ignore */ }

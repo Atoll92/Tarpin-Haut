@@ -71,6 +71,6 @@ function ilesAttach(D, far, S) {
   ilesFetch().then((I) => {
     if (!I || !far.parent) return;
     if (!iles.grids || iles.S !== S) { iles.S = S; iles.grids = new THREE.Group(); const mf = ilesMesh(I.grids.frioul, S), mi = ilesMesh(I.grids['if'], S); iles.grids.add(mf, mi); iles.grids.add(ilesCastle(I.castle, mi.userData.at, S)); }
-    const [ox, oz] = ilesOff(Hd), g = iles.grids.clone(); g.position.set(-ox / S, -Hd.alt0 / S - far.position.y, -oz / S); g.name = 'iles'; far.add(g);
+    const [ox, oz] = ilesOff(Hd), g = iles.grids.clone(); g.position.set(-ox / S, -Hd.alt0 / S - far.position.y, -oz / S); g.name = 'iles'; g.traverse((o) => { o.userData.shared = true; }); far.add(g);
   });
 }

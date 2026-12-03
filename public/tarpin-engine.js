@@ -1193,6 +1193,10 @@ function initAudio() {
     Object.assign(audio, { ctx, master, comp, wet, motor: { oscs, gain, filt, ng, whine, wg }, noiseBuf: nb });
   } catch { /* no audio available */ }
 }
+/* Opening the audio device takes some 250 ms of the main thread: never in the task that starts a flight. The context is made at idle after
+   the player's first key or click (sticky activation lets it play), or at idle after take-off; every sound waits for audio.ctx. */
+function initAudioSoon() { if (audio.ctx) { initAudio(); return; } if (audio.soon) return; audio.soon = true; (window.requestIdleCallback || ((f) => setTimeout(f, 200)))(() => { audio.soon = false; initAudio(); }, { timeout: 1200 }); }
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => initAudioSoon(), { once: true, passive: true });
 function setMotorSound(power, loud, high = false, rate = 1) {        // high: the scooter's motor, a higher note than the drone's
   const a = audio; if (!a.ctx) return;
   const t = a.ctx.currentTime, f = (high ? 150 + power * 250 : 92 + power * 165) * rate, strain = Math.abs(drone.pr) + Math.abs(drone.rr);
@@ -1820,7 +1824,7 @@ const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, l
 /* « ultra » exists only in the desktop build (DESKTOP, 01-core.js): native resolution up to 2×, 4× MSAA, ambient occlusion over the city too,
    and, read elsewhere through fx.quality, a wider and finer sun shadow (cityShadowBox), twice the detail distance (cityRange),
    more full-size façade pages (updateFacadeLod) and a sharper reflection probe (captureCityEnv). */
-const QUALITY = { ultra: { dpr: 2, samples: 4, ao: true, cityAo: true, shadow: 4096, post: true }, high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
+const QUALITY = { ultra: { dpr: 1.5, samples: 4, ao: true, cityAo: true, shadow: 4096, post: true }, high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
 const QUALITY_LABEL = { ultra: 'ultra', high: 'haute', medium: 'moyenne', low: 'basse' };
 const _fxSz = new THREE.Vector2();
 function initFx() {
@@ -1829,7 +1833,13 @@ function initFx() {
     fx.gtao = new GTAOPass(scene, camera, 256, 256, undefined, { radius: 0.32, distanceExponent: 1.4, thickness: 1.3, scale: 1.15, samples: 12, screenSpaceRadius: false }, { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12 });
     fx.gtao.blendIntensity = 0.95;
     const hidden = [];                                               // light shafts, glass and the like must not cast occlusion
-    fx.gtao._overrideVisibility = function () { this.scene.traverse((o) => { if (o.visible && (o.isPoints || o.isLine || o.userData.noAO || (o.material && (o.material.transparent || o.material.depthWrite === false)))) { o.visible = false; hidden.push(o); } }); };
+    /* the list of what casts no occlusion is gathered once a second, not by a walk of the whole scene each frame (some 4 ms in « Ultra ») */
+    const noAo = []; let noAoT = -1e9;
+    fx.gtao._overrideVisibility = function () { const t = performance.now();
+      if (t - noAoT > 1000) { noAoT = t; noAo.length = 0; this.scene.traverse((o) => { if (o.isPoints || o.isLine || o.userData.noAO || (o.material && (o.material.transparent || o.material.depthWrite === false))) noAo.push(o); }); }
+      for (const o of noAo) if (o.visible) { o.visible = false; hidden.push(o); } };
+    /* « Ultra » over a city: the occlusion is worked out at half the frame's size, and laid on it smoothed */
+    const gtaoSize = fx.gtao.setSize; fx.gtao.setSize = function (w, h) { const k = world.city ? 0.5 : 1; this._full = [w, h]; return gtaoSize.call(this, Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k))); };
     fx.gtao._restoreVisibility = function () { for (const o of hidden) o.visible = true; hidden.length = 0; };
     /* the occlusion is multiplied straight onto the frame (no copy, no swap): the frame keeps its own depth for the haze that follows (AtmoPass) */
     const gtaoRender = fx.gtao.render; fx.gtao.needsSwap = false;
@@ -1900,14 +1910,22 @@ function resize() {
   if (air.dust) air.dust.material.uniforms.uScale.value = h * renderer.getPixelRatio() / 620;
 }
 window.addEventListener('resize', resize);
-function qualityAuto() { return DESKTOP && !IS_SOFTWARE_GL ? 'ultra' : LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high'; }
+/* « Ultra » is never the first choice: on the desktop build the automatic choice is « haute », and it moves up to « ultra » after a test in
+   flight (watchFrameRate: a full frame rate at « haute », then forty-five frames in « ultra » kept only at 55 images a second or more);
+   the verdict is kept on the device (tarpin-ultra-essai). */
+function qualityAuto() { return DESKTOP && !IS_SOFTWARE_GL && store.get('tarpin-ultra-essai') === 'oui' ? 'ultra' : LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high'; }
 function cycleQuality() { const order = DESKTOP ? ['auto', 'ultra', 'high', 'medium', 'low'] : ['auto', 'high', 'medium', 'low']; setQualityChoice(order[(order.indexOf(fx.auto ? 'auto' : fx.quality) + 1) % order.length]); }
 /* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
   if (!fx.auto || IS_SOFTWARE_GL || rawDt > 0.25 || document.visibilityState !== 'visible' || game.state !== 'play') return;
   fx.acc += rawDt; fx.frames++;
+  if (fx.trial === 'ultra') {                                              // the test of « Ultra »: forty-five frames
+    if (fx.frames < 45) return; const ok = fx.acc / fx.frames <= 1 / 55; fx.acc = 0; fx.frames = 0; fx.trial = null;
+    store.set('tarpin-ultra-essai', ok ? 'oui' : 'non'); if (!ok) { fx.hold = true; setQuality('high', false); } return;
+  }
   if (fx.frames < 90 && fx.acc < 2.5) return;
   const avg = fx.acc / fx.frames; fx.acc = 0; fx.frames = 0;
+  if (DESKTOP && world.city && fx.quality === 'high' && fx.drs >= 1 && !fx.hold && avg < 1 / 58 && !store.get('tarpin-ultra-essai')) { fx.trial = 'ultra'; setQuality('ultra', false); return; }
   // Step DRS down smoothly when below ~46 fps (zero composer rebuild stutter!)
   if (avg > 1 / 46 && fx.drs > 0.72) {
     fx.drs = Math.max(0.72, +(fx.drs - 0.14).toFixed(2));
@@ -2046,6 +2064,7 @@ function updateReplay(dt) {
       const e = rec.events[rp.evI++];
       if (e[0] > rp.t - 0.3) {
         if (e[1] === '@banner') { if (rp.pilot) showBanner(...e[2]); }
+        else if (e[1] === '@delta') { if (rp.pilot) chronoShow(...e[2]); }
         else if (e[1] === '@style') {
           rp.style.pts = e[2][0]; rp.style.combo = e[2][1]; rp.style.what = e[2][2]; rp.style.popT = 1.6;
           if (rp.pilot) { const el = $('style'); if (el) { el.hidden = false; $('style-pts').textContent = String(rp.style.pts); $('style-what').textContent = rp.style.what; $('style-combo').textContent = rp.style.combo > 1 ? `×${rp.style.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); } }
@@ -2348,8 +2367,10 @@ const CITY_PALETTE = [0xe9dcc3, 0xdfc79d, 0xe5cbb8, 0xdcd6c8, 0xecdcab, 0xe7e3da
 
 async function loadCityData(which = 'marseille', activate = true) {
   city.packs = city.packs || {};
-  if (city.packs[which]) return activate ? (city.data = city.packs[which]) : city.packs[which];
-  let gz;
+  const had = city.packs[which];                                           // a pack whose pictures went to the card and left main memory (spent) is fetched again, unless it is the city on show
+  if (had && (!had.spent || had === city.data)) return activate ? (city.data = had) : had;
+  if (had) { cityPackFree(had); delete city.packs[which]; }
+  let gz; if (/^global/.test(which)) traficLoad();
   const el = which === 'marseille' ? document.getElementById('data-marseille') : null;
   if (el) {                                                                // a single-file build carries the home level inside the page
     const b64 = el.textContent.trim(), bin = atob(b64); gz = new Uint8Array(bin.length);
@@ -2395,10 +2416,11 @@ async function loadCityData(which = 'marseille', activate = true) {
     }
     if (loadUi.on) { loadSay('Construction des rues et des immeubles…'); await new Promise((ok) => setTimeout(ok, 50)); }
   }
+  if (/^global/.test(which)) await traficLoad();                            // the streets of the cars and walkers: parked cars keep to the car streets (31-trafic.js)
   const raw = new Uint8Array(await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   const hl = new DataView(raw.buffer).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + hl)));
   const part = {}; for (const [k, off, len] of head.index) part[k] = raw.slice(4 + hl + off, 4 + hl + off + len);
-  const big = which !== 'marseille' && LITE, free = (t) => { if (big) t.onUpdate = () => { try { t.image.close?.(); } catch { /* already gone */ } t.onUpdate = null; }; return t; };       // light build: the picture leaves main memory once the card has it
+  const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
   const fit = (max) => (big ? { resizeWidth: max, resizeHeight: max, resizeQuality: 'medium' } : {});
   const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), max ? fit(max) : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
   head.id = which;
@@ -2614,7 +2636,7 @@ async function loadFacadePhotos(D) {
   let next = 0; const one = async () => { for (;;) { const i = next++; if (i >= P.pages.length) return; const file = P.pages[i];      // eight at a time: sixty requests at once starve everything else the level is fetching
     try {
       const r = await fetch(P.dir + file); if (!r.ok) throw new Error(r.status);
-      const lite = LITE && P.lod, t = new THREE.Texture(await createImageBitmap(await r.blob(), lite ? { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' } : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; if (lite) t.onUpdate = () => { try { t.image.close?.(); } catch { /* gone */ } t.onUpdate = null; }; D.photoTex[i] = t;
+      const lite = LITE && P.lod, t = new THREE.Texture(await createImageBitmap(await r.blob(), lite ? { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' } : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true, D); D.photoTex[i] = t;
     } catch (e) { console.warn('façades photo', file, e.message); }
   } };
   await Promise.all(Array.from({ length: 8 }, one));
@@ -2645,7 +2667,7 @@ function updateFacadeLod(dt) {
       D.photoBusy = true; const key = city.key;
       fetch(P.dir + (LITE ? P.pages[i] : P.hi[i])).then((r) => r.ok ? r.blob() : Promise.reject(new Error(r.status))).then((b) => createImageBitmap(b)).then((bmp) => {
         if (city.key !== key || city.data !== D) { bmp.close(); return; }
-        const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; D.photoHi.set(i, t);
+        const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true); D.photoHi.set(i, t);
         const m = city.photoMesh[i]; if (m) m.material.map = m.material.emissiveMap = t;
       }).catch((e) => console.warn('façades', P.hi[i], e.message)).finally(() => { D.photoBusy = false; });
       break;
@@ -2772,8 +2794,30 @@ function cityHead(head, S) {
   return { ...head, S, spawn: p2(head.spawn), air: head.air.map(g4), car: head.car.map(g4), roads: (head.roads || []).map((r) => ({ ...r, pts: r.pts.map(p2) })),
     kiosque: head.kiosque && { ...head.kiosque, x: head.kiosque.x * f, z: head.kiosque.z * f } };
 }
+/* A pack's own textures (aerial photo, context photo, road and paint masks, façade pages) are marked `userData.own`; with `close`, the
+   ImageBitmap is closed once the card has it (its pack is then « spent »: it can no longer be built again, loadCityData fetches it anew). */
+function cityTexOwn(t, close, D) {
+  t.userData.own = true; if (!close) return t;
+  t.onUpdate = () => { try { t.image.close?.(); } catch { /* already gone */ } t.onUpdate = null; t.userData.spent = true; };
+  return t;
+}
+function cityPackFree(D) {
+  if (!D) return;
+  for (const t of [D.ortho, D.ctxOrtho, D.road, D.paint, ...(D.photoTex || []), ...(D.photoHi ? D.photoHi.values() : [])]) if (t) { t.dispose(); try { t.image?.close?.(); } catch { /* gone */ } }
+  D.spent = true; if (D.photoHi) D.photoHi.clear();
+  if (city.packs) for (const k in city.packs) if (city.packs[k] === D) delete city.packs[k];
+}
+/* Frees a city group's GPU memory: its geometries, and the materials and textures nothing else in the scene uses. */
+function cityGroupFree(g, keepMats) {
+  const usedM = new Set(keepMats), usedT = new Set(), tex = (m) => { for (const k in m) { const v = m[k]; if (v && v.isTexture) usedT.add(v); } if (m.uniforms) for (const u of Object.values(m.uniforms)) if (u && u.value && u.value.isTexture) usedT.add(u.value); };
+  const walk = (o) => { if (o === g) return; if (o.material) for (const m of [].concat(o.material)) if (!usedM.has(m)) { usedM.add(m); tex(m); } for (const c of o.children) walk(c); };
+  walk(scene); for (const m of keepMats) if (m) tex(m);
+  const mats = new Set(); g.traverse((o) => { if (o.userData.shared) return; if (o.geometry) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) if (!usedM.has(m)) mats.add(m); });
+  for (const m of mats) { for (const k in m) { const v = m[k]; if (v && v.isTexture && !usedT.has(v) && (v.userData.own || v.isCanvasTexture || (v.image && v.image.getContext))) v.dispose(); } m.dispose(); }
+}
 function disposeCity() {
-  city.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material !== city.sky?.material && !Object.values(city.mat || {}).includes(o.material)) [].concat(o.material).forEach((m) => m.dispose()); });
+  cityGroupFree(city.group, [city.sky?.material, ...Object.values(city.mat || {})]);
+  const old = city.packs && city.packs[city.key.split(':')[0]]; if (old && old !== city.data) cityPackFree(old);      // the level left: its pack goes (fetched again on the way back)
   city.group.clear(); city.built = false; city.kiosque = null; city.col = null; city.key = '';
 }
 /* Wall pieces inside a cut (a convex prism: polygon in plan, height range) are left out, visuals and collisions alike.
@@ -2813,7 +2857,7 @@ function addTiled(G, geo, mat, cast, recv, T, hg, add = true) {
     const g = new THREE.BufferGeometry();
     for (const nm of names) { const A = geo.attributes[nm], n = A.itemSize, src = A.array, arr = new Float32Array(vl.length * n); for (let a = 0; a < vl.length; a++) for (let c = 0; c < n; c++) arr[a * n + c] = src[vl[a] * n + c]; g.setAttribute(nm, new THREE.BufferAttribute(arr, n)); }
     g.setIndex(new THREE.BufferAttribute(vl.length > 65535 ? ni : new Uint16Array(ni), 1)); g.computeBoundingSphere(); g.computeBoundingBox();
-    const m = new THREE.Mesh(g, mat); m.castShadow = cast; m.receiveShadow = recv; if (add) G.add(m); out[i] = m;
+    const m = new THREE.Mesh(g, mat); m.castShadow = cast; m.receiveShadow = recv; m.matrixAutoUpdate = false; if (add) G.add(m); out[i] = m;      // the city does not move: its tiles' matrices are made once (cityStatic)
   }
   geo.dispose(); return out;
 }
@@ -2827,9 +2871,12 @@ function addLod(G, fine, coarse, T, hg, dist) {
   for (let i = 0; i < T * T; i++) { const a = fine[i], b = coarse[i]; if (!a && !b) continue;
     if (!a || !b) { G.add(a || b); continue; }
     const lod = new THREE.LOD(), cx = -hg + (i % T + 0.5) * w, cz = -hg + (Math.floor(i / T) + 0.5) * w, cy = a.geometry.boundingSphere.center.y;
-    lod.position.set(cx, cy, cz); a.position.set(-cx, -cy, -cz); b.position.set(-cx, -cy, -cz); lod.addLevel(a, 0); lod.addLevel(b, (dist + w * 0.71) * cityRange(), 0.08); lod.userData.d0 = dist + w * 0.71; G.add(lod); }
+    lod.position.set(cx, cy, cz); a.position.set(-cx, -cy, -cz); b.position.set(-cx, -cy, -cz); for (const o of [lod, a, b]) { o.matrixAutoUpdate = false; o.updateMatrix(); } lod.addLevel(a, 0); lod.addLevel(b, (dist + w * 0.71) * cityRange(), 0.08); lod.userData.d0 = dist + w * 0.71; G.add(lod); }
 }
-function buildCity(D, opt = {}) {
+/* buildCity runs the generator at once (the city one opens); a neighbour district runs it a slice a frame (districtJob, 20-districts.js),
+   with the city of the moment put aside around each slice. The yields sit between the big loops, never inside the helpers. */
+function buildCity(D, opt = {}) { const g = buildCityGen(D, opt); while (!g.next().done) { /* all at once */ } }
+function* buildCityGen(D, opt = {}) {
   amb.night.length = 0;
   const Hd = cityHead(D.head, opt.S || D.head.S), S = Hd.S, n = Hd.n, cg = Hd.cs / S, hg = Hd.half / S, G = city.group, z0 = Hd.zmin - Hd.alt0, cuts = opt.cuts || null;
   if (city.built) disposeCity();
@@ -2847,6 +2894,7 @@ function buildCity(D, opt = {}) {
     return (gnd[i] * (1 - a) + gnd[i + 1] * a) * (1 - b) + (gnd[i + n] * (1 - a) + gnd[i + n + 1] * a) * b;
   };
   const AR = archPrepare(Hd, gnd, n, cg, hg, S, z0, groundAt);                      // a viaduct to open: its fill leaves the grid here, before anything is built on it
+  yield;                                                                   // buildCityGen: a neighbour is built a slice a frame (districtJob)
   // ---- buildings: rings in game axes, bounding boxes on the grid
   const Bs = []; let ci = 0, fi = 0;
   for (const [eave, base, floors, usage, lens] of Hd.buildings) {
@@ -2854,8 +2902,10 @@ function buildCity(D, opt = {}) {
     Bs.push({ eave: eave / S, base: base / S, floors, usage, rings, r0: n, r1: -1, c0: n, c1: -1 });
   }
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const id = ids[r * n + c]; if (!id) continue; const b = Bs[id - 1]; if (r < b.r0) b.r0 = r; if (r > b.r1) b.r1 = r; if (c < b.c0) b.c0 = c; if (c > b.c1) b.c1 = c; }
+  yield;
   // roof heights: the surface model inside each footprint, never far below the eave (unmapped courtyards become terraces)
   for (let i = 0; i < n * n; i++) if (ids[i]) { const b = Bs[ids[i] - 1]; roof[i] = clamp((z0 + D.dsm[i] / 100) / S, b.eave - 1.5 / S, b.eave + 5 / S); }
+  yield;
   { // distance to the edge of the footprint, in cells: a roof may only rise so fast from its eave (the photo would smear down a cliff otherwise)
     const dist = new Uint8Array(n * n).fill(255); let front = [];
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; if (r === 0 || c === 0 || r === n - 1 || c === n - 1 || ids[i - 1] !== id || ids[i + 1] !== id || ids[i - n] !== id || ids[i + n] !== id) { dist[i] = 1; front.push(i); } }
@@ -2864,8 +2914,10 @@ function buildCity(D, opt = {}) {
     const med = roof.slice(), w9 = new Float32Array(9);                                             // chimneys and aerials come out as needles at 50 cm: a median takes them off
     for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let k = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const j = i + dr * n + dc; w9[k++] = ids[j] === id ? med[j] : med[i]; } w9.sort(); roof[i] = w9[4]; }
   }
+  yield;
   { const tmp = roof.slice();                                                                     // light smoothing inside a roof: LiDAR noise would shade as bumps
     for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let s = tmp[i] * 4, w = 4; for (const j of [i - 1, i + 1, i - n, i + n]) if (ids[j] === id) { s += tmp[j]; w++; } roof[i] = s / w; } }
+  yield;
   { /* Clean roofs. The LiDAR at this grain gives lumps where Marseille has plain tiled slopes, so each roof is redrawn the way the town builds
        them: it rises from the outer edge of the block at the pitch the LiDAR measures for that building, up to the ridge height it measures,
        and stays flat where the building is flat. Rows of houses share one long ridge; the photo and the tile grain do the rest. */
@@ -2878,6 +2930,7 @@ function buildCity(D, opt = {}) {
     Bs.forEach((b, bi) => { const big = b.usage === 2, h = clamp(pct(rise[bi], big ? 0.8 : 0.7), 0, (big ? 9 : 3.6) / S), t = pitch[bi].length > 6 ? clamp(pct(pitch[bi], 0.5), 0.18, big ? 0.9 : 0.42) : 0.33; /* canal tiles do not hold on more than a gentle slope: what the LiDAR shows above that is a set-back storey, not a roof */ b.ridge = h < 0.7 / S ? 0 : h; b.pitch = t; b.flat = h < 0.7 / S ? clamp(pct(rise[bi], 0.5), 0, 1 / S) : 0; });
     for (let i = 0; i < n * n; i++) { const id = ids[i]; if (!id) continue; const b = Bs[id - 1]; roof[i] = b.eave + (b.ridge ? Math.min(Math.max(0, dd[i] - 0.6) * cg * b.pitch, b.ridge) : b.flat); }
   }
+  yield;
 
   // ---- ground: the terrain model at 1 m carrying the photo
   { const gs = LITE && n >= 1600 ? 4 : 2, m = Math.floor(n / gs), pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx = new Uint32Array((m - 1) * (m - 1) * 6); let k = 0;      // light build of a large level: a 6 m mesh instead of 3 m
@@ -2896,6 +2949,7 @@ function buildCity(D, opt = {}) {
     const far = new THREE.BufferGeometry(); for (const nm of ['position', 'uv', 'normal']) far.setAttribute(nm, geo.attributes[nm]); far.setIndex(trim ? geo.index : new THREE.BufferAttribute(new Uint32Array(ci), 1));
     const coarse = addTiled(G, far, mat, false, true, BT, hg, false); addLod(G, addTiled(G, geo, mat, false, true, BT, hg, false), coarse, BT, hg, LODD); }
 
+  yield;
   // ---- walls
   const W = { upper: { p: [], n: [], u: [], c: [] }, street: { p: [], n: [], u: [], c: [] }, blind: { p: [], n: [], u: [], c: [] }, stone: { p: [], n: [], u: [], c: [] } }, segs = [], col = new THREE.Color();
   const quad = (o, ax, az, bx, bz, y0, y1, nx, nz, u0, u1, v0, v1, k) => {
@@ -2919,7 +2973,7 @@ function buildCity(D, opt = {}) {
     list.push([q[3], q[4], q[5] / S, pg, (q[8] + 0.5) / sz, (q[8] + q[10] - 0.5) / sz, (q[9] + q[11] - 0.5) / sz, (q[9] + 0.5) / sz]); photo.set(key, list);
   }
   let nPhoto = 0; city.photoMesh = []; if (D.photoHi) { for (const t of D.photoHi.values()) t.dispose(); D.photoHi.clear(); }
-  Bs.forEach((b, bi) => {
+  const wallOne = (b, bi) => {
     if (gone.has(bi)) return; mute = ghost.has(bi);
     col.set(CITY_PALETTE[(bi * 7 + (bi >> 3)) % CITY_PALETTE.length]); const tone = 0.9 + rnd() * 0.16; col.multiplyScalar(tone);
     const fort = b.usage === 3; if (fort) col.set(0xf0dcbc).multiplyScalar(0.94 + (tone - 0.9) * 0.6);          // forts, towers: bare stone, no windows
@@ -2958,8 +3012,9 @@ function buildCity(D, opt = {}) {
       }
       if (t < 1 - 1e-4) dress(t, 1);
     } });
-  });
-  Wp.forEach((o, pg) => {
+  };
+  for (let bi = 0; bi < Bs.length; bi++) { wallOne(Bs[bi], bi); if ((bi & 127) === 127) yield; }
+  const photoOne = (o, pg) => {
     if (!o.p.length) return; const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(o.u, 2));
     geo.setAttribute('uv1', new THREE.Float32BufferAttribute(o.u2, 2));
@@ -2968,8 +3023,10 @@ function buildCity(D, opt = {}) {
     const grain = city.tex.blind.normalMap.clone(); grain.userData = { own: true }; grain.channel = 1;                    // its own copy: let go with the district grain.wrapS = grain.wrapT = THREE.RepeatWrapping; grain.needsUpdate = true;
     const m = new THREE.MeshStandardMaterial({ map: D.photoTex[pg], roughness: 0.92, metalness: 0, color: 0xd8d8d8, emissive: 0xffffff, emissiveMap: D.photoTex[pg], emissiveIntensity: 0.22, normalMap: grain, normalScale: new THREE.Vector2(0.55, 0.55) });
     ambWindows(m, null, 0.16); addTiled(G, geo, m, true, true, BT, hg); city.photoMesh[pg] = { material: m };
-  });
+  };
+  for (let pg = 0; pg < Wp.length; pg++) if (Wp[pg]) { photoOne(Wp[pg], pg); yield; }
   city.photoQuads = nPhoto;
+  yield;
   // ramparts (head.walls: the line of each wall, its foot and its top): a battered stone wall on a sloping base, a parapet, a walk behind it.
   // The ground grid alone turns such a wall into a ramp of smeared photo; the wall stands in front of that ramp and hides it.
   if (Hd.walls) { mute = false; col.set(0xf4dcc0);
@@ -2999,6 +3056,7 @@ function buildCity(D, opt = {}) {
     const o = W[k], geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(o.u, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3));
     addTiled(G, geo, city.mat[k], true, true, BT, hg);
+    yield;
   }
 
   // ---- roofs: grid cells of the surface model, their rim pulled onto the footprint so it meets the wall top
@@ -3006,7 +3064,7 @@ function buildCity(D, opt = {}) {
       let bd = 1e9; for (const ring of b.rings) for (let i = 0; i < ring.length; i++) { const a = ring[i], c = ring[(i + 1) % ring.length], ex = c[0] - a[0], ez = c[1] - a[1], t = clamp(((x - a[0]) * ex + (z - a[1]) * ez) / (ex * ex + ez * ez || 1), 0, 1), qx = a[0] + ex * t, qz = a[1] + ez * t, d = (x - qx) ** 2 + (z - qz) ** 2; if (d < bd) { bd = d; out[0] = qx; out[1] = qz; } }
     }, q = [0, 0];
     const flat = LITE && n >= 1600;                                                 // light build: no modelled roofs, the caps below everywhere
-    if (!flat) Bs.forEach((b, bi) => {
+    const roofOne = (b, bi) => {
       if (b.r1 < 0 || ghost.has(bi)) return; const id = bi + 1, r0 = Math.max(0, b.r0 - 1), r1 = Math.min(n - 1, b.r1 + 1), c0 = Math.max(0, b.c0 - 1), c1 = Math.min(n - 1, b.c1 + 1), w = c1 - c0 + 1, map = new Int32Array(w * (r1 - r0 + 1)).fill(-1), inside = new Uint8Array(map.length);
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
         const li = (r - r0) * w + (c - c0), gi = r * n + c;
@@ -3020,8 +3078,10 @@ function buildCity(D, opt = {}) {
         if (a < 0 || bb < 0 || cc < 0 || d < 0 || !(inside[li] || inside[li + 1] || inside[li + w] || inside[li + w + 1])) continue;
         I.push(a, cc, bb, bb, cc, d);
       }
-    });
+    };
+    if (!flat) for (let bi = 0; bi < Bs.length; bi++) { roofOne(Bs[bi], bi); if ((bi & 127) === 127) yield; }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(I), 1)); geo.computeVertexNormals();
+    yield;
     const roofMat = new THREE.MeshStandardMaterial({ map: D.ortho, roughness: 0.88, metalness: 0 }); roofTiles(roofMat, 2 * Hd.half);
     // far districts: one flat cap per building at its eaves
     const P2 = [], U2 = [], I2 = [];
@@ -3030,9 +3090,11 @@ function buildCity(D, opt = {}) {
       for (const v of [con, ...holes].flat()) { P2.push(v.x, b.eave + (b.ridge || 0) * 0.45 + 0.15 / S, v.y); U2.push(uvOf(v.x), uvOf(v.y)); } for (const t of tri) I2.push(base + t[0], base + t[2], base + t[1]); });
     const cap = new THREE.BufferGeometry(); cap.setAttribute('position', new THREE.Float32BufferAttribute(P2, 3)); cap.setAttribute('uv', new THREE.Float32BufferAttribute(U2, 2)); cap.setIndex(new THREE.BufferAttribute(new Uint32Array(I2), 1)); cap.computeVertexNormals();
     { const nrm = cap.attributes.normal; let up = 0; for (let i = 0; i < nrm.count; i += 97) up += nrm.getY(i); if (up < 0) { const ix = cap.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; } cap.computeVertexNormals(); } }
+    yield;
     if (flat) addTiled(G, cap, roofMat, true, true, BT, hg, false); else addLod(G, addTiled(G, geo, roofMat, true, true, BT, hg, false), addTiled(G, cap, roofMat, true, true, BT, hg, false), BT, hg, LODD);
     city.stats = { roofVerts: P.length / 3, roofTris: I.length / 3, wallQuads: (W.upper.p.length + W.street.p.length + W.blind.p.length) / 18, buildings: Bs.length };
   }
+  yield;
 
   // ---- trees: where the LiDAR saw canopy, sized and tinted from the data
   const T = D.trees, nt = T.length / 8, spheres = [];
@@ -3089,6 +3151,7 @@ function buildCity(D, opt = {}) {
       tier(trunks, k, 0, 240); tier(crowns, k, 0, 480); tier(cores, k, 0, 480); });
     fars.forEach((far, k) => { if (!far) return; far.receiveShadow = true; far.computeBoundingSphere(); far.computeBoundingBox(); G.add(far);      // drawn from 200 m of its tile on: nearer trees keep it inside their leaves, like a second core, so nothing shows when a small tile changes hands
       city.tiers.push({ o: far, x: -hg + (k % BT + 0.5) * bw, z: -hg + (((k / BT) | 0) + 0.5) * bw, r: bw * 0.71, min: 200, max: 1e9 }); }); }
+  yield;
 
   // ---- street furniture from the road network: lamp posts and parked cars, kept clear of buildings, trees and the courses
   { const roads = Hd.roads || [], lamps = [], cars = [], cell = (x, z) => { const c = Math.floor((x + hg) / cg), r = Math.floor((z + hg) / cg); return c < 1 || r < 1 || c >= n - 1 || r >= n - 1 ? -1 : r * n + c; };
@@ -3114,7 +3177,8 @@ function buildCity(D, opt = {}) {
           if (accCar <= 0 && r.w >= 5.5) {                                         // parked cars along both kerbs of the wider streets
             accCar = 5.6 / S;
             for (const side of [-1, 1]) {
-              if (rnd() > (/^Marseille global/.test(Hd.name || '') ? 0.083 : 0.55)) continue; /* Marseille global keeps about one parked car in seven: the others now drive (31-trafic.js) */ const off = w / 2 - 1.05 / S, cx = x + nx * side * off, cz = z + nz * side * off;
+              if (rnd() > (/^Marseille global/.test(Hd.name || '') ? 0.083 : 0.55)) continue; /* Marseille global keeps about one parked car in seven: the others now drive (31-trafic.js) */ const off = w / 2 - 1.05 / S; let cx = x + nx * side * off, cz = z + nz * side * off;
+              if (/^Marseille global/.test(Hd.name || '')) { const dO = (Hd.district && Hd.district.off) || [0, 0], pk = traficPark(cx + dO[0] / S, cz - dO[1] / S, S); if (!pk) continue; cx = pk[0] - dO[0] / S; cz = pk[1] + dO[1] / S; }      // only along the asphalt of a car street, clear of the moving lanes (3 December 2026)
               if (clearAt(cx, cz, 1.2 / S) && !nearJunction(cx, cz, 9 / S) && farFromCourse(cx, cz, 8.8 / S) && !carGrid.near(cx, cz, 4.8 / S)) { cars.push([cx, cz, Math.atan2(ux, uz), CAR_COLORS[(rnd() * CAR_COLORS.length) | 0]]); carGrid.add(cx, cz); }
             }
           }
@@ -3149,6 +3213,7 @@ function buildCity(D, opt = {}) {
     cars.forEach(([x, z, yaw]) => { const gy = groundAt(x, z), bx = Math.sin(yaw), bz = Math.cos(yaw); segs.push(['obb', x, z, gy, gy + 1.42 / S, 1.98 / S, 0.85 / S, bx, bz]); });
     city.cars = cars.map(([x, z, yaw]) => [x, z, yaw, groundAt(x, z), -9]); city.carGrid = new Map(); city.cars.forEach((c, i) => { const k = Math.floor(c[1] / 1.2) * 8192 + Math.floor(c[0] / 1.2), L = city.carGrid.get(k); if (L) L.push(i); else city.carGrid.set(k, [i]); });   // for the scooter: cars to clear, cars to brush
     city.furniture = { lamps: lamps.length, cars: cars.length }; }
+  yield;
 
   if (Hd.kiosque) buildKiosque(Hd.kiosque, groundAt, segs, S);
   { const LMk = Hd.landmarks || {}, cs = [];                                 // gulls over the harbour and round the Bonne Mere; elsewhere, over the start
@@ -3157,6 +3222,7 @@ function buildCity(D, opt = {}) {
     if (!cs.length) cs.push([Hd.spawn[0], 45 / S, Hd.spawn[1], 120 / S, 8]);
     amb.gulls = null; buildGulls(G, cs, S); }
   mute = false; buildLandmarks(D, G, groundAt, segs, spheres, S); buildMonuments(D, G, groundAt, segs, spheres, S); colinExtras(D, G, S, Bs, segs); buildStreetIndex(D, Hd);
+  yield;
 
   // ---- the city beyond: 2 km of surface model at 8 m, in the haze
   farTower(D, G, S);
@@ -3168,12 +3234,14 @@ function buildCity(D, opt = {}) {
     const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); far.position.y = -0.12; G.add(far);
     city.far = { mesh: far, m, cc, hg, box: wet.box }; ilesAttach(D, far, S); }          // the Frioul and If beyond it (42-iles.js)
 
+  yield;
   // ---- sky
   { const a = Hd.sun.az * DEG, e = Hd.sun.el * DEG; city.toSun.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
     city.sky = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 16), ambSkyMaterial()); amb.sky = city.sky.material;
     city.sky.userData.noAO = true; city.sky.frustumCulled = false; city.sky.renderOrder = -10; G.add(city.sky);
     const sea = new THREE.Mesh(new THREE.CircleGeometry(3900, 96), seaMaterial(wet.col, 3900, city.sky.material, seaLand(Hd, D.head.id, 3900, wet.box), S)); sea.rotation.x = -Math.PI / 2; sea.position.y = (-0.5 - Hd.alt0) / S; G.add(sea); city.sea = sea; }      // the open sea, built after the sky whose colours its rim takes
 
+  yield;
   // ---- collision data
   const CELL = 4 / S, gw = Math.ceil(2 * hg / CELL);
   const items = segs.map((s) => s[0] === 'obb'
@@ -3282,13 +3350,32 @@ function setShadowBox(o) { const s = lights.sun.shadow, c = s.camera; c.left = o
 function citySun(x, y, z) {                                         // the shadow map follows the craft, in steps so its edges do not crawl
   const q = 0.5, t = lights.sun.target.position; t.set(Math.round(x / q) * q, Math.round(y / q) * q, Math.round(z / q) * q); lights.sun.position.copy(t).addScaledVector(city.toSun, fx.quality === 'ultra' ? 100 : 70);
 }
+/* The city's reflection probe, drawn one cube face a frame after the call (six frames, then the PMREM in a seventh): the whole city drawn
+   six times in one task froze the start (2.2 s) and the first change of sky (1.9 s). Until it is done the previous probe stays. 128 px
+   (512 in « Ultra »). */
+let cityEnvJob = null;
 function captureCityEnv(at) {
-  const rt = new THREE.WebGLCubeRenderTarget(fx.quality === 'ultra' ? 512 : 256, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
+  if (cityEnvJob) { cityEnvJob.rt.dispose(); cityEnvJob = null; }
+  const rt = new THREE.WebGLCubeRenderTarget(fx.quality === 'ultra' ? 512 : 128, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
   if (at) cam.position.copy(at); else { cam.position.copy(world.spawn.pos); cam.position.y += 3; }
-  const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible); hide.forEach((o) => { o.visible = false; });
-  scene.environment = null; cam.update(renderer, scene);
-  const env = pmrem.fromCubemap(rt.texture); rt.dispose(); if (city.env) city.env.dispose(); city.env = env;
-  scene.environment = env.texture; scene.environmentIntensity = 0.55; hide.forEach((o, i) => { o.visible = was[i]; });
+  cam.updateMatrixWorld(); const J = cityEnvJob = { rt, cam, face: 0, key: city.key };
+  const step = () => {
+    if (cityEnvJob !== J) return;
+    if (!city.built || !world.city || city.key !== J.key) { rt.dispose(); cityEnvJob = null; return; }
+    if (J.face < 6) {
+      if (cam.coordinateSystem !== renderer.coordinateSystem) { cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); }
+      const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible), envWas = scene.environment; hide.forEach((o) => { o.visible = false; });
+      const cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled, gm = rt.texture.generateMipmaps;
+      renderer.xr.enabled = false; rt.texture.generateMipmaps = J.face === 5 ? gm : false; scene.environment = null;
+      renderer.setRenderTarget(rt, J.face, 0); renderer.render(scene, cam.children[J.face]);
+      rt.texture.generateMipmaps = gm; renderer.setRenderTarget(cur, cf, cm); renderer.xr.enabled = xr; scene.environment = envWas; hide.forEach((o, i) => { o.visible = was[i]; });
+      J.face++; requestAnimationFrame(step); return;
+    }
+    rt.texture.needsPMREMUpdate = true;
+    const env = pmrem.fromCubemap(rt.texture); rt.dispose(); if (city.env) city.env.dispose(); city.env = env; cityEnvJob = null;
+    scene.environment = env.texture;
+  };
+  requestAnimationFrame(step);
 }
 /* `first`: the district of the level to open on when it is not the first one (the start asked for lies there): only its pack is fetched,
    the first district follows like any neighbour, when the craft comes near it or the level's own start or course is wanted */
@@ -5766,7 +5853,7 @@ function updateDelivery(h) {
 /* the bag is handed over (thrown from `far` metres if it came through the air): the fare falls, and the next order with it */
 function livDeliver(far) {
   const o = liv.order, f = livFare(o, liv.t, liv.dmg), bonus = far ? clamp(far * 0.035, 0.5, 4.5) * livMult() : 0, total = f.total + bonus, z = o.to.zone, S = city.col.S;
-  liv.earned += total; liv.n++; quartierAdd('eur', total); liv.streak = f.late <= 1.6 && liv.dmg < 3 ? liv.streak + 1 : 0; livPackage(false);
+  liv.earned += total; liv.n++; quartierAdd('eur', total); succ('livraison'); liv.streak = f.late <= 1.6 && liv.dmg < 3 ? liv.streak + 1 : 0; livPackage(false);
   if (far) {                                                                       // through the column: the full show
     if (liv.zone) { if (liv.ghost) { disposeTree(liv.ghost); scene.remove(liv.ghost); } liv.ghost = liv.zone; liv.zone = null; liv.ghostT = 1; liv.ghost.userData.sign.visible = false; liv.ghost.userData.fill.scale.setScalar(1); }      // the column stays a moment and flares
     const c = new V3(z.x, z.y + 0.5, z.z), isRec = far > liv.longest + 0.5; liv.longest = Math.max(liv.longest, far);
@@ -6059,19 +6146,26 @@ function districtWalls() {
   addCollider(X0 - 4, -50, Z0 - 4, X1 + 4, top + 50, Z0 + m, true); addCollider(X0 - 4, -50, Z1 - m, X1 + 4, top + 50, Z1 + 4, true);
   addCollider(X0 - 4, -50, Z0, X0 + m, top + 50, Z1, true); addCollider(X1 - m, -50, Z0, X1 + 4, top + 50, Z1, true); addCollider(X0 - 4, top, Z0 - 4, X1 + 4, top + 4, Z1 + 4, true);
   for (let i = 0; i + 1 < xs.length; i++) for (let k = 0; k + 1 < zs.length; k++) if (!free((xs[i] + xs[i + 1]) / 2, (zs[k] + zs[k + 1]) / 2)) addCollider(xs[i] - m, -50, zs[k] - m, xs[i + 1] + m, top + 50, zs[k + 1] + m, true);
+  for (const c of world.colliders) c.edge = true;                        // the edge of what is built: the AI rivals fly on past it (41-ia.js)
 }
 /* the far relief of the active district is left out over its own square and over the square of every neighbour on show */
 function districtFar() {
-  const F = city.far; if (!F) return; const { mesh, m, cc, hg } = F, pos = mesh.geometry.attributes.position.array, idx = [], o = city.off, B = F.box || [0, 0, m, m];
+  const F = city.far; if (!F) return; const { mesh, m, cc, hg } = F, geo = mesh.geometry, pos = geo.attributes.position.array, o = city.off, B = F.box || [0, 0, m, m];
+  if (!F.ix) {                                     // once: normals over every cell (cells left out when the relief was built have none: unlit, they would poison the bloom), then one index buffer kept and rewritten
+    const all = new Uint32Array((m - 1) * (m - 1) * 6); let k = 0;
+    for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const a = r * m + c; all[k++] = a; all[k++] = a + m; all[k++] = a + 1; all[k++] = a + 1; all[k++] = a + m; all[k++] = a + m + 1; }
+    const old = geo.index; geo.setIndex(new THREE.BufferAttribute(all, 1)); geo.computeVertexNormals(); geo.setIndex(old); F.ix = new THREE.BufferAttribute(new Uint32Array(all.length), 1); F.ix.setUsage(THREE.DynamicDrawUsage);
+  }
+  const idx = F.ix.array; let n = 0;
   // what a district draws itself: its whole square for a level's first district (its margins carry the context photo), its rectangles of real data for the others
   const drawn = (H, ox, oz) => { const g = H.half / H.S; return (H.district ? [H.box, ...(H.boxes || [])].filter(Boolean) : [[-g, -g, g, g]]).map((b) => [b[0] + ox, b[1] + oz, b[2] + ox, b[3] + oz]); };
   const holes = dist.list ? dist.list.flatMap((d, i) => i !== dist.cur && d.state ? drawn(d.state.data.head, d.off[0] - o.x, d.off[1] - o.z) : []) : [], own = city.data.head.district ? drawn(city.data.head, 0, 0) : null;
   for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) {
     const a = r * m + c, x0 = pos[a * 3], z0 = pos[a * 3 + 2], xm = x0 + cc / 2, zm = z0 + cc / 2, inR = (h) => xm > h[0] && xm < h[2] && zm > h[1] && zm < h[3];
     if ((own ? own.some(inR) : Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0), Math.abs(z0 + cc)) <= hg) || holes.some(inR) || c < B[0] || r < B[1] || c + 1 >= B[2] || r + 1 >= B[3]) continue;      // nor where it has no photograph (farSea)
-    idx.push(a, a + m, a + 1, a + 1, a + m, a + m + 1);
+    idx[n++] = a; idx[n++] = a + m; idx[n++] = a + 1; idx[n++] = a + 1; idx[n++] = a + m; idx[n++] = a + m + 1;
   }
-  mesh.geometry.setIndex(idx); mesh.geometry.computeVertexNormals();        // cells that were left out when the relief was built have no normals yet: unlit, they would poison the bloom
+  F.ix.clearUpdateRanges(); F.ix.addUpdateRange(0, n); F.ix.needsUpdate = true; if (geo.index !== F.ix) geo.setIndex(F.ix); geo.setDrawRange(0, n);
 }
 function districtAmb(P) { if (dist.list) for (const d of dist.list) if (d.state) for (const n of d.state.night) n.mat[n.key] = lerp(n.day, n.night, P.night); }
 function districtsEnter(which, first = 0) {
@@ -6102,27 +6196,65 @@ function districtAdopt(d) {
 function districtsLeave() {
   const L = dist.list; if (!L) return;
   if (dist.cur !== 0 && L[0].state) districtSwap(0, true);                 // the level is left from its first district, the one a later visit starts in
+  districtJobCancel();
   for (const d of L) districtDrop(d);
   dist.list = null;
 }
 function districtDrop(d) {
-  if (!d.state) return; const g = d.state.group, shared = new Set([...Object.values(city.mat || {}), d.state.skyMat]);
-  g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((mt) => { if (!shared.has(mt)) { for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap']) if (mt[k] && mt[k].userData && mt[k].userData.own) mt[k].dispose(); mt.dispose(); } }); });
-  scene.remove(g); d.state = null; d.told = false;
+  if (!d.state) return; const g = d.state.group, D = d.state.data;
+  cityGroupFree(g, [...Object.values(city.mat || {}), d.state.skyMat]); scene.remove(g);
+  d.state = null; d.told = false;
+  if (D && D !== city.data) { cityPackFree(D); d.data = null; }           // its pictures left main memory with the upload: the pack is fetched again on the way back
 }
-/* the neighbour is built as if it were the city, then set aside: the city of the moment is put back as it was */
-function districtBuild(i) {
-  const d = dist.list[i], keep = cityState(), t0 = performance.now();
+/* the neighbour is built as if it were the city, then set aside: the city of the moment is put back as it was. It is built a slice a frame
+   (buildCityGen, DIST_BUDGET ms), the city of the moment put aside around each slice: building a neighbour in one go froze the game
+   0.3 to 2.2 s, six times a flight. districtBuild does it at once (a jump, districtGoto). */
+const DIST_BUDGET = 6;
+function districtJobStart(i) {
+  const d = dist.list[i], keep = cityState();
   city.group = new THREE.Group(); city.built = false; for (const k of ['col', 'kiosque', 'mirror', 'cars', 'carGrid', 'photoMesh', 'far', 'sea', 'sky']) city[k] = null; city.data = d.data; city.off.set(d.off[0], 0, d.off[1]);
-  try { buildCity(d.data); } catch (e) { console.error(e); d.failed = true; citySet(keep); return; }
-  city.group.position.copy(city.off); scene.add(city.group); applyAmbiance(false);
+  const J = { i, d, t0: performance.now(), ms: 0, gen: buildCityGen(d.data), st: cityState() }; citySet(keep);
+  return (dist.job = J);
+}
+function districtJobCancel() {
+  const J = dist.job; if (!J) return; dist.job = null;
+  try { J.gen.return(); } catch { /* already over */ }
+  if (J.st.group) cityGroupFree(J.st.group, [...Object.values(city.mat || {}), J.st.skyMat]);
+}
+function districtJobStep(budget) {
+  const J = dist.job; if (!J) return; const d = J.d, keep = cityState(), t = performance.now(); let done = false;
+  citySet(J.st);
+  try { do { if (J.gen.next().done) { done = true; break; } } while (performance.now() - t < budget); }
+  catch (e) { console.error(e); d.failed = true; J.st = cityState(); citySet(keep); districtJobCancel(); return; }
+  J.ms += performance.now() - t;
+  if (!done) { J.st = cityState(); citySet(keep); return; }
+  dist.job = null;
+  city.group.position.copy(city.off); applyAmbiance(false);
   d.state = cityState(); districtGhost(d.state, true); world.bounds.max.y = Math.max(world.bounds.max.y, cityTop(d.data)); world.bounds.min.y = Math.min(world.bounds.min.y, d.state.col.gmin - 0.5);      // a neighbour with a higher hill raises the ceiling
-  citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (i === 0) districtAdopt(d);
-  if (!IS_SOFTWARE_GL && d.state && d.state.group) { try { renderer.compile(d.state.group, camera); } catch { /* ignore */ } }
-  dist.built = { id: d.id, ms: Math.round(performance.now() - t0) };
+  citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (J.i === 0) districtAdopt(d);
+  districtStage(d);
+  dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0) };
+}
+function districtBuild(i) {
+  if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } districtJobStep(Infinity); }
+  districtJobStart(i); districtJobStep(Infinity);
+}
+/* A neighbour just built is not put in the scene at once: its shaders are compiled in the background (compileAsync), then its textures are
+   sent to the card one a frame (initTexture), and only then is its group added. Each of those took 0.1 to 0.5 s in the frame that first
+   saw it. A swap to a neighbour not yet shown shows it at once (the old way); a jump (districtGoto) waits for it. */
+function districtStage(d) {
+  const st = d.state; if (!st) return; const g = st.group; st.shown = false;
+  st.show = () => { if (d.state !== st || st.shown) return; st.shown = true; scene.add(g); };
+  if (IS_SOFTWARE_GL) { st.show(); st.ready = Promise.resolve(); return; }
+  const tex = new Set(); g.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k in m) { const v = m[k]; if (v && v.isTexture && v.image) tex.add(v); } });
+  const list = [...tex];
+  st.ready = (renderer.compileAsync ? renderer.compileAsync(g, camera, scene) : Promise.resolve()).catch(() => { /* compiled on first sight then */ }).then(() => new Promise((res) => {
+    const step = () => { if (d.state !== st || st.shown) return res(); const t = list.shift(); if (!t) { st.show(); return res(); } try { renderer.initTexture(t); } catch { /* sent on first sight */ } requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }));
 }
 function districtSwap(j, quiet) {
-  const L = dist.list, A = L[dist.cur], B = L[j]; A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
+  const L = dist.list, A = L[dist.cur], B = L[j]; if (B.state && B.state.show) B.state.show(); A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
   citySet(B.state); districtGhost(B.state, false); B.data = B.state.data; B.state = null; dist.cur = j; applyAmbiance(false); districtFar();
   if (!quiet) toast(B.name);
 }
@@ -6134,7 +6266,10 @@ async function districtGoto(j) {
     if (!d.data) { d.loading = true; d.failed = false; try { d.data = await loadCityData(d.id, false); } finally { d.loading = false; } }
     if (dist.list !== L) return;                                           // the level was left meanwhile
     if (!d.state && j !== dist.cur) { d.failed = false; d.told = true; districtBuild(j); }
+    else if (dist.job && dist.job.i === j) districtJobStep(Infinity);
     if (!d.state) { if (j === dist.cur) return; throw new Error('quartier ' + d.name + ' indisponible'); }
+    if (d.state.ready) { await d.state.ready; if (dist.list !== L || !d.state) return; }
+    fx.fade = 0;                                                           // a jump: the picture comes back from black
   }
   if (j !== dist.cur) districtSwap(j, true);
 }
@@ -6158,6 +6293,7 @@ function districtUpdate(dt) {
   const L = dist.list; if (!L || !world.city || world.monde || !city.col) return;
   const p = drone.pos, S = city.col.S, inside = (i, pad) => (i === dist.cur || L[i].state) && districtRects(L[i], i).some((r) => p.x > r[0] + pad && p.x < r[2] - pad && p.z > r[1] + pad && p.z < r[3] - pad);
   if (!inside(dist.cur, -0.25)) { const j = L.findIndex((d, i) => i !== dist.cur && inside(i, 0)); if (j >= 0) districtSwap(j); }
+  if (dist.job) { districtJobStep(DIST_BUDGET); return; }                // a neighbour being built: its next slice
   if ((dist.t -= dt) > 0) return; dist.t = 0.35;
   // Never freeze mid-race by downloading/building neighbouring districts when the entire course lies inside the active district
   if (raceContainedInCurrentDistrict()) return;
@@ -6177,7 +6313,7 @@ function districtUpdate(dt) {
     if (gap > nearM) continue;
     if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } continue; }
     if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.08; break; }
-    if (!builtOne) { districtBuild(i); builtOne = true; dist.t = 0.5; break; }
+    if (!builtOne) { districtJobStart(i); builtOne = true; dist.t = 0.5; break; }
   }
 }
 
@@ -7150,13 +7286,14 @@ function updateBus(dt) {
   const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, hl = BUS.L / 2 - 0.4; let bi = 0;
   for (const P of T.lines) for (const c of P.cars) {
     if (moving) { if (c.wait > 0) { c.wait -= step; if (c.wait <= 0 && c.away) { c.away = false; c.s = hl + 1; c.v = BUS.vmax * 0.6; c.next = 0; } }
-      else { const end = c.next >= P.stops.length, tgt = end ? P.len - hl - 1 : P.stops[c.next], d = tgt - c.s, k = Math.min(P.n - 1, Math.round(c.s / TRAM.step)), want = end ? P.v[k] : Math.min(P.v[k], Math.sqrt(2 * BUS.brk * 0.85 * Math.max(0, d - 0.25)));
-        c.v += clamp(want - c.v, -BUS.brk * 1.4 * step, BUS.acc * step); c.s += c.v * step;
+      else { const end = c.next >= P.stops.length, tgt = end ? P.len - hl - 1 : P.stops[c.next], d = tgt - c.s, k = Math.min(P.n - 1, Math.round(c.s / TRAM.step)); let want = end ? P.v[k] : Math.min(P.v[k], Math.sqrt(2 * BUS.brk * 0.85 * Math.max(0, d - 0.25)));
+        let ahead = 1e9; if (c.hx !== undefined) { ahead = traficAhead(c.px, c.pz, c.hx, c.hz, BUS.W / 2, 32) - BUS.L / 2; if (ahead < 30) want = Math.min(want, Math.sqrt(2 * BUS.brk * Math.max(0, ahead - 2.5))); }      // a car of the traffic in its way (31-trafic.js)
+        c.v += clamp(want - c.v, -BUS.brk * 1.4 * step, BUS.acc * step); if (ahead < 1.5) c.v = 0; c.s += c.v * step;
         if (end ? d < 1 : (d < 0.6 && c.v < 0.5)) { if (end) { c.away = true; c.wait = P.gap; c.v = 0; } else { c.v = 0; c.s = tgt; c.wait = BUS.dwell; c.next++; } } } }
     if (c.away || !tramAt(P, c.s + hl, _ta2) || !tramAt(P, c.s - hl, _tb2)) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
     const dx = _ta2.x - _tb2.x, dy = _ta2.y - _tb2.y, dz = _ta2.z - _tb2.z, l = Math.hypot(dx, dz) || 1; _trp.set((_ta2.x + _tb2.x) / 2 - dz / l * BUS.side * u, (_ta2.y + _tb2.y) / 2 + 0.03 * u, (_ta2.z + _tb2.z) / 2 + dx / l * BUS.side * u);
     if (cam.distanceTo(_trp) > 1300 * u) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
-    _trq.setFromEuler(_tre.set(0, Math.atan2(-dz, dx), Math.atan2(dy, l), 'YZX')); _trm.compose(_trp, _trq, _trs); T.mesh.setMatrixAt(c.ix, _trm);
+    _trq.setFromEuler(_tre.set(0, Math.atan2(-dz, dx), Math.atan2(dy, l), 'YZX')); _trm.compose(_trp, _trq, _trs); T.mesh.setMatrixAt(c.ix, _trm); c.px = _trp.x; c.pz = _trp.z; c.hx = dx / l; c.hz = dz / l;
     if (bi < 10 && drone.pos.distanceTo(_trp) < 55 * u) { let b = T.boxes[bi]; if (!b) { b = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(b); } bi++; setObb(b, _trp.x, _trp.z, _trp.y + 0.15 * u, _trp.y + (0.28 + BUS.H) * u, BUS.L * 0.49 * u, BUS.W * 0.49 * u, dx / l, dz / l); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
@@ -7165,24 +7302,108 @@ function updateBus(dt) {
 
 /* === 31-trafic.js === */
 /* ------------------------------------------------------------------ cars in traffic
-   Most of the cars that used to sit along the kerbs of Marseille global now drive. A pool of cars lives on the street network of the
-   active district, round the camera: each follows its street on the right, slows for the junction at its end, takes one of the streets
-   that meet there (it only turns back in a dead end), and is moved somewhere else out of sight once the camera has left it far behind.
-   The network is the district's own (BD TOPO sections end at junctions, so their ends are the nodes); it carries no one-way data, so
-   every street runs both ways here. Same body, glasshouse and wheels as the parked cars, until real models replace both. */
-const TRAFIC = { n: LITE ? 40 : 150, near: 520, far: 720, lane: 1.5 };
-const trafic = { key: '', col: null, g: null, body: null, cabin: null, wheel: null, roads: [], nodes: null, cars: [], boxes: [] };
-const _fm = new THREE.Matrix4(), _fq = new THREE.Quaternion(), _fe = new THREE.Euler(), _fp = new V3(), _fs = new V3(1, 1, 1), _fc = new THREE.Color(), _tOpt = [];
-function traficNet() {                                                       // the streets of the active district as a graph (scene units, district axes)
-  const T = trafic, S = city.col.S, snap = 3 / S, key = (p) => Math.round(p[0] / snap) + ':' + Math.round(p[1] / snap); T.roads = []; T.nodes = new Map();
-  for (const r of city.data.head.roads || []) { if (!(r.w >= 5.5) || r.pts.length < 2) continue; const cum = [0]; for (let k = 1; k < r.pts.length; k++) cum.push(cum[k - 1] + Math.hypot(r.pts[k][0] - r.pts[k - 1][0], r.pts[k][1] - r.pts[k - 1][1]));
-    const len = cum[cum.length - 1]; if (len < 8 / S) continue; const R = { p: r.pts, cum, len, w: r.w, a: key(r.pts[0]), b: key(r.pts[r.pts.length - 1]), mid: r.pts[r.pts.length >> 1] }, i = T.roads.push(R) - 1;
-    for (const [k, end] of [[R.a, 0], [R.b, 1]]) { let l = T.nodes.get(k); if (!l) T.nodes.set(k, l = []); l.push(i, end); } }
+   Most of the cars that used to sit along the kerbs of Marseille global drive. Since 3 December 2026 they drive on the streets open to
+   cars as OpenStreetMap has them (levels/global/trafic.json, built by tools/pipeline/trafic/mktrafic.py with the ground layers of the
+   packs: the asphalt the player sees): never on a pedestrian street, a footway or a square; one-way streets one way; on the right, a
+   lane each (the lanes OSM gives, as many as the asphalt holds); at the speed of the street (its maxspeed, else by class).
+   - The network is the largest part of the city's car streets in which every car can always drive on: no dead end without a way out.
+     A car chooses its next street when it enters one (no U-turn but in a dead end, rarely into one), and keeps to the lane of its turn.
+   - Following: the intelligent driver model (IDM: a safe gap of 2.2 m plus 1.2 s, smooth braking) behind the car ahead in its lane, on
+     its street or the next one, behind a bus or a tram in its way, before a crossing a walker is on, before a junction it may not enter.
+   - Junctions (three streets or more): one approach at a time is let in (the cars of one approach follow each other through; with
+     traffic lights, two opposite approaches without a left turn); the bigger street first: a car of a smaller one, or with a stop or give
+     way sign, stops, then goes when nothing comes on a bigger one; traffic lights (OSM's, at 844 junctions) give green to one axis for
+     24 s, then 4 s to clear; an approach kept waiting 7 s is let in next. A car goes in only if the street it takes has room for it.
+     Through the junction the car follows a curve from its lane to the next one (no jump at a corner).
+   - Cars are put on the streets round the camera (out of its view, or 340 m away or more) and taken off far behind it (720 m).
+   The network is drawn on the districts that are built, each car on the ground of its own district. Same instanced meshes as before:
+   the four real models (37-voitures.js), or the boxes until they come. */
+const TRAFIC = { url: 'levels/global/trafic.json', n: LITE ? 40 : 150, near: 520, far: 720, hide: 340, L: 4.2, W: 1.75, A: 1.6, B: 2.6, s0: 2.2, Th: 1.2, green: 24, clear: 4, starve: 7 };
+const trafic = { key: '', data: null, loading: null, failed: false, net: null, netS: 0, col: null, g: null, body: null, cabin: null, wheel: null, mod: null, cars: [], boxes: [], roads: [], obs: new Float32Array(6 * 96), nobs: 0, t: 0, fr: new THREE.Frustum(), grid: new Map() };
+const _fm = new THREE.Matrix4(), _fq = new THREE.Quaternion(), _fe = new THREE.Euler(), _fp = new V3(), _fs = new V3(1, 1, 1), _fc = new THREE.Color(), _tOpt = [], _tW = [], _tfA = { x: 0, z: 0, tx: 0, tz: 0 }, _tfB = { x: 0, z: 0, tx: 0, tz: 0 }, _tfC = { x: 0, z: 0, tx: 0, tz: 0 }, _tPM = new THREE.Matrix4(), _tSph = new THREE.Sphere(new V3(), 1);
+function traficLoad() {                                                       // the network, fetched once (the city builder waits for it: parked cars keep off what is not a car street)
+  const T = trafic; if (!T.loading) T.loading = fetch(TRAFIC.url).then((r) => { if (!r.ok) throw new Error(TRAFIC.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; });
+  return T.loading;
 }
-function traficPlace(c, first) {                                             // put a car on a street round the camera: anywhere at first, later only out of the foreground
-  const T = trafic, S = city.col.S, o = city.off, cx = camera.position.x - o.x, cz = camera.position.z - o.z, lo = first ? 0 : 300 / S, hi = TRAFIC.near / S;
-  for (let t = 0; t < 16; t++) { const i = (Math.random() * T.roads.length) | 0, R = T.roads[i], d = Math.hypot(R.mid[0] - cx, R.mid[1] - cz); if (d < lo || d > hi) continue;
-    c.r = i; c.dir = Math.random() < 0.5 ? 1 : -1; c.s = Math.random() * R.len; c.v = 0; c.yaw = null; c.on = true; return; }
+function traficDi(x, z) {                                                     // the district of Marseille global under a point of the level (game units), or -1
+  const L = DISTRICTS.global; for (let i = 0; i < L.length; i++) { const d = L[i]; for (const b of [d.box, ...(d.boxes || [])]) if (x > b[0] && x < b[2] && z > b[1] && z < b[3]) return i; } return -1;
+}
+function traficGround(di) { if (di < 0) return null; const c = tramCol(di); return c; }
+/* the car network in game units (positions) and metres (lengths, widths, speeds); directed edge d = 2 * edge + (against the drawing) */
+function traficNetBuild(j, S) {
+  const u = 1 / S, k = u / 10, CN = j.car.n, CE = j.car.e, nn = CN.length, ne = CE.length, nd = ne * 2;
+  const nodes = CN.map((n) => ({ x: n[0] * k, z: n[1] * k, r: n[2] / 10, sig: n[3], inn: [], out: [], deg: 0, occ: 0, from: -1, grp: -1, nl: 0, starve: -1, ph: Math.random() * 56, maxRank: 0, a0: NaN }));
+  const E = CE.map((e) => { const p = e[8], m = p.length >> 1, pts = new Float32Array(p.length), cum = new Float32Array(m), nrm = new Float32Array(p.length); for (let i = 0; i < p.length; i++) pts[i] = p[i] * k;
+    for (let i = 1; i < m; i++) cum[i] = cum[i - 1] + Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]) * S;
+    for (let i = 0; i < m; i++) { let nx = 0, nz = 0; for (const q of [i - 1, i]) { if (q < 0 || q >= m - 1) continue; const dx = pts[q * 2 + 2] - pts[q * 2], dz = pts[q * 2 + 3] - pts[q * 2 + 1], l = Math.hypot(dx, dz) || 1e-9; nx += -dz / l; nz += dx / l; }
+      const l = Math.hypot(nx, nz) || 1e-9; nx /= l; nz /= l; let cs = 1; if (i > 0 && i < m - 1) { const dx = pts[i * 2 + 2] - pts[i * 2], dz = pts[i * 2 + 3] - pts[i * 2 + 1], ll = Math.hypot(dx, dz) || 1e-9; cs = Math.max(0.5, Math.abs((-dz / ll) * nx + (dx / ll) * nz)); }
+      nrm[i * 2] = nx / cs * u; nrm[i * 2 + 1] = nz / cs * u; }
+    const mi = m >> 1; return { a: e[0], b: e[1], dir: e[2], rank: e[3], vmax: e[4] / 10, hw: e[5] / 10, lf: Math.max(1, e[6]), lb: Math.max(1, e[7]), pts, cum, nrm, len: cum[m - 1], cross: Float32Array.from(e[9], (v) => v / 10), stop: e[10] || 0,
+      xs: [], xo: null, mx: pts[mi * 2], mz: pts[mi * 2 + 1], di: traficDi(pts[mi * 2], pts[mi * 2 + 1]) }; });
+  const dOk = new Uint8Array(nd), dFrom = new Int32Array(nd), dTo = new Int32Array(nd), dLen = new Float32Array(nd), dRank = new Uint8Array(nd), dLanes = new Uint8Array(nd), rS = new Float32Array(nd), rE = new Float32Array(nd), dGrp = new Int8Array(nd), dStop = new Uint8Array(nd), dDead = new Uint8Array(nd);
+  const sx = new Float32Array(nd), sz = new Float32Array(nd), ex = new Float32Array(nd), ez = new Float32Array(nd);                // travel direction at the start and at the end of a directed edge
+  E.forEach((e, i) => { const m = e.pts.length >> 1, P = e.pts; nodes[e.a].deg++; nodes[e.b].deg++;
+    for (const rev of [0, 1]) { const d = i * 2 + rev; dOk[d] = rev ? (e.dir & 2 ? 1 : 0) : (e.dir & 1 ? 1 : 0); dFrom[d] = rev ? e.b : e.a; dTo[d] = rev ? e.a : e.b; dLen[d] = e.len; dRank[d] = e.rank; dLanes[d] = rev ? e.lb : e.lf; dStop[d] = rev ? (e.stop & 2 ? 1 : 0) : (e.stop & 1 ? 1 : 0);
+      const f0 = rev ? m - 1 : 0, f1 = rev ? m - 2 : 1, l0 = rev ? 1 : m - 2, l1 = rev ? 0 : m - 1; let dx = P[f1 * 2] - P[f0 * 2], dz = P[f1 * 2 + 1] - P[f0 * 2 + 1], l = Math.hypot(dx, dz) || 1e-9; sx[d] = dx / l; sz[d] = dz / l;
+      dx = P[l1 * 2] - P[l0 * 2]; dz = P[l1 * 2 + 1] - P[l0 * 2 + 1]; l = Math.hypot(dx, dz) || 1e-9; ex[d] = dx / l; ez[d] = dz / l;
+      if (dOk[d]) { nodes[dFrom[d]].out.push(d); nodes[dTo[d]].inn.push(d); } } });
+  for (let d = 0; d < nd; d++) { const A = nodes[dFrom[d]], B = nodes[dTo[d]], L = dLen[d]; rS[d] = Math.min(A.deg >= 3 ? A.r : 0.01, L * 0.42); rE[d] = Math.min(B.deg >= 3 ? B.r : 0.01, L * 0.42); }
+  /* junctions joined by a link too short for a car between their boxes are one junction: one approach at a time through all of them */
+  const jr = new Int32Array(nn), jf = (i) => { while (jr[i] !== i) i = jr[i] = jr[jr[i]]; return i; }; for (let i = 0; i < nn; i++) { jr[i] = i; nodes[i].cs = 1; }
+  E.forEach((e) => { const A = nodes[e.a], B = nodes[e.b]; if (e.a === e.b || A.deg < 3 || B.deg < 3 || e.len >= A.r + B.r + TRAFIC.L + 2) return; const ra = jf(e.a), rb = jf(e.b); if (ra === rb || nodes[ra].cs + nodes[rb].cs > 4) return; jr[rb] = ra; nodes[ra].cs += nodes[rb].cs; });
+  for (let i = 0; i < nn; i++) { jr[i] = jf(i); if (nodes[i].sig) nodes[jr[i]].sig = 1; }
+  for (const n of nodes) n.cin = [];
+  for (let d = 0; d < nd; d++) if (dOk[d] && jr[dFrom[d]] !== jr[dTo[d]]) nodes[jr[dTo[d]]].cin.push(d);
+  const inner = (d) => jr[dFrom[d]] === jr[dTo[d]] && nodes[jr[dTo[d]]].cs > 1;
+  for (const n of nodes) { for (const d of n.cin) { n.maxRank = Math.max(n.maxRank, dRank[d]); const a = Math.atan2(ez[d], ex[d]); if (n.a0 !== n.a0) n.a0 = a; let q = Math.abs(a - n.a0) % Math.PI; q = Math.min(q, Math.PI - q); dGrp[d] = q < Math.PI / 4 ? 0 : 1; } }
+  for (let d = 0; d < nd; d++) if (dOk[d]) { const B = nodes[dTo[d]]; dDead[d] = B.out.every((o) => o === (d ^ 1)) ? 1 : 0; }
+  const occ = new Array(nd); for (let d = 0; d < nd; d++) occ[d] = [];
+  const seg = new Map();                                                        // 10 m cells: the edges near a point (parked cars)
+  E.forEach((e, i) => { const P = e.pts, c = 10 * u; for (let q = 0; q + 3 < P.length; q += 2) { const x0 = Math.floor(Math.min(P[q], P[q + 2]) / c), x1 = Math.floor(Math.max(P[q], P[q + 2]) / c), z0 = Math.floor(Math.min(P[q + 1], P[q + 3]) / c), z1 = Math.floor(Math.max(P[q + 1], P[q + 3]) / c);
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const key = x * 65536 + z, L = seg.get(key); if (L) { if (L[L.length - 2] !== i || L[L.length - 1] !== q) L.push(i, q); } else seg.set(key, [i, q]); } } });
+  const mid = new Float32Array(nd * 2); for (let d = 0; d < nd; d++) { mid[d * 2] = E[d >> 1].mx; mid[d * 2 + 1] = E[d >> 1].mz; }
+  const live = []; for (let d = 0; d < nd; d++) if (dOk[d] && E[d >> 1].len > 25 && !inner(d)) live.push(d);
+  const jIn = new Uint8Array(nd); for (let d = 0; d < nd; d++) jIn[d] = inner(d) ? 1 : 0;
+  return { S, u, nodes, jr, jIn, E, nd, dOk, dFrom, dTo, dLen, dRank, dLanes, rS, rE, dGrp, dStop, dDead, sx, sz, ex, ez, occ, seg, mid, live, walk: null };
+}
+function traficNet(S) { const T = trafic; if (!T.data) return null; if (!T.net || T.netS !== S) { T.net = traficNetBuild(T.data, S); T.netS = S; T.roads = T.net.E; } return T.net; }
+/* a point on a directed edge: s metres from its start, lat metres to the right of the way; o gets x, z (game units) and the travel direction */
+function trafAt(N, d, s, lat, o) {
+  const e = N.E[d >> 1], rev = d & 1, L = e.len, c = e.cum, p = e.pts, n = e.nrm; let q = rev ? L - s : s; q = q < 0 ? 0 : q > L ? L : q;
+  let lo = 0, hi = c.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= q) lo = m; else hi = m; }
+  const f = (q - c[lo]) / ((c[hi] - c[lo]) || 1e-6), ax = p[lo * 2], az = p[lo * 2 + 1], bx = p[hi * 2], bz = p[hi * 2 + 1]; let tx = bx - ax, tz = bz - az; const tl = Math.hypot(tx, tz) || 1e-9;
+  const g = rev ? -lat : lat; o.x = ax + (bx - ax) * f + (n[lo * 2] + (n[hi * 2] - n[lo * 2]) * f) * g; o.z = az + (bz - az) * f + (n[lo * 2 + 1] + (n[hi * 2 + 1] - n[lo * 2 + 1]) * f) * g; o.tx = (rev ? -tx : tx) / tl; o.tz = (rev ? -tz : tz) / tl; return o;
+}
+function trafLaneLat(N, d, k) {                                                // lane k (0 the rightmost) of a directed edge: metres right of the way's line
+  const e = N.E[d >> 1], n = N.dLanes[d];
+  if (e.dir === 3) { if (n < 2) return clamp(e.hw * 0.28, 0.95, 1.6); const lw = Math.min(3.2, e.hw / n); return Math.max(0.95, lw * (n - Math.min(k, n - 1) - 0.5)); }
+  const lw = Math.min(3.3, 2 * e.hw / n); return ((n - 1) / 2 - Math.min(k, n - 1)) * lw;
+}
+function trafTurn(N, d, o) { return N.ex[d] * N.sz[o] - N.ez[d] * N.sx[o]; }   // > 0: o turns right after d (x east, z south)
+function trafChoose(N, d, prev) {                                                   // the street taken at the end of d: never back but in a dead end, rarely into one, straight on more often
+  const B = N.nodes[N.dTo[d]], rv = d ^ 1; let tot = 0; _tOpt.length = 0; _tW.length = 0;
+  for (const o of B.out) { if (o === rv) continue; const st = N.ex[d] * N.sx[o] + N.ez[d] * N.sz[o]; let w = (1 + N.dRank[o] * 0.4) * (1.2 + st); if (N.dDead[o]) w *= 0.04; if (prev >= 0 && N.dLen[d] < 40) { const t0 = trafTurn(N, prev, d), t1 = trafTurn(N, d, o); if (t0 * t1 > 0.3) w *= 0.06; }      /* two turns the same way on a short link: a U-turn */ _tOpt.push(o); _tW.push(w); tot += w; }
+  if (!_tOpt.length) return N.dOk[rv] ? rv : -1;
+  let r = Math.random() * tot; for (let i = 0; i < _tOpt.length; i++) { r -= _tW[i]; if (r <= 0) return _tOpt[i]; } return _tOpt[_tOpt.length - 1];
+}
+function trafEnter(N, c, d, s) {                                              // a car onto directed edge d, at s
+  if (c.d >= 0) { const L = N.occ[c.d], i = L.indexOf(c.i); if (i >= 0) { L[i] = L[L.length - 1]; L.pop(); } }
+  c.d = d; c.s = s; N.occ[d].push(c.i); c.next = trafChoose(N, d, c.prev); c.stopT = 0; c.wait = 0; c.ask = false;
+  const n = N.dLanes[d], t = c.next >= 0 && N.dLanes[d] > 1 ? trafTurn(N, d, c.next) : 0, k = n < 2 ? 0 : t > 0.5 ? 0 : t < -0.5 ? n - 1 : (Math.random() * n) | 0; c.latT = trafLaneLat(N, d, k);
+  const st = c.next >= 0 ? N.ex[d] * N.sx[c.next] + N.ez[d] * N.sz[c.next] : -1; c.vt = st > 0.94 ? 99 : clamp(3.5 + 6 * (st + 1) / 2, 3.2, 9);       // the speed of the turn at the end
+  c.di = N.E[d >> 1].di;
+}
+function trafRelease(N, c) { if (c.hold >= 0) { const n = N.nodes[c.hold]; n.occ = Math.max(0, n.occ - 1); if (c.left) n.nl = Math.max(0, n.nl - 1); if (!n.occ) { n.from = -1; n.grp = -1; n.nl = 0; } c.hold = -1; c.left = false; } }
+function trafOff(N, c) { trafRelease(N, c); if (c.d >= 0 && N) { const n = N.nodes[N.jr[N.dTo[c.d]]]; if (n.starve === c.d) n.starve = -1; } if (c.d >= 0 && N) { const L = N.occ[c.d], i = L.indexOf(c.i); if (i >= 0) { L[i] = L[L.length - 1]; L.pop(); } } c.d = -1; c.on = false; c.prev = -1; }
+function trafVisible(x, y, z) { _tSph.center.set(x, y, z); _tSph.radius = 3 / trafic.net.S; return trafic.fr.intersectsSphere(_tSph); }
+function traficPlace(N, c, first) {                                           // a car on a street round the camera: out of its view, or far enough not to be seen appearing
+  const S = N.S, cam = camera.position, lo2 = (first ? 0 : 60 / S) ** 2, hi2 = (TRAFIC.near / S) ** 2, hide2 = (TRAFIC.hide / S) ** 2;
+  for (let t = 0; t < 24; t++) { const d = N.live[(Math.random() * N.live.length) | 0], dx = N.mid[d * 2] - cam.x, dz = N.mid[d * 2 + 1] - cam.z, d2 = dx * dx + dz * dz; if (d2 < lo2 || d2 > hi2) continue;
+    const e = N.E[d >> 1], g = traficGround(e.di); if (!g) continue;
+    const s = N.rS[d] + 3 + Math.random() * Math.max(0, e.len - N.rS[d] - N.rE[d] - 6); let free = true; for (const j of N.occ[d]) if (Math.abs(trafic.cars[j].s - s) < 12) { free = false; break; } if (!free) continue;
+    trafAt(N, d, s, 1.5, _tfA); const y = g[0].groundAt(_tfA.x - g[1].x, _tfA.z - g[1].z) + g[1].y;
+    if (!first && d2 < hide2 && trafVisible(_tfA.x, y, _tfA.z)) continue;
+    c.d = -1; c.prev = -1; c.hold = -1; trafEnter(N, c, d, s); c.lat = c.latT; c.v = Math.min(e.vmax * c.vm, 7) * (0.5 + Math.random() * 0.5); c.yaw = null; c.on = true; c.stuck = 0; return; }
   c.on = false;
 }
 function traficBuild() {
@@ -7191,41 +7412,124 @@ function traficBuild() {
   const wheels = []; for (const fx of [-1.35, 1.35]) for (const sz of [-0.8, 0.8]) wheels.push(new THREE.CylinderGeometry(0.32 * u, 0.32 * u, 0.22 * u, 10).rotateX(Math.PI / 2).translate(fx * u, 0.32 * u, sz * u));
   const VK = voitKit(u, true); T.mod = null;
   T.body = new THREE.InstancedMesh(bodyGeo, new THREE.MeshPhysicalMaterial({ roughness: 0.32, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.15 }), n); T.cabin = new THREE.InstancedMesh(cabinGeo, new THREE.MeshPhysicalMaterial({ color: 0x1a2028, roughness: 0.08, metalness: 0.2, clearcoat: 1 }), n); T.wheel = new THREE.InstancedMesh(mergeGeometries(wheels, false), flat(0x15171a, 0.8), n);
-  T.cars = []; for (let i = 0; i < n; i++) { T.cars.push({ r: 0, dir: 1, s: 0, v: 0, yaw: null, on: false, vm: 0.85 + Math.random() * 0.3 }); T.body.setColorAt(i, _fc.set(CAR_COLORS[(Math.random() * CAR_COLORS.length) | 0])); }
-  for (const m of [T.body, T.cabin, T.wheel]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; T.g.add(m); } T.body.instanceColor.needsUpdate = true;
+  T.cars = []; for (let i = 0; i < n; i++) { T.cars.push({ i, d: -1, s: 0, v: 0, lat: 0, latT: 0, next: -1, prev: -1, hold: -1, left: false, stopT: 0, wait: 0, ask: false, vt: 99, di: -1, yaw: null, on: false, stuck: 0, vm: 0.85 + Math.random() * 0.25, x: 0, z: 0, hx: 1, hz: 0 }); T.body.setColorAt(i, _fc.set(CAR_COLORS[(Math.random() * CAR_COLORS.length) | 0])); }
+  for (const m of [T.body, T.cabin, T.wheel]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; T.g.add(m); for (let i = 0; i < n; i++) m.setMatrixAt(i, _tr0); } T.body.instanceColor.needsUpdate = true;
   if (VK) {                                                                             // real cars: each car of the traffic is one of the four models, in one of the ten paints
-    for (const m of [T.body, T.cabin, T.wheel]) { m.visible = false; for (let i = 0; i < n; i++) m.setMatrixAt(i, _tr0); }
+    for (const m of [T.body, T.cabin, T.wheel]) m.visible = false;
     T.mod = VK.geos.map((geo) => { const im = new THREE.InstancedMesh(geo, VK.mat, n); for (let i = 0; i < n; i++) { im.setMatrixAt(i, _tr0); im.setColorAt(i, _fc.setRGB((Math.random() * voit.n) | 0, 0, 0)); } im.frustumCulled = false; im.castShadow = false; im.receiveShadow = true; T.g.add(im); return im; });
   }
 }
 function traficPut(i, m) { const T = trafic; if (T.mod) T.mod[i % T.mod.length].setMatrixAt(i, m); else { T.body.setMatrixAt(i, m); T.cabin.setMatrixAt(i, m); T.wheel.setMatrixAt(i, m); } }
-function traficLeave() { const T = trafic; if (T.g) { disposeTree(T.g); scene.remove(T.g); } dropColliders(T.boxes); T.g = null; T.col = null; T.cars = []; T.roads = []; }
+function traficLeave() { const T = trafic; if (T.g) { disposeTree(T.g); scene.remove(T.g); } dropColliders(T.boxes); if (T.net) { for (const L of T.net.occ) L.length = 0; for (const n of T.net.nodes) { n.occ = 0; n.from = -1; n.grp = -1; n.nl = 0; n.starve = -1; } } T.g = null; T.cars = []; }
+/* buses and trams on the way: their boxes this frame (from their instanced meshes), x, z, direction, half length, half width (metres) */
+function trafObstacles(S) {
+  const T = trafic, O = T.obs, cam = camera.position, r2 = (TRAFIC.near / S) ** 2; let n = 0;
+  const add = (m, hl, hw) => { if (!m || !m.visible) return; const a = m.instanceMatrix.array; for (let i = 0; i < m.count && n < 96; i++) { const o = i * 16, sx = Math.hypot(a[o], a[o + 2]); if (sx < 1e-6) continue; const x = a[o + 12], z = a[o + 14], dx = x - cam.x, dz = z - cam.z; if (dx * dx + dz * dz > r2) continue;
+    O[n * 6] = x; O[n * 6 + 1] = z; O[n * 6 + 2] = a[o] / sx; O[n * 6 + 3] = a[o + 2] / sx; O[n * 6 + 4] = hl; O[n * 6 + 5] = hw; n++; } };
+  if (bus.mesh && bus.root && bus.root.visible !== false) add(bus.mesh, BUS.L / 2, BUS.W / 2);
+  if (tram.cab) { add(tram.cab, 3.6, TRAM.wid / 2); add(tram.mid, 2.9, TRAM.wid / 2); }
+  T.nobs = n;
+}
+/* free metres ahead of a point along a heading, among the cars of the traffic (buses and trams ask before moving on) */
+function traficAhead(x, z, hx, hz, halfW, range) {
+  const T = trafic, N = T.net; if (!N || !T.cars.length) return 1e9; const S = N.S; let best = 1e9;
+  for (const c of T.cars) { if (!c.on || c.hx * hx + c.hz * hz < 0.3) continue; const dx = (c.x - x) * S, dz = (c.z - z) * S, f = dx * hx + dz * hz; if (f <= 0 || f > range) continue; if (Math.abs(-dx * hz + dz * hx) < halfW + TRAFIC.W / 2 + 0.1 && f - TRAFIC.L / 2 < best) best = f - TRAFIC.L / 2; }
+  return best;
+}
+function trafIdm(v, v0, gap, dv) { const ss = TRAFIC.s0 + Math.max(0, v * TRAFIC.Th + v * dv / 4.08); return TRAFIC.A * (1 - (v / Math.max(0.3, v0)) ** 4 - (ss / Math.max(0.05, gap)) ** 2); }
+function trafPhase(n, t) { const P = TRAFIC.green + TRAFIC.clear, q = (t + n.ph) % (2 * P); return q < TRAFIC.green ? 0 : q < P ? -1 : q < P + TRAFIC.green ? 1 : -1; }
+function trafMayGo(N, c, now) {                                               // may the car enter the junction at the end of its street
+  const d = c.d, n = N.nodes[N.jr[N.dTo[d]]], cars = trafic.cars, left = c.next >= 0 && trafTurn(N, d, c.next) < -0.5;
+  if (n.starve >= 0 && n.starve !== d) return false;
+  if (n.sig) { const g = trafPhase(n, now); if (g !== N.dGrp[d]) return false; if (n.occ > 0 && n.from !== d && (n.cs > 1 || n.grp !== N.dGrp[d] || n.nl > 0 || left)) return false; }
+  else {
+    if (n.occ > 0 && n.from !== d) return false;
+    if (N.dRank[d] < n.maxRank || N.dStop[d]) { if (c.stopT < 0.6) return false;            // a smaller street, a stop, a give way: stop first, then nothing must come on a bigger one
+      for (const o of n.cin) { if (o === d || (N.dRank[o] <= N.dRank[d] && !N.dStop[d])) continue; for (const j of N.occ[o]) { const q = cars[j], rem = N.dLen[o] - q.s; if (rem < 30 && (q.v > 0.5 || rem < N.rE[o] + 9)) return false; } } }
+  }
+  if (c.next >= 0) for (const j of N.occ[c.next]) if (cars[j].s < N.rS[c.next] + TRAFIC.L + 3) return false;      // room for it on the street it takes
+  return true;
+}
+function trafGrant(N, c) { trafRelease(N, c); const n = N.nodes[N.jr[N.dTo[c.d]]]; n.occ++; if (n.from < 0) { n.from = c.d; n.grp = N.dGrp[c.d]; } c.left = c.next >= 0 && trafTurn(N, c.d, c.next) < -0.5; if (c.left) n.nl++; c.hold = N.jr[N.dTo[c.d]]; c.holdD = c.d; if (n.starve === c.d) n.starve = -1; }
+function trafPose(N, c, o) {                                                  // where the car is drawn: on its lane, or on the curve through a junction
+  const d = c.d, L = N.dLen[d], rs = N.rS[d], re = N.rE[d];
+  if (c.s < rs && c.prev >= 0) { const p = c.prev, ra = N.rE[p]; trafAt(N, p, N.dLen[p] - ra, c.lat, _tfA); trafAt(N, d, rs, c.lat, _tfB); return trafCurve(_tfA, _tfB, (ra + c.s) / (ra + rs), o); }
+  if (c.s > L - re && c.next >= 0) { const q = c.next, rb = N.rS[q]; trafAt(N, d, L - re, c.lat, _tfA); trafAt(N, q, rb, c.lat, _tfB); return trafCurve(_tfA, _tfB, (c.s - (L - re)) / (re + rb), o); }
+  return trafAt(N, d, c.s, c.lat, o);
+}
+function trafCurve(A, B, t, o) {                                              // a quadratic curve from A to B, tangent to both directions
+  t = t < 0 ? 0 : t > 1 ? 1 : t; const det = A.tx * B.tz - A.tz * B.tx, dx = B.x - A.x, dz = B.z - A.z; let px = (A.x + B.x) / 2, pz = (A.z + B.z) / 2;
+  if (Math.abs(det) > 0.15) { const al = (dx * B.tz - dz * B.tx) / det, be = (A.tx * dz - A.tz * dx) / det, D = Math.hypot(dx, dz); if (al > 0 && be > 0 && al < 2 * D && be < 2 * D) { px = A.x + A.tx * al; pz = A.z + A.tz * al; } }
+  const a = (1 - t) * (1 - t), b = 2 * t * (1 - t), cc = t * t; o.x = a * A.x + b * px + cc * B.x; o.z = a * A.z + b * pz + cc * B.z;
+  let tx = 2 * (1 - t) * (px - A.x) + 2 * t * (B.x - px), tz = 2 * (1 - t) * (pz - A.z) + 2 * t * (B.z - pz); const l = Math.hypot(tx, tz); if (l < 1e-9) { tx = B.tx; tz = B.tz; } else { tx /= l; tz /= l; } o.tx = tx; o.tz = tz; return o;
+}
 function updateTrafic(dt) {
   vieUpdate(dt); voilesUpdate(dt);                                            // the walkers and the sails (43-vie.js)
   const T = trafic, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
   if (key !== T.key) { T.key = key; traficLeave(); } if (!key) return;
-  if (!T.g) traficBuild();
-  if (T.col !== city.col) { T.col = city.col; traficNet(); for (const c of T.cars) traficPlace(c, true); }                 // another district became the active one: its streets, and the cars start again on them
-  if (!T.roads.length) return;
-  const S = city.col.S, u = 1 / S, o = city.off, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, far2 = (TRAFIC.far * u) * (TRAFIC.far * u); let bi = 0;
-  for (let i = 0; i < T.cars.length; i++) {
-    const c = T.cars[i];
-    if (!c.on) { if (moving && Math.random() < step * 0.5) traficPlace(c, false); if (!c.on) { traficPut(i, _tr0); continue; } }
-    let R = T.roads[c.r];
-    if (moving) { const end = c.dir > 0 ? R.len - c.s : c.s, vmax = (R.w >= 9 ? 10 : 6.8) * c.vm, want = Math.min(vmax, 2.2 + end * S * 0.4); c.v += clamp(want - c.v, -4 * step, 1.8 * step); c.s += c.dir * c.v * u * step;
-      if (c.s <= 0 || c.s >= R.len) { const l = T.nodes.get(c.dir > 0 ? R.b : R.a); _tOpt.length = 0; if (l) for (let k = 0; k < l.length; k += 2) if (l[k] !== c.r) _tOpt.push(k);
-        if (_tOpt.length) { const k = _tOpt[(Math.random() * _tOpt.length) | 0]; c.r = l[k]; R = T.roads[c.r]; c.dir = l[k + 1] ? -1 : 1; c.s = c.dir > 0 ? 0 : R.len; } else { c.dir = -c.dir; c.s = clamp(c.s, 0, R.len); } } }
-    let k = 1; while (k < R.cum.length - 1 && R.cum[k] < c.s) k++; const a = R.p[k - 1], b = R.p[k], sl = R.cum[k] - R.cum[k - 1] || 1e-6, t = clamp((c.s - R.cum[k - 1]) / sl, 0, 1), tx = (b[0] - a[0]) / sl * c.dir, tz = (b[1] - a[1]) / sl * c.dir, ln = (R.w >= 7 ? TRAFIC.lane : 0.75) * u;
-    const lx = a[0] + (b[0] - a[0]) * t - tz * ln, lz = a[1] + (b[1] - a[1]) * t + tx * ln, x = lx + o.x, z = lz + o.z;
-    const cdx = x - cam.x, cdz = z - cam.z;
-    if (cdx * cdx + cdz * cdz > far2) { c.on = false; traficPut(i, _tr0); continue; }
-    const head = Math.atan2(-tz, tx); if (c.yaw === null) c.yaw = head; let dy = head - c.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c.yaw += dy * Math.min(1, step * 5);
-    const y = city.col.groundAt(lx, lz) + o.y; _fm.compose(_fp.set(x, y, z), _fq.setFromEuler(_fe.set(0, c.yaw, 0)), _fs); traficPut(i, _fm);
+  if (!T.data) { if (!T.failed) traficLoad(); return; }
+  const N = traficNet(city.col.S); if (!N) return;
+  if (!T.g) { traficBuild(); T.first = true; }
+  const S = N.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, far2 = (TRAFIC.far * u) ** 2, now = (T.t += moving ? step : 0); let bi = 0;
+  camera.updateMatrixWorld(); _tPM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); T.fr.setFromProjectionMatrix(_tPM);
+  trafObstacles(S); const O = T.obs, cars = T.cars;
+  for (const c of cars) if (!c.on && (T.first || (moving && Math.random() < step * 0.5))) traficPlace(N, c, T.first);
+  T.first = false;
+  if (moving) for (const c of cars) {                                         // starved approaches: the one kept waiting longest goes next
+    if (!c.on || c.d < 0 || !c.ask) continue; const n = N.nodes[N.jr[N.dTo[c.d]]]; if (c.wait > TRAFIC.starve && n.starve < 0) n.starve = c.d; }
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i]; if (!c.on) { traficPut(i, _tr0); continue; }
+    const g = traficGround(c.di); if (!g) { trafOff(N, c); traficPut(i, _tr0); continue; }
+    if (moving) {
+      const d = c.d, e = N.E[d >> 1], L = N.dLen[d], rem = L - c.s, B = N.nodes[N.dTo[d]], J = N.nodes[N.jr[N.dTo[d]]], ctl = B.deg >= 3 && (B.inn.length >= 2 || J.cs > 1) && c.hold !== N.jr[N.dTo[d]];
+      let v0 = e.vmax * c.vm; if (c.vt < v0 && rem > N.rE[d]) v0 = Math.min(v0, Math.sqrt(c.vt * c.vt + 2 * 1.8 * (rem - N.rE[d])));
+      else if (c.vt < v0) v0 = c.vt;
+      if (c.s < N.rS[d] && c.prev >= 0) v0 = Math.min(v0, Math.max(c.vt, 4));
+      let acc = trafIdm(c.v, v0, 1e9, 0), lim = 1e9;
+      for (const j of N.occ[d]) { if (j === i) continue; const q = cars[j]; if (q.s <= c.s || Math.abs(q.lat - c.lat) > 1.9) continue; const gap = q.s - c.s - TRAFIC.L; acc = Math.min(acc, trafIdm(c.v, v0, gap, c.v - q.v)); lim = Math.min(lim, q.s - TRAFIC.L - 0.4); }
+      if (c.next >= 0 && rem < 70) for (const j of N.occ[c.next]) { const q = cars[j], gap = rem + q.s - TRAFIC.L; acc = Math.min(acc, trafIdm(c.v, v0, gap, c.v - q.v)); }
+      if (rem < 30) for (const o of B.out) { if (o === c.next) continue; for (const j of N.occ[o]) { const q = cars[j]; if (q.prev !== d || q.s > N.rS[o] + TRAFIC.L) continue; const gap = rem + q.s - TRAFIC.L; acc = Math.min(acc, trafIdm(c.v, v0, gap, c.v - q.v)); if (gap < 0.5) lim = Math.min(lim, c.s); } }      // the car ahead that has just turned off through the junction
+      if (e.xo && rem > 0) { const rev = d & 1; for (let k = 0; k < e.xs.length; k++) { if (!e.xo[k]) continue; const xs = rev ? L - e.xs[k] : e.xs[k], gap = xs - c.s - TRAFIC.L / 2 - 1.2; if (xs - c.s < -1 || gap > 45) continue; acc = Math.min(acc, trafIdm(c.v, v0, Math.max(0.05, gap), c.v)); if (gap > -1) lim = Math.min(lim, xs - TRAFIC.L / 2 - 1); } }
+      c.ask = false;
+      if (ctl) { const line = L - N.rE[d], gap = line - c.s - TRAFIC.L / 2;
+        if (gap < Math.max(14, c.v * c.v / 3 + 6)) { c.ask = true; if (c.v < 0.8 && gap < 4) c.stopT += step; else c.stopT = 0;
+          if (trafMayGo(N, c, now) || c.wait > 45) trafGrant(N, c); else { c.wait += step; acc = Math.min(acc, trafIdm(c.v, v0, Math.max(0.05, gap), c.v)); lim = Math.min(lim, line - TRAFIC.L / 2); } } }
+      if (T.nobs) { trafPose(N, c, _tfC); const hx = _tfC.tx, hz = _tfC.tz; for (let k = 0; k < T.nobs; k++) { const dx = (O[k * 6] - _tfC.x) * S, dz = (O[k * 6 + 1] - _tfC.z) * S, f = dx * hx + dz * hz; if (f <= 0 || f > 35) continue;
+        const ax = O[k * 6 + 2], az = O[k * 6 + 3]; if (O[k * 6 + 4] > 4 && ax * hx + az * hz < -0.3) continue; const lat = Math.abs(-dx * hz + dz * hx), w = O[k * 6 + 5] * Math.abs(ax * hx + az * hz) + O[k * 6 + 4] * Math.abs(-az * hx + ax * hz), l = O[k * 6 + 4] * Math.abs(ax * hx + az * hz) + O[k * 6 + 5] * Math.abs(-az * hx + ax * hz);
+        if (lat < w + TRAFIC.W / 2 + 0.15) acc = Math.min(acc, trafIdm(c.v, v0, Math.max(0.05, f - l - TRAFIC.L / 2), c.v)); } }
+      acc = clamp(acc, -9, TRAFIC.A); c.v = Math.max(0, c.v + acc * step); let ns = c.s + c.v * step; if (ns > lim) { ns = Math.max(c.s, lim); c.v = Math.min(c.v, 0.5); } c.s = ns;
+      if (c.v < 0.3) c.stuck += step; else c.stuck = 0;
+      if (Math.abs(c.latT - c.lat) > 0.01) { let free = true; for (const j of N.occ[d]) { if (j === i) continue; const q = cars[j]; if (Math.abs(q.s - c.s) < TRAFIC.L + 2 && Math.abs(q.lat - c.latT) < 1.9) { free = false; break; } } if (free) c.lat += clamp(c.latT - c.lat, -0.9 * step, 0.9 * step); }
+      if (c.hold >= 0 && c.d !== c.holdD && !N.jIn[c.d] && c.s > N.rS[c.d] + TRAFIC.L / 2 + 0.5) trafRelease(N, c);
+      if (c.s >= L) {                                                          // onto the next street
+        if (c.next < 0) { trafOff(N, c); traficPut(i, _tr0); continue; }
+        const nx = c.next, over = c.s - L; if (ctl) trafGrant(N, c); c.prev = d; trafEnter(N, c, nx, Math.min(over, N.dLen[nx] - 0.1)); c.lat = clamp(c.lat, -9, 9);
+      }
+    }
+    trafPose(N, c, _tfC); const x = _tfC.x, z = _tfC.z, cdx = x - cam.x, cdz = z - cam.z;
+    if (cdx * cdx + cdz * cdz > far2 || (c.stuck > 60 && cdx * cdx + cdz * cdz > (TRAFIC.hide * u) ** 2)) { trafOff(N, c); traficPut(i, _tr0); continue; }
+    const head = Math.atan2(-_tfC.tz, _tfC.tx); if (c.yaw === null) c.yaw = head; let dy = head - c.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c.yaw += dy * Math.min(1, step * 9);
+    c.x = x; c.z = z; c.hx = Math.cos(c.yaw); c.hz = -Math.sin(c.yaw);
+    const y = g[0].groundAt(x - g[1].x, z - g[1].z) + g[1].y; _fm.compose(_fp.set(x, y, z), _fq.setFromEuler(_fe.set(0, c.yaw, 0)), _fs); traficPut(i, _fm);
     if (bi < 12 && Math.abs(x - drone.pos.x) < 30 * u && Math.abs(z - drone.pos.z) < 30 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++; setObb(bx, x, z, y + 0.05 * u, y + 1.42 * u, 1.98 * u, 0.85 * u, Math.cos(c.yaw), -Math.sin(c.yaw)); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
   for (const m of T.mod || [T.body, T.cabin, T.wheel]) m.instanceMatrix.needsUpdate = true;
 }
+/* parked cars (07-city.js): on the asphalt of a car street only, along its edge, clear of its moving lanes; x, z in game units of the level.
+   The car is moved to 1 m inside the edge of the asphalt the ground shows (the kerb strip); null: no car here (a pedestrian street, a
+   square, a private yard, or no room beside the lanes). */
+function traficPark(x, z, S) {
+  const N = traficNet(S); if (!N) return [x, z]; const u = 1 / S, cell = 10 * u, kx = Math.floor(x / cell), kz = Math.floor(z / cell); let best = null, bd = 1e9, fx = 0, fz = 0, ux = 0, uz = 0;
+  for (let ax = kx - 1; ax <= kx + 1; ax++) for (let az = kz - 1; az <= kz + 1; az++) { const L = N.seg.get(ax * 65536 + az); if (!L) continue;
+    for (let k = 0; k < L.length; k += 2) { const e = N.E[L[k]], q = L[k + 1], P = e.pts, x0 = P[q], z0 = P[q + 1], ex = P[q + 2] - x0, ez = P[q + 3] - z0, l2 = ex * ex + ez * ez || 1e-12, t = clamp(((x - x0) * ex + (z - z0) * ez) / l2, 0, 1), px = x0 + ex * t, pz = z0 + ez * t, dd = Math.hypot(x - px, z - pz) * S;
+      if (dd < bd) { bd = dd; best = e; fx = px; fz = pz; const l = Math.sqrt(l2); ux = ex / l; uz = ez / l; } } }
+  if (!best || bd > best.hw + 0.5) return null;
+  const n = best.dir === 3 ? best.lf : best.lf, outer = best.dir === 3 ? (n < 2 ? clamp(best.hw * 0.28, 0.95, 1.6) : Math.max(0.95, Math.min(3.2, best.hw / n) * (n - 0.5))) : (n - 1) / 2 * Math.min(3.3, 2 * best.hw / n), off = best.hw - 1.0;
+  if (off - TRAFIC.W / 2 < outer + TRAFIC.W / 2 + 0.1) return null;
+  const sd = (-uz * (x - fx) + ux * (z - fz)) >= 0 ? 1 : -1; return [fx - uz * sd * off * u, fz + ux * sd * off * u];
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { traficLoad, traficNet, traficPark, trafAt, trafPose, traficAhead }); });
 
 /* === 32-circuit.js === */
 /* ------------------------------------------------------------------ a circuit of one's own, passed on by a link
@@ -7332,7 +7636,78 @@ const CORNICHE_TOUR = {
     [-276.6, 36.2, -470.6, -3.090, 'Sommet Tour CMA CGM'],
   ],
 };
-const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR];
+/* Three sprints of about a minute (3 December 2026, after an outside review: « short tracks for the time trial »), each in one or two
+   districts, designed and checked with tools/tests/k69.py (every hoop clear, every leg straight in clear air, trees included) and raced by
+   the AI rivals with tools/tests/k65.py at every level without a crash. Medals from the strong rival's time (AI_STRONG_SEC of
+   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45. */
+const SPRINT_BONNE_MERE = {
+  id: 'sprint-bonne-mere',
+  title: 'Sprint · Descente de la Bonne Mère',
+  shortTitle: 'Descente de la Bonne Mère',
+  sprint: true,
+  km: 1.9,
+  spawn: [-140, 372],
+  spawnDistrict: 0,
+  spawnFallbackY: 31.3,
+  aiBestSec: 66,
+  medals: { quad: { or: 64, argent: 77, bronze: 95 } },
+  gates: [
+    [-143.0, 31.5, 358.0, -2.930, 'Parvis de la Bonne Mère'],
+    [-175.0, 23.0, 318.0, -2.467, "Montée de l'Oratoire"],
+    [-255.0, 12.0, 225.0, -2.431, 'Abbaye Saint-Victor'],
+    [-285.0, 3.0, 190.0, -2.433, 'Bassin de Carénage'],
+    [-245.0, 2.5, 119.0, 2.629, 'Quai de Rive-Neuve'],
+    [-192.0, 3.0, 80.0, 2.205, 'Quai du Port · Hôtel de Ville'],
+    [-110.0, 1.0, 96.0, 1.378, 'Quai des Belges'],
+  ],
+};
+const SPRINT_PANIER = {
+  id: 'sprint-panier-major',
+  title: 'Sprint · Slalom du Panier',
+  shortTitle: 'Slalom du Panier',
+  sprint: true,
+  km: 1.5,
+  spawn: [-160, 55],
+  spawnDistrict: 0,
+  spawnFallbackY: -3.4,
+  aiBestSec: 64,
+  medals: { quad: { or: 61, argent: 74, bronze: 92 } },
+  gates: [
+    [-200.0, 3.5, 56.0, -1.546, 'Quai du Port'],
+    [-198.0, 1.5, 38.0, 0.110, 'Place Villeneuve-Bargemon'],
+    [-218.0, 10.0, 22.0, -0.896, 'Montée des Accoules'],
+    [-245.0, 12.0, 5.0, -1.009, 'Les toits du Panier'],
+    [-232.8, 8.0, -17.4, 2.641, 'Place du Refuge'],
+    [-314.0, 4.8, -22.0, -1.627, 'Cathédrale de la Major'],
+    [-338.0, 3.6, 32.0, -0.418, 'Esplanade du J4'],
+    [-344.0, 3.2, 58.0, -0.227, 'Fort Saint-Jean'],
+    [-282.0, 3.4, 77.0, 1.273, 'Passe des Forts'],
+  ],
+};
+const SPRINT_AUFFES = {
+  id: 'sprint-auffes-pharo',
+  title: 'Sprint · Vallon des Auffes → Pharo',
+  shortTitle: 'Auffes → Pharo',
+  sprint: true,
+  km: 1.9,
+  spawn: [-500, 355],
+  spawnDistrict: 3,
+  spawnFallbackY: 0.8,
+  aiBestSec: 73,
+  medals: { quad: { or: 71, argent: 85, bronze: 106 } },
+  gates: [
+    [-520.0, 2.8, 364.0, -2.152, 'Vallon des Auffes'],
+    [-549.0, -1.8, 368.7, -2.119, 'Port du Vallon des Auffes'],
+    [-563.2, -2.0, 360.9, -2.119, 'Sous le viaduc des Auffes'],
+    [-569.3, 1.3, 344.8, 1.443, "Monument de l'Armée d'Orient"],
+    [-560.3, 1.3, 345.9, 1.443, "Porte de l'Orient"],
+    [-531.0, 4.5, 297.0, 2.539, 'Corniche Kennedy'],
+    [-466.0, 1.0, 214.0, 2.642, 'Plage des Catalans'],
+    [-436.0, 10.0, 128.0, 2.270, 'Jardins du Pharo'],
+    [-315.0, 0.0, 108.0, 1.575, 'Passe du Vieux-Port'],
+  ],
+};
+const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR, SPRINT_BONNE_MERE, SPRINT_PANIER, SPRINT_AUFFES];
 const officialCourse = { cur: GRAND_TOUR.id };
 function officialCourseById(id) {
   return OFFICIAL_COURSES.find((c) => c.id === id) || GRAND_TOUR;
@@ -7351,13 +7726,13 @@ function officialAiBestSec(courseOrId) {
   let best = c.aiBestSec || 365;
   try {
     const saved = parseFloat(store.get(officialAiKey(c)) || '0');
-    if (Number.isFinite(saved) && saved >= 60 && saved < best) best = saved;
+    if (Number.isFinite(saved) && saved >= Math.min(60, best * 0.6) && saved < best) best = saved;          // a sprint lasts about a minute
   } catch { /* ignore */ }
   return Math.round(best * 10) / 10;
 }
 function officialRecordAiTime(courseId, sec) {
   const c = officialCourseById(courseId);
-  if (!Number.isFinite(sec) || sec < 60 || sec > c.aiBestSec * 1.5) return;
+  if (!Number.isFinite(sec) || sec < Math.min(60, c.aiBestSec * 0.6) || sec > c.aiBestSec * 1.5) return;
   const cur = officialAiBestSec(c);
   if (sec < cur) {
     try { store.set(officialAiKey(c), sec.toFixed(2)); } catch { /* ignore */ }
@@ -9287,8 +9662,8 @@ function colinPrefecture(G, S, b, segs) {
    In a race over a city (a circuit of one's own, one received by link, or the level's own course), up to three AI drones take the start
    beside the pilot and set off when the pilot leaves the ground. Each leaves a trail of its colour, three seconds long, so its line reads.
    They fly the same airframe as the assisted drone (same attitude dynamics, thrust, drag, collisions, crash at the same impact), steered by
-   an autopilot: a route through the gates planned once (straight where the way is clear, round the buildings along the streets otherwise,
-   over the roofs as a last resort), followed with a lookahead point and a speed limited by the turns ahead and the braking it takes to make them.
+   an autopilot: a route through the gates (straight where the way is clear, round the buildings along the streets otherwise, over the roofs
+   as a last resort; planned again where districts of the level are built during the race), followed with a lookahead point and a speed limited by the turns ahead and the braking it takes to make them.
    The six numbers of that autopilot are learnt for each course by self-play: simulated laps, no drawing, the best tried around the best so far
    (a cross-entropy search), a crash costing six seconds; the result is kept on the device for that course and level. */
 const IA = {
@@ -9297,10 +9672,12 @@ const IA = {
   PACE: [1, 0.95, 0.9], R: 0.13, CLR: 0.22, TRAIL_S: 3,
   DEF: [0.55, 0.16, 0.9, 6, 3.2, 1], SIG: [0.25, 0.08, 0.35, 2.5, 1.2, 0.15], LO: [0.2, 0, 0.1, 1.5, 1, 0.45], HI: [2, 0.6, 1.8, 16, 7, 1],     // lookahead, lookahead per m/s, corner bite, braking, speed gain, share of the top speed used
   GENS: 10, POP: 10,
+  SYNC: 150, BUDGET: 3,         // SYNC: units of the way planned at once before the start, the rest by the job; BUDGET: milliseconds a frame for the job in a race
 };
 const ia = { n: clamp(+store.get('drone-bureau-ia-n') || 0, 0, 3), lvl: IA.LVL[store.get('drone-bureau-ia-niveau')] ? store.get('drone-bureau-ia-niveau') : 'moyen',
   bots: [], route: null, key: '', train: null, trainTxt: '', started: false, group: new THREE.Group(), trails: [], me: null,
-  rec: { data: null, n: 0, bots: 0 } };
+  rec: { data: null, n: 0, bots: 0 }, job: null, splices: [], dl: Infinity, colSeen: null,
+  stats: { jobs: 0, routes: 0, adopt: 0, splices: 0, ms: 0, legs: 0, maxMs: 0 } };
 scene.add(ia.group);
 const IA_STATES = ['fly', 'crash', 'done'], IA_RS = 11;
 const _iaE = new THREE.Euler(0, 0, 0, 'YXZ'), _iaU = new V3(), _iaT = new V3(), _iaD = new V3(), _iaA = new V3(), _iaV = new V3(), _iaW = new V3();
@@ -9311,32 +9688,73 @@ const iaStoreKey = () => `drone-bureau-ia-${world.cityId}-${ia.key}-${ia.lvl}`;
 function iaParams() { try { const s = JSON.parse(store.get(iaStoreKey()) || 'null'); if (s && Array.isArray(s.p) && s.p.length === 6) return s; } catch { /* none kept */ } return null; }
 
 /* ---- the route */
-const _iaC = new V3(), iaNop = () => {};
-function iaSolid(x, y, z, c) { _iaC.set(x, y, z); collideSphere(_iaC, c, iaNop); return _iaC.x !== x || _iaC.y !== y || _iaC.z !== z; }      // roofs, ground, trees, lamp posts: whatever the craft would hit
-function iaFree(a, b, c) {                                                 // a segment with room round it
+/* Over a level of several districts (Marseille global) the ground, roofs and walls are known only where a district is built: the active one
+   and the neighbours built round the pilot (20-districts.js), which is not where the rivals are when they fly ahead or behind. So the planner
+   and the rivals look up the district under each point and test it against that district's own grids (`iaCollide`: city.col and city.off
+   swapped for the call), whichever is active. Where the district is not built nothing is known: the point counts as free, a rival flying
+   there is stopped by nothing (« ghost »: no one sees it, it keeps to its line), and a leg planned through it is « blind » (its districts
+   noted in leg.unk); it is planned again, a few milliseconds a frame, once one of them is built (iaFrame, iaPlanG). The walls that close the
+   built area (`edge`, 20-districts.js) are not for rivals. A level of one district keeps the plain collisions. */
+const _iaC = new V3(), iaNop = () => {}, IA_OUT = { j: -1, col: null };
+const iaZ = { sig: null, list: null, lv: null };
+let iaUnk = null;                                                          // the districts not built that the leg being planned asked about
+function iaZones() {                                                       // the districts' rectangles, with the grids of those built
+  const L = dist.list; iaZ.lv = L; if (!L || !world.city) { iaZ.list = null; iaZ.sig = null; return; }
+  let sig = ''; for (let i = 0; i < L.length; i++) sig += i === dist.cur ? 'A' : L[i].state ? '1' : '0';
+  if (sig === iaZ.sig && iaZ.list) return; iaZ.sig = sig; iaZ.list = [];
+  L.forEach((d, i) => { const col = i === dist.cur ? city.col : d.state ? d.state.col : null, off = i === dist.cur ? city.off.clone() : d.state ? d.state.off : null;
+    for (const r of districtRects(d, i)) iaZ.list.push({ x0: r[0], z0: r[1], x1: r[2], z1: r[3], j: i, col, off }); });
+}
+const iaBuilt = (j) => !!dist.list && !!dist.list[j] && (j === dist.cur || !!dist.list[j].state);
+function iaHere(x, z) { if (iaZ.lv !== dist.list) iaZones(); const Z = iaZ.list; if (!Z) return null; for (let i = 0; i < Z.length; i++) { const q = Z[i]; if (x >= q.x0 && x < q.x1 && z >= q.z0 && z < q.z1) return q; } return IA_OUT; }
+const iaGhostAt = (x, z) => { const q = iaHere(x, z); return !!q && !q.col && q.j >= 0; };
+function iaCollide(p, r, onHit) {                                          // collideSphere for a rival: -1, or the district not built where it is
+  const q = iaHere(p.x, p.z); if (!q) { collideSphere(p, r, onHit); return -1; }
+  const cs = world.colliders;
+  for (let i = 0; i < cs.length; i++) { const c = cs[i]; if (c.edge) continue; if (c.obb) sphereObb(p, r, c, onHit); else { const a = c.min, b = c.max; sphereBox(p, r, a[0], a[1], a[2], b[0], b[1], b[2], onHit); } }
+  if (!q.col) { if (q.j >= 0) return q.j; cityCollide(p, r, onHit); return -1; }          // outside every district: the active one's grids, as before
+  if (q.col === city.col) { cityCollide(p, r, onHit); return -1; }
+  const c0 = city.col, o0 = city.off; city.col = q.col; city.off = q.off; cityCollide(p, r, onHit); city.col = c0; city.off = o0; return -1;
+}
+function iaSurf(x, z) {                                                    // citySurf in the district under the point; nothing where it is not built
+  const q = iaHere(x, z); if (!q || q === IA_OUT || q.col === city.col) return citySurf(x, z);
+  if (!q.col) { if (iaUnk) iaUnk.add(q.j); return -1e9; }
+  const c0 = city.col, o0 = city.off; city.col = q.col; city.off = q.off; const s = citySurf(x, z); city.col = c0; city.off = o0; return s;
+}
+function iaSolid(x, y, z, c) {                                             // roofs, ground, trees, lamp posts: whatever the craft would hit
+  _iaC.set(x, y, z); const u = iaCollide(_iaC, c, iaNop); if (u >= 0 && iaUnk) iaUnk.add(u);
+  return Math.abs(_iaC.x - x) + Math.abs(_iaC.y - y) + Math.abs(_iaC.z - z) > 1e-7;      // not an exact compare: a district away from the origin gives its point back off by a rounding
+}
+/* The planner runs as generators that yield once the frame's budget is spent (ia.dl, a time of performance.now), so that a long plan is spread
+   over frames; iaRun drives one to its end at once. */
+const iaLate = () => performance.now() > ia.dl;
+function iaRun(gen, unk = null) { const d0 = ia.dl, u0 = iaUnk; ia.dl = Infinity; iaUnk = unk; try { let r; while (!(r = gen.next()).done); return r.value; } finally { ia.dl = d0; iaUnk = u0; } }
+function* iaFreeG(a, b, c) {                                               // a segment with room round it
   const n = Math.max(1, Math.ceil(a.distanceTo(b) / 0.12));
-  for (let i = 0; i <= n; i++) { const t = i / n; if (iaSolid(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, c)) return false; }
+  for (let i = 0; i <= n; i++) { if ((i & 31) === 31 && iaLate()) yield; const t = i / n; if (iaSolid(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, c)) return false; }
   return true;
 }
+const iaFree = (a, b, c) => iaRun(iaFreeG(a, b, c), iaUnk);
 function iaSpot(g, t) {                                                    // where to go through a gate: its centre, or the nearest clear point inside its hoop
   const ux = t.z, uz = -t.x, l = Math.hypot(ux, uz) || 1;
   for (const r of [0, 0.1, 0.18, 0.26, 0.33]) for (let k = 0; k < (r ? 8 : 1); k++) { const a = k * Math.PI / 4, x = g.pos.x + ux / l * Math.cos(a) * r, y = g.pos.y + Math.sin(a) * r, z = g.pos.z + uz / l * Math.cos(a) * r; if (!iaSolid(x, y, z, 0.15)) return new V3(x, y, z); }
   return g.pos.clone();
 }
-function iaGrid(A, B, h) {                                                 // the streets at height h between two points: A* over the roofs that stand lower
+function* iaGridG(A, B, h) {                                               // the streets at height h between two points: A* over the roofs that stand lower
   const pad = 14, sx = Math.abs(A.x - B.x) + 2 * pad, sz = Math.abs(A.z - B.z) + 2 * pad, cs = Math.max(0.4, Math.max(sx, sz) / 240);
   const x0 = Math.min(A.x, B.x) - pad, z0 = Math.min(A.z, B.z) - pad, nx = Math.ceil(sx / cs) + 1, nz = Math.ceil(sz / cs) + 1, N = nx * nz, e = Math.min(0.25, cs * 0.6);
   const blk = new Uint8Array(N);
-  for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) { const x = x0 + i * cs, z = z0 + k * cs;
-    const s = Math.max(citySurf(x, z), citySurf(x + e, z), citySurf(x - e, z), citySurf(x, z + e), citySurf(x, z - e)); blk[k * nx + i] = s > h - 0.3 ? 1 : 0; }
+  for (let k = 0; k < nz; k++) { if (k && iaLate()) yield; for (let i = 0; i < nx; i++) { const x = x0 + i * cs, z = z0 + k * cs;
+    const s = Math.max(iaSurf(x, z), iaSurf(x + e, z), iaSurf(x - e, z), iaSurf(x, z + e), iaSurf(x, z - e)); blk[k * nx + i] = s > h - 0.3 ? 1 : 0; } }
   const cell = (p) => clamp(Math.round((p.z - z0) / cs), 0, nz - 1) * nx + clamp(Math.round((p.x - x0) / cs), 0, nx - 1);
   const s0 = cell(A), s1 = cell(B); blk[s0] = 0; blk[s1] = 0;
   const g = new Float32Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), done = new Uint8Array(N), hk = [], hv = [];
   const hpush = (f, v) => { let i = hk.length; hk.push(f); hv.push(v); while (i > 0) { const p = (i - 1) >> 1; if (hk[p] <= f) break; hk[i] = hk[p]; hv[i] = hv[p]; i = p; } hk[i] = f; hv[i] = v; };
   const hpop = () => { const v = hv[0], lk = hk.pop(), lv = hv.pop(); if (hk.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= hk.length) break; if (c + 1 < hk.length && hk[c + 1] < hk[c]) c++; if (hk[c] >= lk) break; hk[i] = hk[c]; hv[i] = hv[c]; i = c; } hk[i] = lk; hv[i] = lv; } return v; };
   const tx = s1 % nx, tz = (s1 / nx) | 0, heur = (c) => { const dx = Math.abs(c % nx - tx), dz = Math.abs(((c / nx) | 0) - tz); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz); };
-  g[s0] = 0; hpush(heur(s0), s0); let found = false;
+  g[s0] = 0; hpush(heur(s0), s0); let found = false, pops = 0;
   while (hk.length) {
+    if ((++pops & 2047) === 0 && iaLate()) yield;
     const c = hpop(); if (done[c]) continue; done[c] = 1; if (c === s1) { found = true; break; }
     const ci = c % nx, ck = (c / nx) | 0;
     for (let dk = -1; dk <= 1; dk++) for (let di = -1; di <= 1; di++) {
@@ -9351,47 +9769,111 @@ function iaGrid(A, B, h) {                                                 // th
   for (let j = 1; j < cells.length - 1; j++) { const d = cells[j + 1] - cells[j]; if (d !== pd) out.push(new V3(x0 + (cells[j] % nx) * cs, h, z0 + ((cells[j] / nx) | 0) * cs)); pd = d; }
   return out;
 }
-function iaLeg(A, B) {                                                     // the points after A that lead to B
-  if (iaFree(A, B, IA.CLR)) return [B.clone()];
+function* iaLegG(A, B) {                                                   // the points after A that lead to B
+  if (yield* iaFreeG(A, B, IA.CLR)) return [B.clone()];
   let h = Math.max(A.y, B.y);
   for (let k = 0; k < 5; k++, h += 2) {
-    const mid = iaGrid(A, B, h); if (!mid) continue;
+    const mid = yield* iaGridG(A, B, h); if (!mid) continue;
     const P = [A, ...(A.y < h - 0.05 ? [new V3(A.x, h, A.z)] : []), ...mid, ...(B.y < h - 0.05 ? [new V3(B.x, h, B.z)] : []), B], out = [];
-    for (let i = 0; i < P.length - 1;) { let j = P.length - 1; while (j > i + 1 && !iaFree(P[i], P[j], IA.CLR)) j--; out.push(P[j].clone()); i = j; }
+    for (let i = 0; i < P.length - 1;) { let j = P.length - 1; while (j > i + 1 && !(yield* iaFreeG(P[i], P[j], IA.CLR))) j--; out.push(P[j].clone()); i = j; }
     return out;
   }
   let top = Math.max(A.y, B.y); const n = Math.ceil(A.distanceTo(B) / 0.5);                                   // over the roofs
-  for (let i = 0; i <= n; i++) top = Math.max(top, citySurf(lerp(A.x, B.x, i / n), lerp(A.z, B.z, i / n)) + 1.2);
+  for (let i = 0; i <= n; i++) top = Math.max(top, iaSurf(lerp(A.x, B.x, i / n), lerp(A.z, B.z, i / n)) + 1.2);
   return [new V3(A.x, top, A.z), new V3(B.x, top, B.z), B.clone()];
 }
-function iaKey() { const s = world.spawn.pos, parts = [world.colliders.length, ...[s.x, s.y, s.z].map((v) => v.toFixed(1))];      // the obstacles too: a route planned before they all arrived is planned again for (const g of world.gates) parts.push(g.pos.x.toFixed(1), g.pos.y.toFixed(1), g.pos.z.toFixed(1));
+const iaLeg = (A, B) => iaRun(iaLegG(A, B), iaUnk);
+function* iaGateLegG(prev, g, job) {                                       // one leg: from prev through gate g, and the districts it could not see
+  const unk = new Set(); iaUnk = unk; if (job) job.unk = unk;
+  const t = g.n.clone(); if (t.dot(_iaV.copy(g.pos).sub(prev)) < 0) t.negate();
+  const c = iaSpot(g, t), pre = c.clone().addScaledVector(t, -0.7), post = c.clone().addScaledVector(t, 0.7), useP = (yield* iaFreeG(pre, c, 0.15)) && prev.distanceTo(c) > 1.2;
+  const pts = yield* iaLegG(prev, useP ? pre : c); if (useP) pts.push(c); const gk = pts.length - 1;
+  if (yield* iaFreeG(c, post, 0.15)) pts.push(post);
+  return { A: prev.clone(), pts, gk, unk: [...unk], todo: false };
+}
+function iaKey() { const s = world.spawn.pos, parts = [world.cityId, ...[s.x, s.y, s.z].map((v) => v.toFixed(1))];      // the course (start and gates), not its obstacles: the route is planned again as they come
+  for (const g of world.gates) parts.push(g.pos.x.toFixed(1), g.pos.y.toFixed(1), g.pos.z.toFixed(1));
   let h = 2166136261; for (const ch of parts.join(',')) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return (h >>> 0).toString(36); }
-function iaBuildRoute() {
-  const S = world.spawn.pos, pts = [new V3(S.x, S.y + 0.6, S.z)], gateK = [], gates = world.gates.map((g) => ({ pos: g.pos.clone(), n: g.n.clone(), r: g.r }));
-  for (const g of gates) {
-    const prev = pts[pts.length - 1], t = g.n.clone(); if (t.dot(_iaV.copy(g.pos).sub(prev)) < 0) t.negate();
-    const c = iaSpot(g, t), pre = c.clone().addScaledVector(t, -0.7), post = c.clone().addScaledVector(t, 0.7), useP = iaFree(pre, c, 0.15) && prev.distanceTo(c) > 1.2;
-    pts.push(...iaLeg(prev, useP ? pre : c)); if (useP) pts.push(c); gateK.push(pts.length - 1);
-    if (iaFree(c, post, 0.15)) pts.push(post);
-  }
-  for (let i = pts.length - 1; i > 0; i--) if (pts[i].distanceTo(pts[i - 1]) < 0.05) { pts.splice(i, 1); for (let k = 0; k < gateK.length; k++) if (gateK[k] >= i) gateK[k]--; }
+function iaAssemble(S, legs, gates) {                                      // a start and its legs: the route the autopilot reads
+  const pts = [S], gateK = [];
+  for (const L of legs) L.pts.forEach((p, k) => { if (p.distanceTo(pts[pts.length - 1]) >= 0.05) pts.push(p); if (k === L.gk) gateK.push(pts.length - 1); });
   const n = pts.length, s = new Float32Array(n), dir = [], len = new Float32Array(n), th = new Float32Array(n);
   for (let i = 0; i < n - 1; i++) { const d = pts[i + 1].clone().sub(pts[i]); len[i] = d.length(); dir.push(d.multiplyScalar(1 / Math.max(1e-6, len[i]))); s[i + 1] = s[i] + len[i]; }
   dir.push(dir[n - 2] ? dir[n - 2].clone() : new V3(0, 0, -1));
   for (let i = 1; i < n - 1; i++) th[i] = Math.acos(clamp(dir[i - 1].dot(dir[i]), -1, 1));
   const gt = gateK.map((k) => (k > 0 ? dir[k - 1] : dir[k]).clone());
-  return { pts, s, dir, len, th, n, gateK, gates, gt, total: s[n - 1] };
+  return { pts, s, dir, len, th, n, gateK, gates, gt, total: s[n - 1], legs, blind: legs.some((L) => L.unk.length > 0), todo: legs.some((L) => L.todo) };
 }
+const iaLegTodo = (prev, g) => ({ A: prev.clone(), pts: [g.pos.clone()], gk: 0, unk: [], todo: true });            // not planned yet: the job plans it before a rival gets there
+const iaLegEnd = (L) => L.pts[L.pts.length - 1];
+/* The route, leg by leg from the start. A first plan (no `old`) plans at once the legs up to `sync` units of the way (the first seconds of
+   the race) and leaves the others to the job (iaFrame). A leg is planned again when it is not planned yet, when it was blind over a district
+   built since, or when the leg before it now ends elsewhere; the legs ahead of the rivals come first, and each one is published as it is done. */
+function* iaPlanG(job, old, opt = {}) {
+  const gates = old ? old.gates : world.gates.map((g) => ({ pos: g.pos.clone(), n: g.n.clone(), r: g.r })), G = gates.length;
+  const S = old ? old.pts[0] : new V3(world.spawn.pos.x, world.spawn.pos.y + 0.6, world.spawn.pos.z), legs = old ? old.legs.slice() : new Array(G).fill(null);
+  const prevOf = (i) => (i ? iaLegEnd(legs[i - 1]) : S);
+  const need = (i) => { const L = legs[i]; return opt.all || !L || L.todo || L.redo || L.unk.some(iaBuilt) || L.A.distanceToSquared(prevOf(i)) > 1e-6 || (!!opt.near && L.pts.some((p) => p.distanceToSquared(opt.near) < opt.nearR2)); };
+  let i0 = 0; if (old && ia.started) { i0 = G; for (const b of ia.bots) if (b.state !== 'done') i0 = Math.min(i0, b.next); if (i0 >= G) i0 = 0; }
+  let way = 0, R = old;
+  for (let k = 0; k < G; k++) {
+    const i = (i0 + k) % G; if (!old && i && !legs[i - 1]) continue;
+    if (!need(i)) continue;
+    const prev = prevOf(i);
+    if (!old && opt.sync !== undefined && way > opt.sync) { legs[i] = iaLegTodo(prev, gates[i]); continue; }
+    const t0 = performance.now(); legs[i] = yield* iaGateLegG(prev, gates[i], job); way += prev.distanceTo(gates[i].pos);
+    if (job) { job.legs++; job.ms += performance.now() - t0; }
+    if (old) { R = iaAssemble(S, legs, gates); if (job) job.publish(R); }
+  }
+  return old ? R : iaAssemble(S, legs, gates);
+}
+function iaBuildRoute(sync) { iaZones(); return iaRun(iaPlanG(null, null, { sync })); }
 function iaAt(R, s, out) {                                                 // the point at distance s along the route
   if (s >= R.total) return out.copy(R.pts[R.n - 1]).addScaledVector(R.dir[R.n - 1], s - R.total);
   let lo = 0, hi = R.n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (R.s[m] <= s) lo = m; else hi = m; }
   return out.copy(R.pts[lo]).addScaledVector(R.dir[lo], Math.max(0, s - R.s[lo]));
 }
+const _iaN = [0, 0, 0];
+function iaNear(R, b) {                                                    // the nearest point of the leg b is flying on route R: squared distance, segment, way along
+  const k0 = b.next > 0 ? R.gateK[b.next - 1] : 0, k1 = b.next < R.gates.length ? Math.min(R.n - 2, R.gateK[b.next] + 1) : R.n - 2; let bd = Infinity, bk = k0, bs = R.s[k0];
+  for (let k = k0; k <= k1; k++) { const a = R.pts[k], t = clamp(_iaV.copy(b.pos).sub(a).dot(R.dir[k]), 0, R.len[k]); _iaW.copy(a).addScaledVector(R.dir[k], t); const d2 = _iaW.distanceToSquared(b.pos); if (d2 < bd) { bd = d2; bk = k; bs = R.s[k] + t; } }
+  _iaN[0] = bd; _iaN[1] = bk; _iaN[2] = bs; return _iaN;
+}
+function iaAdopt(b, R) { iaNear(R, b); b.R = R; b.seg = _iaN[1]; b.s = _iaN[2]; b.splice = null; }
+/* A rival whose route was planned again takes the new one where it passes within half a unit of it (at once on a leg that did not change).
+   A ghost keeps its line. On a leg that was blind and now lies over a built district, it gets a leg of its own from where it is (a « splice »,
+   planned by the job): it neither jumps nor flies on into what it could not see. On a leg planned over built districts, it keeps it to its gate. */
+function iaFollow(b) {
+  const R = ia.route; if (!b.R || b.state === 'done' || b.next >= R.gates.length) { b.R = R; return; }
+  if (b.state !== 'fly') return;
+  if (iaNear(R, b)[0] < 0.25) { iaAdopt(b, R); ia.stats.adopt++; return; }
+  if ((b.splice === R && b.spliceLeg === b.next) || iaGhostAt(b.pos.x, b.pos.z)) return;          // its splice asked for or flown; a ghost
+  const L = b.R.legs && b.R.legs[b.next]; if (L && !L.unk.length && !L.todo) return;
+  b.splice = R; b.spliceLeg = b.next; ia.splices.push(b);
+}
+function* iaSpliceG(job, b) {
+  const R = ia.route, i = b.next; if (b.splice !== R || b.spliceLeg !== i || b.state !== 'fly' || i >= R.gates.length || !R.legs) return;
+  const from = b.pos.clone(), t0 = performance.now(), L = yield* iaGateLegG(from, R.gates[i], job);
+  L.pts.unshift(from); L.gk++; job.ms += performance.now() - t0; ia.stats.splices++;
+  if (b.splice !== R || b.next !== i || b.state !== 'fly') return;                     // through its gate, crashed or given a newer route meanwhile: it is taken up again by iaFollow
+  const legs = R.legs.slice(); legs[i] = L; iaAdopt(b, iaAssemble(R.pts[0], legs, R.gates)); b.splice = R; b.spliceLeg = i;
+}
+/* The job: the legs to plan again, then the rivals' splices; at most one at a time, run by iaFrame within its budget */
+function* iaJobG(job) {
+  if (job.plan) { const R = yield* iaPlanG(job, ia.route, job.plan); if (R !== ia.route) job.publish(R); }
+  while (ia.splices.length) { const b = ia.splices.shift(); yield* iaSpliceG(job, b); }
+}
+function iaJobStart(plan) {
+  const job = { plan, unk: null, legs: 0, ms: 0, publish: (R) => { if (ia.job === job) { ia.route = R; ia.stats.routes++; } } };
+  job.gen = iaJobG(job); ia.job = job; ia.stats.jobs++;
+}
+function iaJobNeed() { const R = ia.route; return !!R && !!R.legs && R.legs.some((L, i) => L.todo || L.redo || L.unk.some(iaBuilt) || L.A.distanceToSquared(i ? iaLegEnd(R.legs[i - 1]) : R.pts[0]) > 1e-6); }
 
 /* ---- one AI drone: the same airframe as the assisted drone, the autopilot on the sticks */
 function iaBot(i, sim) {
   const b = { i, sim, pos: new V3(), vel: new V3(), prev: new V3(), quat: new THREE.Quaternion(), pitch: 0, roll: 0, pr: 0, rr: 0, yaw: 0, yawRate: 0, thrust: 0,
-    state: 'fly', ct: 0, seg: 0, s: 0, next: 0, stuck: 0, crashes: 0, time: 0, t: 0, p: IA.DEF, vmax: 5.6, tilt: 0.72, landed: true, mesh: null, trail: null, rpm: 0 };
+    state: 'fly', ct: 0, seg: 0, s: 0, next: 0, stuck: 0, crashes: 0, time: 0, t: 0, p: IA.DEF, vmax: 5.6, tilt: 0.72, landed: true, mesh: null, trail: null, rpm: 0,
+    R: null, splice: null, ghost: false };      // R: the route it flies (ia.route, or one of its own while it changes over); ghost: flew where no district was built
   b.hit = (n) => { const vn = b.vel.dot(n); if (vn >= 0) return; if (b.state !== 'fly') { b.vel.addScaledVector(n, -1.35 * vn); return; }
     b.vel.addScaledVector(n, -1.3 * vn); if (-vn > 5) iaCrash(b); else if (-vn > 1.1) { b.pr += rand(-1, 1) * -vn; b.rr += rand(-1, 1) * -vn; } };
   return b;
@@ -9402,13 +9884,14 @@ function iaPlace(b, p, yaw, ground) {
 }
 function iaCrash(b) { b.why = 'hit'; b.state = 'crash'; b.ct = 1.4; b.crashes++; b.thrust = 0; }
 function iaRespawn(b, R) {
+  if (!b.sim && ia.route && b.R !== ia.route) { b.R = R = ia.route; b.splice = null; }                         // back at its gate: on the newest route
   const k = b.next > 0 ? R.gateK[b.next - 1] : 0, d = R.dir[Math.min(k, R.n - 1)];
   iaPlace(b, R.pts[k], Math.atan2(-d.x, -d.z), false); b.seg = Math.min(k, R.n - 2); b.s = R.s[k];
 }
 function iaStep(b, R, h) {
   const P = b.pos, V = b.vel; b.t += h;
-  if (b.state === 'crash') { V.y -= G * h; V.multiplyScalar(1 - 0.4 * h); P.addScaledVector(V, h); collideSphere(P, IA.R, b.hit); b.pitch += 9 * h; b.roll += 6 * h; b.quat.setFromEuler(_iaE.set(b.pitch, b.yaw, b.roll)); if ((b.ct -= h) <= 0) iaRespawn(b, R); return; }
-  if (b.state === 'done') { V.multiplyScalar(1 - Math.min(1, 2.5 * h)); P.addScaledVector(V, h); collideSphere(P, IA.R, b.hit); return; }
+  if (b.state === 'crash') { V.y -= G * h; V.multiplyScalar(1 - 0.4 * h); P.addScaledVector(V, h); iaCollide(P, IA.R, b.hit); b.pitch += 9 * h; b.roll += 6 * h; b.quat.setFromEuler(_iaE.set(b.pitch, b.yaw, b.roll)); if ((b.ct -= h) <= 0) iaRespawn(b, R); return; }
+  if (b.state === 'done') { V.multiplyScalar(1 - Math.min(1, 2.5 * h)); P.addScaledVector(V, h); iaCollide(P, IA.R, b.hit); return; }
   // where it is along the route: the nearest point of the next few segments, never going back
   let bd = Infinity, bk = b.seg, bs = b.s;
   for (let k = b.seg; k < Math.min(R.n - 1, b.seg + 6); k++) { const a = R.pts[k], t = clamp(_iaV.copy(P).sub(a).dot(R.dir[k]), 0, R.len[k]); _iaW.copy(a).addScaledVector(R.dir[k], t); const d2 = _iaW.distanceToSquared(P); if (d2 < bd) { bd = d2; bk = k; bs = R.s[k] + t; } }
@@ -9432,10 +9915,10 @@ function iaStep(b, R, h) {
   b.quat.setFromEuler(_iaE.set(b.pitch, b.yaw, b.roll)); _iaU.set(0, 1, 0).applyQuaternion(b.quat);
   b.thrust = damp(b.thrust, clamp(gy / Math.max(0.5, _iaU.y), 0, 27), 20, h); b.landed = false;
   V.addScaledVector(_iaU, b.thrust * h); V.y -= G * h; V.addScaledVector(V, -(0.3 + 0.1 * spd) * h);
-  b.prev.copy(P); P.addScaledVector(V, h); collideSphere(P, IA.R, b.hit);
+  b.prev.copy(P); P.addScaledVector(V, h); if (iaCollide(P, IA.R, b.hit) >= 0) b.ghost = true;
   const g = R.gates[b.next]; if (!g || b.state !== 'fly') return;                     // its own next gate, crossed the way the pilot's are
   const s0 = _iaV.copy(b.prev).sub(g.pos).dot(g.n), s1 = _iaV.copy(P).sub(g.pos).dot(g.n);
-  if (s0 * s1 < 0) { _iaV.copy(b.prev).lerp(P, s0 / (s0 - s1)); if (_iaV.distanceTo(g.pos) < g.r * 0.95) { b.next++; b.gT = b.t; if (b.next >= R.gates.length) { b.state = 'done'; b.time = b.t; if (!b.sim && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, b.time); } } }
+  if (s0 * s1 < 0) { _iaV.copy(b.prev).lerp(P, s0 / (s0 - s1)); if (_iaV.distanceTo(g.pos) < g.r * 0.95) { b.next++; b.gT = b.t; if (b.next >= R.gates.length) { b.state = 'done'; b.time = b.t; if (!b.sim && !b.ghost && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, b.time); } } }
 }
 
 /* ---- self-play: simulated laps, nothing drawn, a few milliseconds a frame */
@@ -9455,14 +9938,15 @@ function* iaTrainGen(R, lvl) {
       const { b, limit } = iaLap(R, p, L); let n = 0;
       while (b.state !== 'done' && b.t < limit) { iaStep(b, R, STEP); if (++n % 500 === 0) yield; }
       const c = cost(b, limit); tried.push([c, p, b]); laps++; ia.trainTxt = `Les rivaux apprennent ce parcours : tour d'essai ${laps}/${total}`; iaUi();
-      if (!best || c < best.c) best = { c, p: p.slice(), t: b.state === 'done' ? b.time : 0, crashes: b.crashes };
+      if (!best || c < best.c) best = { c, p: p.slice(), t: b.state === 'done' ? b.time : 0, crashes: b.crashes, ghost: b.ghost };
     }
     tried.sort((a, b) => a[0] - b[0]); const top = tried.slice(0, 3);
     mu = mu.map((_, k) => top.reduce((a, e) => a + e[1][k], 0) / top.length);
     sig = sig.map((s, k) => Math.max(IA.SIG[k] * 0.15, Math.sqrt(top.reduce((a, e) => a + (e[1][k] - mu[k]) ** 2, 0) / top.length) * 1.2 + s * 0.2));
   }
-  if (best && best.t > 0 && (!kept || best.c < kept.c)) store.set(iaStoreKey(), JSON.stringify({ p: best.p.map((v) => +v.toFixed(3)), c: +best.c.toFixed(2), t: +best.t.toFixed(2) }));
-  if (best && best.t > 0 && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, best.t);
+  const blind = R.blind || R.todo || best.ghost;                                   // learnt over districts not built: kept, and learnt again once the whole route is known
+  if (best && best.t > 0 && (!kept || kept.b || best.c < kept.c)) store.set(iaStoreKey(), JSON.stringify({ p: best.p.map((v) => +v.toFixed(3)), c: +best.c.toFixed(2), t: +best.t.toFixed(2), ...(blind ? { b: 1 } : {}) }));
+  if (best && best.t > 0 && !blind && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, best.t);
   const k = iaParams(); ia.trainTxt = k ? `Rivaux entraînés sur ce parcours · meilleur tour d'essai ${fmt(k.t)}` : 'Les rivaux n\'ont pas trouvé de tour sans faute : ils courront avec leurs réglages de base';
   for (const b of ia.bots) b.p = k ? k.p : IA.DEF;
   return best;
@@ -9508,24 +9992,37 @@ function iaClear() { for (const b of ia.bots) { if (b.mesh) { ia.group.remove(b.
 function iaPrepare() {
   ia.started = false;
   if (!iaOn()) { iaClear(); ia.route = null; $('osd-ia').hidden = true; iaUi(); return; }
-  ia.nCol = world.colliders.length; const key = iaKey(); if (key !== ia.key || !ia.route) { ia.key = key; ia.train = null; ia.route = iaBuildRoute(); }
+  iaZones(); const key = iaKey();
+  ia.splices.length = 0; ia.trainFor = null;
+  if (key !== ia.key || !ia.route) { ia.key = key; ia.train = null; ia.job = null; ia.route = iaBuildRoute(IA.SYNC); ia.colSeen = new Set(world.colliders); }
+  else iaColNew();
+  ia.nCol = world.colliders.length;
   if (ia.bots.length !== ia.n) { iaClear(); for (let i = 0; i < ia.n; i++) { const b = iaBot(i, false); b.mesh = iaMesh(i); ia.group.add(b.mesh); b.trail = iaTrail(IA.COL[i]); ia.trails.push(b.trail); ia.bots.push(b); } ia.me = iaTrail(IA.ME); }
   const L = IA.LVL[ia.lvl], kept = iaParams(), S = world.spawn, rx = Math.cos(S.yaw), rz = -Math.sin(S.yaw), bx = Math.sin(S.yaw), bz = Math.cos(S.yaw), OFF = [[-0.7, 0.3], [0.7, 0.3], [0, 1.2]];
   ia.bots.forEach((b, i) => {
     let x = S.pos.x + rx * OFF[i][0] + bx * OFF[i][1], z = S.pos.z + rz * OFF[i][0] + bz * OFF[i][1];
     if (pointBlocked(x, world.groundAt(x, z) + 0.3, z)) { x = S.pos.x + bx * (1 + i * 0.6); z = S.pos.z + bz * (1 + i * 0.6); }
-    iaPlace(b, _iaV.set(x, world.groundAt(x, z) + IA.R, z), S.yaw, true); b.seg = 0; b.s = 0; b.next = 0; b.crashes = 0; b.time = 0; b.t = b.gT = 0;
+    iaPlace(b, _iaV.set(x, world.groundAt(x, z) + IA.R, z), S.yaw, true); b.seg = 0; b.s = 0; b.next = 0; b.crashes = 0; b.time = 0; b.t = b.gT = 0; b.R = ia.route; b.splice = null; b.ghost = false;
     b.p = kept ? kept.p : IA.DEF; b.vmax = L.vmax * IA.PACE[i]; b.tilt = L.tilt; iaTrailClear(b.trail);
   });
   iaTrailClear(ia.me);
-  if (!kept && !ia.train) { ia.train = iaTrainGen(ia.route, ia.lvl); ia.trainTxt = 'Les rivaux apprennent ce parcours…'; }
+  if (!ia.train && iaTrainWanted(kept)) ia.trainTxt = 'Les rivaux apprennent ce parcours…';
   else if (kept && !ia.train) ia.trainTxt = `Rivaux entraînés sur ce parcours · meilleur tour d'essai ${fmt(kept.t)}`;
   iaUi();
+}
+const iaTrainWanted = (kept) => !kept || (!!kept.b && !ia.route.blind && !ia.route.todo);      // self-play starts once the route is all planned (iaFrame)
+function iaColNew() {                                                      // obstacles that came since the route was planned (the liner, things near the start): the legs they touch are planned again
+  if (!ia.colSeen || !ia.route || !ia.route.legs) return; const fresh = [];
+  for (const c of world.colliders) if (!ia.colSeen.has(c)) { ia.colSeen.add(c); if (!c.edge && c.max[1] > -9000) fresh.push(c); }
+  if (!fresh.length) return; const m = 1.5;
+  const box = (L) => { let x0 = L.A.x, x1 = x0, y0 = L.A.y, y1 = y0, z0 = L.A.z, z1 = z0; for (const p of L.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); } return [x0 - m, y0 - m, z0 - m, x1 + m, y1 + m, z1 + m]; };
+  for (const L of ia.route.legs) { const B = box(L); if (fresh.some((c) => c.min[0] < B[3] && c.max[0] > B[0] && c.min[1] < B[4] && c.max[1] > B[1] && c.min[2] < B[5] && c.max[2] > B[2])) L.redo = true; }
 }
 function iaTick(h) {
   if (!ia.route || !ia.bots.length) return;
   if (!ia.started) { if (!game.running) return; ia.started = true; for (const b of ia.bots) b.t = b.gT = 0; }
-  for (const b of ia.bots) iaStep(b, ia.route, h);
+  iaZones();
+  for (const b of ia.bots) { if (b.R !== ia.route) iaFollow(b); iaStep(b, b.R || ia.route, h); }
 }
 function iaPlace1() {                                                      // the pilot's place: gates passed, then the distance to the next one
   const gates = (ia.route && ia.route.gates) || world.gates; if (!gates || !gates.length) return [1, 1];
@@ -9568,7 +10065,7 @@ function iaSnapLive() {
       pos: b.pos.clone(), vel: b.vel.clone(), prev: b.prev.clone(), quat: b.quat.clone(),
       pitch: b.pitch, roll: b.roll, pr: b.pr, rr: b.rr, yaw: b.yaw, yawRate: b.yawRate, thrust: b.thrust,
       state: b.state, landed: b.landed, next: b.next, time: b.time, s: b.s, seg: b.seg,
-      crashes: b.crashes, t: b.t, gT: b.gT, rpm: b.rpm, ct: b.ct, stuck: b.stuck,
+      crashes: b.crashes, t: b.t, gT: b.gT, rpm: b.rpm, ct: b.ct, stuck: b.stuck, R: b.R, ghost: b.ghost,
     })),
   };
 }
@@ -9580,7 +10077,7 @@ function iaRestoreLive(snap) {
     b.pos.copy(s.pos); b.vel.copy(s.vel); b.prev.copy(s.prev); b.quat.copy(s.quat);
     b.pitch = s.pitch; b.roll = s.roll; b.pr = s.pr; b.rr = s.rr; b.yaw = s.yaw; b.yawRate = s.yawRate; b.thrust = s.thrust;
     b.state = s.state; b.landed = s.landed; b.next = s.next; b.time = s.time; b.s = s.s; b.seg = s.seg;
-    b.crashes = s.crashes; b.t = s.t; b.gT = s.gT; b.rpm = s.rpm; b.ct = s.ct; b.stuck = s.stuck;
+    b.crashes = s.crashes; b.t = s.t; b.gT = s.gT; b.rpm = s.rpm; b.ct = s.ct; b.stuck = s.stuck; b.R = s.R || ia.route; b.ghost = !!s.ghost; b.splice = null;
     iaTrailClear(b.trail);
   });
   iaTrailClear(ia.me);
@@ -9622,8 +10119,16 @@ function iaTrailFromRec(T, tEnd, headPos, nFrames, stride, offset, isValid) {
   iaTrailDraw(T, tEnd);
 }
 function iaFrame(dt) {
-  if (!ia.started && ia.route && ia.nCol !== world.colliders.length && game.state !== 'replay') iaPrepare();          // landmarks (the Ombrière, the arches) bring their obstacles after the level: the route is planned again before the start
-  if (ia.train) { const t0 = performance.now(), budget = game.state === 'play' ? 2 : 8; while (performance.now() - t0 < budget) { if (ia.train.next().done) { ia.train = null; iaUi(); break; } } }
+  if (!ia.started && ia.route && ia.nCol !== world.colliders.length && game.state !== 'replay') { ia.nCol = world.colliders.length; iaColNew(); }          // obstacles that come after the level (the liner at the J4): the legs they touch are planned again before the start
+  const t0 = performance.now(), play = game.state === 'play', budget = play ? IA.BUDGET : 8; iaZones();
+  if (ia.route && ia.route.legs && game.state !== 'replay' && iaOn()) {           // the job: legs planned again as districts are built, the rivals' splices
+    if (!ia.job && (ia.splices.length || iaJobNeed())) iaJobStart({});
+    if (ia.job) { const J = ia.job; ia.dl = t0 + budget; iaUnk = J.unk; let r; try { r = J.gen.next(); } catch (e) { console.error(e); r = { done: true }; } iaUnk = null; ia.dl = Infinity;
+      if (r.done && ia.job === J) { ia.job = null; ia.stats.ms += J.ms; ia.stats.legs += J.legs; } }
+    if (!ia.train && !ia.route.todo && ia.trainFor !== ia.route && (ia.trainFor = ia.route) && iaTrainWanted(iaParams())) { ia.train = iaTrainGen(ia.route, ia.lvl); ia.trainTxt = 'Les rivaux apprennent ce parcours…'; iaUi(); }
+  }
+  if (ia.train) { const left = (play ? IA.BUDGET + 0.5 : 8) - (performance.now() - t0); if (left > 0.3) { const t1 = performance.now(); while (performance.now() - t1 < Math.min(play ? 2 : 8, left)) { if (ia.train.next().done) { ia.train = null; iaUi(); break; } } } }
+  ia.stats.last = performance.now() - t0; ia.stats.maxMs = Math.max(ia.stats.maxMs, ia.stats.last);
   const R = ia.rec, replayIa = game.state === 'replay' && R.bots > 0 && R.n >= 2 && R.data;
   if (replayIa) {
     iaEnsureReplayMeshes(R.bots);
@@ -10139,10 +10644,12 @@ function finishDailyRace(won) {
   }
 
   viral.proof.done = viralProofTake();
+  if (won) succFinish(true);
   const payload = {
     challenge: D.challenge,
     proof: viral.proof.done,
     mode: 'race',
+    flight: chrono.flight,
     won: !!won,
     timeSec: elapsed,
     targetSec: D.targetSec,
@@ -10213,11 +10720,13 @@ let _lastUiState = '';
 function viralFrame(dt) {
   updateViralTrails(dt);
   updateDailyGhost(dt);
+  chronoFrame(dt);
+  succFrame(dt);
   if (game.state === 'play' || game.next > viral.proof.next) viralProofTick();
   // an official course finished outside the daily challenge: its time and sample, for whoever sends records to the server
-  if (!viral.daily.active && !viral.proof.done && world.gates.length && game.next >= world.gates.length && viral.proof.course) {
+  if (!viral.daily.active && !viral.proof.done && game.state === 'finished' && world.gates.length && game.next >= world.gates.length && viral.proof.course) {      // finished: not the last run's count before the new start
     viral.proof.done = viralProofTake();
-    window.dispatchEvent(new CustomEvent('tarpin:course-finish', { detail: { courseId: viral.proof.course, craft: settings.craft, timeSec: +game.time.toFixed(2), maxKmh: viral.maxKmh, proof: viral.proof.done } }));
+    window.dispatchEvent(new CustomEvent('tarpin:course-finish', { detail: { courseId: viral.proof.course, craft: settings.craft, flight: chrono.flight, timeSec: +game.time.toFixed(2), maxKmh: viral.maxKmh, proof: viral.proof.done } }));
   }
 
   if (game.state === 'play' && drone.state === 'fly') {
@@ -10398,6 +10907,9 @@ window.__tarpin = {
       cornicheBest,
       grandTourAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(GRAND_TOUR) : 365,
       cornicheAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(CORNICHE_TOUR) : 380,
+      // every official course (the two big ones and the sprints): the record on this device, the AI's best, the gold medal
+      courses: OFFICIAL_COURSES.map((c) => { let best = 0; try { const r = JSON.parse(store.get(officialCourseBestKey(c.id, 'quad')) || 'null'); if (r && r.time > 0) best = r.time; } catch { /* none */ }
+        return { id: c.id, best, ai: officialAiBestSec(c), gold: c.medals.quad.or, gates: c.gates.length, km: c.km, sprint: !!c.sprint }; }),
       iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
       iaRank: rankPair ? rankPair[0] : 1,
       iaTotal: rankPair ? rankPair[1] : 1,
@@ -10529,6 +11041,8 @@ window.__tarpin = {
       } else {
         const sub = isCar()
           ? 'Course urbaine Marseille · au chrono'
+          : course.sprint
+            ? `Sprint · ${String(course.km).replace('.', ',')} km · Cap sur ${course.gates[0][4]} !`
           : course.id === CORNICHE_TOUR.id
             ? `${course.km} km · Sortez du Vélodrome cap sur la Corniche !`
             : `${course.km} km · Passez sous L'Ombrière !`;
@@ -10637,7 +11151,7 @@ window.__tarpin = {
      sample of the race just finished with a daily or course submission */
   apiExtras(url) {
     const out = { deviceKey: viral.sync.deviceKey };
-    if (/\/api\/(daily\/submit|runs)\b/.test(url) && viral.proof.done) out.proof = viral.proof.done;
+    if (/\/api\/(daily\/submit|runs)\b/.test(url)) { if (viral.proof.done) out.proof = viral.proof.done; out.flight = chrono.flight; }      // the way the run was flown (50-chrono.js)
     return out;
   },
   exportPostcard: exportMarseillePostcard,
@@ -10757,7 +11271,7 @@ function commRace(c) {
   if (c.niveau && c.niveau !== world.cityId) { toast('Ce circuit se court dans un autre niveau'); return false; }
   if (viral.daily.active) window.__tarpin.stopDailyChallenge();          // else its finish would go to the daily board, which refuses it
   commRemember(c);
-  circRun({ sol: !!c.sol, gates: c.gates.map((g) => [g[0], g[1], g[2], g[3]]), ...(c.sizes ? { sizes: c.sizes.slice() } : {}), ...(c.iaSec ? { iaSec: c.iaSec } : {}) });
+  circRun({ ...(c.id ? { id: String(c.id) } : {}), sol: !!c.sol, gates: c.gates.map((g) => [g[0], g[1], g[2], g[3]]), ...(c.sizes ? { sizes: c.sizes.slice() } : {}), ...(c.iaSec ? { iaSec: c.iaSec } : {}) });
   return true;
 }
 
@@ -10768,7 +11282,7 @@ async function commSendRun(d) {
   if (L && L.courseId === d.courseId && Math.abs(L.timeSec - d.timeSec) < 1.5 && at - L.at < 5000) return;
   comm.lastRun = { courseId: d.courseId, timeSec: d.timeSec, at };
   if (!String(d.courseId).startsWith('c:') && d.craft !== 'quad') return;
-  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof });
+  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, flight: d.flight || chrono.flight, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof });
   if (r.ok) { if (r.data.status === 'suspect') toast('Temps reçu : en attente de vérification'); else if (r.data.rank === 1) toast('Record du parcours !'); else if (r.data.rank > 1) toast(`Temps classé ${r.data.rank}e`); }
   else if (r.reason === 'refus') toast(r.status === 422 ? 'Temps refusé par le contrôle du serveur' : r.message);
   if (r.ok && r.data.pilotId && r.data.pilotId !== viral.sync.pilotId) commAdopt(r.data.pilotId);
@@ -10941,19 +11455,22 @@ function ilesAttach(D, far, S) {
   ilesFetch().then((I) => {
     if (!I || !far.parent) return;
     if (!iles.grids || iles.S !== S) { iles.S = S; iles.grids = new THREE.Group(); const mf = ilesMesh(I.grids.frioul, S), mi = ilesMesh(I.grids['if'], S); iles.grids.add(mf, mi); iles.grids.add(ilesCastle(I.castle, mi.userData.at, S)); }
-    const [ox, oz] = ilesOff(Hd), g = iles.grids.clone(); g.position.set(-ox / S, -Hd.alt0 / S - far.position.y, -oz / S); g.name = 'iles'; far.add(g);
+    const [ox, oz] = ilesOff(Hd), g = iles.grids.clone(); g.position.set(-ox / S, -Hd.alt0 / S - far.position.y, -oz / S); g.name = 'iles'; g.traverse((o) => { o.userData.shared = true; }); far.add(g);
   });
 }
 
 /* === 43-vie.js === */
 /* ------------------------------------------------------------------ people on the pavements, boats under sail in the bay (2 December 2026)
    Marseille global had cars, trams, buses and ferries, and not a soul on foot; the open sea was empty but for the ferries.
-   - Walkers (`vie`): a pool round the camera on the streets of the active district (the same BD TOPO sections as the traffic): along
-     both kerbs of a street (half its width and 1.3 m out), in the middle of a lane too narrow for cars (the Panier, the steps), each at its
-     own pace, taking another street at a junction. More of them where Marseille walks (VIE_HOT: the Vieux-Port, the Canebière, Noailles,
-     the Cours Julien and la Plaine, the Panier, Castellane, the Prado beaches, the Vallon des Auffes, the Pointe Rouge), fewer elsewhere,
-     half as many at night. Three instanced meshes (legs, body, head: three draw calls), drawn only within 260 m of the camera and while
-     it is lower than 220 m over the ground, where a person is more than a pixel. No collisions: the drone flies through them.
+   - Walkers (`vie`): a pool round the camera. Since 3 December 2026 they walk the walkers' network of levels/global/trafic.json
+     (tools/pipeline/trafic/mktrafic.py): a line along each kerb, 1.1 m past the asphalt the ground shows and clear of the walls, OSM's
+     footways and pedestrian streets, paths across the pedestrian squares and the quays, and the crossings. Never on the asphalt but on a
+     crossing (OSM's, else across each street of a junction), and onto one only when no car is coming (the cars then stop for them);
+     each keeps to the right of its line, a little off it, as far as the room there allows (people going opposite ways pass each other),
+     at its own pace, taking another line where lines meet. More of them where Marseille walks (VIE_HOT: the Vieux-Port, the Canebière,
+     Noailles, the Cours Julien and la Plaine, the Panier, Castellane, the Prado beaches, the Vallon des Auffes, the Pointe Rouge), fewer
+     elsewhere, half as many at night. Three instanced meshes (legs, body, head: three draw calls), drawn only within 260 m of the camera
+     and while it is lower than 220 m over the ground, where a person is more than a pixel. No collisions: the drone flies through them.
    - Sails (`voiles`): sailing yachts and a few motor boats out in the rade, between the coast and the islands and off the Prado beaches,
      within some 2.6 km of the camera, on a reach to the wind of the sky (the mistral heels them more), tacking away from the coast (SEA_COAST, kept 250 m off) and from the
      islands (42-iles.js); the motor boats leave a wake. Two to four draw calls for the whole bay. */
@@ -10961,24 +11478,41 @@ const VIE = { n: LITE ? 140 : 460, near: 260, far: 320, top: 220 };
 // where people walk most: level axes of Marseille global (game units, as LIEUX), radius (game units), weight
 const VIE_HOT = [[-83, 76, 95, 1], [-20, 40, 70, 1], [10, 23, 60, 1], [40, 60, 40, 0.8], [97, 123, 40, 1], [151, 91, 45, 0.9], [-231, -49, 55, 0.8], [111, 326, 45, 0.8],
   [-59, 1052, 140, 1], [-330, 50, 50, 0.7], [-560, 357, 35, 0.8], [-175, 1490, 90, 0.8], [-283, -32, 35, 0.6], [28.9, -122, 35, 0.7]];
-const vie = { key: '', col: null, g: null, legs: null, body: null, head: null, roads: [], nodes: null, ppl: [], shown: 0 };
-const _vm = new THREE.Matrix4(), _vq = new THREE.Quaternion(), _ve = new THREE.Euler(), _vp = new V3(), _vs = new V3(), _vc = new THREE.Color(), _vOpt = [], _v0 = new THREE.Matrix4().makeScale(0, 0, 0);
+const vie = { key: '', g: null, legs: null, body: null, head: null, net: null, ppl: [], shown: 0 };
+const _vm = new THREE.Matrix4(), _vq = new THREE.Quaternion(), _ve = new THREE.Euler(), _vp = new V3(), _vs = new V3(), _vc = new THREE.Color(), _vOpt = [], _vW = [], _v0 = new THREE.Matrix4().makeScale(0, 0, 0);
 const VIE_TOPS = [0xc23b31, 0x1f3f77, 0xf1efe8, 0x2b2b2b, 0x6d8f3a, 0xe0a526, 0x3a7ca5, 0x8a3b6b, 0xd9d4c5, 0x9b2226, 0x4f6d7a, 0xe76f51, 0x264653, 0xf4a261, 0xffffff, 0x5c4d7d];
 const VIE_LEGS = [0x2c3e57, 0x1d1f24, 0x3c4a63, 0x6b5a45, 0xd8cfbd, 0x2f2f33, 0x47506b, 0x8c7b62];
 const VIE_SKIN = [0xf1c8a5, 0xe0ac86, 0xc68a62, 0x9c6644, 0x6e4630, 0xf3d2b8, 0xb47b55];
 function vieHot(x, z) { let w = 0.16; for (const [hx, hz, r, k] of VIE_HOT) { const d = Math.hypot(x - hx, z - hz); if (d < r) w = Math.max(w, k * (1 - 0.5 * d / r)); } return w; }
-function vieNet() {                                                            // the streets of the active district, as the traffic has them, all widths
-  const V = vie, S = city.col.S, snap = 3 / S, key = (p) => Math.round(p[0] / snap) + ':' + Math.round(p[1] / snap), o = city.off; V.roads = []; V.nodes = new Map();
-  for (const r of city.data.head.roads || []) { if (r.pts.length < 2) continue; const cum = [0]; for (let k = 1; k < r.pts.length; k++) cum.push(cum[k - 1] + Math.hypot(r.pts[k][0] - r.pts[k - 1][0], r.pts[k][1] - r.pts[k - 1][1]));
-    const len = cum[cum.length - 1]; if (len < 6 / S) continue; const w = r.w || 5, mid = r.pts[r.pts.length >> 1];
-    const R = { p: r.pts, cum, len, w, a: key(r.pts[0]), b: key(r.pts[r.pts.length - 1]), mid, hot: vieHot(mid[0] + o.x, mid[1] + o.z) }, i = V.roads.push(R) - 1;
-    for (const [k, end] of [[R.a, 0], [R.b, 1]]) { let l = V.nodes.get(k); if (!l) V.nodes.set(k, l = []); l.push(i, end); } }
+/* the walkers' network in game units (positions) and metres (lengths); a crossing knows the car street it crosses and marks itself on it */
+function vieNetBuild(j, N) {
+  const S = N.S, k = 1 / (10 * S), W = j.walk, nodes = W.n.map(() => []);
+  const E = W.e.map((e, i) => { const p = e[6], m = p.length >> 1, pts = new Float32Array(p.length), cum = new Float32Array(m); for (let q = 0; q < p.length; q++) pts[q] = p[q] * k;
+    for (let q = 1; q < m; q++) cum[q] = cum[q - 1] + Math.hypot(pts[q * 2] - pts[q * 2 - 2], pts[q * 2 + 1] - pts[q * 2 - 1]) * S;
+    const mi = m >> 1, mx = pts[mi * 2], mz = pts[mi * 2 + 1]; nodes[e[0]].push(i, 0); nodes[e[1]].push(i, 1);
+    const o = { a: e[0], b: e[1], kind: e[2], car: e[3], xs: e[4] / 10, room: e[5] / 10, pts, cum, len: cum[m - 1], mx, mz, di: traficDi(mx, mz), hot: vieHot(mx, mz), xi: -1 };
+    if (o.kind === 1 && o.car >= 0 && N.E[o.car]) { const ce = N.E[o.car]; o.xi = ce.xs.length; ce.xs.push(o.xs); }
+    return o; });
+  for (const ce of N.E) if (ce.xs.length) ce.xo = new Int16Array(ce.xs.length);
+  const live = []; E.forEach((e, i) => { if (e.len > 4 && e.kind === 0) live.push(i); });
+  return { E, nodes, live };
 }
-function viePlace(p, first) {                                                  // a walker on a street round the camera, out of the foreground once the game runs
-  const V = vie, S = city.col.S, o = city.off, cx = camera.position.x - o.x, cz = camera.position.z - o.z, lo = first ? 0 : 150 / S, hi = VIE.near / S;
-  for (let t = 0; t < 24; t++) { const i = (Math.random() * V.roads.length) | 0, R = V.roads[i], d = Math.hypot(R.mid[0] - cx, R.mid[1] - cz); if (d < lo || d > hi || Math.random() > R.hot) continue;
-    p.r = i; p.dir = Math.random() < 0.5 ? 1 : -1; p.s = Math.random() * R.len; p.on = true;
-    p.off = R.w >= 5.5 ? (Math.random() < 0.5 ? -1 : 1) * (R.w / 2 + 0.9 + Math.random() * 0.9) : (Math.random() - 0.5) * Math.max(0.4, R.w - 1.6); return; }
+function vieAt(V, e, s, lat, o) {                                              // a point s metres along walk edge e, lat metres to its right (x, z game units; tx, tz along the edge)
+  const c = e.cum, p = e.pts, L = e.len, S = trafic.net.S; s = s < 0 ? 0 : s > L ? L : s; let lo = 0, hi = c.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= s) lo = m; else hi = m; }
+  const f = (s - c[lo]) / ((c[hi] - c[lo]) || 1e-6), ax = p[lo * 2], az = p[lo * 2 + 1], bx = p[hi * 2], bz = p[hi * 2 + 1], dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1e-9;
+  o.tx = dx / l; o.tz = dz / l; o.x = ax + dx * f - o.tz * lat / S; o.z = az + dz * f + o.tx * lat / S; return o;
+}
+function vieSafe(N, e) {                                                       // may a walker step onto crossing e: no car coming on the street it crosses, no car in the junction next to it
+  if (e.car < 0 || !N.E[e.car]) return true; const ce = N.E[e.car], cars = trafic.cars, L = ce.len;
+  for (const rev of [0, 1]) { const d = e.car * 2 + rev; if (!N.dOk[d]) continue; const xs = rev ? L - e.xs : e.xs;
+    for (const j of N.occ[d]) { const q = cars[j], gap = xs - q.s; if (gap > -3.5 && gap < Math.max(10, q.v * q.v / 4 + 7)) return false; } }
+  for (const [n, s] of [[ce.a, e.xs], [ce.b, L - e.xs]]) if (s < N.nodes[n].r + 8 && N.nodes[N.jr[n]].occ > 0) return false;
+  return true;
+}
+function viePlace(V, p, first) {                                               // a walker on a line round the camera, out of the foreground once the game runs
+  const W = V.net, S = trafic.net.S, cx = camera.position.x, cz = camera.position.z, lo = first ? 0 : 150 / S, hi = VIE.near / S;
+  for (let t = 0; t < 24; t++) { const i = W.live[(Math.random() * W.live.length) | 0], e = W.E[i], d = Math.hypot(e.mx - cx, e.mz - cz); if (d < lo || d > hi || Math.random() > e.hot || !traficGround(e.di)) continue;
+    p.e = i; p.dir = Math.random() < 0.5 ? 1 : -1; p.s = Math.random() * e.len; p.on = true; p.wait = 0; p.nx = -1; p.x = 0; return; }
   p.on = false;
 }
 function vieBuild() {
@@ -10987,36 +11521,61 @@ function vieBuild() {
   const body = mergeGeometries([new THREE.BoxGeometry(0.4, 0.6, 0.23).translate(0, 1.16, 0), new THREE.BoxGeometry(0.1, 0.58, 0.12).translate(-0.26, 1.15, 0), new THREE.BoxGeometry(0.1, 0.58, 0.12).translate(0.26, 1.15, 0)]).scale(u, u, u);
   const head = new THREE.SphereGeometry(0.12, 8, 6).translate(0, 1.6, 0).scale(u, u, u), mat = () => new THREE.MeshStandardMaterial({ roughness: 0.85 });
   V.legs = new THREE.InstancedMesh(legs, mat(), n); V.body = new THREE.InstancedMesh(body, mat(), n); V.head = new THREE.InstancedMesh(head, mat(), n);
-  V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ r: 0, dir: 1, s: 0, off: 0, on: false, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
+  V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ e: 0, dir: 1, s: 0, lat: 0.3 + Math.random() * 0.7, on: false, wait: 0, nx: -1, ndir: 1, xing: -1, x: 0, z: 0, yaw: null, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
     V.legs.setColorAt(i, _vc.set(VIE_LEGS[(Math.random() * VIE_LEGS.length) | 0])); V.body.setColorAt(i, _vc.set(VIE_TOPS[(Math.random() * VIE_TOPS.length) | 0])); V.head.setColorAt(i, _vc.set(VIE_SKIN[(Math.random() * VIE_SKIN.length) | 0])); }
   for (const m of [V.legs, V.body, V.head]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.instanceColor.needsUpdate = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); m.userData.noAO = true; V.g.add(m); }
 }
-function vieLeave() { const V = vie; if (V.g) { disposeTree(V.g); scene.remove(V.g); } V.g = null; V.col = null; V.ppl = []; V.roads = []; }
+function vieCross(V, p, on) { const e = V.net.E[p.xing]; if (e && e.xi >= 0) { const ce = trafic.net.E[e.car]; if (ce && ce.xo) ce.xo[e.xi] = Math.max(0, ce.xo[e.xi] + (on ? 1 : -1)); } }
+function vieOff(V, p) { if (p.xing >= 0) { vieCross(V, p, false); p.xing = -1; } p.on = false; }
+function vieLeave() { const V = vie; if (V.g) { disposeTree(V.g); scene.remove(V.g); } if (V.net && trafic.net) for (const ce of trafic.net.E) if (ce.xo) ce.xo.fill(0); V.g = null; V.ppl = []; }
+function vieNext(V, p) {                                                       // the line taken where this one ends: rarely back, a crossing less often than the pavement
+  const W = V.net, e = W.E[p.e], node = p.dir > 0 ? e.b : e.a, l = W.nodes[node]; let tot = 0; _vOpt.length = 0; _vW.length = 0;
+  for (let k = 0; k < l.length; k += 2) { if (l[k] === p.e) continue; const f = W.E[l[k]], w = f.kind === 1 ? 0.55 : 1; _vOpt.push(k); _vW.push(w); tot += w; }
+  if (!_vOpt.length || Math.random() < 0.03) { p.nx = p.e; p.ndir = -p.dir; return; }
+  let r = Math.random() * tot, k = _vOpt[_vOpt.length - 1]; for (let q = 0; q < _vOpt.length; q++) { r -= _vW[q]; if (r <= 0) { k = _vOpt[q]; break; } }
+  p.nx = l[k]; p.ndir = l[k + 1] ? -1 : 1;
+}
 function vieUpdate(dt) {
   const V = vie, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
   if (key !== V.key) { V.key = key; vieLeave(); } if (!key) return;
-  if (!V.g) vieBuild();
-  if (V.col !== city.col) { V.col = city.col; vieNet(); for (const p of V.ppl) viePlace(p, true); }
-  const S = city.col.S, u = 1 / S, o = city.off, cam = camera.position, high = (cam.y - city.col.groundAt(cam.x - o.x, cam.z - o.z) - o.y) * S > VIE.top;
-  V.g.visible = !high && V.roads.length > 0; if (!V.g.visible) return;
+  const N = trafic.data ? traficNet(city.col.S) : null; if (!N) return;
+  if (!V.net || V.netFor !== N) { V.net = vieNetBuild(trafic.data, N); V.netFor = N; for (const p of V.ppl) p.on = false; }
+  if (!V.g) { vieBuild(); V.first = true; }
+  const W = V.net, S = N.S, u = 1 / S, cam = camera.position, gc = traficGround(traficDi(cam.x, cam.z)), high = gc && (cam.y - gc[0].groundAt(cam.x - gc[1].x, cam.z - gc[1].z) - gc[1].y) * S > VIE.top;
+  V.g.visible = !high; if (!V.g.visible) return;
   const step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', far2 = (VIE.far * u) ** 2, night = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].night > 0.5, t = performance.now() * 0.001;
   for (let i = 0; i < V.ppl.length; i++) {
-    const p = V.ppl[i]; if (night && p.night) { V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
-    if (!p.on) { if (moving && Math.random() < step * 2) viePlace(p, false); if (!p.on) { V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; } }
-    let R = V.roads[p.r];
-    if (moving) { p.s += p.dir * p.v * u * step;
-      if (p.s <= 0 || p.s >= R.len) { const l = V.nodes.get(p.dir > 0 ? R.b : R.a); _vOpt.length = 0; if (l) for (let k = 0; k < l.length; k += 2) if (l[k] !== p.r) _vOpt.push(k);
-        if (_vOpt.length && Math.random() < 0.85) { const k = _vOpt[(Math.random() * _vOpt.length) | 0], R2 = V.roads[l[k]]; p.r = l[k]; p.dir = l[k + 1] ? -1 : 1; p.s = p.dir > 0 ? 0 : R2.len; if ((R2.w >= 5.5) !== (R.w >= 5.5)) p.off = R2.w >= 5.5 ? Math.sign(p.off || 1) * (R2.w / 2 + 1.3) : 0; R = R2; }
-        else { p.dir = -p.dir; p.s = clamp(p.s, 0, R.len); } } }
-    let k = 1; while (k < R.cum.length - 1 && R.cum[k] < p.s) k++; const a = R.p[k - 1], b = R.p[k], sl = R.cum[k] - R.cum[k - 1] || 1e-6, f = clamp((p.s - R.cum[k - 1]) / sl, 0, 1), tx = (b[0] - a[0]) / sl, tz = (b[1] - a[1]) / sl;
-    const lx = a[0] + (b[0] - a[0]) * f - tz * p.off * u, lz = a[1] + (b[1] - a[1]) * f + tx * p.off * u, x = lx + o.x, z = lz + o.z, dx = x - cam.x, dz = z - cam.z;
-    if (dx * dx + dz * dz > far2) { p.on = false; V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
-    const y = city.col.groundAt(lx, lz) + o.y, w = t * p.v * 5.2 + p.ph, bob = Math.abs(Math.sin(w)) * 0.035 * u, yaw = Math.atan2(tx * p.dir, tz * p.dir);
-    _vq.setFromEuler(_ve.set(0, yaw, Math.sin(w) * 0.035)); _vs.set(1, p.h, 1);
+    const p = V.ppl[i]; if (night && p.night) { if (p.on) vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    if (!p.on) { if (V.first || (moving && Math.random() < step * 2)) viePlace(V, p, V.first); if (!p.on) { V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; } }
+    let e = W.E[p.e]; const g = traficGround(e.di); if (!g) { vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    let walking = moving;
+    if (moving) {
+      if (p.wait > 0) {                                                        // at the kerb, waiting to cross
+        const f = W.E[p.nx]; if (vieSafe(N, f)) { p.wait = 0; if (p.xing >= 0) vieCross(V, p, false); p.xing = p.nx; vieCross(V, p, true); p.e = p.nx; p.dir = p.ndir; p.s = p.dir > 0 ? 0 : f.len; p.nx = -1; e = f; }
+        else { p.wait += step; walking = false; if (p.wait > 25) { p.wait = 0; p.nx = p.e; p.ndir = -p.dir; } }
+      }
+      if (walking) { p.s += p.dir * p.v * step;
+        if (p.s <= 0 || p.s >= e.len) {
+          if (p.nx < 0) vieNext(V, p);
+          const f = W.E[p.nx], same = p.nx === p.e;
+          if (!same && f.kind === 1 && p.xing < 0 && !vieSafe(N, f)) { p.wait = step; p.s = clamp(p.s, 0, e.len); walking = false; }
+          else { if (!same) { if (p.xing >= 0) { vieCross(V, p, false); p.xing = -1; } if (f.kind === 1) { p.xing = p.nx; vieCross(V, p, true); } }
+            const over = p.dir > 0 ? p.s - e.len : -p.s; p.e = p.nx; p.dir = p.ndir; e = f; p.s = p.dir > 0 ? Math.min(over, e.len) : Math.max(0, e.len - over); p.nx = -1; }
+        } else if (p.nx < 0 && (p.dir > 0 ? e.len - p.s : p.s) < 2) vieNext(V, p);
+      }
+    }
+    const room = e.kind === 1 ? 0.3 : e.room, edge = Math.min(p.s, e.len - p.s), lat = p.lat * room * p.dir * Math.min(1, edge / 1.5);   // to the right of the way it walks, less near the ends of a line
+    vieAt(V, e, p.s, lat, _tfA); const x = _tfA.x, z = _tfA.z, dx = x - cam.x, dz = z - cam.z;
+    if (dx * dx + dz * dz > far2) { vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    const want = Math.atan2(_tfA.tx * p.dir, _tfA.tz * p.dir); if (p.yaw === null) p.yaw = want; let dy = want - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, step * 8);
+    p.x = x; p.z = z; const y = g[0].groundAt(x - g[1].x, z - g[1].z) + g[1].y, w = walking ? t * p.v * 5.2 + p.ph : p.ph, bob = walking ? Math.abs(Math.sin(w)) * 0.035 * u : 0;
+    _vq.setFromEuler(_ve.set(0, p.yaw, walking ? Math.sin(w) * 0.035 : 0)); _vs.set(1, p.h, 1);
     _vm.compose(_vp.set(x, y, z), _vq, _vs); V.legs.setMatrixAt(i, _vm); _vm.compose(_vp.set(x, y + bob, z), _vq, _vs); V.body.setMatrixAt(i, _vm); V.head.setMatrixAt(i, _vm);
   }
+  V.first = false;
   for (const m of [V.legs, V.body, V.head]) m.instanceMatrix.needsUpdate = true;
 }
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vie, vieSafe }); });
 
 /* ---- sails in the bay: level frame, metres */
 const VOILES = { n: LITE ? 12 : 30, motor: 0.2, box: [-9000, -3500, -1200, 9500], near: [250, 2600], far: 3600 };          // box: the frame metres they may sail in; near: where one is put round the camera
@@ -11183,10 +11742,11 @@ const acro = {
   soc: 1, volt: 25.2, amp: 0, mah: 0, restT: 0, cost: 0,
   pid: { i: { roll: 0, pitch: 0, yaw: 0 }, dl: { roll: 0, pitch: 0, yaw: 0 }, gPrev: { roll: 0, pitch: 0, yaw: 0 }, s1: { roll: 0, pitch: 0, yaw: 0 }, s2: { roll: 0, pitch: 0, yaw: 0 }, sPrev: { roll: 0, pitch: 0, yaw: 0 }, relax: { roll: 0, pitch: 0, yaw: 0 }, sum: { roll: 0, pitch: 0, yaw: 0 } },
 };
+const _acOut = { roll: 0, pitch: 0, yaw: 0 }, _acMix = [0, 0, 0, 0];
 const _acQ = new THREE.Quaternion(), _acQi = new THREE.Quaternion(), _acV = new V3(), _acW = new V3(), _acB = new V3(), _acT = new V3(), _acF = new V3();
 const acroQuad = () => ACRO.QUADS[pro.cfg.quad] || ACRO.QUADS['5'];
 /* metres in a game unit for the flight: the city's 4 in real scale, otherwise 1 (the game's own feel) */
-const acroU = () => (pro.cfg.reel && world.city && city.col ? city.col.S : 1);
+const acroU = () => ((pro.cfg.reel || !freeRoam()) && world.city && city.col ? city.col.S : 1);      // a race is always flown at real scale: the boards compare like with like
 /* open-circuit voltage of a LiPo cell by state of charge (a usual discharge curve at rest) */
 function acroVoc(soc) { const P = [[0, 3.27], [0.05, 3.5], [0.1, 3.6], [0.2, 3.7], [0.4, 3.78], [0.6, 3.87], [0.8, 4.0], [0.9, 4.08], [1, 4.2]], s = clamp(soc, 0, 1); for (let i = 1; i < P.length; i++) if (s <= P[i][0]) { const [a, va] = P[i - 1], [b, vb] = P[i]; return va + (vb - va) * (s - a) / (b - a); } return 4.2; }
 /* the motors' speed for an output: an ESC's duty against a loaded prop, a little under linear at the top; vf the pack's voltage against the reference */
@@ -11244,7 +11804,7 @@ function acroStep(h, sp, thr, Tmax, u) {
   // the stick's setpoint smoothed as Betaflight smooths the radio's frames (here the browser's, one a frame): two first-order steps at 35 Hz
   const kS = 1 - Math.exp(-2 * Math.PI * 35 * h), kD = 1 - Math.exp(-2 * Math.PI * 100 * h), kR = 1 - Math.exp(-2 * Math.PI * 15 * h);
   const tpa = 1 - (C.tpa[0] / 100) * clamp((thr - (C.tpa[1] - 1000) / 1000) / Math.max(0.05, 1 - (C.tpa[1] - 1000) / 1000), 0, 1);
-  const out = {};
+  const out = _acOut;                                                       // no allocation in the 480 Hz loop
   for (const a of PRO.AXES) {
     const g = w[ACRO.AX[a]] / DEG, K = C.pid[a];
     P.s1[a] += (sp[a] - P.s1[a]) * kS; P.s2[a] += (P.s1[a] - P.s2[a]) * kS; const spS = P.s2[a], dsp = (spS - P.sPrev[a]) / h; P.sPrev[a] = spS;
@@ -11255,7 +11815,7 @@ function acroStep(h, sp, thr, Tmax, u) {
     out[a] = clamp(sum, -ACRO.LIM[a], ACRO.LIM[a]) / ACRO.MIX; P.sum[a] = out[a];
   }
   // the mixer (Betaflight's): corrections first, the throttle placed where they fit
-  const mix = [0, 0, 0, 0]; let lo = 1e9, hi = -1e9;
+  const mix = _acMix; let lo = 1e9, hi = -1e9;
   for (let i = 0; i < 4; i++) { const M = ACRO.MOT[i]; mix[i] = out.roll * M[0] - out.pitch * M[1] - out.yaw * M[2]; lo = Math.min(lo, mix[i]); hi = Math.max(hi, mix[i]); }
   let t = thr; const range = hi - lo; acro.sat = range > 1;
   if (range > 1) { for (let i = 0; i < 4; i++) mix[i] /= range; if (C.air) t = 0.5; lo /= range; hi /= range; }
@@ -11280,7 +11840,8 @@ function acroStep(h, sp, thr, Tmax, u) {
   let T = 0; const tq = _acT.set(0, yawRotor, 0);
   for (let i = 0; i < 4; i++) {
     const M = ACRO.MOT[i], r = acro.r[i], vp = Math.max(1, r * Q.vps);
-    let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed) k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));
+    let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed)
+    k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));                                                                  // translational lift
     if (washS > 0) { if ((acro.wt[i] -= h) <= 0) { acro.wt[i] = 0.02 + Math.random() * 0.05; acro.wh[i] = Math.random(); } acro.wn[i] += (acro.wh[i] - acro.wn[i]) * kN; k *= 1 - washS * (0.1 + 0.45 * acro.wn[i]); } else acro.wn[i] *= 1 - kN;     // gusts of her own wake, a few hundredths of a second each, each prop its own
     const Ti = Tmax * r * r * k * Math.min(1.25, ge); T += Ti;
     tq.x += -M[1] * Q.arm * Ti; tq.z += M[0] * Q.arm * Ti; tq.y += -M[2] * Q.kq * Ti;
@@ -11879,7 +12440,7 @@ function tutoNextStep() {
 }
 function tutoLanded() {
   const t = (performance.now() - tuto.t0) / 1000;
-  store.set(TUTO_KEY, 'fait'); store.set(TUTO_BADGE, JSON.stringify({ date: new Date().toISOString().slice(0, 10), t: +t.toFixed(1), crashes: tuto.crashes, where: tuto.variant }));
+  succ('brevet'); store.set(TUTO_KEY, 'fait'); store.set(TUTO_BADGE, JSON.stringify({ date: new Date().toISOString().slice(0, 10), t: +t.toFixed(1), crashes: tuto.crashes, where: tuto.variant }));
   if (!store.get(TUTO_TRAIL)) store.set(TUTO_TRAIL, 'or');            // the reward: a golden trail, worn at once (it can be put away)
   tutoEvent('finish', { t: +t.toFixed(1), crashes: tuto.crashes, variant: tuto.variant });
   sfx.finish(); fanfare(); osd.bannerT = Math.min(osd.bannerT, 0.01);      // the card says it: no banner behind it
@@ -12459,7 +13020,7 @@ async function editPublish(linkOnly) {
     try { res = await comm.commPublish(payload); } catch (e) { res = { ok: false, reason: 'hors-ligne', message: e && e.message }; }
     edit.busy = false; $('ed-pub-go').disabled = false;
     if (res && res.ok && res.data && res.data.id != null) {
-      d.pubId = String(res.data.id); statut = res.data.statut || res.data.status || ''; editSave(); c.id = d.pubId;
+      d.pubId = String(res.data.id); statut = res.data.statut || res.data.status || ''; editSave(); c.id = d.pubId; succ('parcours-publie');
       const L = editMiens().filter((m) => m.id !== d.pubId); L.unshift({ id: d.pubId, slug: res.data.slug || '', nom, niveau: world.cityId, gates: d.gates.length, km: editKm(), created: new Date().toISOString(), statut }); store.set('tarpin-commu-miens', JSON.stringify(L.slice(0, 100)));
       window.dispatchEvent(new CustomEvent('tarpin:circuit-publie', { detail: { id: d.pubId, niveau: world.cityId } }));
     } else if (res && res.reason === 'refus') { msg('Publication refusée' + (res.message ? ' : ' + res.message : '.') + ' Le lien, lui, marche toujours.'); }
@@ -12634,6 +13195,168 @@ if (window.__tarpin) {
   };
 }
 if (navigator.webdriver) window.__ed = { edit, editToScreen, editOpen, editVoler, editLoad, editSave, editCirc, editAiStart, editPreview, editNearest, editKm, editStartPt };      // the tests (tools/tests/k58.py) reach the editor's state
+
+/* === 50-chrono.js === */
+/* ------------------------------------------------------------------ the time trial: a big split at each gate, the ghost of one's own best run, the way it was flown
+   At each gate a large « −0,84 s » (green, ahead) or « +1,12 s » (red, behind) under the banner, against the record of that course on this
+   device (its splits, kept with the record by 04-game.js), else against an AI's time spread over the course by distance: the official
+   course's AI best (officialGateSplits), a community circuit's par time (iaSec), or the time to beat a circuit's link came with.
+   The record's ghost: every run of a course is sampled every quarter second; when it becomes the record the samples are kept beside it
+   (`<record key>-fantome`) and the next runs fly with a green ghost « VOTRE RECORD » on race time (switch in the menu, `tarpin-fantome-record`).
+   It flies alongside the day's #1 ghost of the daily challenge (41-viral.js), which stays blue and gold.
+   The way a run was flown (chrono.flight): 'assist' | 'mouse' | 'manual' | 'acro' | 'trott', the most assisted mode used during the run;
+   sent with the run to the scores server (apiExtras, commSendRun) and shown as a badge on the boards. */
+const CHRONO = { DT: 0.25, MAX: 2600, SHOW: 1.8, RANK: { assist: 0, mouse: 1, manual: 2, acro: 3 } };
+const chrono = { ref: null, kind: '', green: 0, pb: null, pbOn: store.get('tarpin-fantome-record') !== '0', rec: [], recT: 0, key: '', mesh: null, t: 0, flight: 'assist', last: null };
+const chronoFmt = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
+const chronoMode = () => (isCar() ? 'trott' : CHRONO.RANK[settings.mode] === undefined ? 'assist' : settings.mode);
+/* the gates' times when a whole course of `total` seconds is flown at an even pace: by distance from the start through every gate */
+function chronoSpread(total) {
+  const G = world.gates; if (!G.length || !(total > 0)) return null;
+  let p = world.spawn.pos, sum = 0; const cum = [];
+  for (const g of G) { sum += p.distanceTo(g.pos); cum.push(sum); p = g.pos; }
+  return cum.map((d) => (d / Math.max(1e-3, sum)) * total);
+}
+/* the reference of a run: the record's splits, else an AI's or a link's time */
+function chronoRef() {
+  const n = world.gates.length; if (!n || freeRoam()) return [null, ''];
+  const b = game.best; if (b && Array.isArray(b.splits) && b.splits.length === n) return [b.splits, 'record'];
+  if (circIsOn()) {
+    const c = circ.cur; if (c && c.iaSec > 0) return [chronoSpread(c.iaSec), 'ia'];
+    if (c && c.t > 0) return [chronoSpread(c.t), 'lien'];
+    return [null, ''];
+  }
+  if (world.city && world.cityId === 'global' && !isCar() && !world.isScan) {
+    const c = activeOfficialCourse(); if (c.gates.length === n) return [officialGateSplits(c, officialAiBestSec(c)), 'ia'];
+  }
+  return [null, ''];
+}
+const chronoPbKey = () => bestKey() + '-fantome';
+function chronoReset() {                                                   // from resetRun: a new run
+  [chrono.ref, chrono.kind] = chronoRef(); chrono.rec = []; chrono.recT = 0; chrono.flight = chronoMode(); chrono.last = null; chrono.green = 0;
+  chrono.key = chronoPbKey(); chrono.pb = null;
+  if (!freeRoam() && world.gates.length) try { const f = JSON.parse(store.get(chrono.key) || 'null'); if (Array.isArray(f) && f.length > 1 && f.every((r) => Array.isArray(r) && r.length === 8)) chrono.pb = f; } catch { /* none */ }
+  chronoHide();
+}
+/* a gate just passed (game.next already counts it): the big delta. quiet: no tone (the daily challenge sounds its own, against the AI) */
+function chronoGate(quiet) {
+  succGate(world.gates[game.next - 1]);                                  // the named gates with an achievement (51-succes.js)
+  const ref = chrono.ref, i = game.next - 1; if (!ref || typeof ref[i] !== 'number') return null;
+  const d = game.time - ref[i]; chrono.last = d; if (d <= 0 && chrono.kind === 'record') chrono.green++;
+  const sub = chrono.kind === 'record' ? 'record' : chrono.kind === 'lien' ? 'temps à battre' : 'IA';
+  chronoShow(d, sub);
+  if (rec.on && game.state === 'play') rec.events.push([rec.t, '@delta', [d, sub]]);       // seen again in « Vue pilote » (06-replay.js)
+  if (!quiet && audio.ctx) { if (d <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }
+  return d;
+}
+function chronoShow(d, sub) {
+  const el = $('chrono-delta'); if (!el) return;
+  el.firstChild.textContent = chronoFmt(d); el.lastChild.textContent = sub === 'record' ? 'sur votre record' : sub === 'IA' ? 'sur l’IA' : sub ? 'sur le ' + sub : '';
+  el.className = 'on ' + (d <= 0 ? 'good' : 'bad'); chrono.t = CHRONO.SHOW;
+}
+function chronoHide() { const el = $('chrono-delta'); if (el) el.className = ''; chrono.t = 0; }
+/* the record's ghost, green: the daily's own is blue and gold */
+function chronoMesh() {
+  if (chrono.mesh) return chrono.mesh;
+  const g = new THREE.Group(), body = new THREE.MeshBasicMaterial({ color: 0x86dba8, transparent: true, opacity: 0.5, depthWrite: false }), ring = new THREE.MeshBasicMaterial({ color: 0xf3efe4, transparent: true, opacity: 0.7, depthWrite: false });
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.14), body));
+  const rg = new THREE.TorusGeometry(0.055, 0.008, 6, 16); rg.rotateX(Math.PI / 2);
+  for (const [x, z] of [[-0.075, -0.075], [0.075, -0.075], [-0.075, 0.075], [0.075, 0.075]]) { const r = new THREE.Mesh(rg, ring); r.position.set(x, 0.015, z); g.add(r); }
+  const cv = newCanvas(256, 64), c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,26,42,0.85)'; c.fillRect(4, 8, 248, 48); c.strokeStyle = '#86dba8'; c.lineWidth = 3; c.strokeRect(4, 8, 248, 48);
+  c.fillStyle = '#86dba8'; c.font = '700 24px "Share Tech Mono", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('VOTRE RECORD', 128, 33);
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: toTex(cv, true, false), transparent: true, depthTest: false })); label.scale.set(0.95, 0.24, 1); label.position.y = 0.36; g.add(label);
+  g.userData.noAO = true; g.visible = false; scene.add(g); chrono.mesh = g; return g;
+}
+const _chQ = new THREE.Quaternion(), _chQ2 = new THREE.Quaternion();
+function chronoFrame(dt) {                                                 // from viralFrame, every frame
+  if (chrono.t > 0 && (chrono.t -= dt) <= 0) chronoHide();
+  const racing = game.state === 'play' && !freeRoam() && world.gates.length > 0 && !tuto.on;
+  if (racing && game.running) {
+    const m = chronoMode(); if (m !== chrono.flight && (m === 'trott' || chrono.flight === 'trott' || CHRONO.RANK[m] < CHRONO.RANK[chrono.flight])) chrono.flight = m;      // the most assisted mode of the run
+    if ((chrono.recT -= dt) <= 0 && chrono.rec.length < CHRONO.MAX) {
+      chrono.recT = CHRONO.DT; const p = drone.pos, q = drone.quat;
+      chrono.rec.push([+game.time.toFixed(2), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)]);
+    }
+  }
+  const F = chrono.pb, show = racing && chrono.pbOn && F && game.time <= F[F.length - 1][0] + 2;
+  if (!show) { if (chrono.mesh) chrono.mesh.visible = false; return; }
+  const mesh = chronoMesh(), t = game.time; let i = 0;
+  while (i < F.length - 2 && F[i + 1][0] < t) i++;
+  const a = F[i], b = F[i + 1], k = clamp((t - a[0]) / Math.max(0.01, b[0] - a[0]), 0, 1);
+  mesh.position.set(lerp(a[1], b[1], k), lerp(a[2], b[2], k), lerp(a[3], b[3], k));
+  _chQ.set(a[4], a[5], a[6], a[7]); _chQ2.set(b[4], b[5], b[6], b[7]); mesh.quaternion.slerpQuaternions(_chQ, _chQ2, k); mesh.visible = true;
+}
+/* a run just became the record: its ghost is kept beside it (after the record itself, under the same key) */
+function chronoSavePb() {
+  if (chrono.rec.length < 4) return;
+  const p = drone.pos, q = drone.quat; chrono.rec.push([+game.time.toFixed(2), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)]);
+  try { store.set(chronoPbKey(), JSON.stringify(chrono.rec)); } catch { /* the device is full: the record stands without its ghost */ }
+}
+function chronoSetPb(on) {
+  chrono.pbOn = !!on; store.set('tarpin-fantome-record', on ? '1' : '0');
+  const b = $('ch-fantome'); if (b) { b.setAttribute('aria-pressed', String(chrono.pbOn)); b.textContent = `Fantôme de mon record : ${chrono.pbOn ? 'oui' : 'non'}`; }
+}
+$('ch-fantome')?.addEventListener('click', () => chronoSetPb(!chrono.pbOn));
+chronoSetPb(chrono.pbOn);
+
+/* === 51-succes.js === */
+/* ------------------------------------------------------------------ achievements (« succès ») for the Steam edition
+   The ids are the API names of desktop/steam/achievements.json (French and English names and descriptions), which the owner must also
+   create in Steamworks (App Admin → Stats & Achievements) before they can unlock. succ(id) asks the desktop app (window.tarpinDesktop,
+   desktop/preload.cjs → steamworks.js) to unlock one; on the web it does nothing but remember it on the device (`tarpin-succes`) and tell
+   the page (CustomEvent 'tarpin:succes', for the tests). Each id is sent once per page; the desktop app is asked again on its next start,
+   which is harmless (Steam keeps an unlocked achievement). */
+const SUCC_IDS = ['brevet', 'premier-parcours', 'premier-sprint', 'corniche-ia-fort', 'grand-tour-ia-fort', 'sprints-ia-fort', 'medaille-or', 'record-battu',
+  'chrono-vert', 'defi-du-jour', 'rivaux-battus', 'parcours-publie', 'circuit-perso', 'acro-backflip', 'mistral-reel', 'sous-le-viaduc', 'porte-kiosque',
+  'porte-orient', 'sommet-cma', 'livraison'];
+const succ_ = { sent: new Set(), kept: (() => { try { return new Set(JSON.parse(store.get('tarpin-succes') || '[]')); } catch { return new Set(); } })(),
+  flip: 0, flipT: 0, mistralT: 0 };
+function succ(id) {
+  if (!SUCC_IDS.includes(id) || succ_.sent.has(id)) return; succ_.sent.add(id);
+  if (!succ_.kept.has(id)) { succ_.kept.add(id); store.set('tarpin-succes', JSON.stringify([...succ_.kept])); }
+  try { window.tarpinDesktop?.achievement?.(id)?.catch?.(() => {}); } catch { /* not the desktop app, or no Steam */ }
+  window.dispatchEvent(new CustomEvent('tarpin:succes', { detail: { id } }));
+}
+/* a gate just passed (from chronoGate): the named gates that have their own achievement */
+function succGate(g) {
+  const n = g && g.name; if (!n) return;
+  if (n.startsWith('Le Kiosque')) succ('porte-kiosque'); else if (n === "Porte de l'Orient") succ('porte-orient'); else if (n === 'Sommet Tour CMA CGM') succ('sommet-cma');
+}
+/* a course finished (finishRun, or the daily race won) */
+function succFinish(daily) {
+  if (daily) succ('defi-du-jour');
+  if (game.record && game.lastDelta !== null && game.lastDelta < 0) succ('record-battu');
+  if (chrono.kind === 'record' && chrono.green >= world.gates.length && world.gates.length >= 5) succ('chrono-vert');
+  if (typeof iaOn === 'function' && iaOn() && ia.n >= 3 && ia.lvl === 'fort' && iaPlace1()[0] === 1) succ('rivaux-battus');
+  if (circIsOn()) { if (circ.cur === circ.mine) succ('circuit-perso'); return; }
+  if (!world.city || world.cityId !== 'global' || isCar() || world.isScan) return;
+  const c = activeOfficialCourse(); if (c.gates.length !== world.gates.length) return;
+  succ(c.sprint ? 'premier-sprint' : 'premier-parcours');
+  if (medalFor(game.time) === 'or') succ('medaille-or');
+  const beat = (k) => { try { const r = JSON.parse(store.get(officialCourseBestKey(k.id, 'quad')) || 'null'); return !!r && r.time > 0 && r.time < officialAiBestSec(k); } catch { return false; } };
+  if (c.id === CORNICHE_TOUR.id && game.time < officialAiBestSec(c)) succ('corniche-ia-fort');
+  if (c.id === GRAND_TOUR.id && game.time < officialAiBestSec(c)) succ('grand-tour-ia-fort');
+  if (c.sprint && OFFICIAL_COURSES.filter((k) => k.sprint).every(beat)) succ('sprints-ia-fort');
+}
+const _sU = new V3(), _sF = new V3();
+function succFrame(dt) {                                                   // from viralFrame: what is seen in flight
+  if (game.state !== 'play' || isCar()) { succ_.flip = 0; return; }
+  const d = drone; if (d.state !== 'fly') { succ_.flip = 0; succ_.mistralT = 0; return; }
+  if (settings.mode === 'acro') {                                          // a backflip: upright, nose up past the vertical, upside down, upright again, within 2.5 s
+    _sU.set(0, 1, 0).applyQuaternion(d.quat); _sF.set(0, 0, -1).applyQuaternion(d.quat);
+    const s = succ_.flip; succ_.flipT += dt;
+    if (s === 0) { if (_sU.y > 0.6) { succ_.flip = 1; succ_.flipT = 0; } }
+    else if (succ_.flipT > 2.5) succ_.flip = 0;
+    else if (s === 1) { if (_sF.y > 0.7 && _sU.y < 0.3) succ_.flip = 2; else if (_sF.y < -0.7) succ_.flip = 0; else if (_sU.y > 0.6) succ_.flipT = 0; }
+    else if (s === 2) { if (_sU.y < -0.5) succ_.flip = 3; }
+    else if (s === 3 && _sU.y > 0.6) { succ('acro-backflip'); succ_.flip = 0; }
+  }
+  if (world.city && world.cityId === 'global') {
+    if (typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) succ('sous-le-viaduc');
+    if (settings.ambChoice === 'reel' && amb.id === 'mistral' && (succ_.mistralT += dt) > 30) succ('mistral-reel');
+  }
+}
 
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
@@ -13004,7 +13727,7 @@ function resetRun() {
     D.won = false; D.finished = false; D.lastTickStep = -1; D.lastWarnMark = 999; D.recFrames = []; D.recTimer = 0;
   }
   placeDrone(world.spawn.pos, world.spawn.yaw, true); game.prev.copy(drone.pos);
-  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare();
+  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset();
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
@@ -13020,12 +13743,12 @@ function startGame() {
   if (world.city && settings.weather && amb.played) { const id = rollAmbiance(); if (id !== amb.id || settings.ambChoice === 'alea') setAmbiance(id); } amb.played = true;      // a new flight, another sky
   showCraft(); resetRun(); recStart(); game.state = 'play';
   $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
-  initAudio(); if (usesMouse()) lockMouse(); canvas.focus?.();
+  initAudioSoon(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);
   bienvFlight();                                             // the very first flight of this device: the controls and what to do first (47-accueil.js)
 }
 const usesMouse = () => !isCar() && settings.mode === 'mouse';
-function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudio(); if (usesMouse()) lockMouse(); }
+function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudioSoon(); if (usesMouse()) lockMouse(); }
 function openMenu(kind) {
   game.state = kind === 'pause' ? 'paused' : kind === 'finished' ? 'finished' : 'menu'; game.menuKind = kind;
   unlockMouse(); renderKeys(); $('btn-replay').hidden = !hasReplay(); $('replay').hidden = true;
@@ -13062,9 +13785,10 @@ function openMenu(kind) {
 const fmtDelta = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
 function finishRun() {
   const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
-  if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
+  if (game.record) { store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) })); chronoSavePb(); }
   sfx.finish(); if (game.record && best) fanfare(); recPush(); rec.on = false; openMenu('finished');
   const medal = $('res-medal').textContent; iaResult(); if (medal && $('res-medal').textContent !== medal) $('res-medal').textContent = medal + ' · ' + $('res-medal').textContent;      // the rivals' verdict after the medal, not instead of it
+  succFinish(false);                                                     // achievements of the Steam edition (51-succes.js)
 }
 /* a new record: three rising notes over the finish */
 function fanfare() { if (!audio.ctx) return; blip(523.25, 0.14, 'triangle', 0.18, 659.25, 0, 0.5); setTimeout(() => blip(783.99, 0.16, 'triangle', 0.18, 1046.5, 0, 0.55), 120); setTimeout(() => blip(1046.5, 0.32, 'triangle', 0.2, 1318.5, 0, 0.6), 250); }
@@ -13078,10 +13802,11 @@ function checkGate() {
       window.dispatchEvent(new CustomEvent('tarpin:tick'));
       if (tuto.on) { tutoGate(); game.prev.copy(drone.pos); return; }          // the tutorial's own gates: its next step, never a finish (48-tuto.js)
       const isDailyRace = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
+      chronoGate(isDailyRace);                                               // the big split under the banner (50-chrono.js)
       if (game.next >= world.gates.length) {
         if (isDailyRace) {
           const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
-          if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
+          if (game.record) { store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) })); chronoSavePb(); }
           sfx.finish(); recPush(); rec.on = false;
           finishDailyRace(true);
           return;
@@ -13103,11 +13828,9 @@ function checkGate() {
         if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
         showBanner(title, subParts.join('  ·  '), 1.7, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
       } else {
-        const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
+        const dlt = chrono.last;                                             // the split itself is drawn large by chronoGate, with its tone
         const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
-        const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
-        showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
-        if (dlt !== null && audio.ctx) { if (dlt <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }      // ahead of the record: up; behind: down
+        showBanner(title, nextG && nextG.name ? `→ ${nextG.name}` : '', g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
       }
     }
   }
@@ -13138,6 +13861,7 @@ function setCraft(c) {
   showCraft(); labelView(); labelSticks(); renderKeys();
   if (game.state !== 'play') { resetRun(); openMenu('menu'); }
 }
+function motorPower() { return settings.mode === 'acro' ? clamp((acro.r[0] + acro.r[1] + acro.r[2] + acro.r[3]) / 4, 0, 1) : clamp(drone.thrust / (G * 2.2), 0, 1); }      // acro: the motors' mean speed, as a real quad sounds
 function setPlay(p, quiet) {
   if (p !== 'course') { circOff(); if (typeof viral !== 'undefined' && viral.daily.mode === 'race') { viral.daily.active = false; viral.daily.stress = 0; } }                                     // free roam gives the level its own course back
   settings.play = p === 'course' ? 'course' : 'libre'; store.set('drone-bureau-jeu', settings.play);
@@ -13395,13 +14119,13 @@ function frame(now) {
     updateFreestyle(dt); quartierTick(dt);
     const loud = viewOf() === 'fpv' ? 1 : clamp(1.6 / (0.6 + camPos.distanceTo(drone.pos)), 0.25, 1), fly = drone.state === 'fly';
     if (isCar()) setMotorSound(fly ? 0.1 + 0.2 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) + 0.1 * Math.abs(input.throttle) + (drone.turbo ? 0.25 : drone.miniT > 0 ? 0.12 : 0) : 0, fly ? loud * 0.55 : 0, true);
-    else setMotorSound(fly ? clamp(drone.thrust / (G * 2.2), 0, 1) : 0, fly ? loud : 0);
+    else setMotorSound(fly ? motorPower() : 0, fly ? loud : 0);
   }
   if (game.state === 'replay') {
     updateReplay(dt);
     const fly = drone.state === 'fly' && !rp.paused, dist = camera.position.distanceTo(drone.pos), loud = rp.onboard ? 1 : rp.pilot ? clamp(1.6 / (0.6 + dist), 0.25, 1) : clamp(1.3 / (0.4 + dist / rigScale()), 0.12, 1), rate = 0.55 + 0.45 * rp.slow * rp.speed;
     if (isCar()) setMotorSound(fly ? 0.08 + 0.3 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) : 0, fly ? loud * 0.7 : 0, true, rate);
-    else setMotorSound(fly ? clamp(drone.thrust / (G * 2.2), 0, 1) : 0, fly ? loud : 0, false, rate);
+    else setMotorSound(fly ? motorPower() : 0, fly ? loud : 0, false, rate);
   }
   pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
@@ -13495,4 +14219,4 @@ function start(saved) {
 }
 window.claude?.hot?.snapshot?.(() => ({ mode: settings.mode, cam: settings.cam, craft: settings.craft }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-window.__game = { rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };
+window.__game = { paintGates, succ, succ_, succFrame, succFinish, iaSurf, chrono, chronoFrame, chronoSetPb, chronoRef, chronoReset, rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, iaFrame, iaZones, iaHere, iaSolid, iaCollide, iaJobNeed, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };

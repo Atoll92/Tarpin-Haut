@@ -36,19 +36,26 @@ function districtWalls() {
   addCollider(X0 - 4, -50, Z0 - 4, X1 + 4, top + 50, Z0 + m, true); addCollider(X0 - 4, -50, Z1 - m, X1 + 4, top + 50, Z1 + 4, true);
   addCollider(X0 - 4, -50, Z0, X0 + m, top + 50, Z1, true); addCollider(X1 - m, -50, Z0, X1 + 4, top + 50, Z1, true); addCollider(X0 - 4, top, Z0 - 4, X1 + 4, top + 4, Z1 + 4, true);
   for (let i = 0; i + 1 < xs.length; i++) for (let k = 0; k + 1 < zs.length; k++) if (!free((xs[i] + xs[i + 1]) / 2, (zs[k] + zs[k + 1]) / 2)) addCollider(xs[i] - m, -50, zs[k] - m, xs[i + 1] + m, top + 50, zs[k + 1] + m, true);
+  for (const c of world.colliders) c.edge = true;                        // the edge of what is built: the AI rivals fly on past it (41-ia.js)
 }
 /* the far relief of the active district is left out over its own square and over the square of every neighbour on show */
 function districtFar() {
-  const F = city.far; if (!F) return; const { mesh, m, cc, hg } = F, pos = mesh.geometry.attributes.position.array, idx = [], o = city.off, B = F.box || [0, 0, m, m];
+  const F = city.far; if (!F) return; const { mesh, m, cc, hg } = F, geo = mesh.geometry, pos = geo.attributes.position.array, o = city.off, B = F.box || [0, 0, m, m];
+  if (!F.ix) {                                     // once: normals over every cell (cells left out when the relief was built have none: unlit, they would poison the bloom), then one index buffer kept and rewritten
+    const all = new Uint32Array((m - 1) * (m - 1) * 6); let k = 0;
+    for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const a = r * m + c; all[k++] = a; all[k++] = a + m; all[k++] = a + 1; all[k++] = a + 1; all[k++] = a + m; all[k++] = a + m + 1; }
+    const old = geo.index; geo.setIndex(new THREE.BufferAttribute(all, 1)); geo.computeVertexNormals(); geo.setIndex(old); F.ix = new THREE.BufferAttribute(new Uint32Array(all.length), 1); F.ix.setUsage(THREE.DynamicDrawUsage);
+  }
+  const idx = F.ix.array; let n = 0;
   // what a district draws itself: its whole square for a level's first district (its margins carry the context photo), its rectangles of real data for the others
   const drawn = (H, ox, oz) => { const g = H.half / H.S; return (H.district ? [H.box, ...(H.boxes || [])].filter(Boolean) : [[-g, -g, g, g]]).map((b) => [b[0] + ox, b[1] + oz, b[2] + ox, b[3] + oz]); };
   const holes = dist.list ? dist.list.flatMap((d, i) => i !== dist.cur && d.state ? drawn(d.state.data.head, d.off[0] - o.x, d.off[1] - o.z) : []) : [], own = city.data.head.district ? drawn(city.data.head, 0, 0) : null;
   for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) {
     const a = r * m + c, x0 = pos[a * 3], z0 = pos[a * 3 + 2], xm = x0 + cc / 2, zm = z0 + cc / 2, inR = (h) => xm > h[0] && xm < h[2] && zm > h[1] && zm < h[3];
     if ((own ? own.some(inR) : Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0), Math.abs(z0 + cc)) <= hg) || holes.some(inR) || c < B[0] || r < B[1] || c + 1 >= B[2] || r + 1 >= B[3]) continue;      // nor where it has no photograph (farSea)
-    idx.push(a, a + m, a + 1, a + 1, a + m, a + m + 1);
+    idx[n++] = a; idx[n++] = a + m; idx[n++] = a + 1; idx[n++] = a + 1; idx[n++] = a + m; idx[n++] = a + m + 1;
   }
-  mesh.geometry.setIndex(idx); mesh.geometry.computeVertexNormals();        // cells that were left out when the relief was built have no normals yet: unlit, they would poison the bloom
+  F.ix.clearUpdateRanges(); F.ix.addUpdateRange(0, n); F.ix.needsUpdate = true; if (geo.index !== F.ix) geo.setIndex(F.ix); geo.setDrawRange(0, n);
 }
 function districtAmb(P) { if (dist.list) for (const d of dist.list) if (d.state) for (const n of d.state.night) n.mat[n.key] = lerp(n.day, n.night, P.night); }
 function districtsEnter(which, first = 0) {
@@ -79,27 +86,65 @@ function districtAdopt(d) {
 function districtsLeave() {
   const L = dist.list; if (!L) return;
   if (dist.cur !== 0 && L[0].state) districtSwap(0, true);                 // the level is left from its first district, the one a later visit starts in
+  districtJobCancel();
   for (const d of L) districtDrop(d);
   dist.list = null;
 }
 function districtDrop(d) {
-  if (!d.state) return; const g = d.state.group, shared = new Set([...Object.values(city.mat || {}), d.state.skyMat]);
-  g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((mt) => { if (!shared.has(mt)) { for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap']) if (mt[k] && mt[k].userData && mt[k].userData.own) mt[k].dispose(); mt.dispose(); } }); });
-  scene.remove(g); d.state = null; d.told = false;
+  if (!d.state) return; const g = d.state.group, D = d.state.data;
+  cityGroupFree(g, [...Object.values(city.mat || {}), d.state.skyMat]); scene.remove(g);
+  d.state = null; d.told = false;
+  if (D && D !== city.data) { cityPackFree(D); d.data = null; }           // its pictures left main memory with the upload: the pack is fetched again on the way back
 }
-/* the neighbour is built as if it were the city, then set aside: the city of the moment is put back as it was */
-function districtBuild(i) {
-  const d = dist.list[i], keep = cityState(), t0 = performance.now();
+/* the neighbour is built as if it were the city, then set aside: the city of the moment is put back as it was. It is built a slice a frame
+   (buildCityGen, DIST_BUDGET ms), the city of the moment put aside around each slice: building a neighbour in one go froze the game
+   0.3 to 2.2 s, six times a flight. districtBuild does it at once (a jump, districtGoto). */
+const DIST_BUDGET = 6;
+function districtJobStart(i) {
+  const d = dist.list[i], keep = cityState();
   city.group = new THREE.Group(); city.built = false; for (const k of ['col', 'kiosque', 'mirror', 'cars', 'carGrid', 'photoMesh', 'far', 'sea', 'sky']) city[k] = null; city.data = d.data; city.off.set(d.off[0], 0, d.off[1]);
-  try { buildCity(d.data); } catch (e) { console.error(e); d.failed = true; citySet(keep); return; }
-  city.group.position.copy(city.off); scene.add(city.group); applyAmbiance(false);
+  const J = { i, d, t0: performance.now(), ms: 0, gen: buildCityGen(d.data), st: cityState() }; citySet(keep);
+  return (dist.job = J);
+}
+function districtJobCancel() {
+  const J = dist.job; if (!J) return; dist.job = null;
+  try { J.gen.return(); } catch { /* already over */ }
+  if (J.st.group) cityGroupFree(J.st.group, [...Object.values(city.mat || {}), J.st.skyMat]);
+}
+function districtJobStep(budget) {
+  const J = dist.job; if (!J) return; const d = J.d, keep = cityState(), t = performance.now(); let done = false;
+  citySet(J.st);
+  try { do { if (J.gen.next().done) { done = true; break; } } while (performance.now() - t < budget); }
+  catch (e) { console.error(e); d.failed = true; J.st = cityState(); citySet(keep); districtJobCancel(); return; }
+  J.ms += performance.now() - t;
+  if (!done) { J.st = cityState(); citySet(keep); return; }
+  dist.job = null;
+  city.group.position.copy(city.off); applyAmbiance(false);
   d.state = cityState(); districtGhost(d.state, true); world.bounds.max.y = Math.max(world.bounds.max.y, cityTop(d.data)); world.bounds.min.y = Math.min(world.bounds.min.y, d.state.col.gmin - 0.5);      // a neighbour with a higher hill raises the ceiling
-  citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (i === 0) districtAdopt(d);
-  if (!IS_SOFTWARE_GL && d.state && d.state.group) { try { renderer.compile(d.state.group, camera); } catch { /* ignore */ } }
-  dist.built = { id: d.id, ms: Math.round(performance.now() - t0) };
+  citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (J.i === 0) districtAdopt(d);
+  districtStage(d);
+  dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0) };
+}
+function districtBuild(i) {
+  if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } districtJobStep(Infinity); }
+  districtJobStart(i); districtJobStep(Infinity);
+}
+/* A neighbour just built is not put in the scene at once: its shaders are compiled in the background (compileAsync), then its textures are
+   sent to the card one a frame (initTexture), and only then is its group added. Each of those took 0.1 to 0.5 s in the frame that first
+   saw it. A swap to a neighbour not yet shown shows it at once (the old way); a jump (districtGoto) waits for it. */
+function districtStage(d) {
+  const st = d.state; if (!st) return; const g = st.group; st.shown = false;
+  st.show = () => { if (d.state !== st || st.shown) return; st.shown = true; scene.add(g); };
+  if (IS_SOFTWARE_GL) { st.show(); st.ready = Promise.resolve(); return; }
+  const tex = new Set(); g.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k in m) { const v = m[k]; if (v && v.isTexture && v.image) tex.add(v); } });
+  const list = [...tex];
+  st.ready = (renderer.compileAsync ? renderer.compileAsync(g, camera, scene) : Promise.resolve()).catch(() => { /* compiled on first sight then */ }).then(() => new Promise((res) => {
+    const step = () => { if (d.state !== st || st.shown) return res(); const t = list.shift(); if (!t) { st.show(); return res(); } try { renderer.initTexture(t); } catch { /* sent on first sight */ } requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }));
 }
 function districtSwap(j, quiet) {
-  const L = dist.list, A = L[dist.cur], B = L[j]; A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
+  const L = dist.list, A = L[dist.cur], B = L[j]; if (B.state && B.state.show) B.state.show(); A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
   citySet(B.state); districtGhost(B.state, false); B.data = B.state.data; B.state = null; dist.cur = j; applyAmbiance(false); districtFar();
   if (!quiet) toast(B.name);
 }
@@ -111,7 +156,10 @@ async function districtGoto(j) {
     if (!d.data) { d.loading = true; d.failed = false; try { d.data = await loadCityData(d.id, false); } finally { d.loading = false; } }
     if (dist.list !== L) return;                                           // the level was left meanwhile
     if (!d.state && j !== dist.cur) { d.failed = false; d.told = true; districtBuild(j); }
+    else if (dist.job && dist.job.i === j) districtJobStep(Infinity);
     if (!d.state) { if (j === dist.cur) return; throw new Error('quartier ' + d.name + ' indisponible'); }
+    if (d.state.ready) { await d.state.ready; if (dist.list !== L || !d.state) return; }
+    fx.fade = 0;                                                           // a jump: the picture comes back from black
   }
   if (j !== dist.cur) districtSwap(j, true);
 }
@@ -135,6 +183,7 @@ function districtUpdate(dt) {
   const L = dist.list; if (!L || !world.city || world.monde || !city.col) return;
   const p = drone.pos, S = city.col.S, inside = (i, pad) => (i === dist.cur || L[i].state) && districtRects(L[i], i).some((r) => p.x > r[0] + pad && p.x < r[2] - pad && p.z > r[1] + pad && p.z < r[3] - pad);
   if (!inside(dist.cur, -0.25)) { const j = L.findIndex((d, i) => i !== dist.cur && inside(i, 0)); if (j >= 0) districtSwap(j); }
+  if (dist.job) { districtJobStep(DIST_BUDGET); return; }                // a neighbour being built: its next slice
   if ((dist.t -= dt) > 0) return; dist.t = 0.35;
   // Never freeze mid-race by downloading/building neighbouring districts when the entire course lies inside the active district
   if (raceContainedInCurrentDistrict()) return;
@@ -154,6 +203,6 @@ function districtUpdate(dt) {
     if (gap > nearM) continue;
     if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } continue; }
     if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.08; break; }
-    if (!builtOne) { districtBuild(i); builtOne = true; dist.t = 0.5; break; }
+    if (!builtOne) { districtJobStart(i); builtOne = true; dist.t = 0.5; break; }
   }
 }

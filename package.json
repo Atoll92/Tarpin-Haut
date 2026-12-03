@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "node scripts/build-game.mjs && vite build",
+    "build": "node scripts/build-game.mjs && vite build && node scripts/minify-engine.mjs",
     "start": "NODE_ENV=production node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js public/tarpin-engine.*",

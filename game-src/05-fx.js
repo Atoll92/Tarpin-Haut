@@ -58,7 +58,7 @@ const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, l
 /* « ultra » exists only in the desktop build (DESKTOP, 01-core.js): native resolution up to 2×, 4× MSAA, ambient occlusion over the city too,
    and, read elsewhere through fx.quality, a wider and finer sun shadow (cityShadowBox), twice the detail distance (cityRange),
    more full-size façade pages (updateFacadeLod) and a sharper reflection probe (captureCityEnv). */
-const QUALITY = { ultra: { dpr: 2, samples: 4, ao: true, cityAo: true, shadow: 4096, post: true }, high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
+const QUALITY = { ultra: { dpr: 1.5, samples: 4, ao: true, cityAo: true, shadow: 4096, post: true }, high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
 const QUALITY_LABEL = { ultra: 'ultra', high: 'haute', medium: 'moyenne', low: 'basse' };
 const _fxSz = new THREE.Vector2();
 function initFx() {
@@ -67,7 +67,13 @@ function initFx() {
     fx.gtao = new GTAOPass(scene, camera, 256, 256, undefined, { radius: 0.32, distanceExponent: 1.4, thickness: 1.3, scale: 1.15, samples: 12, screenSpaceRadius: false }, { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12 });
     fx.gtao.blendIntensity = 0.95;
     const hidden = [];                                               // light shafts, glass and the like must not cast occlusion
-    fx.gtao._overrideVisibility = function () { this.scene.traverse((o) => { if (o.visible && (o.isPoints || o.isLine || o.userData.noAO || (o.material && (o.material.transparent || o.material.depthWrite === false)))) { o.visible = false; hidden.push(o); } }); };
+    /* the list of what casts no occlusion is gathered once a second, not by a walk of the whole scene each frame (some 4 ms in « Ultra ») */
+    const noAo = []; let noAoT = -1e9;
+    fx.gtao._overrideVisibility = function () { const t = performance.now();
+      if (t - noAoT > 1000) { noAoT = t; noAo.length = 0; this.scene.traverse((o) => { if (o.isPoints || o.isLine || o.userData.noAO || (o.material && (o.material.transparent || o.material.depthWrite === false))) noAo.push(o); }); }
+      for (const o of noAo) if (o.visible) { o.visible = false; hidden.push(o); } };
+    /* « Ultra » over a city: the occlusion is worked out at half the frame's size, and laid on it smoothed */
+    const gtaoSize = fx.gtao.setSize; fx.gtao.setSize = function (w, h) { const k = world.city ? 0.5 : 1; this._full = [w, h]; return gtaoSize.call(this, Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k))); };
     fx.gtao._restoreVisibility = function () { for (const o of hidden) o.visible = true; hidden.length = 0; };
     /* the occlusion is multiplied straight onto the frame (no copy, no swap): the frame keeps its own depth for the haze that follows (AtmoPass) */
     const gtaoRender = fx.gtao.render; fx.gtao.needsSwap = false;
@@ -138,14 +144,22 @@ function resize() {
   if (air.dust) air.dust.material.uniforms.uScale.value = h * renderer.getPixelRatio() / 620;
 }
 window.addEventListener('resize', resize);
-function qualityAuto() { return DESKTOP && !IS_SOFTWARE_GL ? 'ultra' : LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high'; }
+/* « Ultra » is never the first choice: on the desktop build the automatic choice is « haute », and it moves up to « ultra » after a test in
+   flight (watchFrameRate: a full frame rate at « haute », then forty-five frames in « ultra » kept only at 55 images a second or more);
+   the verdict is kept on the device (tarpin-ultra-essai). */
+function qualityAuto() { return DESKTOP && !IS_SOFTWARE_GL && store.get('tarpin-ultra-essai') === 'oui' ? 'ultra' : LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high'; }
 function cycleQuality() { const order = DESKTOP ? ['auto', 'ultra', 'high', 'medium', 'low'] : ['auto', 'high', 'medium', 'low']; setQualityChoice(order[(order.indexOf(fx.auto ? 'auto' : fx.quality) + 1) % order.length]); }
 /* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
   if (!fx.auto || IS_SOFTWARE_GL || rawDt > 0.25 || document.visibilityState !== 'visible' || game.state !== 'play') return;
   fx.acc += rawDt; fx.frames++;
+  if (fx.trial === 'ultra') {                                              // the test of « Ultra »: forty-five frames
+    if (fx.frames < 45) return; const ok = fx.acc / fx.frames <= 1 / 55; fx.acc = 0; fx.frames = 0; fx.trial = null;
+    store.set('tarpin-ultra-essai', ok ? 'oui' : 'non'); if (!ok) { fx.hold = true; setQuality('high', false); } return;
+  }
   if (fx.frames < 90 && fx.acc < 2.5) return;
   const avg = fx.acc / fx.frames; fx.acc = 0; fx.frames = 0;
+  if (DESKTOP && world.city && fx.quality === 'high' && fx.drs >= 1 && !fx.hold && avg < 1 / 58 && !store.get('tarpin-ultra-essai')) { fx.trial = 'ultra'; setQuality('ultra', false); return; }
   // Step DRS down smoothly when below ~46 fps (zero composer rebuild stutter!)
   if (avg > 1 / 46 && fx.drs > 0.72) {
     fx.drs = Math.max(0.72, +(fx.drs - 0.14).toFixed(2));

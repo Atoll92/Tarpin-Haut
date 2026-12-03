@@ -1,11 +1,14 @@
 /* ------------------------------------------------------------------ people on the pavements, boats under sail in the bay (2 December 2026)
    Marseille global had cars, trams, buses and ferries, and not a soul on foot; the open sea was empty but for the ferries.
-   - Walkers (`vie`): a pool round the camera on the streets of the active district (the same BD TOPO sections as the traffic): along
-     both kerbs of a street (half its width and 1.3 m out), in the middle of a lane too narrow for cars (the Panier, the steps), each at its
-     own pace, taking another street at a junction. More of them where Marseille walks (VIE_HOT: the Vieux-Port, the Canebière, Noailles,
-     the Cours Julien and la Plaine, the Panier, Castellane, the Prado beaches, the Vallon des Auffes, the Pointe Rouge), fewer elsewhere,
-     half as many at night. Three instanced meshes (legs, body, head: three draw calls), drawn only within 260 m of the camera and while
-     it is lower than 220 m over the ground, where a person is more than a pixel. No collisions: the drone flies through them.
+   - Walkers (`vie`): a pool round the camera. Since 3 December 2026 they walk the walkers' network of levels/global/trafic.json
+     (tools/pipeline/trafic/mktrafic.py): a line along each kerb, 1.1 m past the asphalt the ground shows and clear of the walls, OSM's
+     footways and pedestrian streets, paths across the pedestrian squares and the quays, and the crossings. Never on the asphalt but on a
+     crossing (OSM's, else across each street of a junction), and onto one only when no car is coming (the cars then stop for them);
+     each keeps to the right of its line, a little off it, as far as the room there allows (people going opposite ways pass each other),
+     at its own pace, taking another line where lines meet. More of them where Marseille walks (VIE_HOT: the Vieux-Port, the Canebière,
+     Noailles, the Cours Julien and la Plaine, the Panier, Castellane, the Prado beaches, the Vallon des Auffes, the Pointe Rouge), fewer
+     elsewhere, half as many at night. Three instanced meshes (legs, body, head: three draw calls), drawn only within 260 m of the camera
+     and while it is lower than 220 m over the ground, where a person is more than a pixel. No collisions: the drone flies through them.
    - Sails (`voiles`): sailing yachts and a few motor boats out in the rade, between the coast and the islands and off the Prado beaches,
      within some 2.6 km of the camera, on a reach to the wind of the sky (the mistral heels them more), tacking away from the coast (SEA_COAST, kept 250 m off) and from the
      islands (42-iles.js); the motor boats leave a wake. Two to four draw calls for the whole bay. */
@@ -13,24 +16,41 @@ const VIE = { n: LITE ? 140 : 460, near: 260, far: 320, top: 220 };
 // where people walk most: level axes of Marseille global (game units, as LIEUX), radius (game units), weight
 const VIE_HOT = [[-83, 76, 95, 1], [-20, 40, 70, 1], [10, 23, 60, 1], [40, 60, 40, 0.8], [97, 123, 40, 1], [151, 91, 45, 0.9], [-231, -49, 55, 0.8], [111, 326, 45, 0.8],
   [-59, 1052, 140, 1], [-330, 50, 50, 0.7], [-560, 357, 35, 0.8], [-175, 1490, 90, 0.8], [-283, -32, 35, 0.6], [28.9, -122, 35, 0.7]];
-const vie = { key: '', col: null, g: null, legs: null, body: null, head: null, roads: [], nodes: null, ppl: [], shown: 0 };
-const _vm = new THREE.Matrix4(), _vq = new THREE.Quaternion(), _ve = new THREE.Euler(), _vp = new V3(), _vs = new V3(), _vc = new THREE.Color(), _vOpt = [], _v0 = new THREE.Matrix4().makeScale(0, 0, 0);
+const vie = { key: '', g: null, legs: null, body: null, head: null, net: null, ppl: [], shown: 0 };
+const _vm = new THREE.Matrix4(), _vq = new THREE.Quaternion(), _ve = new THREE.Euler(), _vp = new V3(), _vs = new V3(), _vc = new THREE.Color(), _vOpt = [], _vW = [], _v0 = new THREE.Matrix4().makeScale(0, 0, 0);
 const VIE_TOPS = [0xc23b31, 0x1f3f77, 0xf1efe8, 0x2b2b2b, 0x6d8f3a, 0xe0a526, 0x3a7ca5, 0x8a3b6b, 0xd9d4c5, 0x9b2226, 0x4f6d7a, 0xe76f51, 0x264653, 0xf4a261, 0xffffff, 0x5c4d7d];
 const VIE_LEGS = [0x2c3e57, 0x1d1f24, 0x3c4a63, 0x6b5a45, 0xd8cfbd, 0x2f2f33, 0x47506b, 0x8c7b62];
 const VIE_SKIN = [0xf1c8a5, 0xe0ac86, 0xc68a62, 0x9c6644, 0x6e4630, 0xf3d2b8, 0xb47b55];
 function vieHot(x, z) { let w = 0.16; for (const [hx, hz, r, k] of VIE_HOT) { const d = Math.hypot(x - hx, z - hz); if (d < r) w = Math.max(w, k * (1 - 0.5 * d / r)); } return w; }
-function vieNet() {                                                            // the streets of the active district, as the traffic has them, all widths
-  const V = vie, S = city.col.S, snap = 3 / S, key = (p) => Math.round(p[0] / snap) + ':' + Math.round(p[1] / snap), o = city.off; V.roads = []; V.nodes = new Map();
-  for (const r of city.data.head.roads || []) { if (r.pts.length < 2) continue; const cum = [0]; for (let k = 1; k < r.pts.length; k++) cum.push(cum[k - 1] + Math.hypot(r.pts[k][0] - r.pts[k - 1][0], r.pts[k][1] - r.pts[k - 1][1]));
-    const len = cum[cum.length - 1]; if (len < 6 / S) continue; const w = r.w || 5, mid = r.pts[r.pts.length >> 1];
-    const R = { p: r.pts, cum, len, w, a: key(r.pts[0]), b: key(r.pts[r.pts.length - 1]), mid, hot: vieHot(mid[0] + o.x, mid[1] + o.z) }, i = V.roads.push(R) - 1;
-    for (const [k, end] of [[R.a, 0], [R.b, 1]]) { let l = V.nodes.get(k); if (!l) V.nodes.set(k, l = []); l.push(i, end); } }
+/* the walkers' network in game units (positions) and metres (lengths); a crossing knows the car street it crosses and marks itself on it */
+function vieNetBuild(j, N) {
+  const S = N.S, k = 1 / (10 * S), W = j.walk, nodes = W.n.map(() => []);
+  const E = W.e.map((e, i) => { const p = e[6], m = p.length >> 1, pts = new Float32Array(p.length), cum = new Float32Array(m); for (let q = 0; q < p.length; q++) pts[q] = p[q] * k;
+    for (let q = 1; q < m; q++) cum[q] = cum[q - 1] + Math.hypot(pts[q * 2] - pts[q * 2 - 2], pts[q * 2 + 1] - pts[q * 2 - 1]) * S;
+    const mi = m >> 1, mx = pts[mi * 2], mz = pts[mi * 2 + 1]; nodes[e[0]].push(i, 0); nodes[e[1]].push(i, 1);
+    const o = { a: e[0], b: e[1], kind: e[2], car: e[3], xs: e[4] / 10, room: e[5] / 10, pts, cum, len: cum[m - 1], mx, mz, di: traficDi(mx, mz), hot: vieHot(mx, mz), xi: -1 };
+    if (o.kind === 1 && o.car >= 0 && N.E[o.car]) { const ce = N.E[o.car]; o.xi = ce.xs.length; ce.xs.push(o.xs); }
+    return o; });
+  for (const ce of N.E) if (ce.xs.length) ce.xo = new Int16Array(ce.xs.length);
+  const live = []; E.forEach((e, i) => { if (e.len > 4 && e.kind === 0) live.push(i); });
+  return { E, nodes, live };
 }
-function viePlace(p, first) {                                                  // a walker on a street round the camera, out of the foreground once the game runs
-  const V = vie, S = city.col.S, o = city.off, cx = camera.position.x - o.x, cz = camera.position.z - o.z, lo = first ? 0 : 150 / S, hi = VIE.near / S;
-  for (let t = 0; t < 24; t++) { const i = (Math.random() * V.roads.length) | 0, R = V.roads[i], d = Math.hypot(R.mid[0] - cx, R.mid[1] - cz); if (d < lo || d > hi || Math.random() > R.hot) continue;
-    p.r = i; p.dir = Math.random() < 0.5 ? 1 : -1; p.s = Math.random() * R.len; p.on = true;
-    p.off = R.w >= 5.5 ? (Math.random() < 0.5 ? -1 : 1) * (R.w / 2 + 0.9 + Math.random() * 0.9) : (Math.random() - 0.5) * Math.max(0.4, R.w - 1.6); return; }
+function vieAt(V, e, s, lat, o) {                                              // a point s metres along walk edge e, lat metres to its right (x, z game units; tx, tz along the edge)
+  const c = e.cum, p = e.pts, L = e.len, S = trafic.net.S; s = s < 0 ? 0 : s > L ? L : s; let lo = 0, hi = c.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= s) lo = m; else hi = m; }
+  const f = (s - c[lo]) / ((c[hi] - c[lo]) || 1e-6), ax = p[lo * 2], az = p[lo * 2 + 1], bx = p[hi * 2], bz = p[hi * 2 + 1], dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1e-9;
+  o.tx = dx / l; o.tz = dz / l; o.x = ax + dx * f - o.tz * lat / S; o.z = az + dz * f + o.tx * lat / S; return o;
+}
+function vieSafe(N, e) {                                                       // may a walker step onto crossing e: no car coming on the street it crosses, no car in the junction next to it
+  if (e.car < 0 || !N.E[e.car]) return true; const ce = N.E[e.car], cars = trafic.cars, L = ce.len;
+  for (const rev of [0, 1]) { const d = e.car * 2 + rev; if (!N.dOk[d]) continue; const xs = rev ? L - e.xs : e.xs;
+    for (const j of N.occ[d]) { const q = cars[j], gap = xs - q.s; if (gap > -3.5 && gap < Math.max(10, q.v * q.v / 4 + 7)) return false; } }
+  for (const [n, s] of [[ce.a, e.xs], [ce.b, L - e.xs]]) if (s < N.nodes[n].r + 8 && N.nodes[N.jr[n]].occ > 0) return false;
+  return true;
+}
+function viePlace(V, p, first) {                                               // a walker on a line round the camera, out of the foreground once the game runs
+  const W = V.net, S = trafic.net.S, cx = camera.position.x, cz = camera.position.z, lo = first ? 0 : 150 / S, hi = VIE.near / S;
+  for (let t = 0; t < 24; t++) { const i = W.live[(Math.random() * W.live.length) | 0], e = W.E[i], d = Math.hypot(e.mx - cx, e.mz - cz); if (d < lo || d > hi || Math.random() > e.hot || !traficGround(e.di)) continue;
+    p.e = i; p.dir = Math.random() < 0.5 ? 1 : -1; p.s = Math.random() * e.len; p.on = true; p.wait = 0; p.nx = -1; p.x = 0; return; }
   p.on = false;
 }
 function vieBuild() {
@@ -39,36 +59,61 @@ function vieBuild() {
   const body = mergeGeometries([new THREE.BoxGeometry(0.4, 0.6, 0.23).translate(0, 1.16, 0), new THREE.BoxGeometry(0.1, 0.58, 0.12).translate(-0.26, 1.15, 0), new THREE.BoxGeometry(0.1, 0.58, 0.12).translate(0.26, 1.15, 0)]).scale(u, u, u);
   const head = new THREE.SphereGeometry(0.12, 8, 6).translate(0, 1.6, 0).scale(u, u, u), mat = () => new THREE.MeshStandardMaterial({ roughness: 0.85 });
   V.legs = new THREE.InstancedMesh(legs, mat(), n); V.body = new THREE.InstancedMesh(body, mat(), n); V.head = new THREE.InstancedMesh(head, mat(), n);
-  V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ r: 0, dir: 1, s: 0, off: 0, on: false, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
+  V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ e: 0, dir: 1, s: 0, lat: 0.3 + Math.random() * 0.7, on: false, wait: 0, nx: -1, ndir: 1, xing: -1, x: 0, z: 0, yaw: null, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
     V.legs.setColorAt(i, _vc.set(VIE_LEGS[(Math.random() * VIE_LEGS.length) | 0])); V.body.setColorAt(i, _vc.set(VIE_TOPS[(Math.random() * VIE_TOPS.length) | 0])); V.head.setColorAt(i, _vc.set(VIE_SKIN[(Math.random() * VIE_SKIN.length) | 0])); }
   for (const m of [V.legs, V.body, V.head]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.instanceColor.needsUpdate = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); m.userData.noAO = true; V.g.add(m); }
 }
-function vieLeave() { const V = vie; if (V.g) { disposeTree(V.g); scene.remove(V.g); } V.g = null; V.col = null; V.ppl = []; V.roads = []; }
+function vieCross(V, p, on) { const e = V.net.E[p.xing]; if (e && e.xi >= 0) { const ce = trafic.net.E[e.car]; if (ce && ce.xo) ce.xo[e.xi] = Math.max(0, ce.xo[e.xi] + (on ? 1 : -1)); } }
+function vieOff(V, p) { if (p.xing >= 0) { vieCross(V, p, false); p.xing = -1; } p.on = false; }
+function vieLeave() { const V = vie; if (V.g) { disposeTree(V.g); scene.remove(V.g); } if (V.net && trafic.net) for (const ce of trafic.net.E) if (ce.xo) ce.xo.fill(0); V.g = null; V.ppl = []; }
+function vieNext(V, p) {                                                       // the line taken where this one ends: rarely back, a crossing less often than the pavement
+  const W = V.net, e = W.E[p.e], node = p.dir > 0 ? e.b : e.a, l = W.nodes[node]; let tot = 0; _vOpt.length = 0; _vW.length = 0;
+  for (let k = 0; k < l.length; k += 2) { if (l[k] === p.e) continue; const f = W.E[l[k]], w = f.kind === 1 ? 0.55 : 1; _vOpt.push(k); _vW.push(w); tot += w; }
+  if (!_vOpt.length || Math.random() < 0.03) { p.nx = p.e; p.ndir = -p.dir; return; }
+  let r = Math.random() * tot, k = _vOpt[_vOpt.length - 1]; for (let q = 0; q < _vOpt.length; q++) { r -= _vW[q]; if (r <= 0) { k = _vOpt[q]; break; } }
+  p.nx = l[k]; p.ndir = l[k + 1] ? -1 : 1;
+}
 function vieUpdate(dt) {
   const V = vie, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
   if (key !== V.key) { V.key = key; vieLeave(); } if (!key) return;
-  if (!V.g) vieBuild();
-  if (V.col !== city.col) { V.col = city.col; vieNet(); for (const p of V.ppl) viePlace(p, true); }
-  const S = city.col.S, u = 1 / S, o = city.off, cam = camera.position, high = (cam.y - city.col.groundAt(cam.x - o.x, cam.z - o.z) - o.y) * S > VIE.top;
-  V.g.visible = !high && V.roads.length > 0; if (!V.g.visible) return;
+  const N = trafic.data ? traficNet(city.col.S) : null; if (!N) return;
+  if (!V.net || V.netFor !== N) { V.net = vieNetBuild(trafic.data, N); V.netFor = N; for (const p of V.ppl) p.on = false; }
+  if (!V.g) { vieBuild(); V.first = true; }
+  const W = V.net, S = N.S, u = 1 / S, cam = camera.position, gc = traficGround(traficDi(cam.x, cam.z)), high = gc && (cam.y - gc[0].groundAt(cam.x - gc[1].x, cam.z - gc[1].z) - gc[1].y) * S > VIE.top;
+  V.g.visible = !high; if (!V.g.visible) return;
   const step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', far2 = (VIE.far * u) ** 2, night = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].night > 0.5, t = performance.now() * 0.001;
   for (let i = 0; i < V.ppl.length; i++) {
-    const p = V.ppl[i]; if (night && p.night) { V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
-    if (!p.on) { if (moving && Math.random() < step * 2) viePlace(p, false); if (!p.on) { V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; } }
-    let R = V.roads[p.r];
-    if (moving) { p.s += p.dir * p.v * u * step;
-      if (p.s <= 0 || p.s >= R.len) { const l = V.nodes.get(p.dir > 0 ? R.b : R.a); _vOpt.length = 0; if (l) for (let k = 0; k < l.length; k += 2) if (l[k] !== p.r) _vOpt.push(k);
-        if (_vOpt.length && Math.random() < 0.85) { const k = _vOpt[(Math.random() * _vOpt.length) | 0], R2 = V.roads[l[k]]; p.r = l[k]; p.dir = l[k + 1] ? -1 : 1; p.s = p.dir > 0 ? 0 : R2.len; if ((R2.w >= 5.5) !== (R.w >= 5.5)) p.off = R2.w >= 5.5 ? Math.sign(p.off || 1) * (R2.w / 2 + 1.3) : 0; R = R2; }
-        else { p.dir = -p.dir; p.s = clamp(p.s, 0, R.len); } } }
-    let k = 1; while (k < R.cum.length - 1 && R.cum[k] < p.s) k++; const a = R.p[k - 1], b = R.p[k], sl = R.cum[k] - R.cum[k - 1] || 1e-6, f = clamp((p.s - R.cum[k - 1]) / sl, 0, 1), tx = (b[0] - a[0]) / sl, tz = (b[1] - a[1]) / sl;
-    const lx = a[0] + (b[0] - a[0]) * f - tz * p.off * u, lz = a[1] + (b[1] - a[1]) * f + tx * p.off * u, x = lx + o.x, z = lz + o.z, dx = x - cam.x, dz = z - cam.z;
-    if (dx * dx + dz * dz > far2) { p.on = false; V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
-    const y = city.col.groundAt(lx, lz) + o.y, w = t * p.v * 5.2 + p.ph, bob = Math.abs(Math.sin(w)) * 0.035 * u, yaw = Math.atan2(tx * p.dir, tz * p.dir);
-    _vq.setFromEuler(_ve.set(0, yaw, Math.sin(w) * 0.035)); _vs.set(1, p.h, 1);
+    const p = V.ppl[i]; if (night && p.night) { if (p.on) vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    if (!p.on) { if (V.first || (moving && Math.random() < step * 2)) viePlace(V, p, V.first); if (!p.on) { V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; } }
+    let e = W.E[p.e]; const g = traficGround(e.di); if (!g) { vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    let walking = moving;
+    if (moving) {
+      if (p.wait > 0) {                                                        // at the kerb, waiting to cross
+        const f = W.E[p.nx]; if (vieSafe(N, f)) { p.wait = 0; if (p.xing >= 0) vieCross(V, p, false); p.xing = p.nx; vieCross(V, p, true); p.e = p.nx; p.dir = p.ndir; p.s = p.dir > 0 ? 0 : f.len; p.nx = -1; e = f; }
+        else { p.wait += step; walking = false; if (p.wait > 25) { p.wait = 0; p.nx = p.e; p.ndir = -p.dir; } }
+      }
+      if (walking) { p.s += p.dir * p.v * step;
+        if (p.s <= 0 || p.s >= e.len) {
+          if (p.nx < 0) vieNext(V, p);
+          const f = W.E[p.nx], same = p.nx === p.e;
+          if (!same && f.kind === 1 && p.xing < 0 && !vieSafe(N, f)) { p.wait = step; p.s = clamp(p.s, 0, e.len); walking = false; }
+          else { if (!same) { if (p.xing >= 0) { vieCross(V, p, false); p.xing = -1; } if (f.kind === 1) { p.xing = p.nx; vieCross(V, p, true); } }
+            const over = p.dir > 0 ? p.s - e.len : -p.s; p.e = p.nx; p.dir = p.ndir; e = f; p.s = p.dir > 0 ? Math.min(over, e.len) : Math.max(0, e.len - over); p.nx = -1; }
+        } else if (p.nx < 0 && (p.dir > 0 ? e.len - p.s : p.s) < 2) vieNext(V, p);
+      }
+    }
+    const room = e.kind === 1 ? 0.3 : e.room, edge = Math.min(p.s, e.len - p.s), lat = p.lat * room * p.dir * Math.min(1, edge / 1.5);   // to the right of the way it walks, less near the ends of a line
+    vieAt(V, e, p.s, lat, _tfA); const x = _tfA.x, z = _tfA.z, dx = x - cam.x, dz = z - cam.z;
+    if (dx * dx + dz * dz > far2) { vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    const want = Math.atan2(_tfA.tx * p.dir, _tfA.tz * p.dir); if (p.yaw === null) p.yaw = want; let dy = want - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, step * 8);
+    p.x = x; p.z = z; const y = g[0].groundAt(x - g[1].x, z - g[1].z) + g[1].y, w = walking ? t * p.v * 5.2 + p.ph : p.ph, bob = walking ? Math.abs(Math.sin(w)) * 0.035 * u : 0;
+    _vq.setFromEuler(_ve.set(0, p.yaw, walking ? Math.sin(w) * 0.035 : 0)); _vs.set(1, p.h, 1);
     _vm.compose(_vp.set(x, y, z), _vq, _vs); V.legs.setMatrixAt(i, _vm); _vm.compose(_vp.set(x, y + bob, z), _vq, _vs); V.body.setMatrixAt(i, _vm); V.head.setMatrixAt(i, _vm);
   }
+  V.first = false;
   for (const m of [V.legs, V.body, V.head]) m.instanceMatrix.needsUpdate = true;
 }
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vie, vieSafe }); });
 
 /* ---- sails in the bay: level frame, metres */
 const VOILES = { n: LITE ? 12 : 30, motor: 0.2, box: [-9000, -3500, -1200, 9500], near: [250, 2600], far: 3600 };          // box: the frame metres they may sail in; near: where one is put round the camera

@@ -104,7 +104,7 @@ function commRace(c) {
   if (c.niveau && c.niveau !== world.cityId) { toast('Ce circuit se court dans un autre niveau'); return false; }
   if (viral.daily.active) window.__tarpin.stopDailyChallenge();          // else its finish would go to the daily board, which refuses it
   commRemember(c);
-  circRun({ sol: !!c.sol, gates: c.gates.map((g) => [g[0], g[1], g[2], g[3]]), ...(c.sizes ? { sizes: c.sizes.slice() } : {}), ...(c.iaSec ? { iaSec: c.iaSec } : {}) });
+  circRun({ ...(c.id ? { id: String(c.id) } : {}), sol: !!c.sol, gates: c.gates.map((g) => [g[0], g[1], g[2], g[3]]), ...(c.sizes ? { sizes: c.sizes.slice() } : {}), ...(c.iaSec ? { iaSec: c.iaSec } : {}) });
   return true;
 }
 
@@ -115,7 +115,7 @@ async function commSendRun(d) {
   if (L && L.courseId === d.courseId && Math.abs(L.timeSec - d.timeSec) < 1.5 && at - L.at < 5000) return;
   comm.lastRun = { courseId: d.courseId, timeSec: d.timeSec, at };
   if (!String(d.courseId).startsWith('c:') && d.craft !== 'quad') return;
-  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof });
+  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, flight: d.flight || chrono.flight, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof });
   if (r.ok) { if (r.data.status === 'suspect') toast('Temps reçu : en attente de vérification'); else if (r.data.rank === 1) toast('Record du parcours !'); else if (r.data.rank > 1) toast(`Temps classé ${r.data.rank}e`); }
   else if (r.reason === 'refus') toast(r.status === 422 ? 'Temps refusé par le contrôle du serveur' : r.message);
   if (r.ok && r.data.pilotId && r.data.pilotId !== viral.sync.pilotId) commAdopt(r.data.pilotId);
