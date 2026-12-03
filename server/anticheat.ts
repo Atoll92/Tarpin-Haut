@@ -21,7 +21,7 @@ export const PHYS = {
 };
 
 /** the strong AI's measured times; other courses get the Grand Tour's average speed over their own shortest path */
-export const AI_STRONG_SEC: Record<string, number> = { 'grand-tour-marseille': 416 };
+export const AI_STRONG_SEC: Record<string, number> = { 'grand-tour-marseille': 416, 'corniche-velodrome-cma': 372 };   // Corniche: the strong rival's lead lap, k65 (3 December 2026)
 
 export type Status = 'ok' | 'suspect' | 'rejected';
 export interface Verdict { status: Status; reasons: string[]; proofOk: boolean; maxSpeed: number }
