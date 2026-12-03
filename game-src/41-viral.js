@@ -515,7 +515,7 @@ function viralFrame(dt) {
   succFrame(dt);
   if (game.state === 'play' || game.next > viral.proof.next) viralProofTick();
   // an official course finished outside the daily challenge: its time and sample, for whoever sends records to the server
-  if (!viral.daily.active && !viral.proof.done && world.gates.length && game.next >= world.gates.length && viral.proof.course) {
+  if (!viral.daily.active && !viral.proof.done && game.state === 'finished' && world.gates.length && game.next >= world.gates.length && viral.proof.course) {      // finished: not the last run's count before the new start
     viral.proof.done = viralProofTake();
     window.dispatchEvent(new CustomEvent('tarpin:course-finish', { detail: { courseId: viral.proof.course, craft: settings.craft, flight: chrono.flight, timeSec: +game.time.toFixed(2), maxKmh: viral.maxKmh, proof: viral.proof.done } }));
   }

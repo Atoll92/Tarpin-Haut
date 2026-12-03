@@ -207,7 +207,8 @@ async def run():
         daily = json.loads(await (await page.request.get(API + 'api/daily')).text())
         print('daily challenge:', daily['challenge']['id'], daily['challenge']['courseId'])
         await page.evaluate('(d) => window.__tarpin.startDailyChallenge(d)', daily)
-        await page.wait_for_function("window.__game.world.cityId === 'global' && window.__game.world.gates.length === 24 && window.__game.game.state === 'play'", timeout=240000)
+        n_gates = daily['challenge'].get('gatesCount') or 24                    # the day's course: a sprint on weekdays, the Corniche or the Grand Tour at weekends
+        await page.wait_for_function("(n) => window.__game.world.cityId === 'global' && window.__game.world.gates.length === n && window.__game.game.state === 'play'", arg=n_gates, timeout=240000)
         await page.wait_for_timeout(1500)
         r = await page.evaluate(FLY, [SPEED])
         print('flight:', r)

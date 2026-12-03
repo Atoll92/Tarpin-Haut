@@ -104,7 +104,7 @@ function commRace(c) {
   if (c.niveau && c.niveau !== world.cityId) { toast('Ce circuit se court dans un autre niveau'); return false; }
   if (viral.daily.active) window.__tarpin.stopDailyChallenge();          // else its finish would go to the daily board, which refuses it
   commRemember(c);
-  circRun({ sol: !!c.sol, gates: c.gates.map((g) => [g[0], g[1], g[2], g[3]]), ...(c.sizes ? { sizes: c.sizes.slice() } : {}), ...(c.iaSec ? { iaSec: c.iaSec } : {}) });
+  circRun({ ...(c.id ? { id: String(c.id) } : {}), sol: !!c.sol, gates: c.gates.map((g) => [g[0], g[1], g[2], g[3]]), ...(c.sizes ? { sizes: c.sizes.slice() } : {}), ...(c.iaSec ? { iaSec: c.iaSec } : {}) });
   return true;
 }
 
