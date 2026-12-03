@@ -2,12 +2,12 @@
  "about": "The calanques districts of Marseille global after global-cal1 (tools/pipeline/calanques/districts.py, 3 December 2026). Metres: x east, z south of the first district's centre; lambert_box and make_args: y north (y = -z). districts_js: game units (metres / 4) for game-src/20-districts.js.",
  "order": [
   "global-cal2",
+  "global-ile1",
   "global-cal3",
   "global-cal4",
   "global-cal5",
   "global-cal6",
   "global-cal7",
-  "global-ile1",
   "global-ile2"
  ],
  "built": [
@@ -159,7 +159,26 @@
     1300,
     -8100,
     "Marseilleveyre"
-   ]
+   ],
+   "estimate": {
+    "pack_mb": 10.3,
+    "parts": 1,
+    "buildings": 8,
+    "bdtopo_buildings": 8,
+    "land_km2": 3.785,
+    "land_share_of_frame": 0.781,
+    "cliffs_over_60deg": 0.0613,
+    "slopes_over_45deg": 0.1675,
+    "top_m": 432.5,
+    "sea_made_up_heights_ha": 0.0,
+    "sea_made_up_max_m": 5.5,
+    "trails_km": 28.1,
+    "panoramax": 0,
+    "panoramax_360": 0,
+    "raw_ign_mb": 180,
+    "peak_disk_mb": 595,
+    "make_minutes": 4.0
+   }
   },
   {
    "id": "global-cal3",
@@ -244,7 +263,26 @@
     3400,
     -7900,
     "Cortiou"
-   ]
+   ],
+   "estimate": {
+    "pack_mb": 10.7,
+    "parts": 1,
+    "buildings": 262,
+    "bdtopo_buildings": 270,
+    "land_km2": 3.448,
+    "land_share_of_frame": 0.711,
+    "cliffs_over_60deg": 0.0434,
+    "slopes_over_45deg": 0.1227,
+    "top_m": 395.9,
+    "sea_made_up_heights_ha": 0.0,
+    "sea_made_up_max_m": 22.3,
+    "trails_km": 23.61,
+    "panoramax": 0,
+    "panoramax_360": 0,
+    "raw_ign_mb": 180,
+    "peak_disk_mb": 595,
+    "make_minutes": 4.0
+   }
   },
   {
    "id": "global-cal4",
@@ -329,7 +367,26 @@
     5300,
     -8200,
     "Sormiou"
-   ]
+   ],
+   "estimate": {
+    "pack_mb": 10.9,
+    "parts": 1,
+    "buildings": 215,
+    "bdtopo_buildings": 222,
+    "land_km2": 3.217,
+    "land_share_of_frame": 0.606,
+    "cliffs_over_60deg": 0.0405,
+    "slopes_over_45deg": 0.1129,
+    "top_m": 285.3,
+    "sea_made_up_heights_ha": 0.1,
+    "sea_made_up_max_m": 39.1,
+    "trails_km": 30.24,
+    "panoramax": 66,
+    "panoramax_360": 66,
+    "raw_ign_mb": 170,
+    "peak_disk_mb": 623,
+    "make_minutes": 4.4
+   }
   },
   {
    "id": "global-cal5",
@@ -414,7 +471,26 @@
     7200,
     -8100,
     "Morgiou · Sugiton"
-   ]
+   ],
+   "estimate": {
+    "pack_mb": 11.8,
+    "parts": 1,
+    "buildings": 139,
+    "bdtopo_buildings": 143,
+    "land_km2": 3.167,
+    "land_share_of_frame": 0.467,
+    "cliffs_over_60deg": 0.0535,
+    "slopes_over_45deg": 0.1248,
+    "top_m": 563.7,
+    "sea_made_up_heights_ha": 0.6,
+    "sea_made_up_max_m": 49.9,
+    "trails_km": 33.85,
+    "panoramax": 896,
+    "panoramax_360": 619,
+    "raw_ign_mb": 193,
+    "peak_disk_mb": 766,
+    "make_minutes": 5.6
+   }
   },
   {
    "id": "global-cal6",
@@ -499,7 +575,26 @@
     9200,
     -8100,
     "Candelle · Devenson"
-   ]
+   ],
+   "estimate": {
+    "pack_mb": 10.6,
+    "parts": 1,
+    "buildings": 0,
+    "bdtopo_buildings": 0,
+    "land_km2": 3.701,
+    "land_share_of_frame": 0.697,
+    "cliffs_over_60deg": 0.0601,
+    "slopes_over_45deg": 0.1323,
+    "top_m": 539.5,
+    "sea_made_up_heights_ha": 0.1,
+    "sea_made_up_max_m": 85.5,
+    "trails_km": 30.76,
+    "panoramax": 0,
+    "panoramax_360": 0,
+    "raw_ign_mb": 179,
+    "peak_disk_mb": 632,
+    "make_minutes": 4.4
+   }
   },
   {
    "id": "global-cal7",
@@ -575,7 +670,26 @@
     11100,
     -8600,
     "En-Vau"
-   ]
+   ],
+   "estimate": {
+    "pack_mb": 10.8,
+    "parts": 1,
+    "buildings": 6,
+    "bdtopo_buildings": 6,
+    "land_km2": 3.604,
+    "land_share_of_frame": 0.651,
+    "cliffs_over_60deg": 0.042,
+    "slopes_over_45deg": 0.1012,
+    "top_m": 228.7,
+    "sea_made_up_heights_ha": 4.9,
+    "sea_made_up_max_m": 124.2,
+    "trails_km": 28.14,
+    "panoramax": 0,
+    "panoramax_360": 0,
+    "raw_ign_mb": 174,
+    "peak_disk_mb": 645,
+    "make_minutes": 4.6
+   }
   },
   {
    "id": "global-ile1",
@@ -669,7 +783,26 @@
     -100,
     -10200,
     "Jarre"
-   ]
+   ],
+   "estimate": {
+    "pack_mb": 4.9,
+    "parts": 1,
+    "buildings": 0,
+    "bdtopo_buildings": 0,
+    "land_km2": 0.209,
+    "land_share_of_frame": 0.081,
+    "cliffs_over_60deg": 0.0343,
+    "slopes_over_45deg": 0.1162,
+    "top_m": 56.8,
+    "sea_made_up_heights_ha": 0.1,
+    "sea_made_up_max_m": 19.8,
+    "trails_km": 0,
+    "panoramax": 0,
+    "panoramax_360": 0,
+    "raw_ign_mb": 94,
+    "peak_disk_mb": 320,
+    "make_minutes": 2.1
+   }
   },
   {
    "id": "global-ile2",
@@ -745,7 +878,40 @@
     2450,
     -11700,
     "Plane · Riou"
+   ],
+   "estimate": {
+    "pack_mb": 9.7,
+    "parts": 1,
+    "buildings": 2,
+    "bdtopo_buildings": 2,
+    "land_km2": 1.062,
+    "land_share_of_frame": 0.122,
+    "cliffs_over_60deg": 0.0711,
+    "slopes_over_45deg": 0.1615,
+    "top_m": 189.5,
+    "sea_made_up_heights_ha": 2.2,
+    "sea_made_up_max_m": 89.0,
+    "trails_km": 1.37,
+    "panoramax": 0,
+    "panoramax_360": 0,
+    "raw_ign_mb": 299,
+    "peak_disk_mb": 1032,
+    "make_minutes": 7.2
+   }
+  }
+ ],
+ "estimate_model": {
+  "about": "The pack model, fitted on global-cal0 (11.0 MB, 2 836 buildings, frame 1 908 m), global-cal1 (15.1 MB, 1 279 buildings, frame 3 204 m)\nand global-s4 (6.1 MB, 595 buildings, 1 908 m):\n  gzip size = 1.56 bytes a 1.5 m cell of the frame (surface, ground, ids, road masks)\n            + 1.37 KB a building\n            + the two 4096 px photographs (ortho, ortho_m): 1.5 MB for open sea up to 5.8 MB at global-cal1's share of land, linear\n            + 0.45 MB (context, trees, addresses, header).\nOn the survey it gives cal1 15.1 MB (real 15.1) and cal0 13.4 MB (real 11.0: its town of small buildings is counted twice): read it as an upper bound.\nThe buildings of a pack follow the BD TOPO's count in its box (ratio taken on cal0 and cal1).\nPeak disk while building: 39 MB a km² of raw IGN data (cal0: 111 MB for 2.85 km²) + 20.6 bytes a 0.5 m cell of the frame's work grids\n(cal0: 420 MB in all with N5 = 3 816) + 15 MB of OpenStreetMap.\nCliffs: share of the land steeper than 60° on the LiDAR HD ground model at 2 m (survey.py); the plan's samples at 0.5 m gave more\n(Sormiou 9.8 %, Candelle 16.9 %): 2 m smooths the walls.",
+  "building_ratio_pack_to_bdtopo": 0.97,
+  "fit": {
+   "cal0": [
+    13.4,
+    11.0
+   ],
+   "cal1": [
+    15.1,
+    15.1
    ]
   }
- ]
+ }
 }
