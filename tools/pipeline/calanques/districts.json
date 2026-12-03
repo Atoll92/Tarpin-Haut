@@ -43,7 +43,7 @@
     -900,
     10200
    ],
-   "status": "in progress (another agent)",
+   "status": "built",
    "half": 1602
   }
  ],
@@ -62,7 +62,7 @@
    "id": "global-cal2",
    "key": "cal2",
    "name": "Marseilleveyre",
-   "status": "planned",
+   "status": "built (3 December 2026, step 2)",
    "box": [
     -900,
     8100,
@@ -695,7 +695,7 @@
    "id": "global-ile1",
    "key": "ile1",
    "name": "Jarre",
-   "status": "planned",
+   "status": "built (3 December 2026, step 2)",
    "box": [
     -1700,
     10200,
