@@ -46,10 +46,11 @@ const acro = {
   soc: 1, volt: 25.2, amp: 0, mah: 0, restT: 0, cost: 0,
   pid: { i: { roll: 0, pitch: 0, yaw: 0 }, dl: { roll: 0, pitch: 0, yaw: 0 }, gPrev: { roll: 0, pitch: 0, yaw: 0 }, s1: { roll: 0, pitch: 0, yaw: 0 }, s2: { roll: 0, pitch: 0, yaw: 0 }, sPrev: { roll: 0, pitch: 0, yaw: 0 }, relax: { roll: 0, pitch: 0, yaw: 0 }, sum: { roll: 0, pitch: 0, yaw: 0 } },
 };
+const _acOut = { roll: 0, pitch: 0, yaw: 0 }, _acMix = [0, 0, 0, 0];
 const _acQ = new THREE.Quaternion(), _acQi = new THREE.Quaternion(), _acV = new V3(), _acW = new V3(), _acB = new V3(), _acT = new V3(), _acF = new V3();
 const acroQuad = () => ACRO.QUADS[pro.cfg.quad] || ACRO.QUADS['5'];
 /* metres in a game unit for the flight: the city's 4 in real scale, otherwise 1 (the game's own feel) */
-const acroU = () => (pro.cfg.reel && world.city && city.col ? city.col.S : 1);
+const acroU = () => ((pro.cfg.reel || !freeRoam()) && world.city && city.col ? city.col.S : 1);      // a race is always flown at real scale: the boards compare like with like
 /* open-circuit voltage of a LiPo cell by state of charge (a usual discharge curve at rest) */
 function acroVoc(soc) { const P = [[0, 3.27], [0.05, 3.5], [0.1, 3.6], [0.2, 3.7], [0.4, 3.78], [0.6, 3.87], [0.8, 4.0], [0.9, 4.08], [1, 4.2]], s = clamp(soc, 0, 1); for (let i = 1; i < P.length; i++) if (s <= P[i][0]) { const [a, va] = P[i - 1], [b, vb] = P[i]; return va + (vb - va) * (s - a) / (b - a); } return 4.2; }
 /* the motors' speed for an output: an ESC's duty against a loaded prop, a little under linear at the top; vf the pack's voltage against the reference */
@@ -107,7 +108,7 @@ function acroStep(h, sp, thr, Tmax, u) {
   // the stick's setpoint smoothed as Betaflight smooths the radio's frames (here the browser's, one a frame): two first-order steps at 35 Hz
   const kS = 1 - Math.exp(-2 * Math.PI * 35 * h), kD = 1 - Math.exp(-2 * Math.PI * 100 * h), kR = 1 - Math.exp(-2 * Math.PI * 15 * h);
   const tpa = 1 - (C.tpa[0] / 100) * clamp((thr - (C.tpa[1] - 1000) / 1000) / Math.max(0.05, 1 - (C.tpa[1] - 1000) / 1000), 0, 1);
-  const out = {};
+  const out = _acOut;                                                       // no allocation in the 480 Hz loop
   for (const a of PRO.AXES) {
     const g = w[ACRO.AX[a]] / DEG, K = C.pid[a];
     P.s1[a] += (sp[a] - P.s1[a]) * kS; P.s2[a] += (P.s1[a] - P.s2[a]) * kS; const spS = P.s2[a], dsp = (spS - P.sPrev[a]) / h; P.sPrev[a] = spS;
@@ -118,7 +119,7 @@ function acroStep(h, sp, thr, Tmax, u) {
     out[a] = clamp(sum, -ACRO.LIM[a], ACRO.LIM[a]) / ACRO.MIX; P.sum[a] = out[a];
   }
   // the mixer (Betaflight's): corrections first, the throttle placed where they fit
-  const mix = [0, 0, 0, 0]; let lo = 1e9, hi = -1e9;
+  const mix = _acMix; let lo = 1e9, hi = -1e9;
   for (let i = 0; i < 4; i++) { const M = ACRO.MOT[i]; mix[i] = out.roll * M[0] - out.pitch * M[1] - out.yaw * M[2]; lo = Math.min(lo, mix[i]); hi = Math.max(hi, mix[i]); }
   let t = thr; const range = hi - lo; acro.sat = range > 1;
   if (range > 1) { for (let i = 0; i < 4; i++) mix[i] /= range; if (C.air) t = 0.5; lo /= range; hi /= range; }
@@ -143,7 +144,8 @@ function acroStep(h, sp, thr, Tmax, u) {
   let T = 0; const tq = _acT.set(0, yawRotor, 0);
   for (let i = 0; i < 4; i++) {
     const M = ACRO.MOT[i], r = acro.r[i], vp = Math.max(1, r * Q.vps);
-    let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed) k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));
+    let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed)
+    k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));                                                                  // translational lift
     if (washS > 0) { if ((acro.wt[i] -= h) <= 0) { acro.wt[i] = 0.02 + Math.random() * 0.05; acro.wh[i] = Math.random(); } acro.wn[i] += (acro.wh[i] - acro.wn[i]) * kN; k *= 1 - washS * (0.1 + 0.45 * acro.wn[i]); } else acro.wn[i] *= 1 - kN;     // gusts of her own wake, a few hundredths of a second each, each prop its own
     const Ti = Tmax * r * r * k * Math.min(1.25, ge); T += Ti;
     tq.x += -M[1] * Q.arm * Ti; tq.z += M[0] * Q.arm * Ti; tq.y += -M[2] * Q.kq * Ti;

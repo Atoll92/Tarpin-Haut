@@ -48,7 +48,7 @@ jobs:
           TARPIN_MUSIQUE: ${{ inputs.musique && '1' || '0' }}
         run: node scripts/prepare-game.mjs
 
-      - name: Package for macOS (universal: Apple silicon + Intel)
+      - name: "Package for macOS (universal: Apple silicon + Intel)"
         if: matrix.name == 'mac'
         working-directory: desktop
         env:

@@ -1193,6 +1193,10 @@ function initAudio() {
     Object.assign(audio, { ctx, master, comp, wet, motor: { oscs, gain, filt, ng, whine, wg }, noiseBuf: nb });
   } catch { /* no audio available */ }
 }
+/* Opening the audio device takes some 250 ms of the main thread: never in the task that starts a flight. The context is made at idle after
+   the player's first key or click (sticky activation lets it play), or at idle after take-off; every sound waits for audio.ctx. */
+function initAudioSoon() { if (audio.ctx) { initAudio(); return; } if (audio.soon) return; audio.soon = true; (window.requestIdleCallback || ((f) => setTimeout(f, 200)))(() => { audio.soon = false; initAudio(); }, { timeout: 1200 }); }
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => initAudioSoon(), { once: true, passive: true });
 function setMotorSound(power, loud, high = false, rate = 1) {        // high: the scooter's motor, a higher note than the drone's
   const a = audio; if (!a.ctx) return;
   const t = a.ctx.currentTime, f = (high ? 150 + power * 250 : 92 + power * 165) * rate, strain = Math.abs(drone.pr) + Math.abs(drone.rr);
@@ -1820,7 +1824,7 @@ const fx = { composer: null, render: null, gtao: null, bloom: null, out: null, l
 /* « ultra » exists only in the desktop build (DESKTOP, 01-core.js): native resolution up to 2×, 4× MSAA, ambient occlusion over the city too,
    and, read elsewhere through fx.quality, a wider and finer sun shadow (cityShadowBox), twice the detail distance (cityRange),
    more full-size façade pages (updateFacadeLod) and a sharper reflection probe (captureCityEnv). */
-const QUALITY = { ultra: { dpr: 2, samples: 4, ao: true, cityAo: true, shadow: 4096, post: true }, high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
+const QUALITY = { ultra: { dpr: 1.5, samples: 4, ao: true, cityAo: true, shadow: 4096, post: true }, high: { dpr: 1.5, samples: 2, ao: true, shadow: 2048, post: true }, medium: { dpr: 1.2, samples: 0, ao: false, shadow: 1024, post: true }, low: { dpr: 1, samples: 0, ao: false, shadow: 1024, post: false } };
 const QUALITY_LABEL = { ultra: 'ultra', high: 'haute', medium: 'moyenne', low: 'basse' };
 const _fxSz = new THREE.Vector2();
 function initFx() {
@@ -1829,7 +1833,13 @@ function initFx() {
     fx.gtao = new GTAOPass(scene, camera, 256, 256, undefined, { radius: 0.32, distanceExponent: 1.4, thickness: 1.3, scale: 1.15, samples: 12, screenSpaceRadius: false }, { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12 });
     fx.gtao.blendIntensity = 0.95;
     const hidden = [];                                               // light shafts, glass and the like must not cast occlusion
-    fx.gtao._overrideVisibility = function () { this.scene.traverse((o) => { if (o.visible && (o.isPoints || o.isLine || o.userData.noAO || (o.material && (o.material.transparent || o.material.depthWrite === false)))) { o.visible = false; hidden.push(o); } }); };
+    /* the list of what casts no occlusion is gathered once a second, not by a walk of the whole scene each frame (some 4 ms in « Ultra ») */
+    const noAo = []; let noAoT = -1e9;
+    fx.gtao._overrideVisibility = function () { const t = performance.now();
+      if (t - noAoT > 1000) { noAoT = t; noAo.length = 0; this.scene.traverse((o) => { if (o.isPoints || o.isLine || o.userData.noAO || (o.material && (o.material.transparent || o.material.depthWrite === false))) noAo.push(o); }); }
+      for (const o of noAo) if (o.visible) { o.visible = false; hidden.push(o); } };
+    /* « Ultra » over a city: the occlusion is worked out at half the frame's size, and laid on it smoothed */
+    const gtaoSize = fx.gtao.setSize; fx.gtao.setSize = function (w, h) { const k = world.city ? 0.5 : 1; this._full = [w, h]; return gtaoSize.call(this, Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k))); };
     fx.gtao._restoreVisibility = function () { for (const o of hidden) o.visible = true; hidden.length = 0; };
     /* the occlusion is multiplied straight onto the frame (no copy, no swap): the frame keeps its own depth for the haze that follows (AtmoPass) */
     const gtaoRender = fx.gtao.render; fx.gtao.needsSwap = false;
@@ -1900,14 +1910,22 @@ function resize() {
   if (air.dust) air.dust.material.uniforms.uScale.value = h * renderer.getPixelRatio() / 620;
 }
 window.addEventListener('resize', resize);
-function qualityAuto() { return DESKTOP && !IS_SOFTWARE_GL ? 'ultra' : LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high'; }
+/* « Ultra » is never the first choice: on the desktop build the automatic choice is « haute », and it moves up to « ultra » after a test in
+   flight (watchFrameRate: a full frame rate at « haute », then forty-five frames in « ultra » kept only at 55 images a second or more);
+   the verdict is kept on the device (tarpin-ultra-essai). */
+function qualityAuto() { return DESKTOP && !IS_SOFTWARE_GL && store.get('tarpin-ultra-essai') === 'oui' ? 'ultra' : LITE ? 'low' : window.matchMedia?.('(pointer: coarse)').matches ? 'medium' : 'high'; }
 function cycleQuality() { const order = DESKTOP ? ['auto', 'ultra', 'high', 'medium', 'low'] : ['auto', 'high', 'medium', 'low']; setQualityChoice(order[(order.indexOf(fx.auto ? 'auto' : fx.quality) + 1) % order.length]); }
 /* Smooth Dynamic Resolution Scaling during flight: keeps frame rate silky without mid-race pipeline rebuild stalls. */
 function watchFrameRate(rawDt) {
   if (!fx.auto || IS_SOFTWARE_GL || rawDt > 0.25 || document.visibilityState !== 'visible' || game.state !== 'play') return;
   fx.acc += rawDt; fx.frames++;
+  if (fx.trial === 'ultra') {                                              // the test of « Ultra »: forty-five frames
+    if (fx.frames < 45) return; const ok = fx.acc / fx.frames <= 1 / 55; fx.acc = 0; fx.frames = 0; fx.trial = null;
+    store.set('tarpin-ultra-essai', ok ? 'oui' : 'non'); if (!ok) { fx.hold = true; setQuality('high', false); } return;
+  }
   if (fx.frames < 90 && fx.acc < 2.5) return;
   const avg = fx.acc / fx.frames; fx.acc = 0; fx.frames = 0;
+  if (DESKTOP && world.city && fx.quality === 'high' && fx.drs >= 1 && !fx.hold && avg < 1 / 58 && !store.get('tarpin-ultra-essai')) { fx.trial = 'ultra'; setQuality('ultra', false); return; }
   // Step DRS down smoothly when below ~46 fps (zero composer rebuild stutter!)
   if (avg > 1 / 46 && fx.drs > 0.72) {
     fx.drs = Math.max(0.72, +(fx.drs - 0.14).toFixed(2));
@@ -2046,6 +2064,7 @@ function updateReplay(dt) {
       const e = rec.events[rp.evI++];
       if (e[0] > rp.t - 0.3) {
         if (e[1] === '@banner') { if (rp.pilot) showBanner(...e[2]); }
+        else if (e[1] === '@delta') { if (rp.pilot) chronoShow(...e[2]); }
         else if (e[1] === '@style') {
           rp.style.pts = e[2][0]; rp.style.combo = e[2][1]; rp.style.what = e[2][2]; rp.style.popT = 1.6;
           if (rp.pilot) { const el = $('style'); if (el) { el.hidden = false; $('style-pts').textContent = String(rp.style.pts); $('style-what').textContent = rp.style.what; $('style-combo').textContent = rp.style.combo > 1 ? `×${rp.style.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); } }
@@ -2348,7 +2367,9 @@ const CITY_PALETTE = [0xe9dcc3, 0xdfc79d, 0xe5cbb8, 0xdcd6c8, 0xecdcab, 0xe7e3da
 
 async function loadCityData(which = 'marseille', activate = true) {
   city.packs = city.packs || {};
-  if (city.packs[which]) return activate ? (city.data = city.packs[which]) : city.packs[which];
+  const had = city.packs[which];                                           // a pack whose pictures went to the card and left main memory (spent) is fetched again, unless it is the city on show
+  if (had && (!had.spent || had === city.data)) return activate ? (city.data = had) : had;
+  if (had) { cityPackFree(had); delete city.packs[which]; }
   let gz;
   const el = which === 'marseille' ? document.getElementById('data-marseille') : null;
   if (el) {                                                                // a single-file build carries the home level inside the page
@@ -2398,7 +2419,7 @@ async function loadCityData(which = 'marseille', activate = true) {
   const raw = new Uint8Array(await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   const hl = new DataView(raw.buffer).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + hl)));
   const part = {}; for (const [k, off, len] of head.index) part[k] = raw.slice(4 + hl + off, 4 + hl + off + len);
-  const big = which !== 'marseille' && LITE, free = (t) => { if (big) t.onUpdate = () => { try { t.image.close?.(); } catch { /* already gone */ } t.onUpdate = null; }; return t; };       // light build: the picture leaves main memory once the card has it
+  const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
   const fit = (max) => (big ? { resizeWidth: max, resizeHeight: max, resizeQuality: 'medium' } : {});
   const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), max ? fit(max) : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
   head.id = which;
@@ -2614,7 +2635,7 @@ async function loadFacadePhotos(D) {
   let next = 0; const one = async () => { for (;;) { const i = next++; if (i >= P.pages.length) return; const file = P.pages[i];      // eight at a time: sixty requests at once starve everything else the level is fetching
     try {
       const r = await fetch(P.dir + file); if (!r.ok) throw new Error(r.status);
-      const lite = LITE && P.lod, t = new THREE.Texture(await createImageBitmap(await r.blob(), lite ? { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' } : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; if (lite) t.onUpdate = () => { try { t.image.close?.(); } catch { /* gone */ } t.onUpdate = null; }; D.photoTex[i] = t;
+      const lite = LITE && P.lod, t = new THREE.Texture(await createImageBitmap(await r.blob(), lite ? { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' } : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true, D); D.photoTex[i] = t;
     } catch (e) { console.warn('façades photo', file, e.message); }
   } };
   await Promise.all(Array.from({ length: 8 }, one));
@@ -2645,7 +2666,7 @@ function updateFacadeLod(dt) {
       D.photoBusy = true; const key = city.key;
       fetch(P.dir + (LITE ? P.pages[i] : P.hi[i])).then((r) => r.ok ? r.blob() : Promise.reject(new Error(r.status))).then((b) => createImageBitmap(b)).then((bmp) => {
         if (city.key !== key || city.data !== D) { bmp.close(); return; }
-        const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; D.photoHi.set(i, t);
+        const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true); D.photoHi.set(i, t);
         const m = city.photoMesh[i]; if (m) m.material.map = m.material.emissiveMap = t;
       }).catch((e) => console.warn('façades', P.hi[i], e.message)).finally(() => { D.photoBusy = false; });
       break;
@@ -2772,8 +2793,30 @@ function cityHead(head, S) {
   return { ...head, S, spawn: p2(head.spawn), air: head.air.map(g4), car: head.car.map(g4), roads: (head.roads || []).map((r) => ({ ...r, pts: r.pts.map(p2) })),
     kiosque: head.kiosque && { ...head.kiosque, x: head.kiosque.x * f, z: head.kiosque.z * f } };
 }
+/* A pack's own textures (aerial photo, context photo, road and paint masks, façade pages) are marked `userData.own`; with `close`, the
+   ImageBitmap is closed once the card has it (its pack is then « spent »: it can no longer be built again, loadCityData fetches it anew). */
+function cityTexOwn(t, close, D) {
+  t.userData.own = true; if (!close) return t;
+  t.onUpdate = () => { try { t.image.close?.(); } catch { /* already gone */ } t.onUpdate = null; t.userData.spent = true; };
+  return t;
+}
+function cityPackFree(D) {
+  if (!D) return;
+  for (const t of [D.ortho, D.ctxOrtho, D.road, D.paint, ...(D.photoTex || []), ...(D.photoHi ? D.photoHi.values() : [])]) if (t) { t.dispose(); try { t.image?.close?.(); } catch { /* gone */ } }
+  D.spent = true; if (D.photoHi) D.photoHi.clear();
+  if (city.packs) for (const k in city.packs) if (city.packs[k] === D) delete city.packs[k];
+}
+/* Frees a city group's GPU memory: its geometries, and the materials and textures nothing else in the scene uses. */
+function cityGroupFree(g, keepMats) {
+  const usedM = new Set(keepMats), usedT = new Set(), tex = (m) => { for (const k in m) { const v = m[k]; if (v && v.isTexture) usedT.add(v); } if (m.uniforms) for (const u of Object.values(m.uniforms)) if (u && u.value && u.value.isTexture) usedT.add(u.value); };
+  const walk = (o) => { if (o === g) return; if (o.material) for (const m of [].concat(o.material)) if (!usedM.has(m)) { usedM.add(m); tex(m); } for (const c of o.children) walk(c); };
+  walk(scene); for (const m of keepMats) if (m) tex(m);
+  const mats = new Set(); g.traverse((o) => { if (o.userData.shared) return; if (o.geometry) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) if (!usedM.has(m)) mats.add(m); });
+  for (const m of mats) { for (const k in m) { const v = m[k]; if (v && v.isTexture && !usedT.has(v) && (v.userData.own || v.isCanvasTexture || (v.image && v.image.getContext))) v.dispose(); } m.dispose(); }
+}
 function disposeCity() {
-  city.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material !== city.sky?.material && !Object.values(city.mat || {}).includes(o.material)) [].concat(o.material).forEach((m) => m.dispose()); });
+  cityGroupFree(city.group, [city.sky?.material, ...Object.values(city.mat || {})]);
+  const old = city.packs && city.packs[city.key.split(':')[0]]; if (old && old !== city.data) cityPackFree(old);      // the level left: its pack goes (fetched again on the way back)
   city.group.clear(); city.built = false; city.kiosque = null; city.col = null; city.key = '';
 }
 /* Wall pieces inside a cut (a convex prism: polygon in plan, height range) are left out, visuals and collisions alike.
@@ -2813,7 +2856,7 @@ function addTiled(G, geo, mat, cast, recv, T, hg, add = true) {
     const g = new THREE.BufferGeometry();
     for (const nm of names) { const A = geo.attributes[nm], n = A.itemSize, src = A.array, arr = new Float32Array(vl.length * n); for (let a = 0; a < vl.length; a++) for (let c = 0; c < n; c++) arr[a * n + c] = src[vl[a] * n + c]; g.setAttribute(nm, new THREE.BufferAttribute(arr, n)); }
     g.setIndex(new THREE.BufferAttribute(vl.length > 65535 ? ni : new Uint16Array(ni), 1)); g.computeBoundingSphere(); g.computeBoundingBox();
-    const m = new THREE.Mesh(g, mat); m.castShadow = cast; m.receiveShadow = recv; if (add) G.add(m); out[i] = m;
+    const m = new THREE.Mesh(g, mat); m.castShadow = cast; m.receiveShadow = recv; m.matrixAutoUpdate = false; if (add) G.add(m); out[i] = m;      // the city does not move: its tiles' matrices are made once (cityStatic)
   }
   geo.dispose(); return out;
 }
@@ -2827,9 +2870,12 @@ function addLod(G, fine, coarse, T, hg, dist) {
   for (let i = 0; i < T * T; i++) { const a = fine[i], b = coarse[i]; if (!a && !b) continue;
     if (!a || !b) { G.add(a || b); continue; }
     const lod = new THREE.LOD(), cx = -hg + (i % T + 0.5) * w, cz = -hg + (Math.floor(i / T) + 0.5) * w, cy = a.geometry.boundingSphere.center.y;
-    lod.position.set(cx, cy, cz); a.position.set(-cx, -cy, -cz); b.position.set(-cx, -cy, -cz); lod.addLevel(a, 0); lod.addLevel(b, (dist + w * 0.71) * cityRange(), 0.08); lod.userData.d0 = dist + w * 0.71; G.add(lod); }
+    lod.position.set(cx, cy, cz); a.position.set(-cx, -cy, -cz); b.position.set(-cx, -cy, -cz); for (const o of [lod, a, b]) { o.matrixAutoUpdate = false; o.updateMatrix(); } lod.addLevel(a, 0); lod.addLevel(b, (dist + w * 0.71) * cityRange(), 0.08); lod.userData.d0 = dist + w * 0.71; G.add(lod); }
 }
-function buildCity(D, opt = {}) {
+/* buildCity runs the generator at once (the city one opens); a neighbour district runs it a slice a frame (districtJob, 20-districts.js),
+   with the city of the moment put aside around each slice. The yields sit between the big loops, never inside the helpers. */
+function buildCity(D, opt = {}) { const g = buildCityGen(D, opt); while (!g.next().done) { /* all at once */ } }
+function* buildCityGen(D, opt = {}) {
   amb.night.length = 0;
   const Hd = cityHead(D.head, opt.S || D.head.S), S = Hd.S, n = Hd.n, cg = Hd.cs / S, hg = Hd.half / S, G = city.group, z0 = Hd.zmin - Hd.alt0, cuts = opt.cuts || null;
   if (city.built) disposeCity();
@@ -2847,6 +2893,7 @@ function buildCity(D, opt = {}) {
     return (gnd[i] * (1 - a) + gnd[i + 1] * a) * (1 - b) + (gnd[i + n] * (1 - a) + gnd[i + n + 1] * a) * b;
   };
   const AR = archPrepare(Hd, gnd, n, cg, hg, S, z0, groundAt);                      // a viaduct to open: its fill leaves the grid here, before anything is built on it
+  yield;                                                                   // buildCityGen: a neighbour is built a slice a frame (districtJob)
   // ---- buildings: rings in game axes, bounding boxes on the grid
   const Bs = []; let ci = 0, fi = 0;
   for (const [eave, base, floors, usage, lens] of Hd.buildings) {
@@ -2854,8 +2901,10 @@ function buildCity(D, opt = {}) {
     Bs.push({ eave: eave / S, base: base / S, floors, usage, rings, r0: n, r1: -1, c0: n, c1: -1 });
   }
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const id = ids[r * n + c]; if (!id) continue; const b = Bs[id - 1]; if (r < b.r0) b.r0 = r; if (r > b.r1) b.r1 = r; if (c < b.c0) b.c0 = c; if (c > b.c1) b.c1 = c; }
+  yield;
   // roof heights: the surface model inside each footprint, never far below the eave (unmapped courtyards become terraces)
   for (let i = 0; i < n * n; i++) if (ids[i]) { const b = Bs[ids[i] - 1]; roof[i] = clamp((z0 + D.dsm[i] / 100) / S, b.eave - 1.5 / S, b.eave + 5 / S); }
+  yield;
   { // distance to the edge of the footprint, in cells: a roof may only rise so fast from its eave (the photo would smear down a cliff otherwise)
     const dist = new Uint8Array(n * n).fill(255); let front = [];
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; if (r === 0 || c === 0 || r === n - 1 || c === n - 1 || ids[i - 1] !== id || ids[i + 1] !== id || ids[i - n] !== id || ids[i + n] !== id) { dist[i] = 1; front.push(i); } }
@@ -2864,8 +2913,10 @@ function buildCity(D, opt = {}) {
     const med = roof.slice(), w9 = new Float32Array(9);                                             // chimneys and aerials come out as needles at 50 cm: a median takes them off
     for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let k = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const j = i + dr * n + dc; w9[k++] = ids[j] === id ? med[j] : med[i]; } w9.sort(); roof[i] = w9[4]; }
   }
+  yield;
   { const tmp = roof.slice();                                                                     // light smoothing inside a roof: LiDAR noise would shade as bumps
     for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let s = tmp[i] * 4, w = 4; for (const j of [i - 1, i + 1, i - n, i + n]) if (ids[j] === id) { s += tmp[j]; w++; } roof[i] = s / w; } }
+  yield;
   { /* Clean roofs. The LiDAR at this grain gives lumps where Marseille has plain tiled slopes, so each roof is redrawn the way the town builds
        them: it rises from the outer edge of the block at the pitch the LiDAR measures for that building, up to the ridge height it measures,
        and stays flat where the building is flat. Rows of houses share one long ridge; the photo and the tile grain do the rest. */
@@ -2878,6 +2929,7 @@ function buildCity(D, opt = {}) {
     Bs.forEach((b, bi) => { const big = b.usage === 2, h = clamp(pct(rise[bi], big ? 0.8 : 0.7), 0, (big ? 9 : 3.6) / S), t = pitch[bi].length > 6 ? clamp(pct(pitch[bi], 0.5), 0.18, big ? 0.9 : 0.42) : 0.33; /* canal tiles do not hold on more than a gentle slope: what the LiDAR shows above that is a set-back storey, not a roof */ b.ridge = h < 0.7 / S ? 0 : h; b.pitch = t; b.flat = h < 0.7 / S ? clamp(pct(rise[bi], 0.5), 0, 1 / S) : 0; });
     for (let i = 0; i < n * n; i++) { const id = ids[i]; if (!id) continue; const b = Bs[id - 1]; roof[i] = b.eave + (b.ridge ? Math.min(Math.max(0, dd[i] - 0.6) * cg * b.pitch, b.ridge) : b.flat); }
   }
+  yield;
 
   // ---- ground: the terrain model at 1 m carrying the photo
   { const gs = LITE && n >= 1600 ? 4 : 2, m = Math.floor(n / gs), pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx = new Uint32Array((m - 1) * (m - 1) * 6); let k = 0;      // light build of a large level: a 6 m mesh instead of 3 m
@@ -2896,6 +2948,7 @@ function buildCity(D, opt = {}) {
     const far = new THREE.BufferGeometry(); for (const nm of ['position', 'uv', 'normal']) far.setAttribute(nm, geo.attributes[nm]); far.setIndex(trim ? geo.index : new THREE.BufferAttribute(new Uint32Array(ci), 1));
     const coarse = addTiled(G, far, mat, false, true, BT, hg, false); addLod(G, addTiled(G, geo, mat, false, true, BT, hg, false), coarse, BT, hg, LODD); }
 
+  yield;
   // ---- walls
   const W = { upper: { p: [], n: [], u: [], c: [] }, street: { p: [], n: [], u: [], c: [] }, blind: { p: [], n: [], u: [], c: [] }, stone: { p: [], n: [], u: [], c: [] } }, segs = [], col = new THREE.Color();
   const quad = (o, ax, az, bx, bz, y0, y1, nx, nz, u0, u1, v0, v1, k) => {
@@ -2919,7 +2972,7 @@ function buildCity(D, opt = {}) {
     list.push([q[3], q[4], q[5] / S, pg, (q[8] + 0.5) / sz, (q[8] + q[10] - 0.5) / sz, (q[9] + q[11] - 0.5) / sz, (q[9] + 0.5) / sz]); photo.set(key, list);
   }
   let nPhoto = 0; city.photoMesh = []; if (D.photoHi) { for (const t of D.photoHi.values()) t.dispose(); D.photoHi.clear(); }
-  Bs.forEach((b, bi) => {
+  const wallOne = (b, bi) => {
     if (gone.has(bi)) return; mute = ghost.has(bi);
     col.set(CITY_PALETTE[(bi * 7 + (bi >> 3)) % CITY_PALETTE.length]); const tone = 0.9 + rnd() * 0.16; col.multiplyScalar(tone);
     const fort = b.usage === 3; if (fort) col.set(0xf0dcbc).multiplyScalar(0.94 + (tone - 0.9) * 0.6);          // forts, towers: bare stone, no windows
@@ -2958,8 +3011,9 @@ function buildCity(D, opt = {}) {
       }
       if (t < 1 - 1e-4) dress(t, 1);
     } });
-  });
-  Wp.forEach((o, pg) => {
+  };
+  for (let bi = 0; bi < Bs.length; bi++) { wallOne(Bs[bi], bi); if ((bi & 127) === 127) yield; }
+  const photoOne = (o, pg) => {
     if (!o.p.length) return; const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(o.u, 2));
     geo.setAttribute('uv1', new THREE.Float32BufferAttribute(o.u2, 2));
@@ -2968,8 +3022,10 @@ function buildCity(D, opt = {}) {
     const grain = city.tex.blind.normalMap.clone(); grain.userData = { own: true }; grain.channel = 1;                    // its own copy: let go with the district grain.wrapS = grain.wrapT = THREE.RepeatWrapping; grain.needsUpdate = true;
     const m = new THREE.MeshStandardMaterial({ map: D.photoTex[pg], roughness: 0.92, metalness: 0, color: 0xd8d8d8, emissive: 0xffffff, emissiveMap: D.photoTex[pg], emissiveIntensity: 0.22, normalMap: grain, normalScale: new THREE.Vector2(0.55, 0.55) });
     ambWindows(m, null, 0.16); addTiled(G, geo, m, true, true, BT, hg); city.photoMesh[pg] = { material: m };
-  });
+  };
+  for (let pg = 0; pg < Wp.length; pg++) if (Wp[pg]) { photoOne(Wp[pg], pg); yield; }
   city.photoQuads = nPhoto;
+  yield;
   // ramparts (head.walls: the line of each wall, its foot and its top): a battered stone wall on a sloping base, a parapet, a walk behind it.
   // The ground grid alone turns such a wall into a ramp of smeared photo; the wall stands in front of that ramp and hides it.
   if (Hd.walls) { mute = false; col.set(0xf4dcc0);
@@ -2999,6 +3055,7 @@ function buildCity(D, opt = {}) {
     const o = W[k], geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(o.u, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3));
     addTiled(G, geo, city.mat[k], true, true, BT, hg);
+    yield;
   }
 
   // ---- roofs: grid cells of the surface model, their rim pulled onto the footprint so it meets the wall top
@@ -3006,7 +3063,7 @@ function buildCity(D, opt = {}) {
       let bd = 1e9; for (const ring of b.rings) for (let i = 0; i < ring.length; i++) { const a = ring[i], c = ring[(i + 1) % ring.length], ex = c[0] - a[0], ez = c[1] - a[1], t = clamp(((x - a[0]) * ex + (z - a[1]) * ez) / (ex * ex + ez * ez || 1), 0, 1), qx = a[0] + ex * t, qz = a[1] + ez * t, d = (x - qx) ** 2 + (z - qz) ** 2; if (d < bd) { bd = d; out[0] = qx; out[1] = qz; } }
     }, q = [0, 0];
     const flat = LITE && n >= 1600;                                                 // light build: no modelled roofs, the caps below everywhere
-    if (!flat) Bs.forEach((b, bi) => {
+    const roofOne = (b, bi) => {
       if (b.r1 < 0 || ghost.has(bi)) return; const id = bi + 1, r0 = Math.max(0, b.r0 - 1), r1 = Math.min(n - 1, b.r1 + 1), c0 = Math.max(0, b.c0 - 1), c1 = Math.min(n - 1, b.c1 + 1), w = c1 - c0 + 1, map = new Int32Array(w * (r1 - r0 + 1)).fill(-1), inside = new Uint8Array(map.length);
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
         const li = (r - r0) * w + (c - c0), gi = r * n + c;
@@ -3020,8 +3077,10 @@ function buildCity(D, opt = {}) {
         if (a < 0 || bb < 0 || cc < 0 || d < 0 || !(inside[li] || inside[li + 1] || inside[li + w] || inside[li + w + 1])) continue;
         I.push(a, cc, bb, bb, cc, d);
       }
-    });
+    };
+    if (!flat) for (let bi = 0; bi < Bs.length; bi++) { roofOne(Bs[bi], bi); if ((bi & 127) === 127) yield; }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(I), 1)); geo.computeVertexNormals();
+    yield;
     const roofMat = new THREE.MeshStandardMaterial({ map: D.ortho, roughness: 0.88, metalness: 0 }); roofTiles(roofMat, 2 * Hd.half);
     // far districts: one flat cap per building at its eaves
     const P2 = [], U2 = [], I2 = [];
@@ -3030,9 +3089,11 @@ function buildCity(D, opt = {}) {
       for (const v of [con, ...holes].flat()) { P2.push(v.x, b.eave + (b.ridge || 0) * 0.45 + 0.15 / S, v.y); U2.push(uvOf(v.x), uvOf(v.y)); } for (const t of tri) I2.push(base + t[0], base + t[2], base + t[1]); });
     const cap = new THREE.BufferGeometry(); cap.setAttribute('position', new THREE.Float32BufferAttribute(P2, 3)); cap.setAttribute('uv', new THREE.Float32BufferAttribute(U2, 2)); cap.setIndex(new THREE.BufferAttribute(new Uint32Array(I2), 1)); cap.computeVertexNormals();
     { const nrm = cap.attributes.normal; let up = 0; for (let i = 0; i < nrm.count; i += 97) up += nrm.getY(i); if (up < 0) { const ix = cap.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; } cap.computeVertexNormals(); } }
+    yield;
     if (flat) addTiled(G, cap, roofMat, true, true, BT, hg, false); else addLod(G, addTiled(G, geo, roofMat, true, true, BT, hg, false), addTiled(G, cap, roofMat, true, true, BT, hg, false), BT, hg, LODD);
     city.stats = { roofVerts: P.length / 3, roofTris: I.length / 3, wallQuads: (W.upper.p.length + W.street.p.length + W.blind.p.length) / 18, buildings: Bs.length };
   }
+  yield;
 
   // ---- trees: where the LiDAR saw canopy, sized and tinted from the data
   const T = D.trees, nt = T.length / 8, spheres = [];
@@ -3089,6 +3150,7 @@ function buildCity(D, opt = {}) {
       tier(trunks, k, 0, 240); tier(crowns, k, 0, 480); tier(cores, k, 0, 480); });
     fars.forEach((far, k) => { if (!far) return; far.receiveShadow = true; far.computeBoundingSphere(); far.computeBoundingBox(); G.add(far);      // drawn from 200 m of its tile on: nearer trees keep it inside their leaves, like a second core, so nothing shows when a small tile changes hands
       city.tiers.push({ o: far, x: -hg + (k % BT + 0.5) * bw, z: -hg + (((k / BT) | 0) + 0.5) * bw, r: bw * 0.71, min: 200, max: 1e9 }); }); }
+  yield;
 
   // ---- street furniture from the road network: lamp posts and parked cars, kept clear of buildings, trees and the courses
   { const roads = Hd.roads || [], lamps = [], cars = [], cell = (x, z) => { const c = Math.floor((x + hg) / cg), r = Math.floor((z + hg) / cg); return c < 1 || r < 1 || c >= n - 1 || r >= n - 1 ? -1 : r * n + c; };
@@ -3149,6 +3211,7 @@ function buildCity(D, opt = {}) {
     cars.forEach(([x, z, yaw]) => { const gy = groundAt(x, z), bx = Math.sin(yaw), bz = Math.cos(yaw); segs.push(['obb', x, z, gy, gy + 1.42 / S, 1.98 / S, 0.85 / S, bx, bz]); });
     city.cars = cars.map(([x, z, yaw]) => [x, z, yaw, groundAt(x, z), -9]); city.carGrid = new Map(); city.cars.forEach((c, i) => { const k = Math.floor(c[1] / 1.2) * 8192 + Math.floor(c[0] / 1.2), L = city.carGrid.get(k); if (L) L.push(i); else city.carGrid.set(k, [i]); });   // for the scooter: cars to clear, cars to brush
     city.furniture = { lamps: lamps.length, cars: cars.length }; }
+  yield;
 
   if (Hd.kiosque) buildKiosque(Hd.kiosque, groundAt, segs, S);
   { const LMk = Hd.landmarks || {}, cs = [];                                 // gulls over the harbour and round the Bonne Mere; elsewhere, over the start
@@ -3157,6 +3220,7 @@ function buildCity(D, opt = {}) {
     if (!cs.length) cs.push([Hd.spawn[0], 45 / S, Hd.spawn[1], 120 / S, 8]);
     amb.gulls = null; buildGulls(G, cs, S); }
   mute = false; buildLandmarks(D, G, groundAt, segs, spheres, S); buildMonuments(D, G, groundAt, segs, spheres, S); colinExtras(D, G, S, Bs, segs); buildStreetIndex(D, Hd);
+  yield;
 
   // ---- the city beyond: 2 km of surface model at 8 m, in the haze
   farTower(D, G, S);
@@ -3168,12 +3232,14 @@ function buildCity(D, opt = {}) {
     const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); far.position.y = -0.12; G.add(far);
     city.far = { mesh: far, m, cc, hg, box: wet.box }; ilesAttach(D, far, S); }          // the Frioul and If beyond it (42-iles.js)
 
+  yield;
   // ---- sky
   { const a = Hd.sun.az * DEG, e = Hd.sun.el * DEG; city.toSun.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
     city.sky = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 16), ambSkyMaterial()); amb.sky = city.sky.material;
     city.sky.userData.noAO = true; city.sky.frustumCulled = false; city.sky.renderOrder = -10; G.add(city.sky);
     const sea = new THREE.Mesh(new THREE.CircleGeometry(3900, 96), seaMaterial(wet.col, 3900, city.sky.material, seaLand(Hd, D.head.id, 3900, wet.box), S)); sea.rotation.x = -Math.PI / 2; sea.position.y = (-0.5 - Hd.alt0) / S; G.add(sea); city.sea = sea; }      // the open sea, built after the sky whose colours its rim takes
 
+  yield;
   // ---- collision data
   const CELL = 4 / S, gw = Math.ceil(2 * hg / CELL);
   const items = segs.map((s) => s[0] === 'obb'
@@ -3282,13 +3348,32 @@ function setShadowBox(o) { const s = lights.sun.shadow, c = s.camera; c.left = o
 function citySun(x, y, z) {                                         // the shadow map follows the craft, in steps so its edges do not crawl
   const q = 0.5, t = lights.sun.target.position; t.set(Math.round(x / q) * q, Math.round(y / q) * q, Math.round(z / q) * q); lights.sun.position.copy(t).addScaledVector(city.toSun, fx.quality === 'ultra' ? 100 : 70);
 }
+/* The city's reflection probe, drawn one cube face a frame after the call (six frames, then the PMREM in a seventh): the whole city drawn
+   six times in one task froze the start (2.2 s) and the first change of sky (1.9 s). Until it is done the previous probe stays. 128 px
+   (512 in « Ultra »). */
+let cityEnvJob = null;
 function captureCityEnv(at) {
-  const rt = new THREE.WebGLCubeRenderTarget(fx.quality === 'ultra' ? 512 : 256, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
+  if (cityEnvJob) { cityEnvJob.rt.dispose(); cityEnvJob = null; }
+  const rt = new THREE.WebGLCubeRenderTarget(fx.quality === 'ultra' ? 512 : 128, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
   if (at) cam.position.copy(at); else { cam.position.copy(world.spawn.pos); cam.position.y += 3; }
-  const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible); hide.forEach((o) => { o.visible = false; });
-  scene.environment = null; cam.update(renderer, scene);
-  const env = pmrem.fromCubemap(rt.texture); rt.dispose(); if (city.env) city.env.dispose(); city.env = env;
-  scene.environment = env.texture; scene.environmentIntensity = 0.55; hide.forEach((o, i) => { o.visible = was[i]; });
+  cam.updateMatrixWorld(); const J = cityEnvJob = { rt, cam, face: 0, key: city.key };
+  const step = () => {
+    if (cityEnvJob !== J) return;
+    if (!city.built || !world.city || city.key !== J.key) { rt.dispose(); cityEnvJob = null; return; }
+    if (J.face < 6) {
+      if (cam.coordinateSystem !== renderer.coordinateSystem) { cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); }
+      const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible), envWas = scene.environment; hide.forEach((o) => { o.visible = false; });
+      const cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled, gm = rt.texture.generateMipmaps;
+      renderer.xr.enabled = false; rt.texture.generateMipmaps = J.face === 5 ? gm : false; scene.environment = null;
+      renderer.setRenderTarget(rt, J.face, 0); renderer.render(scene, cam.children[J.face]);
+      rt.texture.generateMipmaps = gm; renderer.setRenderTarget(cur, cf, cm); renderer.xr.enabled = xr; scene.environment = envWas; hide.forEach((o, i) => { o.visible = was[i]; });
+      J.face++; requestAnimationFrame(step); return;
+    }
+    rt.texture.needsPMREMUpdate = true;
+    const env = pmrem.fromCubemap(rt.texture); rt.dispose(); if (city.env) city.env.dispose(); city.env = env; cityEnvJob = null;
+    scene.environment = env.texture;
+  };
+  requestAnimationFrame(step);
 }
 /* `first`: the district of the level to open on when it is not the first one (the start asked for lies there): only its pack is fetched,
    the first district follows like any neighbour, when the craft comes near it or the level's own start or course is wanted */
@@ -5766,7 +5851,7 @@ function updateDelivery(h) {
 /* the bag is handed over (thrown from `far` metres if it came through the air): the fare falls, and the next order with it */
 function livDeliver(far) {
   const o = liv.order, f = livFare(o, liv.t, liv.dmg), bonus = far ? clamp(far * 0.035, 0.5, 4.5) * livMult() : 0, total = f.total + bonus, z = o.to.zone, S = city.col.S;
-  liv.earned += total; liv.n++; quartierAdd('eur', total); liv.streak = f.late <= 1.6 && liv.dmg < 3 ? liv.streak + 1 : 0; livPackage(false);
+  liv.earned += total; liv.n++; quartierAdd('eur', total); succ('livraison'); liv.streak = f.late <= 1.6 && liv.dmg < 3 ? liv.streak + 1 : 0; livPackage(false);
   if (far) {                                                                       // through the column: the full show
     if (liv.zone) { if (liv.ghost) { disposeTree(liv.ghost); scene.remove(liv.ghost); } liv.ghost = liv.zone; liv.zone = null; liv.ghostT = 1; liv.ghost.userData.sign.visible = false; liv.ghost.userData.fill.scale.setScalar(1); }      // the column stays a moment and flares
     const c = new V3(z.x, z.y + 0.5, z.z), isRec = far > liv.longest + 0.5; liv.longest = Math.max(liv.longest, far);
@@ -6059,19 +6144,26 @@ function districtWalls() {
   addCollider(X0 - 4, -50, Z0 - 4, X1 + 4, top + 50, Z0 + m, true); addCollider(X0 - 4, -50, Z1 - m, X1 + 4, top + 50, Z1 + 4, true);
   addCollider(X0 - 4, -50, Z0, X0 + m, top + 50, Z1, true); addCollider(X1 - m, -50, Z0, X1 + 4, top + 50, Z1, true); addCollider(X0 - 4, top, Z0 - 4, X1 + 4, top + 4, Z1 + 4, true);
   for (let i = 0; i + 1 < xs.length; i++) for (let k = 0; k + 1 < zs.length; k++) if (!free((xs[i] + xs[i + 1]) / 2, (zs[k] + zs[k + 1]) / 2)) addCollider(xs[i] - m, -50, zs[k] - m, xs[i + 1] + m, top + 50, zs[k + 1] + m, true);
+  for (const c of world.colliders) c.edge = true;                        // the edge of what is built: the AI rivals fly on past it (41-ia.js)
 }
 /* the far relief of the active district is left out over its own square and over the square of every neighbour on show */
 function districtFar() {
-  const F = city.far; if (!F) return; const { mesh, m, cc, hg } = F, pos = mesh.geometry.attributes.position.array, idx = [], o = city.off, B = F.box || [0, 0, m, m];
+  const F = city.far; if (!F) return; const { mesh, m, cc, hg } = F, geo = mesh.geometry, pos = geo.attributes.position.array, o = city.off, B = F.box || [0, 0, m, m];
+  if (!F.ix) {                                     // once: normals over every cell (cells left out when the relief was built have none: unlit, they would poison the bloom), then one index buffer kept and rewritten
+    const all = new Uint32Array((m - 1) * (m - 1) * 6); let k = 0;
+    for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const a = r * m + c; all[k++] = a; all[k++] = a + m; all[k++] = a + 1; all[k++] = a + 1; all[k++] = a + m; all[k++] = a + m + 1; }
+    const old = geo.index; geo.setIndex(new THREE.BufferAttribute(all, 1)); geo.computeVertexNormals(); geo.setIndex(old); F.ix = new THREE.BufferAttribute(new Uint32Array(all.length), 1); F.ix.setUsage(THREE.DynamicDrawUsage);
+  }
+  const idx = F.ix.array; let n = 0;
   // what a district draws itself: its whole square for a level's first district (its margins carry the context photo), its rectangles of real data for the others
   const drawn = (H, ox, oz) => { const g = H.half / H.S; return (H.district ? [H.box, ...(H.boxes || [])].filter(Boolean) : [[-g, -g, g, g]]).map((b) => [b[0] + ox, b[1] + oz, b[2] + ox, b[3] + oz]); };
   const holes = dist.list ? dist.list.flatMap((d, i) => i !== dist.cur && d.state ? drawn(d.state.data.head, d.off[0] - o.x, d.off[1] - o.z) : []) : [], own = city.data.head.district ? drawn(city.data.head, 0, 0) : null;
   for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) {
     const a = r * m + c, x0 = pos[a * 3], z0 = pos[a * 3 + 2], xm = x0 + cc / 2, zm = z0 + cc / 2, inR = (h) => xm > h[0] && xm < h[2] && zm > h[1] && zm < h[3];
     if ((own ? own.some(inR) : Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0), Math.abs(z0 + cc)) <= hg) || holes.some(inR) || c < B[0] || r < B[1] || c + 1 >= B[2] || r + 1 >= B[3]) continue;      // nor where it has no photograph (farSea)
-    idx.push(a, a + m, a + 1, a + 1, a + m, a + m + 1);
+    idx[n++] = a; idx[n++] = a + m; idx[n++] = a + 1; idx[n++] = a + 1; idx[n++] = a + m; idx[n++] = a + m + 1;
   }
-  mesh.geometry.setIndex(idx); mesh.geometry.computeVertexNormals();        // cells that were left out when the relief was built have no normals yet: unlit, they would poison the bloom
+  F.ix.clearUpdateRanges(); F.ix.addUpdateRange(0, n); F.ix.needsUpdate = true; if (geo.index !== F.ix) geo.setIndex(F.ix); geo.setDrawRange(0, n);
 }
 function districtAmb(P) { if (dist.list) for (const d of dist.list) if (d.state) for (const n of d.state.night) n.mat[n.key] = lerp(n.day, n.night, P.night); }
 function districtsEnter(which, first = 0) {
@@ -6102,27 +6194,65 @@ function districtAdopt(d) {
 function districtsLeave() {
   const L = dist.list; if (!L) return;
   if (dist.cur !== 0 && L[0].state) districtSwap(0, true);                 // the level is left from its first district, the one a later visit starts in
+  districtJobCancel();
   for (const d of L) districtDrop(d);
   dist.list = null;
 }
 function districtDrop(d) {
-  if (!d.state) return; const g = d.state.group, shared = new Set([...Object.values(city.mat || {}), d.state.skyMat]);
-  g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((mt) => { if (!shared.has(mt)) { for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap']) if (mt[k] && mt[k].userData && mt[k].userData.own) mt[k].dispose(); mt.dispose(); } }); });
-  scene.remove(g); d.state = null; d.told = false;
+  if (!d.state) return; const g = d.state.group, D = d.state.data;
+  cityGroupFree(g, [...Object.values(city.mat || {}), d.state.skyMat]); scene.remove(g);
+  d.state = null; d.told = false;
+  if (D && D !== city.data) { cityPackFree(D); d.data = null; }           // its pictures left main memory with the upload: the pack is fetched again on the way back
 }
-/* the neighbour is built as if it were the city, then set aside: the city of the moment is put back as it was */
-function districtBuild(i) {
-  const d = dist.list[i], keep = cityState(), t0 = performance.now();
+/* the neighbour is built as if it were the city, then set aside: the city of the moment is put back as it was. It is built a slice a frame
+   (buildCityGen, DIST_BUDGET ms), the city of the moment put aside around each slice: building a neighbour in one go froze the game
+   0.3 to 2.2 s, six times a flight. districtBuild does it at once (a jump, districtGoto). */
+const DIST_BUDGET = 6;
+function districtJobStart(i) {
+  const d = dist.list[i], keep = cityState();
   city.group = new THREE.Group(); city.built = false; for (const k of ['col', 'kiosque', 'mirror', 'cars', 'carGrid', 'photoMesh', 'far', 'sea', 'sky']) city[k] = null; city.data = d.data; city.off.set(d.off[0], 0, d.off[1]);
-  try { buildCity(d.data); } catch (e) { console.error(e); d.failed = true; citySet(keep); return; }
-  city.group.position.copy(city.off); scene.add(city.group); applyAmbiance(false);
+  const J = { i, d, t0: performance.now(), ms: 0, gen: buildCityGen(d.data), st: cityState() }; citySet(keep);
+  return (dist.job = J);
+}
+function districtJobCancel() {
+  const J = dist.job; if (!J) return; dist.job = null;
+  try { J.gen.return(); } catch { /* already over */ }
+  if (J.st.group) cityGroupFree(J.st.group, [...Object.values(city.mat || {}), J.st.skyMat]);
+}
+function districtJobStep(budget) {
+  const J = dist.job; if (!J) return; const d = J.d, keep = cityState(), t = performance.now(); let done = false;
+  citySet(J.st);
+  try { do { if (J.gen.next().done) { done = true; break; } } while (performance.now() - t < budget); }
+  catch (e) { console.error(e); d.failed = true; J.st = cityState(); citySet(keep); districtJobCancel(); return; }
+  J.ms += performance.now() - t;
+  if (!done) { J.st = cityState(); citySet(keep); return; }
+  dist.job = null;
+  city.group.position.copy(city.off); applyAmbiance(false);
   d.state = cityState(); districtGhost(d.state, true); world.bounds.max.y = Math.max(world.bounds.max.y, cityTop(d.data)); world.bounds.min.y = Math.min(world.bounds.min.y, d.state.col.gmin - 0.5);      // a neighbour with a higher hill raises the ceiling
-  citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (i === 0) districtAdopt(d);
-  if (!IS_SOFTWARE_GL && d.state && d.state.group) { try { renderer.compile(d.state.group, camera); } catch { /* ignore */ } }
-  dist.built = { id: d.id, ms: Math.round(performance.now() - t0) };
+  citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (J.i === 0) districtAdopt(d);
+  districtStage(d);
+  dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0) };
+}
+function districtBuild(i) {
+  if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } districtJobStep(Infinity); }
+  districtJobStart(i); districtJobStep(Infinity);
+}
+/* A neighbour just built is not put in the scene at once: its shaders are compiled in the background (compileAsync), then its textures are
+   sent to the card one a frame (initTexture), and only then is its group added. Each of those took 0.1 to 0.5 s in the frame that first
+   saw it. A swap to a neighbour not yet shown shows it at once (the old way); a jump (districtGoto) waits for it. */
+function districtStage(d) {
+  const st = d.state; if (!st) return; const g = st.group; st.shown = false;
+  st.show = () => { if (d.state !== st || st.shown) return; st.shown = true; scene.add(g); };
+  if (IS_SOFTWARE_GL) { st.show(); st.ready = Promise.resolve(); return; }
+  const tex = new Set(); g.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k in m) { const v = m[k]; if (v && v.isTexture && v.image) tex.add(v); } });
+  const list = [...tex];
+  st.ready = (renderer.compileAsync ? renderer.compileAsync(g, camera, scene) : Promise.resolve()).catch(() => { /* compiled on first sight then */ }).then(() => new Promise((res) => {
+    const step = () => { if (d.state !== st || st.shown) return res(); const t = list.shift(); if (!t) { st.show(); return res(); } try { renderer.initTexture(t); } catch { /* sent on first sight */ } requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }));
 }
 function districtSwap(j, quiet) {
-  const L = dist.list, A = L[dist.cur], B = L[j]; A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
+  const L = dist.list, A = L[dist.cur], B = L[j]; if (B.state && B.state.show) B.state.show(); A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
   citySet(B.state); districtGhost(B.state, false); B.data = B.state.data; B.state = null; dist.cur = j; applyAmbiance(false); districtFar();
   if (!quiet) toast(B.name);
 }
@@ -6134,7 +6264,10 @@ async function districtGoto(j) {
     if (!d.data) { d.loading = true; d.failed = false; try { d.data = await loadCityData(d.id, false); } finally { d.loading = false; } }
     if (dist.list !== L) return;                                           // the level was left meanwhile
     if (!d.state && j !== dist.cur) { d.failed = false; d.told = true; districtBuild(j); }
+    else if (dist.job && dist.job.i === j) districtJobStep(Infinity);
     if (!d.state) { if (j === dist.cur) return; throw new Error('quartier ' + d.name + ' indisponible'); }
+    if (d.state.ready) { await d.state.ready; if (dist.list !== L || !d.state) return; }
+    fx.fade = 0;                                                           // a jump: the picture comes back from black
   }
   if (j !== dist.cur) districtSwap(j, true);
 }
@@ -6158,6 +6291,7 @@ function districtUpdate(dt) {
   const L = dist.list; if (!L || !world.city || world.monde || !city.col) return;
   const p = drone.pos, S = city.col.S, inside = (i, pad) => (i === dist.cur || L[i].state) && districtRects(L[i], i).some((r) => p.x > r[0] + pad && p.x < r[2] - pad && p.z > r[1] + pad && p.z < r[3] - pad);
   if (!inside(dist.cur, -0.25)) { const j = L.findIndex((d, i) => i !== dist.cur && inside(i, 0)); if (j >= 0) districtSwap(j); }
+  if (dist.job) { districtJobStep(DIST_BUDGET); return; }                // a neighbour being built: its next slice
   if ((dist.t -= dt) > 0) return; dist.t = 0.35;
   // Never freeze mid-race by downloading/building neighbouring districts when the entire course lies inside the active district
   if (raceContainedInCurrentDistrict()) return;
@@ -6177,7 +6311,7 @@ function districtUpdate(dt) {
     if (gap > nearM) continue;
     if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } continue; }
     if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.08; break; }
-    if (!builtOne) { districtBuild(i); builtOne = true; dist.t = 0.5; break; }
+    if (!builtOne) { districtJobStart(i); builtOne = true; dist.t = 0.5; break; }
   }
 }
 
@@ -7278,54 +7412,132 @@ const GRAND_TOUR = {
     [-124, 0.9, 89, 1.042, 'Arrivée Vieux-Port'],
   ],
 };
-/* Curated 24-gate Corniche Kennedy course (9.2 km real scale, 8 contiguous coastal districts):
-   100% hugging the real seafront road and monuments (zero gates out over open sea):
-   Stade Vélodrome pitch launch -> white wave roof -> Avenue du Prado -> Parc Borély -> Statue de David
-   -> Promenade du Prado -> Corniche · Roucas-Blanc -> Virage de la Corniche -> Plage du Prophète -> Anse du Prophète
-   -> Le Banc de la Corniche -> Anse de la Fausse-Monnaie -> Corniche Kennedy · Endoume -> Cap Endoume
-   -> Viaduc du Vallon des Auffes -> Corniche · Armée d'Orient -> Corniche · Malmousque -> Plage des Catalans
-   -> Palais du Pharo -> Fort Saint-Jean & MUCEM -> Esplanade J4 · Paquebot -> Cathédrale de la Major
-   -> Les Docks · La Joliette -> vertical climb finale atop Tour CMA CGM (147 m). */
+/* Curated 26-gate Corniche course (10.5 km gate to gate, 10.6 km on the AI's line, 8 districts), rebuilt on 3 December 2026
+   after the owner said the old one spent « trop de temps au-dessus de la mer au lieu de longer la Corniche, survoler le Roucas ».
+   Three designs were validated in the engine and judged; this one merges them and was validated again: every hoop clear, every leg
+   flown straight in clear air (trees included), place names checked against OpenStreetMap, no leg over more than ~300 m of water.
+   Stade Vélodrome launch -> white wave roof -> Avenue du Prado -> Statue de David -> climb over the villas and pines of the Roucas-Blanc
+   to its crest (sea and Frioul ahead) -> dive onto the Plage du Prophète -> Corniche Kennedy at parapet height: Vallon de l'Oriol, the
+   long bench at the marégraphe, Anse de la Fausse-Monnaie, Malmousque -> up to the church of Endoume -> dive down the Vallon des Auffes
+   to its little port -> under the viaduct -> through the arch of the monument to the Armée d'Orient (one gate just outside each face, on
+   its axis) -> Corniche Kennedy -> Plage des Catalans -> Jardins du Pharo -> into the Vieux-Port between the forts -> Rive-Neuve -> Hôtel
+   de Ville -> over the Panier to La Major -> Les Docks -> past the Silo -> vertical climb atop Tour CMA CGM (147 m).
+   AI at base settings, each leg planned with its district built: easy 10:45, medium 8:10, strong 6:18, no crash.
+   The Ombrière (Foster, 2013) and the Silo gates were dropped: copyright of recent works in promotional shots, and rivals stuck there. */
 const CORNICHE_TOUR = {
   id: 'corniche-velodrome-cma',
   title: 'La Corniche · Vélodrome → CMA CGM',
   shortTitle: 'La Corniche',
-  km: 9.2,
+  km: 10.5,
   spawn: [372.8, 767.2],
   spawnDistrict: 1,
   spawnFallbackY: -1.28,
-  aiBestSec: 370,
+  aiBestSec: 380,
+  aiKeyV: 2,                                   // the 3 December 2026 route: AI times kept for the old one are not read
   medals: {
-    quad: { or: 355, argent: 425, bronze: 520 },
+    quad: { or: 365, argent: 435, bronze: 535 },
   },
   gates: [
     [370.0, 16.5, 771.0, -0.635, 'Envol du Vélodrome'],
-    [334.0, 20.0, 822.0, -0.615, 'Toit du Vélodrome'],
-    [215.0, 7.5, 912.0, -0.923, 'Avenue du Prado'],
-    [78.0, 6.0, 972.0, -1.158, 'Parc Borély'],
-    [-56.0, 1.8, 994.0, -1.408, 'Statue de David · Prado'],
-    [-86.0, 1.8, 910.0, -2.799, 'Promenade du Prado'],
-    [-148.0, 6.2, 814.0, -2.568, 'Corniche · Roucas-Blanc'],
-    [-228.0, 9.5, 796.0, -1.792, 'Virage de la Corniche'],
-    [-301.0, 7.6, 748.0, -2.153, 'Plage du Prophète'],
-    [-358.0, 5.6, 640.0, -2.656, 'Anse du Prophète'],
-    [-452.0, 6.2, 570.0, -2.211, 'Le Banc de la Corniche'],
-    [-501.0, 10.6, 499.0, -2.538, 'Anse de la Fausse-Monnaie'],
-    [-558.0, 9.4, 436.0, -2.406, 'Corniche Kennedy · Endoume'],
-    [-577.5, 8.6, 388.0, -2.756, 'Corniche · Cap Endoume'],
-    [-561.5, 5.8, 361.9, 2.592, 'Viaduc du Vallon des Auffes'],
-    [-542.0, 6.8, 326.0, 2.644, "Corniche · Armée d'Orient"],
-    [-486.0, 5.4, 256.0, 2.467, 'Corniche · Malmousque'],
-    [-459.0, 4.6, 192.0, 2.742, 'Plage des Catalans'],
-    [-422.0, 12.0, 130.0, 2.604, 'Palais du Pharo'],
-    [-358.0, 5.8, 46.0, 2.491, 'Fort Saint-Jean & MUCEM'],
-    [-320.0, 6.2, -22.0, 2.632, 'Esplanade J4 · Paquebot'],
-    [-288.0, 11.2, -84.0, 2.665, 'Cathédrale de la Major'],
-    [-266.0, 13.5, -265.0, 3.021, 'Les Docks · La Joliette'],
+    [336.0, 19.0, 790.0, 1.772, 'Toit du Vélodrome'],
+    [150.0, 2.0, 815.0, -1.130, 'Avenue du Prado'],
+    [-44.0, 2.0, 995.0, -1.845, 'Statue de David'],
+    [-110.0, 22.0, 760.0, -2.676, 'Montée du Roucas-Blanc'],
+    [-195.0, 34.0, 650.0, -1.851, 'Crête du Roucas-Blanc'],
+    [-312.0, 2.0, 693.0, -1.774, 'Plage du Prophète'],
+    [-387.0, 2.5, 622.0, -2.300, "Vallon de l'Oriol"],
+    [-470.0, 5.0, 552.0, -2.413, 'Le Banc de la Corniche'],
+    [-500.0, 8.7, 507.0, -2.565, 'Anse de la Fausse-Monnaie'],
+    [-545.0, 6.55, 436.0, -3.121, 'Corniche · Malmousque'],
+    [-515.0, 14.0, 384.0, 3.002, "Église d'Endoume"],
+    [-520.0, 2.8, 364.0, -2.152, 'Vallon des Auffes'],
+    [-549.0, -1.8, 368.7, -2.119, 'Port du Vallon des Auffes'],
+    [-563.2, -2.0, 360.9, -2.119, 'Sous le viaduc des Auffes'],
+    [-569.3, 1.3, 344.8, 1.443, "Monument de l'Armée d'Orient"],
+    [-560.3, 1.3, 345.9, 1.443, "Porte de l'Orient"],
+    [-531.0, 4.5, 297.0, 2.539, 'Corniche Kennedy'],
+    [-466.0, 1.0, 214.0, 2.642, 'Plage des Catalans'],
+    [-436.0, 10.0, 128.0, 2.270, 'Jardins du Pharo'],
+    [-315.0, 0.0, 108.0, 1.575, 'Passe du Vieux-Port'],
+    [-245.0, 0.5, 119.0, 1.810, 'Quai de Rive-Neuve'],
+    [-192.0, 3.0, 80.0, 2.938, 'Quai du Port · Hôtel de Ville'],
+    [-288.0, 16.0, -84.0, -2.937, 'Cathédrale de la Major'],
+    [-266.0, 13.5, -265.0, 3.107, 'Les Docks · La Joliette'],
     [-276.6, 36.2, -470.6, -3.090, 'Sommet Tour CMA CGM'],
   ],
 };
-const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR];
+/* Three sprints of about a minute (3 December 2026, after an outside review: « short tracks for the time trial »), each in one or two
+   districts, designed and checked with tools/tests/k69.py (every hoop clear, every leg straight in clear air, trees included) and raced by
+   the AI rivals with tools/tests/k65.py at every level without a crash. Medals from the strong rival's time (AI_STRONG_SEC of
+   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45. */
+const SPRINT_BONNE_MERE = {
+  id: 'sprint-bonne-mere',
+  title: 'Sprint · Descente de la Bonne Mère',
+  shortTitle: 'Descente de la Bonne Mère',
+  sprint: true,
+  km: 1.9,
+  spawn: [-140, 372],
+  spawnDistrict: 0,
+  spawnFallbackY: 31.3,
+  aiBestSec: 66,
+  medals: { quad: { or: 64, argent: 77, bronze: 95 } },
+  gates: [
+    [-143.0, 31.5, 358.0, -2.930, 'Parvis de la Bonne Mère'],
+    [-175.0, 23.0, 318.0, -2.467, "Montée de l'Oratoire"],
+    [-255.0, 12.0, 225.0, -2.431, 'Abbaye Saint-Victor'],
+    [-285.0, 3.0, 190.0, -2.433, 'Bassin de Carénage'],
+    [-245.0, 2.5, 119.0, 2.629, 'Quai de Rive-Neuve'],
+    [-192.0, 3.0, 80.0, 2.205, 'Quai du Port · Hôtel de Ville'],
+    [-110.0, 1.0, 96.0, 1.378, 'Quai des Belges'],
+  ],
+};
+const SPRINT_PANIER = {
+  id: 'sprint-panier-major',
+  title: 'Sprint · Slalom du Panier',
+  shortTitle: 'Slalom du Panier',
+  sprint: true,
+  km: 1.5,
+  spawn: [-160, 55],
+  spawnDistrict: 0,
+  spawnFallbackY: -3.4,
+  aiBestSec: 64,
+  medals: { quad: { or: 61, argent: 74, bronze: 92 } },
+  gates: [
+    [-200.0, 3.5, 56.0, -1.546, 'Quai du Port'],
+    [-198.0, 1.5, 38.0, 0.110, 'Place Villeneuve-Bargemon'],
+    [-218.0, 10.0, 22.0, -0.896, 'Montée des Accoules'],
+    [-245.0, 12.0, 5.0, -1.009, 'Les toits du Panier'],
+    [-232.8, 8.0, -17.4, 2.641, 'Place du Refuge'],
+    [-314.0, 4.8, -22.0, -1.627, 'Cathédrale de la Major'],
+    [-338.0, 3.6, 32.0, -0.418, 'Esplanade du J4'],
+    [-344.0, 3.2, 58.0, -0.227, 'Fort Saint-Jean'],
+    [-282.0, 3.4, 77.0, 1.273, 'Passe des Forts'],
+  ],
+};
+const SPRINT_AUFFES = {
+  id: 'sprint-auffes-pharo',
+  title: 'Sprint · Vallon des Auffes → Pharo',
+  shortTitle: 'Auffes → Pharo',
+  sprint: true,
+  km: 1.9,
+  spawn: [-500, 355],
+  spawnDistrict: 3,
+  spawnFallbackY: 0.8,
+  aiBestSec: 73,
+  medals: { quad: { or: 71, argent: 85, bronze: 106 } },
+  gates: [
+    [-520.0, 2.8, 364.0, -2.152, 'Vallon des Auffes'],
+    [-549.0, -1.8, 368.7, -2.119, 'Port du Vallon des Auffes'],
+    [-563.2, -2.0, 360.9, -2.119, 'Sous le viaduc des Auffes'],
+    [-569.3, 1.3, 344.8, 1.443, "Monument de l'Armée d'Orient"],
+    [-560.3, 1.3, 345.9, 1.443, "Porte de l'Orient"],
+    [-531.0, 4.5, 297.0, 2.539, 'Corniche Kennedy'],
+    [-466.0, 1.0, 214.0, 2.642, 'Plage des Catalans'],
+    [-436.0, 10.0, 128.0, 2.270, 'Jardins du Pharo'],
+    [-315.0, 0.0, 108.0, 1.575, 'Passe du Vieux-Port'],
+  ],
+};
+const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR, SPRINT_BONNE_MERE, SPRINT_PANIER, SPRINT_AUFFES];
 const officialCourse = { cur: GRAND_TOUR.id };
 function officialCourseById(id) {
   return OFFICIAL_COURSES.find((c) => c.id === id) || GRAND_TOUR;
@@ -7338,21 +7550,22 @@ function officialCourseBestKey(courseId, craft) {
   if (c.id === GRAND_TOUR.id) return `drone-bureau-record-ville-global-${craft}`;
   return `drone-bureau-record-ville-global-${c.id}-${craft}`;
 }
+const officialAiKey = (c) => 'tarpin-ia-best-' + c.id + (c.aiKeyV ? '-' + c.aiKeyV : '');
 function officialAiBestSec(courseOrId) {
   const c = typeof courseOrId === 'string' ? officialCourseById(courseOrId) : (courseOrId || activeOfficialCourse());
   let best = c.aiBestSec || 365;
   try {
-    const saved = parseFloat(store.get('tarpin-ia-best-' + c.id) || '0');
-    if (Number.isFinite(saved) && saved >= 60 && saved < best) best = saved;
+    const saved = parseFloat(store.get(officialAiKey(c)) || '0');
+    if (Number.isFinite(saved) && saved >= Math.min(60, best * 0.6) && saved < best) best = saved;          // a sprint lasts about a minute
   } catch { /* ignore */ }
   return Math.round(best * 10) / 10;
 }
 function officialRecordAiTime(courseId, sec) {
   const c = officialCourseById(courseId);
-  if (!Number.isFinite(sec) || sec < 60 || sec > c.aiBestSec * 1.5) return;
+  if (!Number.isFinite(sec) || sec < Math.min(60, c.aiBestSec * 0.6) || sec > c.aiBestSec * 1.5) return;
   const cur = officialAiBestSec(c);
   if (sec < cur) {
-    try { store.set('tarpin-ia-best-' + c.id, sec.toFixed(2)); } catch { /* ignore */ }
+    try { store.set(officialAiKey(c), sec.toFixed(2)); } catch { /* ignore */ }
   }
 }
 function officialGateSplits(course, totalSec) {
@@ -9279,8 +9492,8 @@ function colinPrefecture(G, S, b, segs) {
    In a race over a city (a circuit of one's own, one received by link, or the level's own course), up to three AI drones take the start
    beside the pilot and set off when the pilot leaves the ground. Each leaves a trail of its colour, three seconds long, so its line reads.
    They fly the same airframe as the assisted drone (same attitude dynamics, thrust, drag, collisions, crash at the same impact), steered by
-   an autopilot: a route through the gates planned once (straight where the way is clear, round the buildings along the streets otherwise,
-   over the roofs as a last resort), followed with a lookahead point and a speed limited by the turns ahead and the braking it takes to make them.
+   an autopilot: a route through the gates (straight where the way is clear, round the buildings along the streets otherwise, over the roofs
+   as a last resort; planned again where districts of the level are built during the race), followed with a lookahead point and a speed limited by the turns ahead and the braking it takes to make them.
    The six numbers of that autopilot are learnt for each course by self-play: simulated laps, no drawing, the best tried around the best so far
    (a cross-entropy search), a crash costing six seconds; the result is kept on the device for that course and level. */
 const IA = {
@@ -9289,10 +9502,12 @@ const IA = {
   PACE: [1, 0.95, 0.9], R: 0.13, CLR: 0.22, TRAIL_S: 3,
   DEF: [0.55, 0.16, 0.9, 6, 3.2, 1], SIG: [0.25, 0.08, 0.35, 2.5, 1.2, 0.15], LO: [0.2, 0, 0.1, 1.5, 1, 0.45], HI: [2, 0.6, 1.8, 16, 7, 1],     // lookahead, lookahead per m/s, corner bite, braking, speed gain, share of the top speed used
   GENS: 10, POP: 10,
+  SYNC: 150, BUDGET: 3,         // SYNC: units of the way planned at once before the start, the rest by the job; BUDGET: milliseconds a frame for the job in a race
 };
 const ia = { n: clamp(+store.get('drone-bureau-ia-n') || 0, 0, 3), lvl: IA.LVL[store.get('drone-bureau-ia-niveau')] ? store.get('drone-bureau-ia-niveau') : 'moyen',
   bots: [], route: null, key: '', train: null, trainTxt: '', started: false, group: new THREE.Group(), trails: [], me: null,
-  rec: { data: null, n: 0, bots: 0 } };
+  rec: { data: null, n: 0, bots: 0 }, job: null, splices: [], dl: Infinity, colSeen: null,
+  stats: { jobs: 0, routes: 0, adopt: 0, splices: 0, ms: 0, legs: 0, maxMs: 0 } };
 scene.add(ia.group);
 const IA_STATES = ['fly', 'crash', 'done'], IA_RS = 11;
 const _iaE = new THREE.Euler(0, 0, 0, 'YXZ'), _iaU = new V3(), _iaT = new V3(), _iaD = new V3(), _iaA = new V3(), _iaV = new V3(), _iaW = new V3();
@@ -9303,32 +9518,73 @@ const iaStoreKey = () => `drone-bureau-ia-${world.cityId}-${ia.key}-${ia.lvl}`;
 function iaParams() { try { const s = JSON.parse(store.get(iaStoreKey()) || 'null'); if (s && Array.isArray(s.p) && s.p.length === 6) return s; } catch { /* none kept */ } return null; }
 
 /* ---- the route */
-const _iaC = new V3(), iaNop = () => {};
-function iaSolid(x, y, z, c) { _iaC.set(x, y, z); collideSphere(_iaC, c, iaNop); return _iaC.x !== x || _iaC.y !== y || _iaC.z !== z; }      // roofs, ground, trees, lamp posts: whatever the craft would hit
-function iaFree(a, b, c) {                                                 // a segment with room round it
+/* Over a level of several districts (Marseille global) the ground, roofs and walls are known only where a district is built: the active one
+   and the neighbours built round the pilot (20-districts.js), which is not where the rivals are when they fly ahead or behind. So the planner
+   and the rivals look up the district under each point and test it against that district's own grids (`iaCollide`: city.col and city.off
+   swapped for the call), whichever is active. Where the district is not built nothing is known: the point counts as free, a rival flying
+   there is stopped by nothing (« ghost »: no one sees it, it keeps to its line), and a leg planned through it is « blind » (its districts
+   noted in leg.unk); it is planned again, a few milliseconds a frame, once one of them is built (iaFrame, iaPlanG). The walls that close the
+   built area (`edge`, 20-districts.js) are not for rivals. A level of one district keeps the plain collisions. */
+const _iaC = new V3(), iaNop = () => {}, IA_OUT = { j: -1, col: null };
+const iaZ = { sig: null, list: null, lv: null };
+let iaUnk = null;                                                          // the districts not built that the leg being planned asked about
+function iaZones() {                                                       // the districts' rectangles, with the grids of those built
+  const L = dist.list; iaZ.lv = L; if (!L || !world.city) { iaZ.list = null; iaZ.sig = null; return; }
+  let sig = ''; for (let i = 0; i < L.length; i++) sig += i === dist.cur ? 'A' : L[i].state ? '1' : '0';
+  if (sig === iaZ.sig && iaZ.list) return; iaZ.sig = sig; iaZ.list = [];
+  L.forEach((d, i) => { const col = i === dist.cur ? city.col : d.state ? d.state.col : null, off = i === dist.cur ? city.off.clone() : d.state ? d.state.off : null;
+    for (const r of districtRects(d, i)) iaZ.list.push({ x0: r[0], z0: r[1], x1: r[2], z1: r[3], j: i, col, off }); });
+}
+const iaBuilt = (j) => !!dist.list && !!dist.list[j] && (j === dist.cur || !!dist.list[j].state);
+function iaHere(x, z) { if (iaZ.lv !== dist.list) iaZones(); const Z = iaZ.list; if (!Z) return null; for (let i = 0; i < Z.length; i++) { const q = Z[i]; if (x >= q.x0 && x < q.x1 && z >= q.z0 && z < q.z1) return q; } return IA_OUT; }
+const iaGhostAt = (x, z) => { const q = iaHere(x, z); return !!q && !q.col && q.j >= 0; };
+function iaCollide(p, r, onHit) {                                          // collideSphere for a rival: -1, or the district not built where it is
+  const q = iaHere(p.x, p.z); if (!q) { collideSphere(p, r, onHit); return -1; }
+  const cs = world.colliders;
+  for (let i = 0; i < cs.length; i++) { const c = cs[i]; if (c.edge) continue; if (c.obb) sphereObb(p, r, c, onHit); else { const a = c.min, b = c.max; sphereBox(p, r, a[0], a[1], a[2], b[0], b[1], b[2], onHit); } }
+  if (!q.col) { if (q.j >= 0) return q.j; cityCollide(p, r, onHit); return -1; }          // outside every district: the active one's grids, as before
+  if (q.col === city.col) { cityCollide(p, r, onHit); return -1; }
+  const c0 = city.col, o0 = city.off; city.col = q.col; city.off = q.off; cityCollide(p, r, onHit); city.col = c0; city.off = o0; return -1;
+}
+function iaSurf(x, z) {                                                    // citySurf in the district under the point; nothing where it is not built
+  const q = iaHere(x, z); if (!q || q === IA_OUT || q.col === city.col) return citySurf(x, z);
+  if (!q.col) { if (iaUnk) iaUnk.add(q.j); return -1e9; }
+  const c0 = city.col, o0 = city.off; city.col = q.col; city.off = q.off; const s = citySurf(x, z); city.col = c0; city.off = o0; return s;
+}
+function iaSolid(x, y, z, c) {                                             // roofs, ground, trees, lamp posts: whatever the craft would hit
+  _iaC.set(x, y, z); const u = iaCollide(_iaC, c, iaNop); if (u >= 0 && iaUnk) iaUnk.add(u);
+  return Math.abs(_iaC.x - x) + Math.abs(_iaC.y - y) + Math.abs(_iaC.z - z) > 1e-7;      // not an exact compare: a district away from the origin gives its point back off by a rounding
+}
+/* The planner runs as generators that yield once the frame's budget is spent (ia.dl, a time of performance.now), so that a long plan is spread
+   over frames; iaRun drives one to its end at once. */
+const iaLate = () => performance.now() > ia.dl;
+function iaRun(gen, unk = null) { const d0 = ia.dl, u0 = iaUnk; ia.dl = Infinity; iaUnk = unk; try { let r; while (!(r = gen.next()).done); return r.value; } finally { ia.dl = d0; iaUnk = u0; } }
+function* iaFreeG(a, b, c) {                                               // a segment with room round it
   const n = Math.max(1, Math.ceil(a.distanceTo(b) / 0.12));
-  for (let i = 0; i <= n; i++) { const t = i / n; if (iaSolid(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, c)) return false; }
+  for (let i = 0; i <= n; i++) { if ((i & 31) === 31 && iaLate()) yield; const t = i / n; if (iaSolid(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, c)) return false; }
   return true;
 }
+const iaFree = (a, b, c) => iaRun(iaFreeG(a, b, c), iaUnk);
 function iaSpot(g, t) {                                                    // where to go through a gate: its centre, or the nearest clear point inside its hoop
   const ux = t.z, uz = -t.x, l = Math.hypot(ux, uz) || 1;
   for (const r of [0, 0.1, 0.18, 0.26, 0.33]) for (let k = 0; k < (r ? 8 : 1); k++) { const a = k * Math.PI / 4, x = g.pos.x + ux / l * Math.cos(a) * r, y = g.pos.y + Math.sin(a) * r, z = g.pos.z + uz / l * Math.cos(a) * r; if (!iaSolid(x, y, z, 0.15)) return new V3(x, y, z); }
   return g.pos.clone();
 }
-function iaGrid(A, B, h) {                                                 // the streets at height h between two points: A* over the roofs that stand lower
+function* iaGridG(A, B, h) {                                               // the streets at height h between two points: A* over the roofs that stand lower
   const pad = 14, sx = Math.abs(A.x - B.x) + 2 * pad, sz = Math.abs(A.z - B.z) + 2 * pad, cs = Math.max(0.4, Math.max(sx, sz) / 240);
   const x0 = Math.min(A.x, B.x) - pad, z0 = Math.min(A.z, B.z) - pad, nx = Math.ceil(sx / cs) + 1, nz = Math.ceil(sz / cs) + 1, N = nx * nz, e = Math.min(0.25, cs * 0.6);
   const blk = new Uint8Array(N);
-  for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) { const x = x0 + i * cs, z = z0 + k * cs;
-    const s = Math.max(citySurf(x, z), citySurf(x + e, z), citySurf(x - e, z), citySurf(x, z + e), citySurf(x, z - e)); blk[k * nx + i] = s > h - 0.3 ? 1 : 0; }
+  for (let k = 0; k < nz; k++) { if (k && iaLate()) yield; for (let i = 0; i < nx; i++) { const x = x0 + i * cs, z = z0 + k * cs;
+    const s = Math.max(iaSurf(x, z), iaSurf(x + e, z), iaSurf(x - e, z), iaSurf(x, z + e), iaSurf(x, z - e)); blk[k * nx + i] = s > h - 0.3 ? 1 : 0; } }
   const cell = (p) => clamp(Math.round((p.z - z0) / cs), 0, nz - 1) * nx + clamp(Math.round((p.x - x0) / cs), 0, nx - 1);
   const s0 = cell(A), s1 = cell(B); blk[s0] = 0; blk[s1] = 0;
   const g = new Float32Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), done = new Uint8Array(N), hk = [], hv = [];
   const hpush = (f, v) => { let i = hk.length; hk.push(f); hv.push(v); while (i > 0) { const p = (i - 1) >> 1; if (hk[p] <= f) break; hk[i] = hk[p]; hv[i] = hv[p]; i = p; } hk[i] = f; hv[i] = v; };
   const hpop = () => { const v = hv[0], lk = hk.pop(), lv = hv.pop(); if (hk.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= hk.length) break; if (c + 1 < hk.length && hk[c + 1] < hk[c]) c++; if (hk[c] >= lk) break; hk[i] = hk[c]; hv[i] = hv[c]; i = c; } hk[i] = lk; hv[i] = lv; } return v; };
   const tx = s1 % nx, tz = (s1 / nx) | 0, heur = (c) => { const dx = Math.abs(c % nx - tx), dz = Math.abs(((c / nx) | 0) - tz); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz); };
-  g[s0] = 0; hpush(heur(s0), s0); let found = false;
+  g[s0] = 0; hpush(heur(s0), s0); let found = false, pops = 0;
   while (hk.length) {
+    if ((++pops & 2047) === 0 && iaLate()) yield;
     const c = hpop(); if (done[c]) continue; done[c] = 1; if (c === s1) { found = true; break; }
     const ci = c % nx, ck = (c / nx) | 0;
     for (let dk = -1; dk <= 1; dk++) for (let di = -1; di <= 1; di++) {
@@ -9343,47 +9599,111 @@ function iaGrid(A, B, h) {                                                 // th
   for (let j = 1; j < cells.length - 1; j++) { const d = cells[j + 1] - cells[j]; if (d !== pd) out.push(new V3(x0 + (cells[j] % nx) * cs, h, z0 + ((cells[j] / nx) | 0) * cs)); pd = d; }
   return out;
 }
-function iaLeg(A, B) {                                                     // the points after A that lead to B
-  if (iaFree(A, B, IA.CLR)) return [B.clone()];
+function* iaLegG(A, B) {                                                   // the points after A that lead to B
+  if (yield* iaFreeG(A, B, IA.CLR)) return [B.clone()];
   let h = Math.max(A.y, B.y);
   for (let k = 0; k < 5; k++, h += 2) {
-    const mid = iaGrid(A, B, h); if (!mid) continue;
+    const mid = yield* iaGridG(A, B, h); if (!mid) continue;
     const P = [A, ...(A.y < h - 0.05 ? [new V3(A.x, h, A.z)] : []), ...mid, ...(B.y < h - 0.05 ? [new V3(B.x, h, B.z)] : []), B], out = [];
-    for (let i = 0; i < P.length - 1;) { let j = P.length - 1; while (j > i + 1 && !iaFree(P[i], P[j], IA.CLR)) j--; out.push(P[j].clone()); i = j; }
+    for (let i = 0; i < P.length - 1;) { let j = P.length - 1; while (j > i + 1 && !(yield* iaFreeG(P[i], P[j], IA.CLR))) j--; out.push(P[j].clone()); i = j; }
     return out;
   }
   let top = Math.max(A.y, B.y); const n = Math.ceil(A.distanceTo(B) / 0.5);                                   // over the roofs
-  for (let i = 0; i <= n; i++) top = Math.max(top, citySurf(lerp(A.x, B.x, i / n), lerp(A.z, B.z, i / n)) + 1.2);
+  for (let i = 0; i <= n; i++) top = Math.max(top, iaSurf(lerp(A.x, B.x, i / n), lerp(A.z, B.z, i / n)) + 1.2);
   return [new V3(A.x, top, A.z), new V3(B.x, top, B.z), B.clone()];
 }
-function iaKey() { const s = world.spawn.pos, parts = [world.colliders.length, ...[s.x, s.y, s.z].map((v) => v.toFixed(1))];      // the obstacles too: a route planned before they all arrived is planned again for (const g of world.gates) parts.push(g.pos.x.toFixed(1), g.pos.y.toFixed(1), g.pos.z.toFixed(1));
+const iaLeg = (A, B) => iaRun(iaLegG(A, B), iaUnk);
+function* iaGateLegG(prev, g, job) {                                       // one leg: from prev through gate g, and the districts it could not see
+  const unk = new Set(); iaUnk = unk; if (job) job.unk = unk;
+  const t = g.n.clone(); if (t.dot(_iaV.copy(g.pos).sub(prev)) < 0) t.negate();
+  const c = iaSpot(g, t), pre = c.clone().addScaledVector(t, -0.7), post = c.clone().addScaledVector(t, 0.7), useP = (yield* iaFreeG(pre, c, 0.15)) && prev.distanceTo(c) > 1.2;
+  const pts = yield* iaLegG(prev, useP ? pre : c); if (useP) pts.push(c); const gk = pts.length - 1;
+  if (yield* iaFreeG(c, post, 0.15)) pts.push(post);
+  return { A: prev.clone(), pts, gk, unk: [...unk], todo: false };
+}
+function iaKey() { const s = world.spawn.pos, parts = [world.cityId, ...[s.x, s.y, s.z].map((v) => v.toFixed(1))];      // the course (start and gates), not its obstacles: the route is planned again as they come
+  for (const g of world.gates) parts.push(g.pos.x.toFixed(1), g.pos.y.toFixed(1), g.pos.z.toFixed(1));
   let h = 2166136261; for (const ch of parts.join(',')) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return (h >>> 0).toString(36); }
-function iaBuildRoute() {
-  const S = world.spawn.pos, pts = [new V3(S.x, S.y + 0.6, S.z)], gateK = [], gates = world.gates.map((g) => ({ pos: g.pos.clone(), n: g.n.clone(), r: g.r }));
-  for (const g of gates) {
-    const prev = pts[pts.length - 1], t = g.n.clone(); if (t.dot(_iaV.copy(g.pos).sub(prev)) < 0) t.negate();
-    const c = iaSpot(g, t), pre = c.clone().addScaledVector(t, -0.7), post = c.clone().addScaledVector(t, 0.7), useP = iaFree(pre, c, 0.15) && prev.distanceTo(c) > 1.2;
-    pts.push(...iaLeg(prev, useP ? pre : c)); if (useP) pts.push(c); gateK.push(pts.length - 1);
-    if (iaFree(c, post, 0.15)) pts.push(post);
-  }
-  for (let i = pts.length - 1; i > 0; i--) if (pts[i].distanceTo(pts[i - 1]) < 0.05) { pts.splice(i, 1); for (let k = 0; k < gateK.length; k++) if (gateK[k] >= i) gateK[k]--; }
+function iaAssemble(S, legs, gates) {                                      // a start and its legs: the route the autopilot reads
+  const pts = [S], gateK = [];
+  for (const L of legs) L.pts.forEach((p, k) => { if (p.distanceTo(pts[pts.length - 1]) >= 0.05) pts.push(p); if (k === L.gk) gateK.push(pts.length - 1); });
   const n = pts.length, s = new Float32Array(n), dir = [], len = new Float32Array(n), th = new Float32Array(n);
   for (let i = 0; i < n - 1; i++) { const d = pts[i + 1].clone().sub(pts[i]); len[i] = d.length(); dir.push(d.multiplyScalar(1 / Math.max(1e-6, len[i]))); s[i + 1] = s[i] + len[i]; }
   dir.push(dir[n - 2] ? dir[n - 2].clone() : new V3(0, 0, -1));
   for (let i = 1; i < n - 1; i++) th[i] = Math.acos(clamp(dir[i - 1].dot(dir[i]), -1, 1));
   const gt = gateK.map((k) => (k > 0 ? dir[k - 1] : dir[k]).clone());
-  return { pts, s, dir, len, th, n, gateK, gates, gt, total: s[n - 1] };
+  return { pts, s, dir, len, th, n, gateK, gates, gt, total: s[n - 1], legs, blind: legs.some((L) => L.unk.length > 0), todo: legs.some((L) => L.todo) };
 }
+const iaLegTodo = (prev, g) => ({ A: prev.clone(), pts: [g.pos.clone()], gk: 0, unk: [], todo: true });            // not planned yet: the job plans it before a rival gets there
+const iaLegEnd = (L) => L.pts[L.pts.length - 1];
+/* The route, leg by leg from the start. A first plan (no `old`) plans at once the legs up to `sync` units of the way (the first seconds of
+   the race) and leaves the others to the job (iaFrame). A leg is planned again when it is not planned yet, when it was blind over a district
+   built since, or when the leg before it now ends elsewhere; the legs ahead of the rivals come first, and each one is published as it is done. */
+function* iaPlanG(job, old, opt = {}) {
+  const gates = old ? old.gates : world.gates.map((g) => ({ pos: g.pos.clone(), n: g.n.clone(), r: g.r })), G = gates.length;
+  const S = old ? old.pts[0] : new V3(world.spawn.pos.x, world.spawn.pos.y + 0.6, world.spawn.pos.z), legs = old ? old.legs.slice() : new Array(G).fill(null);
+  const prevOf = (i) => (i ? iaLegEnd(legs[i - 1]) : S);
+  const need = (i) => { const L = legs[i]; return opt.all || !L || L.todo || L.redo || L.unk.some(iaBuilt) || L.A.distanceToSquared(prevOf(i)) > 1e-6 || (!!opt.near && L.pts.some((p) => p.distanceToSquared(opt.near) < opt.nearR2)); };
+  let i0 = 0; if (old && ia.started) { i0 = G; for (const b of ia.bots) if (b.state !== 'done') i0 = Math.min(i0, b.next); if (i0 >= G) i0 = 0; }
+  let way = 0, R = old;
+  for (let k = 0; k < G; k++) {
+    const i = (i0 + k) % G; if (!old && i && !legs[i - 1]) continue;
+    if (!need(i)) continue;
+    const prev = prevOf(i);
+    if (!old && opt.sync !== undefined && way > opt.sync) { legs[i] = iaLegTodo(prev, gates[i]); continue; }
+    const t0 = performance.now(); legs[i] = yield* iaGateLegG(prev, gates[i], job); way += prev.distanceTo(gates[i].pos);
+    if (job) { job.legs++; job.ms += performance.now() - t0; }
+    if (old) { R = iaAssemble(S, legs, gates); if (job) job.publish(R); }
+  }
+  return old ? R : iaAssemble(S, legs, gates);
+}
+function iaBuildRoute(sync) { iaZones(); return iaRun(iaPlanG(null, null, { sync })); }
 function iaAt(R, s, out) {                                                 // the point at distance s along the route
   if (s >= R.total) return out.copy(R.pts[R.n - 1]).addScaledVector(R.dir[R.n - 1], s - R.total);
   let lo = 0, hi = R.n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (R.s[m] <= s) lo = m; else hi = m; }
   return out.copy(R.pts[lo]).addScaledVector(R.dir[lo], Math.max(0, s - R.s[lo]));
 }
+const _iaN = [0, 0, 0];
+function iaNear(R, b) {                                                    // the nearest point of the leg b is flying on route R: squared distance, segment, way along
+  const k0 = b.next > 0 ? R.gateK[b.next - 1] : 0, k1 = b.next < R.gates.length ? Math.min(R.n - 2, R.gateK[b.next] + 1) : R.n - 2; let bd = Infinity, bk = k0, bs = R.s[k0];
+  for (let k = k0; k <= k1; k++) { const a = R.pts[k], t = clamp(_iaV.copy(b.pos).sub(a).dot(R.dir[k]), 0, R.len[k]); _iaW.copy(a).addScaledVector(R.dir[k], t); const d2 = _iaW.distanceToSquared(b.pos); if (d2 < bd) { bd = d2; bk = k; bs = R.s[k] + t; } }
+  _iaN[0] = bd; _iaN[1] = bk; _iaN[2] = bs; return _iaN;
+}
+function iaAdopt(b, R) { iaNear(R, b); b.R = R; b.seg = _iaN[1]; b.s = _iaN[2]; b.splice = null; }
+/* A rival whose route was planned again takes the new one where it passes within half a unit of it (at once on a leg that did not change).
+   A ghost keeps its line. On a leg that was blind and now lies over a built district, it gets a leg of its own from where it is (a « splice »,
+   planned by the job): it neither jumps nor flies on into what it could not see. On a leg planned over built districts, it keeps it to its gate. */
+function iaFollow(b) {
+  const R = ia.route; if (!b.R || b.state === 'done' || b.next >= R.gates.length) { b.R = R; return; }
+  if (b.state !== 'fly') return;
+  if (iaNear(R, b)[0] < 0.25) { iaAdopt(b, R); ia.stats.adopt++; return; }
+  if ((b.splice === R && b.spliceLeg === b.next) || iaGhostAt(b.pos.x, b.pos.z)) return;          // its splice asked for or flown; a ghost
+  const L = b.R.legs && b.R.legs[b.next]; if (L && !L.unk.length && !L.todo) return;
+  b.splice = R; b.spliceLeg = b.next; ia.splices.push(b);
+}
+function* iaSpliceG(job, b) {
+  const R = ia.route, i = b.next; if (b.splice !== R || b.spliceLeg !== i || b.state !== 'fly' || i >= R.gates.length || !R.legs) return;
+  const from = b.pos.clone(), t0 = performance.now(), L = yield* iaGateLegG(from, R.gates[i], job);
+  L.pts.unshift(from); L.gk++; job.ms += performance.now() - t0; ia.stats.splices++;
+  if (b.splice !== R || b.next !== i || b.state !== 'fly') return;                     // through its gate, crashed or given a newer route meanwhile: it is taken up again by iaFollow
+  const legs = R.legs.slice(); legs[i] = L; iaAdopt(b, iaAssemble(R.pts[0], legs, R.gates)); b.splice = R; b.spliceLeg = i;
+}
+/* The job: the legs to plan again, then the rivals' splices; at most one at a time, run by iaFrame within its budget */
+function* iaJobG(job) {
+  if (job.plan) { const R = yield* iaPlanG(job, ia.route, job.plan); if (R !== ia.route) job.publish(R); }
+  while (ia.splices.length) { const b = ia.splices.shift(); yield* iaSpliceG(job, b); }
+}
+function iaJobStart(plan) {
+  const job = { plan, unk: null, legs: 0, ms: 0, publish: (R) => { if (ia.job === job) { ia.route = R; ia.stats.routes++; } } };
+  job.gen = iaJobG(job); ia.job = job; ia.stats.jobs++;
+}
+function iaJobNeed() { const R = ia.route; return !!R && !!R.legs && R.legs.some((L, i) => L.todo || L.redo || L.unk.some(iaBuilt) || L.A.distanceToSquared(i ? iaLegEnd(R.legs[i - 1]) : R.pts[0]) > 1e-6); }
 
 /* ---- one AI drone: the same airframe as the assisted drone, the autopilot on the sticks */
 function iaBot(i, sim) {
   const b = { i, sim, pos: new V3(), vel: new V3(), prev: new V3(), quat: new THREE.Quaternion(), pitch: 0, roll: 0, pr: 0, rr: 0, yaw: 0, yawRate: 0, thrust: 0,
-    state: 'fly', ct: 0, seg: 0, s: 0, next: 0, stuck: 0, crashes: 0, time: 0, t: 0, p: IA.DEF, vmax: 5.6, tilt: 0.72, landed: true, mesh: null, trail: null, rpm: 0 };
+    state: 'fly', ct: 0, seg: 0, s: 0, next: 0, stuck: 0, crashes: 0, time: 0, t: 0, p: IA.DEF, vmax: 5.6, tilt: 0.72, landed: true, mesh: null, trail: null, rpm: 0,
+    R: null, splice: null, ghost: false };      // R: the route it flies (ia.route, or one of its own while it changes over); ghost: flew where no district was built
   b.hit = (n) => { const vn = b.vel.dot(n); if (vn >= 0) return; if (b.state !== 'fly') { b.vel.addScaledVector(n, -1.35 * vn); return; }
     b.vel.addScaledVector(n, -1.3 * vn); if (-vn > 5) iaCrash(b); else if (-vn > 1.1) { b.pr += rand(-1, 1) * -vn; b.rr += rand(-1, 1) * -vn; } };
   return b;
@@ -9394,13 +9714,14 @@ function iaPlace(b, p, yaw, ground) {
 }
 function iaCrash(b) { b.why = 'hit'; b.state = 'crash'; b.ct = 1.4; b.crashes++; b.thrust = 0; }
 function iaRespawn(b, R) {
+  if (!b.sim && ia.route && b.R !== ia.route) { b.R = R = ia.route; b.splice = null; }                         // back at its gate: on the newest route
   const k = b.next > 0 ? R.gateK[b.next - 1] : 0, d = R.dir[Math.min(k, R.n - 1)];
   iaPlace(b, R.pts[k], Math.atan2(-d.x, -d.z), false); b.seg = Math.min(k, R.n - 2); b.s = R.s[k];
 }
 function iaStep(b, R, h) {
   const P = b.pos, V = b.vel; b.t += h;
-  if (b.state === 'crash') { V.y -= G * h; V.multiplyScalar(1 - 0.4 * h); P.addScaledVector(V, h); collideSphere(P, IA.R, b.hit); b.pitch += 9 * h; b.roll += 6 * h; b.quat.setFromEuler(_iaE.set(b.pitch, b.yaw, b.roll)); if ((b.ct -= h) <= 0) iaRespawn(b, R); return; }
-  if (b.state === 'done') { V.multiplyScalar(1 - Math.min(1, 2.5 * h)); P.addScaledVector(V, h); collideSphere(P, IA.R, b.hit); return; }
+  if (b.state === 'crash') { V.y -= G * h; V.multiplyScalar(1 - 0.4 * h); P.addScaledVector(V, h); iaCollide(P, IA.R, b.hit); b.pitch += 9 * h; b.roll += 6 * h; b.quat.setFromEuler(_iaE.set(b.pitch, b.yaw, b.roll)); if ((b.ct -= h) <= 0) iaRespawn(b, R); return; }
+  if (b.state === 'done') { V.multiplyScalar(1 - Math.min(1, 2.5 * h)); P.addScaledVector(V, h); iaCollide(P, IA.R, b.hit); return; }
   // where it is along the route: the nearest point of the next few segments, never going back
   let bd = Infinity, bk = b.seg, bs = b.s;
   for (let k = b.seg; k < Math.min(R.n - 1, b.seg + 6); k++) { const a = R.pts[k], t = clamp(_iaV.copy(P).sub(a).dot(R.dir[k]), 0, R.len[k]); _iaW.copy(a).addScaledVector(R.dir[k], t); const d2 = _iaW.distanceToSquared(P); if (d2 < bd) { bd = d2; bk = k; bs = R.s[k] + t; } }
@@ -9424,10 +9745,10 @@ function iaStep(b, R, h) {
   b.quat.setFromEuler(_iaE.set(b.pitch, b.yaw, b.roll)); _iaU.set(0, 1, 0).applyQuaternion(b.quat);
   b.thrust = damp(b.thrust, clamp(gy / Math.max(0.5, _iaU.y), 0, 27), 20, h); b.landed = false;
   V.addScaledVector(_iaU, b.thrust * h); V.y -= G * h; V.addScaledVector(V, -(0.3 + 0.1 * spd) * h);
-  b.prev.copy(P); P.addScaledVector(V, h); collideSphere(P, IA.R, b.hit);
+  b.prev.copy(P); P.addScaledVector(V, h); if (iaCollide(P, IA.R, b.hit) >= 0) b.ghost = true;
   const g = R.gates[b.next]; if (!g || b.state !== 'fly') return;                     // its own next gate, crossed the way the pilot's are
   const s0 = _iaV.copy(b.prev).sub(g.pos).dot(g.n), s1 = _iaV.copy(P).sub(g.pos).dot(g.n);
-  if (s0 * s1 < 0) { _iaV.copy(b.prev).lerp(P, s0 / (s0 - s1)); if (_iaV.distanceTo(g.pos) < g.r * 0.95) { b.next++; b.gT = b.t; if (b.next >= R.gates.length) { b.state = 'done'; b.time = b.t; if (!b.sim && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, b.time); } } }
+  if (s0 * s1 < 0) { _iaV.copy(b.prev).lerp(P, s0 / (s0 - s1)); if (_iaV.distanceTo(g.pos) < g.r * 0.95) { b.next++; b.gT = b.t; if (b.next >= R.gates.length) { b.state = 'done'; b.time = b.t; if (!b.sim && !b.ghost && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, b.time); } } }
 }
 
 /* ---- self-play: simulated laps, nothing drawn, a few milliseconds a frame */
@@ -9447,14 +9768,15 @@ function* iaTrainGen(R, lvl) {
       const { b, limit } = iaLap(R, p, L); let n = 0;
       while (b.state !== 'done' && b.t < limit) { iaStep(b, R, STEP); if (++n % 500 === 0) yield; }
       const c = cost(b, limit); tried.push([c, p, b]); laps++; ia.trainTxt = `Les rivaux apprennent ce parcours : tour d'essai ${laps}/${total}`; iaUi();
-      if (!best || c < best.c) best = { c, p: p.slice(), t: b.state === 'done' ? b.time : 0, crashes: b.crashes };
+      if (!best || c < best.c) best = { c, p: p.slice(), t: b.state === 'done' ? b.time : 0, crashes: b.crashes, ghost: b.ghost };
     }
     tried.sort((a, b) => a[0] - b[0]); const top = tried.slice(0, 3);
     mu = mu.map((_, k) => top.reduce((a, e) => a + e[1][k], 0) / top.length);
     sig = sig.map((s, k) => Math.max(IA.SIG[k] * 0.15, Math.sqrt(top.reduce((a, e) => a + (e[1][k] - mu[k]) ** 2, 0) / top.length) * 1.2 + s * 0.2));
   }
-  if (best && best.t > 0 && (!kept || best.c < kept.c)) store.set(iaStoreKey(), JSON.stringify({ p: best.p.map((v) => +v.toFixed(3)), c: +best.c.toFixed(2), t: +best.t.toFixed(2) }));
-  if (best && best.t > 0 && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, best.t);
+  const blind = R.blind || R.todo || best.ghost;                                   // learnt over districts not built: kept, and learnt again once the whole route is known
+  if (best && best.t > 0 && (!kept || kept.b || best.c < kept.c)) store.set(iaStoreKey(), JSON.stringify({ p: best.p.map((v) => +v.toFixed(3)), c: +best.c.toFixed(2), t: +best.t.toFixed(2), ...(blind ? { b: 1 } : {}) }));
+  if (best && best.t > 0 && !blind && world.cityId === 'global' && !circIsOn() && typeof officialRecordAiTime === 'function') officialRecordAiTime(activeOfficialCourse().id, best.t);
   const k = iaParams(); ia.trainTxt = k ? `Rivaux entraînés sur ce parcours · meilleur tour d'essai ${fmt(k.t)}` : 'Les rivaux n\'ont pas trouvé de tour sans faute : ils courront avec leurs réglages de base';
   for (const b of ia.bots) b.p = k ? k.p : IA.DEF;
   return best;
@@ -9500,24 +9822,37 @@ function iaClear() { for (const b of ia.bots) { if (b.mesh) { ia.group.remove(b.
 function iaPrepare() {
   ia.started = false;
   if (!iaOn()) { iaClear(); ia.route = null; $('osd-ia').hidden = true; iaUi(); return; }
-  ia.nCol = world.colliders.length; const key = iaKey(); if (key !== ia.key || !ia.route) { ia.key = key; ia.train = null; ia.route = iaBuildRoute(); }
+  iaZones(); const key = iaKey();
+  ia.splices.length = 0; ia.trainFor = null;
+  if (key !== ia.key || !ia.route) { ia.key = key; ia.train = null; ia.job = null; ia.route = iaBuildRoute(IA.SYNC); ia.colSeen = new Set(world.colliders); }
+  else iaColNew();
+  ia.nCol = world.colliders.length;
   if (ia.bots.length !== ia.n) { iaClear(); for (let i = 0; i < ia.n; i++) { const b = iaBot(i, false); b.mesh = iaMesh(i); ia.group.add(b.mesh); b.trail = iaTrail(IA.COL[i]); ia.trails.push(b.trail); ia.bots.push(b); } ia.me = iaTrail(IA.ME); }
   const L = IA.LVL[ia.lvl], kept = iaParams(), S = world.spawn, rx = Math.cos(S.yaw), rz = -Math.sin(S.yaw), bx = Math.sin(S.yaw), bz = Math.cos(S.yaw), OFF = [[-0.7, 0.3], [0.7, 0.3], [0, 1.2]];
   ia.bots.forEach((b, i) => {
     let x = S.pos.x + rx * OFF[i][0] + bx * OFF[i][1], z = S.pos.z + rz * OFF[i][0] + bz * OFF[i][1];
     if (pointBlocked(x, world.groundAt(x, z) + 0.3, z)) { x = S.pos.x + bx * (1 + i * 0.6); z = S.pos.z + bz * (1 + i * 0.6); }
-    iaPlace(b, _iaV.set(x, world.groundAt(x, z) + IA.R, z), S.yaw, true); b.seg = 0; b.s = 0; b.next = 0; b.crashes = 0; b.time = 0; b.t = b.gT = 0;
+    iaPlace(b, _iaV.set(x, world.groundAt(x, z) + IA.R, z), S.yaw, true); b.seg = 0; b.s = 0; b.next = 0; b.crashes = 0; b.time = 0; b.t = b.gT = 0; b.R = ia.route; b.splice = null; b.ghost = false;
     b.p = kept ? kept.p : IA.DEF; b.vmax = L.vmax * IA.PACE[i]; b.tilt = L.tilt; iaTrailClear(b.trail);
   });
   iaTrailClear(ia.me);
-  if (!kept && !ia.train) { ia.train = iaTrainGen(ia.route, ia.lvl); ia.trainTxt = 'Les rivaux apprennent ce parcours…'; }
+  if (!ia.train && iaTrainWanted(kept)) ia.trainTxt = 'Les rivaux apprennent ce parcours…';
   else if (kept && !ia.train) ia.trainTxt = `Rivaux entraînés sur ce parcours · meilleur tour d'essai ${fmt(kept.t)}`;
   iaUi();
+}
+const iaTrainWanted = (kept) => !kept || (!!kept.b && !ia.route.blind && !ia.route.todo);      // self-play starts once the route is all planned (iaFrame)
+function iaColNew() {                                                      // obstacles that came since the route was planned (the liner, things near the start): the legs they touch are planned again
+  if (!ia.colSeen || !ia.route || !ia.route.legs) return; const fresh = [];
+  for (const c of world.colliders) if (!ia.colSeen.has(c)) { ia.colSeen.add(c); if (!c.edge && c.max[1] > -9000) fresh.push(c); }
+  if (!fresh.length) return; const m = 1.5;
+  const box = (L) => { let x0 = L.A.x, x1 = x0, y0 = L.A.y, y1 = y0, z0 = L.A.z, z1 = z0; for (const p of L.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); } return [x0 - m, y0 - m, z0 - m, x1 + m, y1 + m, z1 + m]; };
+  for (const L of ia.route.legs) { const B = box(L); if (fresh.some((c) => c.min[0] < B[3] && c.max[0] > B[0] && c.min[1] < B[4] && c.max[1] > B[1] && c.min[2] < B[5] && c.max[2] > B[2])) L.redo = true; }
 }
 function iaTick(h) {
   if (!ia.route || !ia.bots.length) return;
   if (!ia.started) { if (!game.running) return; ia.started = true; for (const b of ia.bots) b.t = b.gT = 0; }
-  for (const b of ia.bots) iaStep(b, ia.route, h);
+  iaZones();
+  for (const b of ia.bots) { if (b.R !== ia.route) iaFollow(b); iaStep(b, b.R || ia.route, h); }
 }
 function iaPlace1() {                                                      // the pilot's place: gates passed, then the distance to the next one
   const gates = (ia.route && ia.route.gates) || world.gates; if (!gates || !gates.length) return [1, 1];
@@ -9560,7 +9895,7 @@ function iaSnapLive() {
       pos: b.pos.clone(), vel: b.vel.clone(), prev: b.prev.clone(), quat: b.quat.clone(),
       pitch: b.pitch, roll: b.roll, pr: b.pr, rr: b.rr, yaw: b.yaw, yawRate: b.yawRate, thrust: b.thrust,
       state: b.state, landed: b.landed, next: b.next, time: b.time, s: b.s, seg: b.seg,
-      crashes: b.crashes, t: b.t, gT: b.gT, rpm: b.rpm, ct: b.ct, stuck: b.stuck,
+      crashes: b.crashes, t: b.t, gT: b.gT, rpm: b.rpm, ct: b.ct, stuck: b.stuck, R: b.R, ghost: b.ghost,
     })),
   };
 }
@@ -9572,7 +9907,7 @@ function iaRestoreLive(snap) {
     b.pos.copy(s.pos); b.vel.copy(s.vel); b.prev.copy(s.prev); b.quat.copy(s.quat);
     b.pitch = s.pitch; b.roll = s.roll; b.pr = s.pr; b.rr = s.rr; b.yaw = s.yaw; b.yawRate = s.yawRate; b.thrust = s.thrust;
     b.state = s.state; b.landed = s.landed; b.next = s.next; b.time = s.time; b.s = s.s; b.seg = s.seg;
-    b.crashes = s.crashes; b.t = s.t; b.gT = s.gT; b.rpm = s.rpm; b.ct = s.ct; b.stuck = s.stuck;
+    b.crashes = s.crashes; b.t = s.t; b.gT = s.gT; b.rpm = s.rpm; b.ct = s.ct; b.stuck = s.stuck; b.R = s.R || ia.route; b.ghost = !!s.ghost; b.splice = null;
     iaTrailClear(b.trail);
   });
   iaTrailClear(ia.me);
@@ -9614,8 +9949,16 @@ function iaTrailFromRec(T, tEnd, headPos, nFrames, stride, offset, isValid) {
   iaTrailDraw(T, tEnd);
 }
 function iaFrame(dt) {
-  if (!ia.started && ia.route && ia.nCol !== world.colliders.length && game.state !== 'replay') iaPrepare();          // landmarks (the Ombrière, the arches) bring their obstacles after the level: the route is planned again before the start
-  if (ia.train) { const t0 = performance.now(), budget = game.state === 'play' ? 2 : 8; while (performance.now() - t0 < budget) { if (ia.train.next().done) { ia.train = null; iaUi(); break; } } }
+  if (!ia.started && ia.route && ia.nCol !== world.colliders.length && game.state !== 'replay') { ia.nCol = world.colliders.length; iaColNew(); }          // obstacles that come after the level (the liner at the J4): the legs they touch are planned again before the start
+  const t0 = performance.now(), play = game.state === 'play', budget = play ? IA.BUDGET : 8; iaZones();
+  if (ia.route && ia.route.legs && game.state !== 'replay' && iaOn()) {           // the job: legs planned again as districts are built, the rivals' splices
+    if (!ia.job && (ia.splices.length || iaJobNeed())) iaJobStart({});
+    if (ia.job) { const J = ia.job; ia.dl = t0 + budget; iaUnk = J.unk; let r; try { r = J.gen.next(); } catch (e) { console.error(e); r = { done: true }; } iaUnk = null; ia.dl = Infinity;
+      if (r.done && ia.job === J) { ia.job = null; ia.stats.ms += J.ms; ia.stats.legs += J.legs; } }
+    if (!ia.train && !ia.route.todo && ia.trainFor !== ia.route && (ia.trainFor = ia.route) && iaTrainWanted(iaParams())) { ia.train = iaTrainGen(ia.route, ia.lvl); ia.trainTxt = 'Les rivaux apprennent ce parcours…'; iaUi(); }
+  }
+  if (ia.train) { const left = (play ? IA.BUDGET + 0.5 : 8) - (performance.now() - t0); if (left > 0.3) { const t1 = performance.now(); while (performance.now() - t1 < Math.min(play ? 2 : 8, left)) { if (ia.train.next().done) { ia.train = null; iaUi(); break; } } } }
+  ia.stats.last = performance.now() - t0; ia.stats.maxMs = Math.max(ia.stats.maxMs, ia.stats.last);
   const R = ia.rec, replayIa = game.state === 'replay' && R.bots > 0 && R.n >= 2 && R.data;
   if (replayIa) {
     iaEnsureReplayMeshes(R.bots);
@@ -9706,7 +10049,7 @@ const viral = {
     mode: 'race',
     courseId: 'corniche-velodrome-cma',
     challenge: null,
-    targetSec: 390,
+    targetSec: 380,
     timeLeft: 0,
     gateSplits: null,
     paceDelta: 0,
@@ -10131,10 +10474,12 @@ function finishDailyRace(won) {
   }
 
   viral.proof.done = viralProofTake();
+  if (won) succFinish(true);
   const payload = {
     challenge: D.challenge,
     proof: viral.proof.done,
     mode: 'race',
+    flight: chrono.flight,
     won: !!won,
     timeSec: elapsed,
     targetSec: D.targetSec,
@@ -10205,11 +10550,13 @@ let _lastUiState = '';
 function viralFrame(dt) {
   updateViralTrails(dt);
   updateDailyGhost(dt);
+  chronoFrame(dt);
+  succFrame(dt);
   if (game.state === 'play' || game.next > viral.proof.next) viralProofTick();
   // an official course finished outside the daily challenge: its time and sample, for whoever sends records to the server
   if (!viral.daily.active && !viral.proof.done && world.gates.length && game.next >= world.gates.length && viral.proof.course) {
     viral.proof.done = viralProofTake();
-    window.dispatchEvent(new CustomEvent('tarpin:course-finish', { detail: { courseId: viral.proof.course, craft: settings.craft, timeSec: +game.time.toFixed(2), maxKmh: viral.maxKmh, proof: viral.proof.done } }));
+    window.dispatchEvent(new CustomEvent('tarpin:course-finish', { detail: { courseId: viral.proof.course, craft: settings.craft, flight: chrono.flight, timeSec: +game.time.toFixed(2), maxKmh: viral.maxKmh, proof: viral.proof.done } }));
   }
 
   if (game.state === 'play' && drone.state === 'fly') {
@@ -10389,7 +10736,10 @@ window.__tarpin = {
       grandTourBest,
       cornicheBest,
       grandTourAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(GRAND_TOUR) : 365,
-      cornicheAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(CORNICHE_TOUR) : 390,
+      cornicheAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(CORNICHE_TOUR) : 380,
+      // every official course (the two big ones and the sprints): the record on this device, the AI's best, the gold medal
+      courses: OFFICIAL_COURSES.map((c) => { let best = 0; try { const r = JSON.parse(store.get(officialCourseBestKey(c.id, 'quad')) || 'null'); if (r && r.time > 0) best = r.time; } catch { /* none */ }
+        return { id: c.id, best, ai: officialAiBestSec(c), gold: c.medals.quad.or, gates: c.gates.length, km: c.km, sprint: !!c.sprint }; }),
       iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
       iaRank: rankPair ? rankPair[0] : 1,
       iaTotal: rankPair ? rankPair[1] : 1,
@@ -10521,6 +10871,8 @@ window.__tarpin = {
       } else {
         const sub = isCar()
           ? 'Course urbaine Marseille · au chrono'
+          : course.sprint
+            ? `Sprint · ${String(course.km).replace('.', ',')} km · Cap sur ${course.gates[0][4]} !`
           : course.id === CORNICHE_TOUR.id
             ? `${course.km} km · Sortez du Vélodrome cap sur la Corniche !`
             : `${course.km} km · Passez sous L'Ombrière !`;
@@ -10629,7 +10981,7 @@ window.__tarpin = {
      sample of the race just finished with a daily or course submission */
   apiExtras(url) {
     const out = { deviceKey: viral.sync.deviceKey };
-    if (/\/api\/(daily\/submit|runs)\b/.test(url) && viral.proof.done) out.proof = viral.proof.done;
+    if (/\/api\/(daily\/submit|runs)\b/.test(url)) { if (viral.proof.done) out.proof = viral.proof.done; out.flight = chrono.flight; }      // the way the run was flown (50-chrono.js)
     return out;
   },
   exportPostcard: exportMarseillePostcard,
@@ -10760,7 +11112,7 @@ async function commSendRun(d) {
   if (L && L.courseId === d.courseId && Math.abs(L.timeSec - d.timeSec) < 1.5 && at - L.at < 5000) return;
   comm.lastRun = { courseId: d.courseId, timeSec: d.timeSec, at };
   if (!String(d.courseId).startsWith('c:') && d.craft !== 'quad') return;
-  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof });
+  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, flight: d.flight || chrono.flight, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof });
   if (r.ok) { if (r.data.status === 'suspect') toast('Temps reçu : en attente de vérification'); else if (r.data.rank === 1) toast('Record du parcours !'); else if (r.data.rank > 1) toast(`Temps classé ${r.data.rank}e`); }
   else if (r.reason === 'refus') toast(r.status === 422 ? 'Temps refusé par le contrôle du serveur' : r.message);
   if (r.ok && r.data.pilotId && r.data.pilotId !== viral.sync.pilotId) commAdopt(r.data.pilotId);
@@ -10933,7 +11285,7 @@ function ilesAttach(D, far, S) {
   ilesFetch().then((I) => {
     if (!I || !far.parent) return;
     if (!iles.grids || iles.S !== S) { iles.S = S; iles.grids = new THREE.Group(); const mf = ilesMesh(I.grids.frioul, S), mi = ilesMesh(I.grids['if'], S); iles.grids.add(mf, mi); iles.grids.add(ilesCastle(I.castle, mi.userData.at, S)); }
-    const [ox, oz] = ilesOff(Hd), g = iles.grids.clone(); g.position.set(-ox / S, -Hd.alt0 / S - far.position.y, -oz / S); g.name = 'iles'; far.add(g);
+    const [ox, oz] = ilesOff(Hd), g = iles.grids.clone(); g.position.set(-ox / S, -Hd.alt0 / S - far.position.y, -oz / S); g.name = 'iles'; g.traverse((o) => { o.userData.shared = true; }); far.add(g);
   });
 }
 
@@ -11175,10 +11527,11 @@ const acro = {
   soc: 1, volt: 25.2, amp: 0, mah: 0, restT: 0, cost: 0,
   pid: { i: { roll: 0, pitch: 0, yaw: 0 }, dl: { roll: 0, pitch: 0, yaw: 0 }, gPrev: { roll: 0, pitch: 0, yaw: 0 }, s1: { roll: 0, pitch: 0, yaw: 0 }, s2: { roll: 0, pitch: 0, yaw: 0 }, sPrev: { roll: 0, pitch: 0, yaw: 0 }, relax: { roll: 0, pitch: 0, yaw: 0 }, sum: { roll: 0, pitch: 0, yaw: 0 } },
 };
+const _acOut = { roll: 0, pitch: 0, yaw: 0 }, _acMix = [0, 0, 0, 0];
 const _acQ = new THREE.Quaternion(), _acQi = new THREE.Quaternion(), _acV = new V3(), _acW = new V3(), _acB = new V3(), _acT = new V3(), _acF = new V3();
 const acroQuad = () => ACRO.QUADS[pro.cfg.quad] || ACRO.QUADS['5'];
 /* metres in a game unit for the flight: the city's 4 in real scale, otherwise 1 (the game's own feel) */
-const acroU = () => (pro.cfg.reel && world.city && city.col ? city.col.S : 1);
+const acroU = () => ((pro.cfg.reel || !freeRoam()) && world.city && city.col ? city.col.S : 1);      // a race is always flown at real scale: the boards compare like with like
 /* open-circuit voltage of a LiPo cell by state of charge (a usual discharge curve at rest) */
 function acroVoc(soc) { const P = [[0, 3.27], [0.05, 3.5], [0.1, 3.6], [0.2, 3.7], [0.4, 3.78], [0.6, 3.87], [0.8, 4.0], [0.9, 4.08], [1, 4.2]], s = clamp(soc, 0, 1); for (let i = 1; i < P.length; i++) if (s <= P[i][0]) { const [a, va] = P[i - 1], [b, vb] = P[i]; return va + (vb - va) * (s - a) / (b - a); } return 4.2; }
 /* the motors' speed for an output: an ESC's duty against a loaded prop, a little under linear at the top; vf the pack's voltage against the reference */
@@ -11236,7 +11589,7 @@ function acroStep(h, sp, thr, Tmax, u) {
   // the stick's setpoint smoothed as Betaflight smooths the radio's frames (here the browser's, one a frame): two first-order steps at 35 Hz
   const kS = 1 - Math.exp(-2 * Math.PI * 35 * h), kD = 1 - Math.exp(-2 * Math.PI * 100 * h), kR = 1 - Math.exp(-2 * Math.PI * 15 * h);
   const tpa = 1 - (C.tpa[0] / 100) * clamp((thr - (C.tpa[1] - 1000) / 1000) / Math.max(0.05, 1 - (C.tpa[1] - 1000) / 1000), 0, 1);
-  const out = {};
+  const out = _acOut;                                                       // no allocation in the 480 Hz loop
   for (const a of PRO.AXES) {
     const g = w[ACRO.AX[a]] / DEG, K = C.pid[a];
     P.s1[a] += (sp[a] - P.s1[a]) * kS; P.s2[a] += (P.s1[a] - P.s2[a]) * kS; const spS = P.s2[a], dsp = (spS - P.sPrev[a]) / h; P.sPrev[a] = spS;
@@ -11247,7 +11600,7 @@ function acroStep(h, sp, thr, Tmax, u) {
     out[a] = clamp(sum, -ACRO.LIM[a], ACRO.LIM[a]) / ACRO.MIX; P.sum[a] = out[a];
   }
   // the mixer (Betaflight's): corrections first, the throttle placed where they fit
-  const mix = [0, 0, 0, 0]; let lo = 1e9, hi = -1e9;
+  const mix = _acMix; let lo = 1e9, hi = -1e9;
   for (let i = 0; i < 4; i++) { const M = ACRO.MOT[i]; mix[i] = out.roll * M[0] - out.pitch * M[1] - out.yaw * M[2]; lo = Math.min(lo, mix[i]); hi = Math.max(hi, mix[i]); }
   let t = thr; const range = hi - lo; acro.sat = range > 1;
   if (range > 1) { for (let i = 0; i < 4; i++) mix[i] /= range; if (C.air) t = 0.5; lo /= range; hi /= range; }
@@ -11272,7 +11625,8 @@ function acroStep(h, sp, thr, Tmax, u) {
   let T = 0; const tq = _acT.set(0, yawRotor, 0);
   for (let i = 0; i < 4; i++) {
     const M = ACRO.MOT[i], r = acro.r[i], vp = Math.max(1, r * Q.vps);
-    let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed) k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));
+    let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed)
+    k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));                                                                  // translational lift
     if (washS > 0) { if ((acro.wt[i] -= h) <= 0) { acro.wt[i] = 0.02 + Math.random() * 0.05; acro.wh[i] = Math.random(); } acro.wn[i] += (acro.wh[i] - acro.wn[i]) * kN; k *= 1 - washS * (0.1 + 0.45 * acro.wn[i]); } else acro.wn[i] *= 1 - kN;     // gusts of her own wake, a few hundredths of a second each, each prop its own
     const Ti = Tmax * r * r * k * Math.min(1.25, ge); T += Ti;
     tq.x += -M[1] * Q.arm * Ti; tq.z += M[0] * Q.arm * Ti; tq.y += -M[2] * Q.kq * Ti;
@@ -11871,7 +12225,7 @@ function tutoNextStep() {
 }
 function tutoLanded() {
   const t = (performance.now() - tuto.t0) / 1000;
-  store.set(TUTO_KEY, 'fait'); store.set(TUTO_BADGE, JSON.stringify({ date: new Date().toISOString().slice(0, 10), t: +t.toFixed(1), crashes: tuto.crashes, where: tuto.variant }));
+  succ('brevet'); store.set(TUTO_KEY, 'fait'); store.set(TUTO_BADGE, JSON.stringify({ date: new Date().toISOString().slice(0, 10), t: +t.toFixed(1), crashes: tuto.crashes, where: tuto.variant }));
   if (!store.get(TUTO_TRAIL)) store.set(TUTO_TRAIL, 'or');            // the reward: a golden trail, worn at once (it can be put away)
   tutoEvent('finish', { t: +t.toFixed(1), crashes: tuto.crashes, variant: tuto.variant });
   sfx.finish(); fanfare(); osd.bannerT = Math.min(osd.bannerT, 0.01);      // the card says it: no banner behind it
@@ -12451,7 +12805,7 @@ async function editPublish(linkOnly) {
     try { res = await comm.commPublish(payload); } catch (e) { res = { ok: false, reason: 'hors-ligne', message: e && e.message }; }
     edit.busy = false; $('ed-pub-go').disabled = false;
     if (res && res.ok && res.data && res.data.id != null) {
-      d.pubId = String(res.data.id); statut = res.data.statut || res.data.status || ''; editSave(); c.id = d.pubId;
+      d.pubId = String(res.data.id); statut = res.data.statut || res.data.status || ''; editSave(); c.id = d.pubId; succ('parcours-publie');
       const L = editMiens().filter((m) => m.id !== d.pubId); L.unshift({ id: d.pubId, slug: res.data.slug || '', nom, niveau: world.cityId, gates: d.gates.length, km: editKm(), created: new Date().toISOString(), statut }); store.set('tarpin-commu-miens', JSON.stringify(L.slice(0, 100)));
       window.dispatchEvent(new CustomEvent('tarpin:circuit-publie', { detail: { id: d.pubId, niveau: world.cityId } }));
     } else if (res && res.reason === 'refus') { msg('Publication refusée' + (res.message ? ' : ' + res.message : '.') + ' Le lien, lui, marche toujours.'); }
@@ -12626,6 +12980,168 @@ if (window.__tarpin) {
   };
 }
 if (navigator.webdriver) window.__ed = { edit, editToScreen, editOpen, editVoler, editLoad, editSave, editCirc, editAiStart, editPreview, editNearest, editKm, editStartPt };      // the tests (tools/tests/k58.py) reach the editor's state
+
+/* === 50-chrono.js === */
+/* ------------------------------------------------------------------ the time trial: a big split at each gate, the ghost of one's own best run, the way it was flown
+   At each gate a large « −0,84 s » (green, ahead) or « +1,12 s » (red, behind) under the banner, against the record of that course on this
+   device (its splits, kept with the record by 04-game.js), else against an AI's time spread over the course by distance: the official
+   course's AI best (officialGateSplits), a community circuit's par time (iaSec), or the time to beat a circuit's link came with.
+   The record's ghost: every run of a course is sampled every quarter second; when it becomes the record the samples are kept beside it
+   (`<record key>-fantome`) and the next runs fly with a green ghost « VOTRE RECORD » on race time (switch in the menu, `tarpin-fantome-record`).
+   It flies alongside the day's #1 ghost of the daily challenge (41-viral.js), which stays blue and gold.
+   The way a run was flown (chrono.flight): 'assist' | 'mouse' | 'manual' | 'acro' | 'trott', the most assisted mode used during the run;
+   sent with the run to the scores server (apiExtras, commSendRun) and shown as a badge on the boards. */
+const CHRONO = { DT: 0.25, MAX: 2600, SHOW: 1.8, RANK: { assist: 0, mouse: 1, manual: 2, acro: 3 } };
+const chrono = { ref: null, kind: '', green: 0, pb: null, pbOn: store.get('tarpin-fantome-record') !== '0', rec: [], recT: 0, key: '', mesh: null, t: 0, flight: 'assist', last: null };
+const chronoFmt = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
+const chronoMode = () => (isCar() ? 'trott' : CHRONO.RANK[settings.mode] === undefined ? 'assist' : settings.mode);
+/* the gates' times when a whole course of `total` seconds is flown at an even pace: by distance from the start through every gate */
+function chronoSpread(total) {
+  const G = world.gates; if (!G.length || !(total > 0)) return null;
+  let p = world.spawn.pos, sum = 0; const cum = [];
+  for (const g of G) { sum += p.distanceTo(g.pos); cum.push(sum); p = g.pos; }
+  return cum.map((d) => (d / Math.max(1e-3, sum)) * total);
+}
+/* the reference of a run: the record's splits, else an AI's or a link's time */
+function chronoRef() {
+  const n = world.gates.length; if (!n || freeRoam()) return [null, ''];
+  const b = game.best; if (b && Array.isArray(b.splits) && b.splits.length === n) return [b.splits, 'record'];
+  if (circIsOn()) {
+    const c = circ.cur; if (c && c.iaSec > 0) return [chronoSpread(c.iaSec), 'ia'];
+    if (c && c.t > 0) return [chronoSpread(c.t), 'lien'];
+    return [null, ''];
+  }
+  if (world.city && world.cityId === 'global' && !isCar() && !world.isScan) {
+    const c = activeOfficialCourse(); if (c.gates.length === n) return [officialGateSplits(c, officialAiBestSec(c)), 'ia'];
+  }
+  return [null, ''];
+}
+const chronoPbKey = () => bestKey() + '-fantome';
+function chronoReset() {                                                   // from resetRun: a new run
+  [chrono.ref, chrono.kind] = chronoRef(); chrono.rec = []; chrono.recT = 0; chrono.flight = chronoMode(); chrono.last = null; chrono.green = 0;
+  chrono.key = chronoPbKey(); chrono.pb = null;
+  if (!freeRoam() && world.gates.length) try { const f = JSON.parse(store.get(chrono.key) || 'null'); if (Array.isArray(f) && f.length > 1 && f.every((r) => Array.isArray(r) && r.length === 8)) chrono.pb = f; } catch { /* none */ }
+  chronoHide();
+}
+/* a gate just passed (game.next already counts it): the big delta. quiet: no tone (the daily challenge sounds its own, against the AI) */
+function chronoGate(quiet) {
+  succGate(world.gates[game.next - 1]);                                  // the named gates with an achievement (51-succes.js)
+  const ref = chrono.ref, i = game.next - 1; if (!ref || typeof ref[i] !== 'number') return null;
+  const d = game.time - ref[i]; chrono.last = d; if (d <= 0 && chrono.kind === 'record') chrono.green++;
+  const sub = chrono.kind === 'record' ? 'record' : chrono.kind === 'lien' ? 'temps à battre' : 'IA';
+  chronoShow(d, sub);
+  if (rec.on && game.state === 'play') rec.events.push([rec.t, '@delta', [d, sub]]);       // seen again in « Vue pilote » (06-replay.js)
+  if (!quiet && audio.ctx) { if (d <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }
+  return d;
+}
+function chronoShow(d, sub) {
+  const el = $('chrono-delta'); if (!el) return;
+  el.firstChild.textContent = chronoFmt(d); el.lastChild.textContent = sub === 'record' ? 'sur votre record' : sub === 'IA' ? 'sur l’IA' : sub ? 'sur le ' + sub : '';
+  el.className = 'on ' + (d <= 0 ? 'good' : 'bad'); chrono.t = CHRONO.SHOW;
+}
+function chronoHide() { const el = $('chrono-delta'); if (el) el.className = ''; chrono.t = 0; }
+/* the record's ghost, green: the daily's own is blue and gold */
+function chronoMesh() {
+  if (chrono.mesh) return chrono.mesh;
+  const g = new THREE.Group(), body = new THREE.MeshBasicMaterial({ color: 0x86dba8, transparent: true, opacity: 0.5, depthWrite: false }), ring = new THREE.MeshBasicMaterial({ color: 0xf3efe4, transparent: true, opacity: 0.7, depthWrite: false });
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.14), body));
+  const rg = new THREE.TorusGeometry(0.055, 0.008, 6, 16); rg.rotateX(Math.PI / 2);
+  for (const [x, z] of [[-0.075, -0.075], [0.075, -0.075], [-0.075, 0.075], [0.075, 0.075]]) { const r = new THREE.Mesh(rg, ring); r.position.set(x, 0.015, z); g.add(r); }
+  const cv = newCanvas(256, 64), c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,26,42,0.85)'; c.fillRect(4, 8, 248, 48); c.strokeStyle = '#86dba8'; c.lineWidth = 3; c.strokeRect(4, 8, 248, 48);
+  c.fillStyle = '#86dba8'; c.font = '700 24px "Share Tech Mono", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('VOTRE RECORD', 128, 33);
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: toTex(cv, true, false), transparent: true, depthTest: false })); label.scale.set(0.95, 0.24, 1); label.position.y = 0.36; g.add(label);
+  g.userData.noAO = true; g.visible = false; scene.add(g); chrono.mesh = g; return g;
+}
+const _chQ = new THREE.Quaternion(), _chQ2 = new THREE.Quaternion();
+function chronoFrame(dt) {                                                 // from viralFrame, every frame
+  if (chrono.t > 0 && (chrono.t -= dt) <= 0) chronoHide();
+  const racing = game.state === 'play' && !freeRoam() && world.gates.length > 0 && !tuto.on;
+  if (racing && game.running) {
+    const m = chronoMode(); if (m !== chrono.flight && (m === 'trott' || chrono.flight === 'trott' || CHRONO.RANK[m] < CHRONO.RANK[chrono.flight])) chrono.flight = m;      // the most assisted mode of the run
+    if ((chrono.recT -= dt) <= 0 && chrono.rec.length < CHRONO.MAX) {
+      chrono.recT = CHRONO.DT; const p = drone.pos, q = drone.quat;
+      chrono.rec.push([+game.time.toFixed(2), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)]);
+    }
+  }
+  const F = chrono.pb, show = racing && chrono.pbOn && F && game.time <= F[F.length - 1][0] + 2;
+  if (!show) { if (chrono.mesh) chrono.mesh.visible = false; return; }
+  const mesh = chronoMesh(), t = game.time; let i = 0;
+  while (i < F.length - 2 && F[i + 1][0] < t) i++;
+  const a = F[i], b = F[i + 1], k = clamp((t - a[0]) / Math.max(0.01, b[0] - a[0]), 0, 1);
+  mesh.position.set(lerp(a[1], b[1], k), lerp(a[2], b[2], k), lerp(a[3], b[3], k));
+  _chQ.set(a[4], a[5], a[6], a[7]); _chQ2.set(b[4], b[5], b[6], b[7]); mesh.quaternion.slerpQuaternions(_chQ, _chQ2, k); mesh.visible = true;
+}
+/* a run just became the record: its ghost is kept beside it (after the record itself, under the same key) */
+function chronoSavePb() {
+  if (chrono.rec.length < 4) return;
+  const p = drone.pos, q = drone.quat; chrono.rec.push([+game.time.toFixed(2), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)]);
+  try { store.set(chronoPbKey(), JSON.stringify(chrono.rec)); } catch { /* the device is full: the record stands without its ghost */ }
+}
+function chronoSetPb(on) {
+  chrono.pbOn = !!on; store.set('tarpin-fantome-record', on ? '1' : '0');
+  const b = $('ch-fantome'); if (b) { b.setAttribute('aria-pressed', String(chrono.pbOn)); b.textContent = `Fantôme de mon record : ${chrono.pbOn ? 'oui' : 'non'}`; }
+}
+$('ch-fantome')?.addEventListener('click', () => chronoSetPb(!chrono.pbOn));
+chronoSetPb(chrono.pbOn);
+
+/* === 51-succes.js === */
+/* ------------------------------------------------------------------ achievements (« succès ») for the Steam edition
+   The ids are the API names of desktop/steam/achievements.json (French and English names and descriptions), which the owner must also
+   create in Steamworks (App Admin → Stats & Achievements) before they can unlock. succ(id) asks the desktop app (window.tarpinDesktop,
+   desktop/preload.cjs → steamworks.js) to unlock one; on the web it does nothing but remember it on the device (`tarpin-succes`) and tell
+   the page (CustomEvent 'tarpin:succes', for the tests). Each id is sent once per page; the desktop app is asked again on its next start,
+   which is harmless (Steam keeps an unlocked achievement). */
+const SUCC_IDS = ['brevet', 'premier-parcours', 'premier-sprint', 'corniche-ia-fort', 'grand-tour-ia-fort', 'sprints-ia-fort', 'medaille-or', 'record-battu',
+  'chrono-vert', 'defi-du-jour', 'rivaux-battus', 'parcours-publie', 'circuit-perso', 'acro-backflip', 'mistral-reel', 'sous-le-viaduc', 'porte-kiosque',
+  'porte-orient', 'sommet-cma', 'livraison'];
+const succ_ = { sent: new Set(), kept: (() => { try { return new Set(JSON.parse(store.get('tarpin-succes') || '[]')); } catch { return new Set(); } })(),
+  flip: 0, flipT: 0, mistralT: 0 };
+function succ(id) {
+  if (!SUCC_IDS.includes(id) || succ_.sent.has(id)) return; succ_.sent.add(id);
+  if (!succ_.kept.has(id)) { succ_.kept.add(id); store.set('tarpin-succes', JSON.stringify([...succ_.kept])); }
+  try { window.tarpinDesktop?.achievement?.(id)?.catch?.(() => {}); } catch { /* not the desktop app, or no Steam */ }
+  window.dispatchEvent(new CustomEvent('tarpin:succes', { detail: { id } }));
+}
+/* a gate just passed (from chronoGate): the named gates that have their own achievement */
+function succGate(g) {
+  const n = g && g.name; if (!n) return;
+  if (n.startsWith('Le Kiosque')) succ('porte-kiosque'); else if (n === "Porte de l'Orient") succ('porte-orient'); else if (n === 'Sommet Tour CMA CGM') succ('sommet-cma');
+}
+/* a course finished (finishRun, or the daily race won) */
+function succFinish(daily) {
+  if (daily) succ('defi-du-jour');
+  if (game.record && game.lastDelta !== null && game.lastDelta < 0) succ('record-battu');
+  if (chrono.kind === 'record' && chrono.green >= world.gates.length && world.gates.length >= 5) succ('chrono-vert');
+  if (typeof iaOn === 'function' && iaOn() && ia.n >= 3 && ia.lvl === 'fort' && iaPlace1()[0] === 1) succ('rivaux-battus');
+  if (circIsOn()) { if (circ.cur === circ.mine) succ('circuit-perso'); return; }
+  if (!world.city || world.cityId !== 'global' || isCar() || world.isScan) return;
+  const c = activeOfficialCourse(); if (c.gates.length !== world.gates.length) return;
+  succ(c.sprint ? 'premier-sprint' : 'premier-parcours');
+  if (medalFor(game.time) === 'or') succ('medaille-or');
+  const beat = (k) => { try { const r = JSON.parse(store.get(officialCourseBestKey(k.id, 'quad')) || 'null'); return !!r && r.time > 0 && r.time < officialAiBestSec(k); } catch { return false; } };
+  if (c.id === CORNICHE_TOUR.id && game.time < officialAiBestSec(c)) succ('corniche-ia-fort');
+  if (c.id === GRAND_TOUR.id && game.time < officialAiBestSec(c)) succ('grand-tour-ia-fort');
+  if (c.sprint && OFFICIAL_COURSES.filter((k) => k.sprint).every(beat)) succ('sprints-ia-fort');
+}
+const _sU = new V3(), _sF = new V3();
+function succFrame(dt) {                                                   // from viralFrame: what is seen in flight
+  if (game.state !== 'play' || isCar()) { succ_.flip = 0; return; }
+  const d = drone; if (d.state !== 'fly') { succ_.flip = 0; succ_.mistralT = 0; return; }
+  if (settings.mode === 'acro') {                                          // a backflip: upright, nose up past the vertical, upside down, upright again, within 2.5 s
+    _sU.set(0, 1, 0).applyQuaternion(d.quat); _sF.set(0, 0, -1).applyQuaternion(d.quat);
+    const s = succ_.flip; succ_.flipT += dt;
+    if (s === 0) { if (_sU.y > 0.6) { succ_.flip = 1; succ_.flipT = 0; } }
+    else if (succ_.flipT > 2.5) succ_.flip = 0;
+    else if (s === 1) { if (_sF.y > 0.7 && _sU.y < 0.3) succ_.flip = 2; else if (_sF.y < -0.7) succ_.flip = 0; else if (_sU.y > 0.6) succ_.flipT = 0; }
+    else if (s === 2) { if (_sU.y < -0.5) succ_.flip = 3; }
+    else if (s === 3 && _sU.y > 0.6) { succ('acro-backflip'); succ_.flip = 0; }
+  }
+  if (world.city && world.cityId === 'global') {
+    if (typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) succ('sous-le-viaduc');
+    if (settings.ambChoice === 'reel' && amb.id === 'mistral' && (succ_.mistralT += dt) > 30) succ('mistral-reel');
+  }
+}
 
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
@@ -12996,7 +13512,7 @@ function resetRun() {
     D.won = false; D.finished = false; D.lastTickStep = -1; D.lastWarnMark = 999; D.recFrames = []; D.recTimer = 0;
   }
   placeDrone(world.spawn.pos, world.spawn.yaw, true); game.prev.copy(drone.pos);
-  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare();
+  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset();
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
@@ -13012,12 +13528,12 @@ function startGame() {
   if (world.city && settings.weather && amb.played) { const id = rollAmbiance(); if (id !== amb.id || settings.ambChoice === 'alea') setAmbiance(id); } amb.played = true;      // a new flight, another sky
   showCraft(); resetRun(); recStart(); game.state = 'play';
   $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
-  initAudio(); if (usesMouse()) lockMouse(); canvas.focus?.();
+  initAudioSoon(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);
   bienvFlight();                                             // the very first flight of this device: the controls and what to do first (47-accueil.js)
 }
 const usesMouse = () => !isCar() && settings.mode === 'mouse';
-function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudio(); if (usesMouse()) lockMouse(); }
+function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudioSoon(); if (usesMouse()) lockMouse(); }
 function openMenu(kind) {
   game.state = kind === 'pause' ? 'paused' : kind === 'finished' ? 'finished' : 'menu'; game.menuKind = kind;
   unlockMouse(); renderKeys(); $('btn-replay').hidden = !hasReplay(); $('replay').hidden = true;
@@ -13054,9 +13570,10 @@ function openMenu(kind) {
 const fmtDelta = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
 function finishRun() {
   const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
-  if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
+  if (game.record) { store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) })); chronoSavePb(); }
   sfx.finish(); if (game.record && best) fanfare(); recPush(); rec.on = false; openMenu('finished');
   const medal = $('res-medal').textContent; iaResult(); if (medal && $('res-medal').textContent !== medal) $('res-medal').textContent = medal + ' · ' + $('res-medal').textContent;      // the rivals' verdict after the medal, not instead of it
+  succFinish(false);                                                     // achievements of the Steam edition (51-succes.js)
 }
 /* a new record: three rising notes over the finish */
 function fanfare() { if (!audio.ctx) return; blip(523.25, 0.14, 'triangle', 0.18, 659.25, 0, 0.5); setTimeout(() => blip(783.99, 0.16, 'triangle', 0.18, 1046.5, 0, 0.55), 120); setTimeout(() => blip(1046.5, 0.32, 'triangle', 0.2, 1318.5, 0, 0.6), 250); }
@@ -13070,10 +13587,11 @@ function checkGate() {
       window.dispatchEvent(new CustomEvent('tarpin:tick'));
       if (tuto.on) { tutoGate(); game.prev.copy(drone.pos); return; }          // the tutorial's own gates: its next step, never a finish (48-tuto.js)
       const isDailyRace = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
+      chronoGate(isDailyRace);                                               // the big split under the banner (50-chrono.js)
       if (game.next >= world.gates.length) {
         if (isDailyRace) {
           const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
-          if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
+          if (game.record) { store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) })); chronoSavePb(); }
           sfx.finish(); recPush(); rec.on = false;
           finishDailyRace(true);
           return;
@@ -13095,11 +13613,9 @@ function checkGate() {
         if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
         showBanner(title, subParts.join('  ·  '), 1.7, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
       } else {
-        const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
+        const dlt = chrono.last;                                             // the split itself is drawn large by chronoGate, with its tone
         const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
-        const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
-        showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
-        if (dlt !== null && audio.ctx) { if (dlt <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }      // ahead of the record: up; behind: down
+        showBanner(title, nextG && nextG.name ? `→ ${nextG.name}` : '', g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
       }
     }
   }
@@ -13130,6 +13646,7 @@ function setCraft(c) {
   showCraft(); labelView(); labelSticks(); renderKeys();
   if (game.state !== 'play') { resetRun(); openMenu('menu'); }
 }
+function motorPower() { return settings.mode === 'acro' ? clamp((acro.r[0] + acro.r[1] + acro.r[2] + acro.r[3]) / 4, 0, 1) : clamp(drone.thrust / (G * 2.2), 0, 1); }      // acro: the motors' mean speed, as a real quad sounds
 function setPlay(p, quiet) {
   if (p !== 'course') { circOff(); if (typeof viral !== 'undefined' && viral.daily.mode === 'race') { viral.daily.active = false; viral.daily.stress = 0; } }                                     // free roam gives the level its own course back
   settings.play = p === 'course' ? 'course' : 'libre'; store.set('drone-bureau-jeu', settings.play);
@@ -13387,13 +13904,13 @@ function frame(now) {
     updateFreestyle(dt); quartierTick(dt);
     const loud = viewOf() === 'fpv' ? 1 : clamp(1.6 / (0.6 + camPos.distanceTo(drone.pos)), 0.25, 1), fly = drone.state === 'fly';
     if (isCar()) setMotorSound(fly ? 0.1 + 0.2 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) + 0.1 * Math.abs(input.throttle) + (drone.turbo ? 0.25 : drone.miniT > 0 ? 0.12 : 0) : 0, fly ? loud * 0.55 : 0, true);
-    else setMotorSound(fly ? clamp(drone.thrust / (G * 2.2), 0, 1) : 0, fly ? loud : 0);
+    else setMotorSound(fly ? motorPower() : 0, fly ? loud : 0);
   }
   if (game.state === 'replay') {
     updateReplay(dt);
     const fly = drone.state === 'fly' && !rp.paused, dist = camera.position.distanceTo(drone.pos), loud = rp.onboard ? 1 : rp.pilot ? clamp(1.6 / (0.6 + dist), 0.25, 1) : clamp(1.3 / (0.4 + dist / rigScale()), 0.12, 1), rate = 0.55 + 0.45 * rp.slow * rp.speed;
     if (isCar()) setMotorSound(fly ? 0.08 + 0.3 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) : 0, fly ? loud * 0.7 : 0, true, rate);
-    else setMotorSound(fly ? clamp(drone.thrust / (G * 2.2), 0, 1) : 0, fly ? loud : 0, false, rate);
+    else setMotorSound(fly ? motorPower() : 0, fly ? loud : 0, false, rate);
   }
   pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
@@ -13487,4 +14004,4 @@ function start(saved) {
 }
 window.claude?.hot?.snapshot?.(() => ({ mode: settings.mode, cam: settings.cam, craft: settings.craft }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-window.__game = { rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };
+window.__game = { paintGates, succ, succ_, succFrame, succFinish, iaSurf, chrono, chronoFrame, chronoSetPb, chronoRef, chronoReset, rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, iaFrame, iaZones, iaHere, iaSolid, iaCollide, iaJobNeed, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };

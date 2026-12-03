@@ -179,6 +179,11 @@ const MIGRATIONS: string[] = [
   CREATE INDEX circuit_reports_player ON circuit_reports(player_id);
   CREATE INDEX circuit_reports_created ON circuit_reports(created_at);
   `,
+  `
+  -- 3 (3 December 2026): the way a run was flown, shown as a badge on the boards and used as their filter:
+  -- 'assist' | 'mouse' | 'manual' | 'acro' | 'trott' (the most assisted mode used during the run, 50-chrono.js); NULL for older runs
+  ALTER TABLE runs ADD COLUMN flight TEXT;
+  `,
 ];
 
 export function openDb(file: string, upTo?: number): DB {

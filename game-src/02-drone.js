@@ -191,6 +191,10 @@ function initAudio() {
     Object.assign(audio, { ctx, master, comp, wet, motor: { oscs, gain, filt, ng, whine, wg }, noiseBuf: nb });
   } catch { /* no audio available */ }
 }
+/* Opening the audio device takes some 250 ms of the main thread: never in the task that starts a flight. The context is made at idle after
+   the player's first key or click (sticky activation lets it play), or at idle after take-off; every sound waits for audio.ctx. */
+function initAudioSoon() { if (audio.ctx) { initAudio(); return; } if (audio.soon) return; audio.soon = true; (window.requestIdleCallback || ((f) => setTimeout(f, 200)))(() => { audio.soon = false; initAudio(); }, { timeout: 1200 }); }
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => initAudioSoon(), { once: true, passive: true });
 function setMotorSound(power, loud, high = false, rate = 1) {        // high: the scooter's motor, a higher note than the drone's
   const a = audio; if (!a.ctx) return;
   const t = a.ctx.currentTime, f = (high ? 150 + power * 250 : 92 + power * 165) * rate, strain = Math.abs(drone.pr) + Math.abs(drone.rr);
