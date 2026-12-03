@@ -61,6 +61,8 @@ run "$PY" -I "$T/bb9/osm9.py" "$WORK/osm-src.json" w "$LX0" "$LY0" "$LX1" "$LY1"
 run python3 -I "$T/bb9/osmgeom.py" "$WORK/osm-src.json" "$WORK"
 [ $DRY = 1 ] || rm -f "$WORK/osm-src.json"
 if [ "$CLIP" = commune ]; then say "2b. cut at the commune line"; run "$PY" -I "$HERE/clipcommune.py" "$RAW" "$W/osm/osm.json"; fi
+say "2c. buildings OpenStreetMap has and the BD TOPO has not, when the LiDAR sees them (osmbati.py)"
+run "$PY" -I "$HERE/osmbati.py" "$RAW" "$W/osm/osm.json"
 
 # ---- the pack
 say "3. the pack (bb9/make.sh)"
