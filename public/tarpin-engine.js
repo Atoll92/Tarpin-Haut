@@ -2804,7 +2804,7 @@ function cityGroupFree(g, keepMats) {
   const usedM = new Set(keepMats), usedT = new Set(), tex = (m) => { for (const k in m) { const v = m[k]; if (v && v.isTexture) usedT.add(v); } if (m.uniforms) for (const u of Object.values(m.uniforms)) if (u && u.value && u.value.isTexture) usedT.add(u.value); };
   const walk = (o) => { if (o === g) return; if (o.material) for (const m of [].concat(o.material)) if (!usedM.has(m)) { usedM.add(m); tex(m); } for (const c of o.children) walk(c); };
   walk(scene); for (const m of keepMats) if (m) tex(m);
-  const mats = new Set(); g.traverse((o) => { if (o.userData.shared) return; if (o.geometry) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) if (!usedM.has(m)) mats.add(m); });
+  const mats = new Set(); const free = (o) => { if (o.userData.shared) return; if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) if (!usedM.has(m) && !m.userData.shared) mats.add(m); for (const c of o.children) free(c); }; free(g);      // a shared object is skipped with all it holds
   for (const m of mats) { for (const k in m) { const v = m[k]; if (v && v.isTexture && !usedT.has(v) && (v.userData.own || v.isCanvasTexture || (v.image && v.image.getContext))) v.dispose(); } m.dispose(); }
 }
 function disposeCity() {
@@ -6225,6 +6225,7 @@ function districtJobStart(i) {
 function districtJobCancel() {
   const J = dist.job; if (!J) return; dist.job = null;
   try { J.gen.return(); } catch { /* already over */ }
+  if (J.st.group) natureDrop(J.st.group);
   if (J.st.group) cityGroupFree(J.st.group, [...Object.values(city.mat || {}), J.st.skyMat]);
 }
 function districtJobStep(budget) {
@@ -13528,6 +13529,7 @@ function natureMats() {
   const trunk = new THREE.CylinderGeometry(0.5, 1, 1, 5); trunk.translate(0, 0.5, 0);
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), pine = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); ambSway(pine, 0.6);
   const bark = flat(0x5b4a3c, 0.95), trail = new THREE.MeshStandardMaterial({ color: 0xcdc1b2, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, opacity: 0.78, depthWrite: false });
+  for (const o of [bush, crown, trunk, mat, pine, bark, trail]) o.userData.shared = true;          // shared by every district: cityGroupFree never frees them (a freed one would be sent and compiled again in flight)
   return (nature.mats = { bush, crown, trunk, mat, pine, bark, trail });
 }
 /* fetched with the pack (loadCityData), so that a city built in one go has them too */
@@ -13559,7 +13561,10 @@ function* natureBuildGen(D, Hd, G, groundAt, S, hg) {
   }
 }
 /* a district's group freed (districtDrop, disposeCity): its vegetation is forgotten */
-function natureDrop(G) { nature.sets = nature.sets.filter((s) => s.group.parent !== G && s.group !== G); }
+function natureDrop(G) {
+  nature.sets = nature.sets.filter((s) => { if (s.group.parent !== G && s.group !== G) return true;
+    for (const g of s.live.values()) { s.group.remove(g); g.children.forEach((m) => m.dispose()); } s.live.clear(); return false; });   // the tiles' instance buffers freed here
+}
 /* one tile of vegetation as instanced meshes: cushions, pine crowns and trunks */
 const _nm = new THREE.Matrix4(), _nqq = new THREE.Quaternion(), _nsc = new V3(), _npp = new V3(), _nc3 = new THREE.Color(), _ne = new THREE.Euler();
 function natureTile(set, t) {
