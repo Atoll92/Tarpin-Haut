@@ -2064,6 +2064,7 @@ function updateReplay(dt) {
       const e = rec.events[rp.evI++];
       if (e[0] > rp.t - 0.3) {
         if (e[1] === '@banner') { if (rp.pilot) showBanner(...e[2]); }
+        else if (e[1] === '@delta') { if (rp.pilot) chronoShow(...e[2]); }
         else if (e[1] === '@style') {
           rp.style.pts = e[2][0]; rp.style.combo = e[2][1]; rp.style.what = e[2][2]; rp.style.popT = 1.6;
           if (rp.pilot) { const el = $('style'); if (el) { el.hidden = false; $('style-pts').textContent = String(rp.style.pts); $('style-what').textContent = rp.style.what; $('style-combo').textContent = rp.style.combo > 1 ? `×${rp.style.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); } }
@@ -5850,7 +5851,7 @@ function updateDelivery(h) {
 /* the bag is handed over (thrown from `far` metres if it came through the air): the fare falls, and the next order with it */
 function livDeliver(far) {
   const o = liv.order, f = livFare(o, liv.t, liv.dmg), bonus = far ? clamp(far * 0.035, 0.5, 4.5) * livMult() : 0, total = f.total + bonus, z = o.to.zone, S = city.col.S;
-  liv.earned += total; liv.n++; quartierAdd('eur', total); liv.streak = f.late <= 1.6 && liv.dmg < 3 ? liv.streak + 1 : 0; livPackage(false);
+  liv.earned += total; liv.n++; quartierAdd('eur', total); succ('livraison'); liv.streak = f.late <= 1.6 && liv.dmg < 3 ? liv.streak + 1 : 0; livPackage(false);
   if (far) {                                                                       // through the column: the full show
     if (liv.zone) { if (liv.ghost) { disposeTree(liv.ghost); scene.remove(liv.ghost); } liv.ghost = liv.zone; liv.zone = null; liv.ghostT = 1; liv.ghost.userData.sign.visible = false; liv.ghost.userData.fill.scale.setScalar(1); }      // the column stays a moment and flares
     const c = new V3(z.x, z.y + 0.5, z.z), isRec = far > liv.longest + 0.5; liv.longest = Math.max(liv.longest, far);
@@ -7465,7 +7466,78 @@ const CORNICHE_TOUR = {
     [-276.6, 36.2, -470.6, -3.090, 'Sommet Tour CMA CGM'],
   ],
 };
-const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR];
+/* Three sprints of about a minute (3 December 2026, after an outside review: « short tracks for the time trial »), each in one or two
+   districts, designed and checked with tools/tests/k69.py (every hoop clear, every leg straight in clear air, trees included) and raced by
+   the AI rivals with tools/tests/k65.py at every level without a crash. Medals from the strong rival's time (AI_STRONG_SEC of
+   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45. */
+const SPRINT_BONNE_MERE = {
+  id: 'sprint-bonne-mere',
+  title: 'Sprint · Descente de la Bonne Mère',
+  shortTitle: 'Descente de la Bonne Mère',
+  sprint: true,
+  km: 1.9,
+  spawn: [-140, 372],
+  spawnDistrict: 0,
+  spawnFallbackY: 31.3,
+  aiBestSec: 66,
+  medals: { quad: { or: 64, argent: 77, bronze: 95 } },
+  gates: [
+    [-143.0, 31.5, 358.0, -2.930, 'Parvis de la Bonne Mère'],
+    [-175.0, 23.0, 318.0, -2.467, "Montée de l'Oratoire"],
+    [-255.0, 12.0, 225.0, -2.431, 'Abbaye Saint-Victor'],
+    [-285.0, 3.0, 190.0, -2.433, 'Bassin de Carénage'],
+    [-245.0, 2.5, 119.0, 2.629, 'Quai de Rive-Neuve'],
+    [-192.0, 3.0, 80.0, 2.205, 'Quai du Port · Hôtel de Ville'],
+    [-110.0, 1.0, 96.0, 1.378, 'Quai des Belges'],
+  ],
+};
+const SPRINT_PANIER = {
+  id: 'sprint-panier-major',
+  title: 'Sprint · Slalom du Panier',
+  shortTitle: 'Slalom du Panier',
+  sprint: true,
+  km: 1.5,
+  spawn: [-160, 55],
+  spawnDistrict: 0,
+  spawnFallbackY: -3.4,
+  aiBestSec: 64,
+  medals: { quad: { or: 61, argent: 74, bronze: 92 } },
+  gates: [
+    [-200.0, 3.5, 56.0, -1.546, 'Quai du Port'],
+    [-198.0, 1.5, 38.0, 0.110, 'Place Villeneuve-Bargemon'],
+    [-218.0, 10.0, 22.0, -0.896, 'Montée des Accoules'],
+    [-245.0, 12.0, 5.0, -1.009, 'Les toits du Panier'],
+    [-232.8, 8.0, -17.4, 2.641, 'Place du Refuge'],
+    [-314.0, 4.8, -22.0, -1.627, 'Cathédrale de la Major'],
+    [-338.0, 3.6, 32.0, -0.418, 'Esplanade du J4'],
+    [-344.0, 3.2, 58.0, -0.227, 'Fort Saint-Jean'],
+    [-282.0, 3.4, 77.0, 1.273, 'Passe des Forts'],
+  ],
+};
+const SPRINT_AUFFES = {
+  id: 'sprint-auffes-pharo',
+  title: 'Sprint · Vallon des Auffes → Pharo',
+  shortTitle: 'Auffes → Pharo',
+  sprint: true,
+  km: 1.9,
+  spawn: [-500, 355],
+  spawnDistrict: 3,
+  spawnFallbackY: 0.8,
+  aiBestSec: 73,
+  medals: { quad: { or: 71, argent: 85, bronze: 106 } },
+  gates: [
+    [-520.0, 2.8, 364.0, -2.152, 'Vallon des Auffes'],
+    [-549.0, -1.8, 368.7, -2.119, 'Port du Vallon des Auffes'],
+    [-563.2, -2.0, 360.9, -2.119, 'Sous le viaduc des Auffes'],
+    [-569.3, 1.3, 344.8, 1.443, "Monument de l'Armée d'Orient"],
+    [-560.3, 1.3, 345.9, 1.443, "Porte de l'Orient"],
+    [-531.0, 4.5, 297.0, 2.539, 'Corniche Kennedy'],
+    [-466.0, 1.0, 214.0, 2.642, 'Plage des Catalans'],
+    [-436.0, 10.0, 128.0, 2.270, 'Jardins du Pharo'],
+    [-315.0, 0.0, 108.0, 1.575, 'Passe du Vieux-Port'],
+  ],
+};
+const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR, SPRINT_BONNE_MERE, SPRINT_PANIER, SPRINT_AUFFES];
 const officialCourse = { cur: GRAND_TOUR.id };
 function officialCourseById(id) {
   return OFFICIAL_COURSES.find((c) => c.id === id) || GRAND_TOUR;
@@ -7484,13 +7556,13 @@ function officialAiBestSec(courseOrId) {
   let best = c.aiBestSec || 365;
   try {
     const saved = parseFloat(store.get(officialAiKey(c)) || '0');
-    if (Number.isFinite(saved) && saved >= 60 && saved < best) best = saved;
+    if (Number.isFinite(saved) && saved >= Math.min(60, best * 0.6) && saved < best) best = saved;          // a sprint lasts about a minute
   } catch { /* ignore */ }
   return Math.round(best * 10) / 10;
 }
 function officialRecordAiTime(courseId, sec) {
   const c = officialCourseById(courseId);
-  if (!Number.isFinite(sec) || sec < 60 || sec > c.aiBestSec * 1.5) return;
+  if (!Number.isFinite(sec) || sec < Math.min(60, c.aiBestSec * 0.6) || sec > c.aiBestSec * 1.5) return;
   const cur = officialAiBestSec(c);
   if (sec < cur) {
     try { store.set(officialAiKey(c), sec.toFixed(2)); } catch { /* ignore */ }
@@ -10402,10 +10474,12 @@ function finishDailyRace(won) {
   }
 
   viral.proof.done = viralProofTake();
+  if (won) succFinish(true);
   const payload = {
     challenge: D.challenge,
     proof: viral.proof.done,
     mode: 'race',
+    flight: chrono.flight,
     won: !!won,
     timeSec: elapsed,
     targetSec: D.targetSec,
@@ -10476,11 +10550,13 @@ let _lastUiState = '';
 function viralFrame(dt) {
   updateViralTrails(dt);
   updateDailyGhost(dt);
+  chronoFrame(dt);
+  succFrame(dt);
   if (game.state === 'play' || game.next > viral.proof.next) viralProofTick();
   // an official course finished outside the daily challenge: its time and sample, for whoever sends records to the server
   if (!viral.daily.active && !viral.proof.done && world.gates.length && game.next >= world.gates.length && viral.proof.course) {
     viral.proof.done = viralProofTake();
-    window.dispatchEvent(new CustomEvent('tarpin:course-finish', { detail: { courseId: viral.proof.course, craft: settings.craft, timeSec: +game.time.toFixed(2), maxKmh: viral.maxKmh, proof: viral.proof.done } }));
+    window.dispatchEvent(new CustomEvent('tarpin:course-finish', { detail: { courseId: viral.proof.course, craft: settings.craft, flight: chrono.flight, timeSec: +game.time.toFixed(2), maxKmh: viral.maxKmh, proof: viral.proof.done } }));
   }
 
   if (game.state === 'play' && drone.state === 'fly') {
@@ -10661,6 +10737,9 @@ window.__tarpin = {
       cornicheBest,
       grandTourAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(GRAND_TOUR) : 365,
       cornicheAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(CORNICHE_TOUR) : 380,
+      // every official course (the two big ones and the sprints): the record on this device, the AI's best, the gold medal
+      courses: OFFICIAL_COURSES.map((c) => { let best = 0; try { const r = JSON.parse(store.get(officialCourseBestKey(c.id, 'quad')) || 'null'); if (r && r.time > 0) best = r.time; } catch { /* none */ }
+        return { id: c.id, best, ai: officialAiBestSec(c), gold: c.medals.quad.or, gates: c.gates.length, km: c.km, sprint: !!c.sprint }; }),
       iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
       iaRank: rankPair ? rankPair[0] : 1,
       iaTotal: rankPair ? rankPair[1] : 1,
@@ -10792,6 +10871,8 @@ window.__tarpin = {
       } else {
         const sub = isCar()
           ? 'Course urbaine Marseille · au chrono'
+          : course.sprint
+            ? `Sprint · ${String(course.km).replace('.', ',')} km · Cap sur ${course.gates[0][4]} !`
           : course.id === CORNICHE_TOUR.id
             ? `${course.km} km · Sortez du Vélodrome cap sur la Corniche !`
             : `${course.km} km · Passez sous L'Ombrière !`;
@@ -10900,7 +10981,7 @@ window.__tarpin = {
      sample of the race just finished with a daily or course submission */
   apiExtras(url) {
     const out = { deviceKey: viral.sync.deviceKey };
-    if (/\/api\/(daily\/submit|runs)\b/.test(url) && viral.proof.done) out.proof = viral.proof.done;
+    if (/\/api\/(daily\/submit|runs)\b/.test(url)) { if (viral.proof.done) out.proof = viral.proof.done; out.flight = chrono.flight; }      // the way the run was flown (50-chrono.js)
     return out;
   },
   exportPostcard: exportMarseillePostcard,
@@ -11031,7 +11112,7 @@ async function commSendRun(d) {
   if (L && L.courseId === d.courseId && Math.abs(L.timeSec - d.timeSec) < 1.5 && at - L.at < 5000) return;
   comm.lastRun = { courseId: d.courseId, timeSec: d.timeSec, at };
   if (!String(d.courseId).startsWith('c:') && d.craft !== 'quad') return;
-  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof });
+  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, flight: d.flight || chrono.flight, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof });
   if (r.ok) { if (r.data.status === 'suspect') toast('Temps reçu : en attente de vérification'); else if (r.data.rank === 1) toast('Record du parcours !'); else if (r.data.rank > 1) toast(`Temps classé ${r.data.rank}e`); }
   else if (r.reason === 'refus') toast(r.status === 422 ? 'Temps refusé par le contrôle du serveur' : r.message);
   if (r.ok && r.data.pilotId && r.data.pilotId !== viral.sync.pilotId) commAdopt(r.data.pilotId);
@@ -12144,7 +12225,7 @@ function tutoNextStep() {
 }
 function tutoLanded() {
   const t = (performance.now() - tuto.t0) / 1000;
-  store.set(TUTO_KEY, 'fait'); store.set(TUTO_BADGE, JSON.stringify({ date: new Date().toISOString().slice(0, 10), t: +t.toFixed(1), crashes: tuto.crashes, where: tuto.variant }));
+  succ('brevet'); store.set(TUTO_KEY, 'fait'); store.set(TUTO_BADGE, JSON.stringify({ date: new Date().toISOString().slice(0, 10), t: +t.toFixed(1), crashes: tuto.crashes, where: tuto.variant }));
   if (!store.get(TUTO_TRAIL)) store.set(TUTO_TRAIL, 'or');            // the reward: a golden trail, worn at once (it can be put away)
   tutoEvent('finish', { t: +t.toFixed(1), crashes: tuto.crashes, variant: tuto.variant });
   sfx.finish(); fanfare(); osd.bannerT = Math.min(osd.bannerT, 0.01);      // the card says it: no banner behind it
@@ -12724,7 +12805,7 @@ async function editPublish(linkOnly) {
     try { res = await comm.commPublish(payload); } catch (e) { res = { ok: false, reason: 'hors-ligne', message: e && e.message }; }
     edit.busy = false; $('ed-pub-go').disabled = false;
     if (res && res.ok && res.data && res.data.id != null) {
-      d.pubId = String(res.data.id); statut = res.data.statut || res.data.status || ''; editSave(); c.id = d.pubId;
+      d.pubId = String(res.data.id); statut = res.data.statut || res.data.status || ''; editSave(); c.id = d.pubId; succ('parcours-publie');
       const L = editMiens().filter((m) => m.id !== d.pubId); L.unshift({ id: d.pubId, slug: res.data.slug || '', nom, niveau: world.cityId, gates: d.gates.length, km: editKm(), created: new Date().toISOString(), statut }); store.set('tarpin-commu-miens', JSON.stringify(L.slice(0, 100)));
       window.dispatchEvent(new CustomEvent('tarpin:circuit-publie', { detail: { id: d.pubId, niveau: world.cityId } }));
     } else if (res && res.reason === 'refus') { msg('Publication refusée' + (res.message ? ' : ' + res.message : '.') + ' Le lien, lui, marche toujours.'); }
@@ -12899,6 +12980,168 @@ if (window.__tarpin) {
   };
 }
 if (navigator.webdriver) window.__ed = { edit, editToScreen, editOpen, editVoler, editLoad, editSave, editCirc, editAiStart, editPreview, editNearest, editKm, editStartPt };      // the tests (tools/tests/k58.py) reach the editor's state
+
+/* === 50-chrono.js === */
+/* ------------------------------------------------------------------ the time trial: a big split at each gate, the ghost of one's own best run, the way it was flown
+   At each gate a large « −0,84 s » (green, ahead) or « +1,12 s » (red, behind) under the banner, against the record of that course on this
+   device (its splits, kept with the record by 04-game.js), else against an AI's time spread over the course by distance: the official
+   course's AI best (officialGateSplits), a community circuit's par time (iaSec), or the time to beat a circuit's link came with.
+   The record's ghost: every run of a course is sampled every quarter second; when it becomes the record the samples are kept beside it
+   (`<record key>-fantome`) and the next runs fly with a green ghost « VOTRE RECORD » on race time (switch in the menu, `tarpin-fantome-record`).
+   It flies alongside the day's #1 ghost of the daily challenge (41-viral.js), which stays blue and gold.
+   The way a run was flown (chrono.flight): 'assist' | 'mouse' | 'manual' | 'acro' | 'trott', the most assisted mode used during the run;
+   sent with the run to the scores server (apiExtras, commSendRun) and shown as a badge on the boards. */
+const CHRONO = { DT: 0.25, MAX: 2600, SHOW: 1.8, RANK: { assist: 0, mouse: 1, manual: 2, acro: 3 } };
+const chrono = { ref: null, kind: '', green: 0, pb: null, pbOn: store.get('tarpin-fantome-record') !== '0', rec: [], recT: 0, key: '', mesh: null, t: 0, flight: 'assist', last: null };
+const chronoFmt = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
+const chronoMode = () => (isCar() ? 'trott' : CHRONO.RANK[settings.mode] === undefined ? 'assist' : settings.mode);
+/* the gates' times when a whole course of `total` seconds is flown at an even pace: by distance from the start through every gate */
+function chronoSpread(total) {
+  const G = world.gates; if (!G.length || !(total > 0)) return null;
+  let p = world.spawn.pos, sum = 0; const cum = [];
+  for (const g of G) { sum += p.distanceTo(g.pos); cum.push(sum); p = g.pos; }
+  return cum.map((d) => (d / Math.max(1e-3, sum)) * total);
+}
+/* the reference of a run: the record's splits, else an AI's or a link's time */
+function chronoRef() {
+  const n = world.gates.length; if (!n || freeRoam()) return [null, ''];
+  const b = game.best; if (b && Array.isArray(b.splits) && b.splits.length === n) return [b.splits, 'record'];
+  if (circIsOn()) {
+    const c = circ.cur; if (c && c.iaSec > 0) return [chronoSpread(c.iaSec), 'ia'];
+    if (c && c.t > 0) return [chronoSpread(c.t), 'lien'];
+    return [null, ''];
+  }
+  if (world.city && world.cityId === 'global' && !isCar() && !world.isScan) {
+    const c = activeOfficialCourse(); if (c.gates.length === n) return [officialGateSplits(c, officialAiBestSec(c)), 'ia'];
+  }
+  return [null, ''];
+}
+const chronoPbKey = () => bestKey() + '-fantome';
+function chronoReset() {                                                   // from resetRun: a new run
+  [chrono.ref, chrono.kind] = chronoRef(); chrono.rec = []; chrono.recT = 0; chrono.flight = chronoMode(); chrono.last = null; chrono.green = 0;
+  chrono.key = chronoPbKey(); chrono.pb = null;
+  if (!freeRoam() && world.gates.length) try { const f = JSON.parse(store.get(chrono.key) || 'null'); if (Array.isArray(f) && f.length > 1 && f.every((r) => Array.isArray(r) && r.length === 8)) chrono.pb = f; } catch { /* none */ }
+  chronoHide();
+}
+/* a gate just passed (game.next already counts it): the big delta. quiet: no tone (the daily challenge sounds its own, against the AI) */
+function chronoGate(quiet) {
+  succGate(world.gates[game.next - 1]);                                  // the named gates with an achievement (51-succes.js)
+  const ref = chrono.ref, i = game.next - 1; if (!ref || typeof ref[i] !== 'number') return null;
+  const d = game.time - ref[i]; chrono.last = d; if (d <= 0 && chrono.kind === 'record') chrono.green++;
+  const sub = chrono.kind === 'record' ? 'record' : chrono.kind === 'lien' ? 'temps à battre' : 'IA';
+  chronoShow(d, sub);
+  if (rec.on && game.state === 'play') rec.events.push([rec.t, '@delta', [d, sub]]);       // seen again in « Vue pilote » (06-replay.js)
+  if (!quiet && audio.ctx) { if (d <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }
+  return d;
+}
+function chronoShow(d, sub) {
+  const el = $('chrono-delta'); if (!el) return;
+  el.firstChild.textContent = chronoFmt(d); el.lastChild.textContent = sub === 'record' ? 'sur votre record' : sub === 'IA' ? 'sur l’IA' : sub ? 'sur le ' + sub : '';
+  el.className = 'on ' + (d <= 0 ? 'good' : 'bad'); chrono.t = CHRONO.SHOW;
+}
+function chronoHide() { const el = $('chrono-delta'); if (el) el.className = ''; chrono.t = 0; }
+/* the record's ghost, green: the daily's own is blue and gold */
+function chronoMesh() {
+  if (chrono.mesh) return chrono.mesh;
+  const g = new THREE.Group(), body = new THREE.MeshBasicMaterial({ color: 0x86dba8, transparent: true, opacity: 0.5, depthWrite: false }), ring = new THREE.MeshBasicMaterial({ color: 0xf3efe4, transparent: true, opacity: 0.7, depthWrite: false });
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.14), body));
+  const rg = new THREE.TorusGeometry(0.055, 0.008, 6, 16); rg.rotateX(Math.PI / 2);
+  for (const [x, z] of [[-0.075, -0.075], [0.075, -0.075], [-0.075, 0.075], [0.075, 0.075]]) { const r = new THREE.Mesh(rg, ring); r.position.set(x, 0.015, z); g.add(r); }
+  const cv = newCanvas(256, 64), c = cv.getContext('2d');
+  c.fillStyle = 'rgba(11,26,42,0.85)'; c.fillRect(4, 8, 248, 48); c.strokeStyle = '#86dba8'; c.lineWidth = 3; c.strokeRect(4, 8, 248, 48);
+  c.fillStyle = '#86dba8'; c.font = '700 24px "Share Tech Mono", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('VOTRE RECORD', 128, 33);
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: toTex(cv, true, false), transparent: true, depthTest: false })); label.scale.set(0.95, 0.24, 1); label.position.y = 0.36; g.add(label);
+  g.userData.noAO = true; g.visible = false; scene.add(g); chrono.mesh = g; return g;
+}
+const _chQ = new THREE.Quaternion(), _chQ2 = new THREE.Quaternion();
+function chronoFrame(dt) {                                                 // from viralFrame, every frame
+  if (chrono.t > 0 && (chrono.t -= dt) <= 0) chronoHide();
+  const racing = game.state === 'play' && !freeRoam() && world.gates.length > 0 && !tuto.on;
+  if (racing && game.running) {
+    const m = chronoMode(); if (m !== chrono.flight && (m === 'trott' || chrono.flight === 'trott' || CHRONO.RANK[m] < CHRONO.RANK[chrono.flight])) chrono.flight = m;      // the most assisted mode of the run
+    if ((chrono.recT -= dt) <= 0 && chrono.rec.length < CHRONO.MAX) {
+      chrono.recT = CHRONO.DT; const p = drone.pos, q = drone.quat;
+      chrono.rec.push([+game.time.toFixed(2), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)]);
+    }
+  }
+  const F = chrono.pb, show = racing && chrono.pbOn && F && game.time <= F[F.length - 1][0] + 2;
+  if (!show) { if (chrono.mesh) chrono.mesh.visible = false; return; }
+  const mesh = chronoMesh(), t = game.time; let i = 0;
+  while (i < F.length - 2 && F[i + 1][0] < t) i++;
+  const a = F[i], b = F[i + 1], k = clamp((t - a[0]) / Math.max(0.01, b[0] - a[0]), 0, 1);
+  mesh.position.set(lerp(a[1], b[1], k), lerp(a[2], b[2], k), lerp(a[3], b[3], k));
+  _chQ.set(a[4], a[5], a[6], a[7]); _chQ2.set(b[4], b[5], b[6], b[7]); mesh.quaternion.slerpQuaternions(_chQ, _chQ2, k); mesh.visible = true;
+}
+/* a run just became the record: its ghost is kept beside it (after the record itself, under the same key) */
+function chronoSavePb() {
+  if (chrono.rec.length < 4) return;
+  const p = drone.pos, q = drone.quat; chrono.rec.push([+game.time.toFixed(2), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)]);
+  try { store.set(chronoPbKey(), JSON.stringify(chrono.rec)); } catch { /* the device is full: the record stands without its ghost */ }
+}
+function chronoSetPb(on) {
+  chrono.pbOn = !!on; store.set('tarpin-fantome-record', on ? '1' : '0');
+  const b = $('ch-fantome'); if (b) { b.setAttribute('aria-pressed', String(chrono.pbOn)); b.textContent = `Fantôme de mon record : ${chrono.pbOn ? 'oui' : 'non'}`; }
+}
+$('ch-fantome')?.addEventListener('click', () => chronoSetPb(!chrono.pbOn));
+chronoSetPb(chrono.pbOn);
+
+/* === 51-succes.js === */
+/* ------------------------------------------------------------------ achievements (« succès ») for the Steam edition
+   The ids are the API names of desktop/steam/achievements.json (French and English names and descriptions), which the owner must also
+   create in Steamworks (App Admin → Stats & Achievements) before they can unlock. succ(id) asks the desktop app (window.tarpinDesktop,
+   desktop/preload.cjs → steamworks.js) to unlock one; on the web it does nothing but remember it on the device (`tarpin-succes`) and tell
+   the page (CustomEvent 'tarpin:succes', for the tests). Each id is sent once per page; the desktop app is asked again on its next start,
+   which is harmless (Steam keeps an unlocked achievement). */
+const SUCC_IDS = ['brevet', 'premier-parcours', 'premier-sprint', 'corniche-ia-fort', 'grand-tour-ia-fort', 'sprints-ia-fort', 'medaille-or', 'record-battu',
+  'chrono-vert', 'defi-du-jour', 'rivaux-battus', 'parcours-publie', 'circuit-perso', 'acro-backflip', 'mistral-reel', 'sous-le-viaduc', 'porte-kiosque',
+  'porte-orient', 'sommet-cma', 'livraison'];
+const succ_ = { sent: new Set(), kept: (() => { try { return new Set(JSON.parse(store.get('tarpin-succes') || '[]')); } catch { return new Set(); } })(),
+  flip: 0, flipT: 0, mistralT: 0 };
+function succ(id) {
+  if (!SUCC_IDS.includes(id) || succ_.sent.has(id)) return; succ_.sent.add(id);
+  if (!succ_.kept.has(id)) { succ_.kept.add(id); store.set('tarpin-succes', JSON.stringify([...succ_.kept])); }
+  try { window.tarpinDesktop?.achievement?.(id)?.catch?.(() => {}); } catch { /* not the desktop app, or no Steam */ }
+  window.dispatchEvent(new CustomEvent('tarpin:succes', { detail: { id } }));
+}
+/* a gate just passed (from chronoGate): the named gates that have their own achievement */
+function succGate(g) {
+  const n = g && g.name; if (!n) return;
+  if (n.startsWith('Le Kiosque')) succ('porte-kiosque'); else if (n === "Porte de l'Orient") succ('porte-orient'); else if (n === 'Sommet Tour CMA CGM') succ('sommet-cma');
+}
+/* a course finished (finishRun, or the daily race won) */
+function succFinish(daily) {
+  if (daily) succ('defi-du-jour');
+  if (game.record && game.lastDelta !== null && game.lastDelta < 0) succ('record-battu');
+  if (chrono.kind === 'record' && chrono.green >= world.gates.length && world.gates.length >= 5) succ('chrono-vert');
+  if (typeof iaOn === 'function' && iaOn() && ia.n >= 3 && ia.lvl === 'fort' && iaPlace1()[0] === 1) succ('rivaux-battus');
+  if (circIsOn()) { if (circ.cur === circ.mine) succ('circuit-perso'); return; }
+  if (!world.city || world.cityId !== 'global' || isCar() || world.isScan) return;
+  const c = activeOfficialCourse(); if (c.gates.length !== world.gates.length) return;
+  succ(c.sprint ? 'premier-sprint' : 'premier-parcours');
+  if (medalFor(game.time) === 'or') succ('medaille-or');
+  const beat = (k) => { try { const r = JSON.parse(store.get(officialCourseBestKey(k.id, 'quad')) || 'null'); return !!r && r.time > 0 && r.time < officialAiBestSec(k); } catch { return false; } };
+  if (c.id === CORNICHE_TOUR.id && game.time < officialAiBestSec(c)) succ('corniche-ia-fort');
+  if (c.id === GRAND_TOUR.id && game.time < officialAiBestSec(c)) succ('grand-tour-ia-fort');
+  if (c.sprint && OFFICIAL_COURSES.filter((k) => k.sprint).every(beat)) succ('sprints-ia-fort');
+}
+const _sU = new V3(), _sF = new V3();
+function succFrame(dt) {                                                   // from viralFrame: what is seen in flight
+  if (game.state !== 'play' || isCar()) { succ_.flip = 0; return; }
+  const d = drone; if (d.state !== 'fly') { succ_.flip = 0; succ_.mistralT = 0; return; }
+  if (settings.mode === 'acro') {                                          // a backflip: upright, nose up past the vertical, upside down, upright again, within 2.5 s
+    _sU.set(0, 1, 0).applyQuaternion(d.quat); _sF.set(0, 0, -1).applyQuaternion(d.quat);
+    const s = succ_.flip; succ_.flipT += dt;
+    if (s === 0) { if (_sU.y > 0.6) { succ_.flip = 1; succ_.flipT = 0; } }
+    else if (succ_.flipT > 2.5) succ_.flip = 0;
+    else if (s === 1) { if (_sF.y > 0.7 && _sU.y < 0.3) succ_.flip = 2; else if (_sF.y < -0.7) succ_.flip = 0; else if (_sU.y > 0.6) succ_.flipT = 0; }
+    else if (s === 2) { if (_sU.y < -0.5) succ_.flip = 3; }
+    else if (s === 3 && _sU.y > 0.6) { succ('acro-backflip'); succ_.flip = 0; }
+  }
+  if (world.city && world.cityId === 'global') {
+    if (typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) succ('sous-le-viaduc');
+    if (settings.ambChoice === 'reel' && amb.id === 'mistral' && (succ_.mistralT += dt) > 30) succ('mistral-reel');
+  }
+}
 
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
@@ -13269,7 +13512,7 @@ function resetRun() {
     D.won = false; D.finished = false; D.lastTickStep = -1; D.lastWarnMark = 999; D.recFrames = []; D.recTimer = 0;
   }
   placeDrone(world.spawn.pos, world.spawn.yaw, true); game.prev.copy(drone.pos);
-  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare();
+  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset();
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
@@ -13327,9 +13570,10 @@ function openMenu(kind) {
 const fmtDelta = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
 function finishRun() {
   const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
-  if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
+  if (game.record) { store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) })); chronoSavePb(); }
   sfx.finish(); if (game.record && best) fanfare(); recPush(); rec.on = false; openMenu('finished');
   const medal = $('res-medal').textContent; iaResult(); if (medal && $('res-medal').textContent !== medal) $('res-medal').textContent = medal + ' · ' + $('res-medal').textContent;      // the rivals' verdict after the medal, not instead of it
+  succFinish(false);                                                     // achievements of the Steam edition (51-succes.js)
 }
 /* a new record: three rising notes over the finish */
 function fanfare() { if (!audio.ctx) return; blip(523.25, 0.14, 'triangle', 0.18, 659.25, 0, 0.5); setTimeout(() => blip(783.99, 0.16, 'triangle', 0.18, 1046.5, 0, 0.55), 120); setTimeout(() => blip(1046.5, 0.32, 'triangle', 0.2, 1318.5, 0, 0.6), 250); }
@@ -13343,10 +13587,11 @@ function checkGate() {
       window.dispatchEvent(new CustomEvent('tarpin:tick'));
       if (tuto.on) { tutoGate(); game.prev.copy(drone.pos); return; }          // the tutorial's own gates: its next step, never a finish (48-tuto.js)
       const isDailyRace = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
+      chronoGate(isDailyRace);                                               // the big split under the banner (50-chrono.js)
       if (game.next >= world.gates.length) {
         if (isDailyRace) {
           const best = loadBest(); game.record = !best || game.time < best.time; game.lastDelta = best ? game.time - best.time : null;
-          if (game.record) store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) }));
+          if (game.record) { store.set(bestKey(), JSON.stringify({ time: +game.time.toFixed(2), splits: game.splits.map((v) => +v.toFixed(2)) })); chronoSavePb(); }
           sfx.finish(); recPush(); rec.on = false;
           finishDailyRace(true);
           return;
@@ -13368,11 +13613,9 @@ function checkGate() {
         if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
         showBanner(title, subParts.join('  ·  '), 1.7, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
       } else {
-        const ref = game.best && game.best.splits[game.next - 1], dlt = ref ? game.time - ref : null;   // split against the record run
+        const dlt = chrono.last;                                             // the split itself is drawn large by chronoGate, with its tone
         const nextG = world.gates[game.next], title = g.name ? `${game.next}/${world.gates.length} · ${g.name}` : `Porte ${game.next}/${world.gates.length}`;
-        const subParts = []; if (dlt !== null) subParts.push(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)} s`); if (nextG && nextG.name) subParts.push(`→ ${nextG.name}`);
-        showBanner(title, subParts.join('  ·  '), g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
-        if (dlt !== null && audio.ctx) { if (dlt <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }      // ahead of the record: up; behind: down
+        showBanner(title, nextG && nextG.name ? `→ ${nextG.name}` : '', g.name ? 1.5 : 1.1, dlt === null ? '' : dlt <= 0 ? 'good' : 'bad');
       }
     }
   }
@@ -13761,4 +14004,4 @@ function start(saved) {
 }
 window.claude?.hot?.snapshot?.(() => ({ mode: settings.mode, cam: settings.cam, craft: settings.craft }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-window.__game = { rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, iaFrame, iaZones, iaHere, iaSolid, iaCollide, iaJobNeed, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };
+window.__game = { paintGates, succ, succ_, succFrame, succFinish, iaSurf, chrono, chronoFrame, chronoSetPb, chronoRef, chronoReset, rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, iaFrame, iaZones, iaHere, iaSolid, iaCollide, iaJobNeed, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };

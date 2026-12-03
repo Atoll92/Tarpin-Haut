@@ -435,10 +435,12 @@ function finishDailyRace(won) {
   }
 
   viral.proof.done = viralProofTake();
+  if (won) succFinish(true);
   const payload = {
     challenge: D.challenge,
     proof: viral.proof.done,
     mode: 'race',
+    flight: chrono.flight,
     won: !!won,
     timeSec: elapsed,
     targetSec: D.targetSec,
@@ -509,11 +511,13 @@ let _lastUiState = '';
 function viralFrame(dt) {
   updateViralTrails(dt);
   updateDailyGhost(dt);
+  chronoFrame(dt);
+  succFrame(dt);
   if (game.state === 'play' || game.next > viral.proof.next) viralProofTick();
   // an official course finished outside the daily challenge: its time and sample, for whoever sends records to the server
   if (!viral.daily.active && !viral.proof.done && world.gates.length && game.next >= world.gates.length && viral.proof.course) {
     viral.proof.done = viralProofTake();
-    window.dispatchEvent(new CustomEvent('tarpin:course-finish', { detail: { courseId: viral.proof.course, craft: settings.craft, timeSec: +game.time.toFixed(2), maxKmh: viral.maxKmh, proof: viral.proof.done } }));
+    window.dispatchEvent(new CustomEvent('tarpin:course-finish', { detail: { courseId: viral.proof.course, craft: settings.craft, flight: chrono.flight, timeSec: +game.time.toFixed(2), maxKmh: viral.maxKmh, proof: viral.proof.done } }));
   }
 
   if (game.state === 'play' && drone.state === 'fly') {
@@ -694,6 +698,9 @@ window.__tarpin = {
       cornicheBest,
       grandTourAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(GRAND_TOUR) : 365,
       cornicheAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(CORNICHE_TOUR) : 380,
+      // every official course (the two big ones and the sprints): the record on this device, the AI's best, the gold medal
+      courses: OFFICIAL_COURSES.map((c) => { let best = 0; try { const r = JSON.parse(store.get(officialCourseBestKey(c.id, 'quad')) || 'null'); if (r && r.time > 0) best = r.time; } catch { /* none */ }
+        return { id: c.id, best, ai: officialAiBestSec(c), gold: c.medals.quad.or, gates: c.gates.length, km: c.km, sprint: !!c.sprint }; }),
       iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
       iaRank: rankPair ? rankPair[0] : 1,
       iaTotal: rankPair ? rankPair[1] : 1,
@@ -825,6 +832,8 @@ window.__tarpin = {
       } else {
         const sub = isCar()
           ? 'Course urbaine Marseille · au chrono'
+          : course.sprint
+            ? `Sprint · ${String(course.km).replace('.', ',')} km · Cap sur ${course.gates[0][4]} !`
           : course.id === CORNICHE_TOUR.id
             ? `${course.km} km · Sortez du Vélodrome cap sur la Corniche !`
             : `${course.km} km · Passez sous L'Ombrière !`;
@@ -933,7 +942,7 @@ window.__tarpin = {
      sample of the race just finished with a daily or course submission */
   apiExtras(url) {
     const out = { deviceKey: viral.sync.deviceKey };
-    if (/\/api\/(daily\/submit|runs)\b/.test(url) && viral.proof.done) out.proof = viral.proof.done;
+    if (/\/api\/(daily\/submit|runs)\b/.test(url)) { if (viral.proof.done) out.proof = viral.proof.done; out.flight = chrono.flight; }      // the way the run was flown (50-chrono.js)
     return out;
   },
   exportPostcard: exportMarseillePostcard,

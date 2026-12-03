@@ -97,6 +97,7 @@ function updateReplay(dt) {
       const e = rec.events[rp.evI++];
       if (e[0] > rp.t - 0.3) {
         if (e[1] === '@banner') { if (rp.pilot) showBanner(...e[2]); }
+        else if (e[1] === '@delta') { if (rp.pilot) chronoShow(...e[2]); }
         else if (e[1] === '@style') {
           rp.style.pts = e[2][0]; rp.style.combo = e[2][1]; rp.style.what = e[2][2]; rp.style.popT = 1.6;
           if (rp.pilot) { const el = $('style'); if (el) { el.hidden = false; $('style-pts').textContent = String(rp.style.pts); $('style-what').textContent = rp.style.what; $('style-combo').textContent = rp.style.combo > 1 ? `×${rp.style.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); } }
