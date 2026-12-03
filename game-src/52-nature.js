@@ -10,7 +10,7 @@
    - the core of the Parc national (levels/global/parc-coeur.json, BD TOPO): a one-line banner when the craft enters it (real drones are
      forbidden there under 1 000 m), the scooter keeps to the roads inside it, no cannon and no delivery points there.
    Top-level names start with nature / NATURE (one shared scope). */
-const NATURE = { ids: new Set(['global-cal1']), rock: new Set(['global-cal0', 'global-cal1']), ground: [0.36, 0.355, 0.34],      // rock: the districts whose ground and far relief are darkened (limestone in June light)
+const NATURE = { ids: new Set(['global-cal1', 'global-cal2', 'global-ile1']), rock: new Set(['global-cal0', 'global-cal1', 'global-cal2', 'global-ile1']), ground: [0.36, 0.355, 0.34],      // rock: the districts whose ground and far relief are darkened (limestone in June light)
   tan: Math.tan(50 * Math.PI / 180), TILE: 64, reach: { ultra: 260, high: 200, medium: 140, low: 90 }, liteReach: 90, perFrame: 3,
   BANNER: 'Cœur du Parc national des Calanques : vol possible ici dans le jeu seulement — en vrai, les drones y sont interdits sous 1 000 m.' };
 const nature = { parc: null, parcLoad: null, inCore: false, shown: -1e9, t: 0, sets: [], geo: null, mats: null, msgT: -1e9 };

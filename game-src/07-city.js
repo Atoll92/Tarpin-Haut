@@ -7,7 +7,7 @@ const city = { data: null, built: false, key: '', off: new V3(), group: new THRE
 city.group.visible = false; scene.add(city.group);
 const CITY_PALETTE = [0xe9dcc3, 0xdfc79d, 0xe5cbb8, 0xdcd6c8, 0xecdcab, 0xe7e3da, 0xdbb093, 0xd9c9b0, 0xe8d3bd, 0xcfd3d0];
 
-const PACK_PARTS = new Set(['global-cal1']);                             // district packs over 12 MiB, cut in parts (tools/split-pack.py)
+const PACK_PARTS = new Set(['global-cal1', 'global-cal2']);                             // district packs over 12 MiB, cut in parts (tools/split-pack.py)
 async function loadCityData(which = 'marseille', activate = true) {
   city.packs = city.packs || {};
   const had = city.packs[which];                                           // a pack whose pictures went to the card and left main memory (spent) is fetched again, unless it is the city on show

@@ -3,6 +3,7 @@
  "levels/global-c2/city.pack": "578cb7a09190d96d",
  "levels/global-c3/city.pack": "ccb1cdf22238c668",
  "levels/global-cal0/city.pack": "bad44cc885492855",
+ "levels/global-ile1/city.pack": "ba158f78f5ec17f3",
  "levels/global-n1/city.pack": "673e216c3e6ab584",
  "levels/global-s1/city.pack": "55d3103aeda1927f",
  "levels/global-s2/city.pack": "9f93881affa611e3",
@@ -13,5 +14,6 @@
  "levels/global-sud/city.pack": "9ad906884b645c29",
  "levels/bb/city.pack.parts.json": "4c3c6f6f7838",
  "levels/global-cal1/city.pack.parts.json": "8db347a94fd3",
+ "levels/global-cal2/city.pack.parts.json": "c68006861607",
  "levels/global/city.pack.parts.json": "c6ab241edb54"
 }

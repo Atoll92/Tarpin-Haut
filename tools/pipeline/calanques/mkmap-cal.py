@@ -16,6 +16,9 @@ src = open(os.path.join(REPO, 'game-src/23-depart.js'), encoding='utf8').read()
 m = re.search(r"global: \{ src: 'levels/maps/global.webp', box: \[([-\d., ]+)\]", src); ob = [float(v) * 4 for v in m.group(1).split(',')]
 D = next(d for d in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'districts.json')))['districts'] if d['id'] == ID)
 b = D['box']; nb = [min(ob[0], b[0]), min(ob[1], b[1]), max(ob[2], b[2]), max(ob[3], b[3])]
+MAN = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'districts.json')))
+for a in filter(None, os.environ.get('MAP_ALSO', '').split(',')):      # MAP_ALSO=global-cal1,…: districts left off the map before, grown in too (from this work folder's 8 km context photo)
+    e = next(d for d in MAN['districts'] + MAN['built'] if d['id'] == a)['box']; nb = [min(nb[0], e[0]), min(nb[1], e[1]), max(nb[2], e[2]), max(nb[3], e[3])]
 R = os.path.join(REPO, 'levels/maps/global.webp'); old = Image.open(R).convert('RGB'); mpp0 = (ob[2] - ob[0]) / old.size[0]
 mpp = float(os.environ['MAP_MPP']) if os.environ.get('MAP_MPP') else mpp0
 if max(nb[2] - nb[0], nb[3] - nb[1]) / mpp > MAXPX: mpp = math.ceil(max(nb[2] - nb[0], nb[3] - nb[1]) / MAXPX * 4) / 4
@@ -23,6 +26,10 @@ WP, HP = int(round((nb[2] - nb[0]) / mpp)), int(round((nb[3] - nb[1]) / mpp))
 line = "const MAPS = { global: { src: 'levels/maps/global.webp', box: [%g, %g, %g, %g] }, ..." % tuple(v / 4 for v in nb)
 print('map: old box %s m, %d x %d px, %.2f m/px -> new box %s m, %d x %d px, %.2f m/px' % (ob, *old.size, mpp0, nb, WP, HP, mpp))
 if DRY: print('dry run; 23-depart.js would get:', line); sys.exit(0)
+import numpy as np
+oa = np.asarray(old.resize((old.size[0] // 4, old.size[1] // 4))).reshape(-1, 3).astype(int); sea = oa[(oa[:, 2] > oa[:, 0] + 12) & (oa.sum(1) < 220)]
+if len(sea) > 100: SEA = tuple(int(v) for v in np.median(sea, 0))      # the open sea of the old map, so that what no photograph covers does not show as a slab
+print('sea colour', SEA)
 M = Image.new('RGB', (WP, HP), SEA)
 def paste(img, x0, z0, x1, z1, crop=None):
     """img covers the metres x0..x1, z0..z1 (z south); crop: the part of it to paste, in metres."""

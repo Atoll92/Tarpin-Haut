@@ -20,7 +20,7 @@ ORTHO = 'ORTHOIMAGERY.ORTHOPHOTOS2023'           # June 2023 over the calanques 
 BUILT = [
     dict(id='global-s5', name='Pointe Rouge', box=[-1650, 5300, 250, 6600], status='built'),
     dict(id='global-cal0', name='Montredon · Mont Rose', box=[-2700, 6600, -800, 8100], status='built', half=954),
-    dict(id='global-cal1', name='Les Goudes · Callelongue · Maïre', box=[-4100, 8100, -900, 10200], status='in progress (another agent)', half=1602),
+    dict(id='global-cal1', name='Les Goudes · Callelongue · Maïre', box=[-4100, 8100, -900, 10200], status='built', half=1602),
 ]
 # The cut. Districts about 2 km a side: the coast and the cliffs behind it, the capes with some sea, the summits where the box allows.
 ZONES = [

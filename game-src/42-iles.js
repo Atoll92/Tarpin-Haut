@@ -15,7 +15,7 @@
 const ILES_SEA = [-8300, 400, -3900, 5050];                  // frame metres (x east, z south): all sea but the islands; the far relief is sunk there
 const ILES_TOWER_TOP = [44.2, 37.0, 35.4];                  // the tops of the towers of If (north-west, north-east, south-east), metres above the sea, from the surface model
 const ILES_GRIDS = ['frioul', 'if', 'tiboulen', 'maire', 'jarre', 'plane', 'riou'];
-const ILES_OWN = { tiboulen: 'global-cal1', maire: 'global-cal1' };     // island -> the district whose own pack draws it (Les Goudes · Callelongue · Maïre, the next one)
+const ILES_OWN = { tiboulen: 'global-cal1', maire: 'global-cal1', jarre: 'global-ile1' };     // island -> the district whose own pack draws it (Les Goudes · Callelongue · Maïre, the next one)
 const iles = { load: null, grids: null, castle: null, S: 0 };
 function ilesOf(D) { const H = D && D.head; return !!H && (H.id === 'global' || (H.district && H.district.of === 'global')); }
 function ilesOff(Hd) { const o = Hd.district ? Hd.district.off : [0, 0]; return [o[0], -o[1]]; }      // the district's origin in the frame: east, south (metres)

@@ -34,7 +34,7 @@ for w in ways:
     lanes = int(w['t'].get('lanes', '0') or 0) if str(w['t'].get('lanes', '0')).isdigit() else 0
     full = float(np.clip(Wf - 2 * sw, 3.0, min(CLASS[hwy], lanes * 3.3 + 2.5 if lanes else 99)))
     roads.append(dict(pts=pts, w=full, hwy=hwy, oneway=w['t'].get('oneway') == 'yes', lanes=lanes, name=w['t'].get('name', '')))
-print('roads', len(roads), 'widths', np.round(np.percentile([r['w'] for r in roads], [10, 50, 90]), 1))
+print('roads', len(roads), 'widths', np.round(np.percentile([r['w'] for r in roads], [10, 50, 90]), 1) if roads else '-')      # a district without a road (Marseilleveyre, the islands): none
 R = np.zeros((P, P), np.uint8); G = np.zeros((PP, PP), np.uint8); Bm = np.zeros((P, P), np.uint8); rc = np.zeros((NG, NG), np.uint8)
 for r in roads:
     line(R, r['pts'], r['w'], 255)
@@ -66,7 +66,7 @@ def nearest(x, y):
 ncross = 0
 for e in osm:
     t = e.get('tags', {})
-    if e['type'] != 'node' or t.get('highway') != 'crossing' or t.get('crossing') in ('unmarked', 'no') or t.get('crossing:markings') == 'no': continue
+    if e['type'] != 'node' or not segs or t.get('highway') != 'crossing' or t.get('crossing') in ('unmarked', 'no') or t.get('crossing:markings') == 'no': continue
     x, y = geo.l93(e['lon'], e['lat'])
     if abs(x) > HF - 2 or abs(y) > HF - 2: continue
     d, q, dr, r = nearest(x, y)
