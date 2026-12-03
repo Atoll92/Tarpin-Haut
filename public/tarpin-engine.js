@@ -2355,7 +2355,7 @@ const city = { data: null, built: false, key: '', off: new V3(), group: new THRE
 city.group.visible = false; scene.add(city.group);
 const CITY_PALETTE = [0xe9dcc3, 0xdfc79d, 0xe5cbb8, 0xdcd6c8, 0xecdcab, 0xe7e3da, 0xdbb093, 0xd9c9b0, 0xe8d3bd, 0xcfd3d0];
 
-const PACK_PARTS = new Set(['global-cal1']);                             // district packs over 12 MiB, cut in parts (tools/split-pack.py)
+const PACK_PARTS = new Set(['global-cal1', 'global-cal2']);                             // district packs over 12 MiB, cut in parts (tools/split-pack.py)
 async function loadCityData(which = 'marseille', activate = true) {
   city.packs = city.packs || {};
   const had = city.packs[which];                                           // a pack whose pictures went to the card and left main memory (spent) is fetched again, unless it is the city on show
@@ -6127,7 +6127,9 @@ const DISTRICTS = { global: [{ id: 'global', off: [0, 0], box: [-300, -412.5, 30
   { id: 'global-s4', off: [-175, 1200], box: [-412.5, 1075, 62.5, 1325], name: 'Bonneveine · Vieille-Chapelle' }, { id: 'global-s5', off: [-175, 1487.5], box: [-412.5, 1325, 62.5, 1650], name: 'Pointe Rouge' },
   { id: 'global-s6', off: [250, 1150], box: [62.5, 1075, 437.5, 1225], name: 'Borély · Sainte-Anne' },
   { id: 'global-cal0', off: [-437.5, 1837.5], box: [-675, 1650, -200, 2025], name: 'Montredon · Mont Rose' },
-  { id: 'global-cal1', off: [-625, 2287.5], box: [-1025, 2025, -225, 2550], name: 'Les Goudes · Callelongue · Maïre' }] };      // 3 December 2026: x −4100..−900, z 8100..10200 m; frame centre (−2500, 9150) m, half 1602 (52-nature.js draws its garrigue, pines, trails and cliffs)      // 3 December 2026: south of the Pointe Rouge to z = 8100 m, where Les Goudes (global-cal1) will begin
+  { id: 'global-cal1', off: [-625, 2287.5], box: [-1025, 2025, -225, 2550], name: 'Les Goudes · Callelongue · Maïre' },
+  { id: 'global-cal2', off: [50, 2287.5], box: [-225, 2025, 325, 2550], name: 'Marseilleveyre' },
+  { id: 'global-ile1', off: [-225, 2737.5], box: [-425, 2550, -25, 2925], name: 'Jarre' }] };      // 3 December 2026: x −4100..−900, z 8100..10200 m; frame centre (−2500, 9150) m, half 1602 (52-nature.js draws its garrigue, pines, trails and cliffs)      // 3 December 2026: south of the Pointe Rouge to z = 8100 m, where Les Goudes (global-cal1) will begin
 const dist = { list: null, cur: 0, t: 0, near: 600, far: 1700, pending: false };             // far: beyond it a neighbour that is not the first district is let go (built again on the way back)                        // near: metres from a border at which the neighbour is fetched and built
 const CITY_KEYS = ['data', 'built', 'key', 'group', 'col', 'sky', 'photoMesh', 'photoQuads', 'stats', 'cars', 'carGrid', 'furniture', 'kiosque', 'mirror', 'far', 'sea', 'tiers'];
 function cityState() { const s = { toSun: city.toSun.clone(), off: city.off.clone(), night: amb.night.slice(), gulls: amb.gulls, skyMat: amb.sky, street: streetView.ix }; for (const k of CITY_KEYS) s[k] = city[k]; return s; }
@@ -6451,7 +6453,7 @@ function buildDavid(M, g, K) {
    A full-screen map of the level (its aerial photo, levels/maps/<level>.webp) on which a tap picks the place. The start is set on the
    nearest street (or the nearest free, dry ground), in whichever district it falls: that district is fetched and made the active one
    before take-off. The choice is kept per level. A course always starts at the level's own start. */
-const MAPS = { global: { src: 'levels/maps/global.webp', box: [-650, -737.5, 437.5, 2025] }, bb: { src: 'levels/maps/bb.webp' }, marseille: { src: 'levels/maps/marseille.webp' } };
+const MAPS = { global: { src: 'levels/maps/global.webp', box: [-1025, -737.5, 437.5, 2925] }, bb: { src: 'levels/maps/bb.webp' }, marseille: { src: 'levels/maps/marseille.webp' } };
 const depart = { at: null, want: null, label: '', busy: false, token: 0, home: new V3(), homeYaw: 0, img: null, imgFor: '', imgFail: false, pick: null, view: { x: 0, z: 0, k: 1 }, ptr: new Map(), moved: false, pinch: 0, open: false };
 const departKey = () => 'drone-bureau-depart-' + world.cityId;
 function departSaved() { try { const p = JSON.parse(store.get(departKey()) || 'null'); return p && Number.isFinite(p.x) && Number.isFinite(p.z) ? { x: p.x, z: p.z } : null; } catch { return null; } }
@@ -6665,7 +6667,9 @@ const LIEUX = [                                                      // slug, na
   ['pharo', 'Palais du Pharo', -386, 129.4], ['borely', 'Parc Borély', 98.3, 1035.2], ['catalans', 'Plage des Catalans', -462.6, 215.1], ['castellane', 'Place Castellane', 111.4, 325.8], ['major', 'La Major', -283.2, -32.1],
   ['friche', 'Friche la Belle de Mai', 227.3, -342.2], ['opera', 'Opéra', -46.9, 127.6], ['prefecture', 'Préfecture', 11, 228.7], ['reformes', 'Les Réformés', 138.9, -42.1], ['prophete', 'Plage du Prophète', -312.3, 691.6], ['refuge', 'Place du Refuge', -232.8, -17.4],
   ['montredon', 'La Madrague de Montredon', -428, 1845], ['mont-rose', 'Le Mont Rose', -490, 1890],
-  ['goudes', 'Les Goudes', -608, 2205], ['callelongue', 'Callelongue', -452, 2378]];
+  ['goudes', 'Les Goudes', -608, 2205], ['callelongue', 'Callelongue', -452, 2378],
+  ['marseilleveyre', 'Sommet de Marseilleveyre', -76.25, 2075.25], ['calanque-de-marseilleveyre', 'Calanque de Marseilleveyre', -62.75, 2474.25], ['podestat', 'Calanque de Podestat', 177.75, 2421.25], ['escu', 'Calanque de l\'Escu', 295.5, 2381.5],
+  ['jarre', 'Île de Jarre', -242.25, 2764.25], ['jarron', 'Jarron', -353.5, 2722.75]];
 MAPS.global.rues = 'levels/maps/global-rues.json';
 const TELEPHONE_GRAND = false;                                      // true once the whole city has been seen to hold on real phones: links then open it there too
 const lien = { note: '', rues: null, ruesFor: '', ruesFail: false };
@@ -11408,7 +11412,7 @@ window.__tarpin.comm = {
 const ILES_SEA = [-8300, 400, -3900, 5050];                  // frame metres (x east, z south): all sea but the islands; the far relief is sunk there
 const ILES_TOWER_TOP = [44.2, 37.0, 35.4];                  // the tops of the towers of If (north-west, north-east, south-east), metres above the sea, from the surface model
 const ILES_GRIDS = ['frioul', 'if', 'tiboulen', 'maire', 'jarre', 'plane', 'riou'];
-const ILES_OWN = { tiboulen: 'global-cal1', maire: 'global-cal1' };     // island -> the district whose own pack draws it (Les Goudes · Callelongue · Maïre, the next one)
+const ILES_OWN = { tiboulen: 'global-cal1', maire: 'global-cal1', jarre: 'global-ile1' };     // island -> the district whose own pack draws it (Les Goudes · Callelongue · Maïre, the next one)
 const iles = { load: null, grids: null, castle: null, S: 0 };
 function ilesOf(D) { const H = D && D.head; return !!H && (H.id === 'global' || (H.district && H.district.of === 'global')); }
 function ilesOff(Hd) { const o = Hd.district ? Hd.district.off : [0, 0]; return [o[0], -o[1]]; }      // the district's origin in the frame: east, south (metres)
@@ -13420,7 +13424,7 @@ function succFrame(dt) {                                                   // fr
    - the core of the Parc national (levels/global/parc-coeur.json, BD TOPO): a one-line banner when the craft enters it (real drones are
      forbidden there under 1 000 m), the scooter keeps to the roads inside it, no cannon and no delivery points there.
    Top-level names start with nature / NATURE (one shared scope). */
-const NATURE = { ids: new Set(['global-cal1']), rock: new Set(['global-cal0', 'global-cal1']), ground: [0.36, 0.355, 0.34],      // rock: the districts whose ground and far relief are darkened (limestone in June light)
+const NATURE = { ids: new Set(['global-cal1', 'global-cal2', 'global-ile1']), rock: new Set(['global-cal0', 'global-cal1', 'global-cal2', 'global-ile1']), ground: [0.36, 0.355, 0.34],      // rock: the districts whose ground and far relief are darkened (limestone in June light)
   tan: Math.tan(50 * Math.PI / 180), TILE: 64, reach: { ultra: 260, high: 200, medium: 140, low: 90 }, liteReach: 90, perFrame: 3,
   BANNER: 'Cœur du Parc national des Calanques : vol possible ici dans le jeu seulement — en vrai, les drones y sont interdits sous 1 000 m.' };
 const nature = { parc: null, parcLoad: null, inCore: false, shown: -1e9, t: 0, sets: [], geo: null, mats: null, msgT: -1e9 };
