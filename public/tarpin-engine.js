@@ -8906,7 +8906,7 @@ function ecranFrame(dt) { fosdFrame(dt); miniFrame(dt); }
      roof were read on a satellite view (looked at, not copied): from the north end, the stage wall, the gymnasium some 45 m in, the lifts and
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
-const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673, hoteldieu: 24714, prefecture: 24689 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] } };
+const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673, hoteldieu: 24714, prefecture: 24689 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] }, 'global-cal0': { village: 'montredon' }, 'global-cal1': { village: 'goudes', semaphore: 916 } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
   for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
@@ -8930,6 +8930,8 @@ function colinExtras(D, G, S, Bs, segs) {
   if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); }
   if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) colinHotelDieu(G, S, b, segs); }
   if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) colinPrefecture(G, S, b, segs); }
+  if (C.village) colinVillage(G, S, Bs, C.village);
+  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) colinSemaphore(G, S, b, segs); }
   if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
@@ -9668,6 +9670,62 @@ function colinPrefecture(G, S, b, segs) {
   K.box(3.2, 3.6, 3.2, 0, H + 8.0, zd, stone); for (const [dx, dz, ry] of [[0, 1.62, 0], [0, -1.62, Math.PI], [1.62, 0, Math.PI / 2], [-1.62, 0, -Math.PI / 2]]) { const c = new THREE.Mesh(new THREE.CircleGeometry(0.85, 20), dark); c.position.set(dx, H + 9.9, zd + dz); c.rotation.y = ry; K.g.add(c); }
   const cap = new THREE.Mesh(new THREE.SphereGeometry(1.9, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), copper); cap.scale.y = 0.8; cap.position.set(0, H + 11.6, zd); K.g.add(cap); K.col(0.08, 3.2, 0, H + 13, zd, dark);
   K.solid(0, zd, 5.6, 5.6, H, H + 11);
+}
+
+/* ------------------------------------------------------------------ the villages of the calanques: Montredon, the Madrague, Les Goudes, Callelongue (4 December 2026)
+   Panoramax has no panorama there (5 phone pictures in cal0, none in cal1, on panoramax.ign.fr, the OpenStreetMap instance and the federated
+   catalogue), so no wall is photographed. Street View (looked at, nothing copied) shows small houses of one or two floors in render: white,
+   cream, apricot, salmon and rose, a few in yellow ochre; the cabanons of Callelongue also in brick red and bare grey block; at the Madrague
+   and Montredon older town houses in grey-beige and white. The pack's walls carry the city's pale palette (CITY_PALETTE, 07-city.js):
+   here each building's wall colour is swapped for one of the village's, keeping the shading the builder gave (tone, plinth, cornice).
+   The building of a wall triangle is found by the edge of its outline its centroid lies on; only the library's wall meshes
+   (`city.mat.upper|street|blind`) are touched: the stone of forts and the photographed walls are left alone. */
+const COLIN_VILLAGE = {
+  goudes: [[0xeeeae2, 3], [0xecdfc4, 3], [0xf0cfae, 2], [0xeab39a, 2], [0xe2a596, 1], [0xe8cf94, 1], [0xcfc8bc, 1], [0xc97a68, 0.4]],
+  callelongue: [[0xeeeae2, 2], [0xecdfc4, 1.5], [0xeab39a, 1.5], [0xc46a5e, 1.5], [0xe2a596, 1], [0xcfc8bc, 1.5], [0xc9d2d6, 0.6], [0xe8cf94, 0.8]],
+  montredon: [[0xebe8e2, 3], [0xd8d1c4, 3], [0xe8dcc2, 2], [0xecc9a6, 1.5], [0xe3ae96, 1], [0xe4cd98, 1]],
+  fixed: { 'goudes:916': 0xe9dfc6, 'goudes:917': 0xe9dfc6 },                       // the sémaphore: cream render in the photographs
+};
+function colinVillage(G, S, Bs, kind) {
+  const pick = (pal, h) => { let tot = 0; for (const [, w] of pal) tot += w; let t = h * tot; for (const [c, w] of pal) { if ((t -= w) <= 0) return c; } return pal[0][0]; };
+  const old = new THREE.Color(), neu = new THREE.Color(), CS = 2, hash = new Map(), key = (i, j) => i * 65536 + j, t0 = performance.now();
+  const want = Bs.map((b, bi) => {                                                 // each building's colour: Callelongue (east of 162 units, south of 50, in cal1) has its own mix
+    const R = b.rings[0]; let cx = 0, cz = 0; for (const p of R) { cx += p[0]; cz += p[1]; } cx /= R.length; cz /= R.length;
+    const cal = kind === 'goudes' && cx > 162 && cz > 50, h = (Math.imul(bi + 1, 2654435761) >>> 0) / 4294967296;
+    return [cal, COLIN_VILLAGE.fixed[kind + ':' + bi] || pick(cal ? COLIN_VILLAGE.callelongue : COLIN_VILLAGE[kind], h), CITY_PALETTE[(bi * 7 + (bi >> 3)) % CITY_PALETTE.length]];
+  });
+  Bs.forEach((b, bi) => { for (const R of b.rings) for (let i = 0; i < R.length; i++) { const a = R[i], c = R[(i + 1) % R.length];
+    for (let x = Math.floor(Math.min(a[0], c[0]) / CS); x <= Math.floor(Math.max(a[0], c[0]) / CS); x++) for (let z = Math.floor(Math.min(a[1], c[1]) / CS); z <= Math.floor(Math.max(a[1], c[1]) / CS); z++) {
+      const k = key(x + 30000, z + 30000); let l = hash.get(k); if (!l) hash.set(k, l = []); l.push(bi, a[0], a[1], c[0], c[1]); } } });
+  const RGB = new Float32Array(Bs.length * 4); want.forEach((w, bi) => { old.setHex(w[2]); neu.setHex(w[1]); const o = Math.max(1e-4, old.r + old.g + old.b); RGB[bi * 4] = neu.r / o; RGB[bi * 4 + 1] = neu.g / o; RGB[bi * 4 + 2] = neu.b / o; });
+  const E2 = 0.02 * 0.02, d2 = (x, z, l, k) => { const ax = l[k + 1], az = l[k + 2], ex = l[k + 3] - ax, ez = l[k + 4] - az, t = clamp(((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1), 0, 1), dx = x - ax - ex * t, dz = z - az - ez * t; return dx * dx + dz * dz; };
+  let lastL = null, lastK = 0;                                                     // the two triangles of a quad lie on the same edge: it is tried first
+  const find = (x, z) => { if (lastL && d2(x, z, lastL, lastK) < E2) return lastL[lastK];
+    const l = hash.get(key(Math.floor(x / CS) + 30000, Math.floor(z / CS) + 30000)); if (!l) return -1; let bk = -1, bd = E2;
+    for (let k = 0; k < l.length; k += 5) { const d = d2(x, z, l, k); if (d < bd) { bd = d; bk = k; } }
+    if (bk < 0) return -1; lastL = l; lastK = bk; return l[bk]; };
+  const mats = new Set([city.mat.upper, city.mat.street, city.mat.blind]); let n = 0, miss = 0;
+  const paint = (A, v, bi) => { const s = A[v * 3] + A[v * 3 + 1] + A[v * 3 + 2]; A[v * 3] = RGB[bi * 4] * s; A[v * 3 + 1] = RGB[bi * 4 + 1] * s; A[v * 3 + 2] = RGB[bi * 4 + 2] * s; };
+  for (const m of G.children) { if (!m.isMesh || !mats.has(m.material)) continue;
+    const P = m.geometry.attributes.position.array, C = m.geometry.attributes.color, A = C.array, I = m.geometry.index ? m.geometry.index.array : null, nt = (I ? I.length : P.length / 3) / 3;
+    for (let t = 0; t < nt; t++) { const v0 = I ? I[t * 3] : t * 3, v1 = I ? I[t * 3 + 1] : t * 3 + 1, v2 = I ? I[t * 3 + 2] : t * 3 + 2;
+      const bi = find((P[v0 * 3] + P[v1 * 3] + P[v2 * 3]) / 3, (P[v0 * 3 + 2] + P[v1 * 3 + 2] + P[v2 * 3 + 2]) / 3); if (bi < 0) { miss++; continue; }
+      paint(A, v0, bi); paint(A, v1, bi); paint(A, v2, bi); n++; }
+    C.needsUpdate = true; }
+  (city.villages ||= {})[kind] = { tris: n, miss, callelongue: want.filter((w) => w[0]).length, ms: +(performance.now() - t0).toFixed(1) };
+}
+/* The sémaphore de Callelongue (building 916 of global-cal1, the round lookout, 8 m in the LiDAR) and its grey lattice mast with the aerials,
+   which the surface model does not hold, after visitors' photographs on Google Maps (looked at, nothing copied). The mast collides (one OBB). */
+function colinSemaphore(G, S, b, segs) {
+  const F = colinBox(b.rings[0], S, 0), K = colinKit(G, S, F, b.eave, segs), grey = new THREE.MeshStandardMaterial({ color: 0x8e9296, roughness: 0.55, metalness: 0.6 }), H = 13, w0 = 0.9, w1 = 0.35;
+  for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, H, 5), grey), d = (w0 - w1) / 2;
+    leg.position.set(sx * (w0 + w1) / 4, H / 2, sz * (w0 + w1) / 4); leg.rotation.set(Math.atan(sz * d / H), 0, -Math.atan(sx * d / H)); leg.castShadow = true; K.g.add(leg); }
+  for (let y = 0.8; y < H; y += 1.1) { const w = w0 + (w1 - w0) * y / H; K.box(w, 0.04, 0.04, 0, y, w / 2, grey); K.box(w, 0.04, 0.04, 0, y, -w / 2, grey); K.box(0.04, 0.04, w, w / 2, y, 0, grey); K.box(0.04, 0.04, w, -w / 2, y, 0, grey); }
+  for (const [y, a] of [[H - 2.2, 0], [H - 1.2, 2.1], [H - 3.4, 4.2]]) { const p = K.box(0.28, 1.3, 0.12, Math.cos(a) * 0.45, y, Math.sin(a) * 0.45, grey); p.rotation.y = -a; }
+  K.col(0.03, 2.2, 0, H, 0, grey);
+  const geos = new Set(K.g.children.map((o) => o.geometry)); compactGroup(K.g);   // one mesh, not 56 (two draw calls with the shadow)
+  for (const o of K.g.children) { geos.delete(o.geometry); o.matrixAutoUpdate = false; o.updateMatrix(); } for (const q of geos) q.dispose();
+  K.solid(0, 0, 0.6, 0.6, 0, H + 2);
 }
 
 /* === 41-ia.js === */
