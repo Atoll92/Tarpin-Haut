@@ -45,15 +45,23 @@ function traficNetBuild(j, S) {
       dx = P[l1 * 2] - P[l0 * 2]; dz = P[l1 * 2 + 1] - P[l0 * 2 + 1]; l = Math.hypot(dx, dz) || 1e-9; ex[d] = dx / l; ez[d] = dz / l;
       if (dOk[d]) { nodes[dFrom[d]].out.push(d); nodes[dTo[d]].inn.push(d); } } });
   for (let d = 0; d < nd; d++) { const A = nodes[dFrom[d]], B = nodes[dTo[d]], L = dLen[d]; rS[d] = Math.min(A.deg >= 3 ? A.r : 0.01, L * 0.42); rE[d] = Math.min(B.deg >= 3 ? B.r : 0.01, L * 0.42); }
-  for (const n of nodes) { for (const d of n.inn) { n.maxRank = Math.max(n.maxRank, dRank[d]); const a = Math.atan2(ez[d], ex[d]); if (n.a0 !== n.a0) n.a0 = a; let q = Math.abs(a - n.a0) % Math.PI; q = Math.min(q, Math.PI - q); dGrp[d] = q < Math.PI / 4 ? 0 : 1; } }
+  /* junctions joined by a link too short for a car between their boxes are one junction: one approach at a time through all of them */
+  const jr = new Int32Array(nn), jf = (i) => { while (jr[i] !== i) i = jr[i] = jr[jr[i]]; return i; }; for (let i = 0; i < nn; i++) { jr[i] = i; nodes[i].cs = 1; }
+  E.forEach((e) => { const A = nodes[e.a], B = nodes[e.b]; if (e.a === e.b || A.deg < 3 || B.deg < 3 || e.len >= A.r + B.r + TRAFIC.L + 2) return; const ra = jf(e.a), rb = jf(e.b); if (ra === rb || nodes[ra].cs + nodes[rb].cs > 4) return; jr[rb] = ra; nodes[ra].cs += nodes[rb].cs; });
+  for (let i = 0; i < nn; i++) { jr[i] = jf(i); if (nodes[i].sig) nodes[jr[i]].sig = 1; }
+  for (const n of nodes) n.cin = [];
+  for (let d = 0; d < nd; d++) if (dOk[d] && jr[dFrom[d]] !== jr[dTo[d]]) nodes[jr[dTo[d]]].cin.push(d);
+  const inner = (d) => jr[dFrom[d]] === jr[dTo[d]] && nodes[jr[dTo[d]]].cs > 1;
+  for (const n of nodes) { for (const d of n.cin) { n.maxRank = Math.max(n.maxRank, dRank[d]); const a = Math.atan2(ez[d], ex[d]); if (n.a0 !== n.a0) n.a0 = a; let q = Math.abs(a - n.a0) % Math.PI; q = Math.min(q, Math.PI - q); dGrp[d] = q < Math.PI / 4 ? 0 : 1; } }
   for (let d = 0; d < nd; d++) if (dOk[d]) { const B = nodes[dTo[d]]; dDead[d] = B.out.every((o) => o === (d ^ 1)) ? 1 : 0; }
   const occ = new Array(nd); for (let d = 0; d < nd; d++) occ[d] = [];
   const seg = new Map();                                                        // 10 m cells: the edges near a point (parked cars)
   E.forEach((e, i) => { const P = e.pts, c = 10 * u; for (let q = 0; q + 3 < P.length; q += 2) { const x0 = Math.floor(Math.min(P[q], P[q + 2]) / c), x1 = Math.floor(Math.max(P[q], P[q + 2]) / c), z0 = Math.floor(Math.min(P[q + 1], P[q + 3]) / c), z1 = Math.floor(Math.max(P[q + 1], P[q + 3]) / c);
     for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const key = x * 65536 + z, L = seg.get(key); if (L) { if (L[L.length - 2] !== i || L[L.length - 1] !== q) L.push(i, q); } else seg.set(key, [i, q]); } } });
   const mid = new Float32Array(nd * 2); for (let d = 0; d < nd; d++) { mid[d * 2] = E[d >> 1].mx; mid[d * 2 + 1] = E[d >> 1].mz; }
-  const live = []; for (let d = 0; d < nd; d++) if (dOk[d] && E[d >> 1].len > 25) live.push(d);
-  return { S, u, nodes, E, nd, dOk, dFrom, dTo, dLen, dRank, dLanes, rS, rE, dGrp, dStop, dDead, sx, sz, ex, ez, occ, seg, mid, live, walk: null };
+  const live = []; for (let d = 0; d < nd; d++) if (dOk[d] && E[d >> 1].len > 25 && !inner(d)) live.push(d);
+  const jIn = new Uint8Array(nd); for (let d = 0; d < nd; d++) jIn[d] = inner(d) ? 1 : 0;
+  return { S, u, nodes, jr, jIn, E, nd, dOk, dFrom, dTo, dLen, dRank, dLanes, rS, rE, dGrp, dStop, dDead, sx, sz, ex, ez, occ, seg, mid, live, walk: null };
 }
 function traficNet(S) { const T = trafic; if (!T.data) return null; if (!T.net || T.netS !== S) { T.net = traficNetBuild(T.data, S); T.netS = S; T.roads = T.net.E; } return T.net; }
 /* a point on a directed edge: s metres from its start, lat metres to the right of the way; o gets x, z (game units) and the travel direction */
@@ -83,7 +91,7 @@ function trafEnter(N, c, d, s) {                                              //
   c.di = N.E[d >> 1].di;
 }
 function trafRelease(N, c) { if (c.hold >= 0) { const n = N.nodes[c.hold]; n.occ = Math.max(0, n.occ - 1); if (c.left) n.nl = Math.max(0, n.nl - 1); if (!n.occ) { n.from = -1; n.grp = -1; n.nl = 0; } c.hold = -1; c.left = false; } }
-function trafOff(N, c) { trafRelease(N, c); if (c.d >= 0 && N) { const n = N.nodes[N.dTo[c.d]]; if (n.starve === c.d) n.starve = -1; } if (c.d >= 0 && N) { const L = N.occ[c.d], i = L.indexOf(c.i); if (i >= 0) { L[i] = L[L.length - 1]; L.pop(); } } c.d = -1; c.on = false; c.prev = -1; }
+function trafOff(N, c) { trafRelease(N, c); if (c.d >= 0 && N) { const n = N.nodes[N.jr[N.dTo[c.d]]]; if (n.starve === c.d) n.starve = -1; } if (c.d >= 0 && N) { const L = N.occ[c.d], i = L.indexOf(c.i); if (i >= 0) { L[i] = L[L.length - 1]; L.pop(); } } c.d = -1; c.on = false; c.prev = -1; }
 function trafVisible(x, y, z) { _tSph.center.set(x, y, z); _tSph.radius = 3 / trafic.net.S; return trafic.fr.intersectsSphere(_tSph); }
 function traficPlace(N, c, first) {                                           // a car on a street round the camera: out of its view, or far enough not to be seen appearing
   const S = N.S, cam = camera.position, lo2 = (first ? 0 : 60 / S) ** 2, hi2 = (TRAFIC.near / S) ** 2, hide2 = (TRAFIC.hide / S) ** 2;
@@ -128,18 +136,18 @@ function traficAhead(x, z, hx, hz, halfW, range) {
 function trafIdm(v, v0, gap, dv) { const ss = TRAFIC.s0 + Math.max(0, v * TRAFIC.Th + v * dv / 4.08); return TRAFIC.A * (1 - (v / Math.max(0.3, v0)) ** 4 - (ss / Math.max(0.05, gap)) ** 2); }
 function trafPhase(n, t) { const P = TRAFIC.green + TRAFIC.clear, q = (t + n.ph) % (2 * P); return q < TRAFIC.green ? 0 : q < P ? -1 : q < P + TRAFIC.green ? 1 : -1; }
 function trafMayGo(N, c, now) {                                               // may the car enter the junction at the end of its street
-  const d = c.d, n = N.nodes[N.dTo[d]], cars = trafic.cars, left = c.next >= 0 && trafTurn(N, d, c.next) < -0.5;
+  const d = c.d, n = N.nodes[N.jr[N.dTo[d]]], cars = trafic.cars, left = c.next >= 0 && trafTurn(N, d, c.next) < -0.5;
   if (n.starve >= 0 && n.starve !== d) return false;
-  if (n.sig) { const g = trafPhase(n, now); if (g !== N.dGrp[d]) return false; if (n.occ > 0 && n.from !== d && (n.grp !== N.dGrp[d] || n.nl > 0 || left)) return false; }
+  if (n.sig) { const g = trafPhase(n, now); if (g !== N.dGrp[d]) return false; if (n.occ > 0 && n.from !== d && (n.cs > 1 || n.grp !== N.dGrp[d] || n.nl > 0 || left)) return false; }
   else {
     if (n.occ > 0 && n.from !== d) return false;
     if (N.dRank[d] < n.maxRank || N.dStop[d]) { if (c.stopT < 0.6) return false;            // a smaller street, a stop, a give way: stop first, then nothing must come on a bigger one
-      for (const o of n.inn) { if (o === d || (N.dRank[o] <= N.dRank[d] && !N.dStop[d])) continue; for (const j of N.occ[o]) { const q = cars[j], rem = N.dLen[o] - q.s; if (rem < 30 && (q.v > 0.5 || rem < N.rE[o] + 9)) return false; } } }
+      for (const o of n.cin) { if (o === d || (N.dRank[o] <= N.dRank[d] && !N.dStop[d])) continue; for (const j of N.occ[o]) { const q = cars[j], rem = N.dLen[o] - q.s; if (rem < 30 && (q.v > 0.5 || rem < N.rE[o] + 9)) return false; } } }
   }
   if (c.next >= 0) for (const j of N.occ[c.next]) if (cars[j].s < N.rS[c.next] + TRAFIC.L + 3) return false;      // room for it on the street it takes
   return true;
 }
-function trafGrant(N, c) { trafRelease(N, c); const n = N.nodes[N.dTo[c.d]]; n.occ++; if (n.from < 0) { n.from = c.d; n.grp = N.dGrp[c.d]; } c.left = c.next >= 0 && trafTurn(N, c.d, c.next) < -0.5; if (c.left) n.nl++; c.hold = N.dTo[c.d]; c.holdD = c.d; if (n.starve === c.d) n.starve = -1; }
+function trafGrant(N, c) { trafRelease(N, c); const n = N.nodes[N.jr[N.dTo[c.d]]]; n.occ++; if (n.from < 0) { n.from = c.d; n.grp = N.dGrp[c.d]; } c.left = c.next >= 0 && trafTurn(N, c.d, c.next) < -0.5; if (c.left) n.nl++; c.hold = N.jr[N.dTo[c.d]]; c.holdD = c.d; if (n.starve === c.d) n.starve = -1; }
 function trafPose(N, c, o) {                                                  // where the car is drawn: on its lane, or on the curve through a junction
   const d = c.d, L = N.dLen[d], rs = N.rS[d], re = N.rE[d];
   if (c.s < rs && c.prev >= 0) { const p = c.prev, ra = N.rE[p]; trafAt(N, p, N.dLen[p] - ra, c.lat, _tfA); trafAt(N, d, rs, c.lat, _tfB); return trafCurve(_tfA, _tfB, (ra + c.s) / (ra + rs), o); }
@@ -165,12 +173,12 @@ function updateTrafic(dt) {
   for (const c of cars) if (!c.on && (T.first || (moving && Math.random() < step * 0.5))) traficPlace(N, c, T.first);
   T.first = false;
   if (moving) for (const c of cars) {                                         // starved approaches: the one kept waiting longest goes next
-    if (!c.on || c.d < 0 || !c.ask) continue; const n = N.nodes[N.dTo[c.d]]; if (c.wait > TRAFIC.starve && n.starve < 0) n.starve = c.d; }
+    if (!c.on || c.d < 0 || !c.ask) continue; const n = N.nodes[N.jr[N.dTo[c.d]]]; if (c.wait > TRAFIC.starve && n.starve < 0) n.starve = c.d; }
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i]; if (!c.on) { traficPut(i, _tr0); continue; }
     const g = traficGround(c.di); if (!g) { trafOff(N, c); traficPut(i, _tr0); continue; }
     if (moving) {
-      const d = c.d, e = N.E[d >> 1], L = N.dLen[d], rem = L - c.s, B = N.nodes[N.dTo[d]], ctl = B.deg >= 3 && B.inn.length >= 2 && c.hold !== N.dTo[d];
+      const d = c.d, e = N.E[d >> 1], L = N.dLen[d], rem = L - c.s, B = N.nodes[N.dTo[d]], J = N.nodes[N.jr[N.dTo[d]]], ctl = B.deg >= 3 && (B.inn.length >= 2 || J.cs > 1) && c.hold !== N.jr[N.dTo[d]];
       let v0 = e.vmax * c.vm; if (c.vt < v0 && rem > N.rE[d]) v0 = Math.min(v0, Math.sqrt(c.vt * c.vt + 2 * 1.8 * (rem - N.rE[d])));
       else if (c.vt < v0) v0 = c.vt;
       if (c.s < N.rS[d] && c.prev >= 0) v0 = Math.min(v0, Math.max(c.vt, 4));
@@ -189,10 +197,10 @@ function updateTrafic(dt) {
       acc = clamp(acc, -9, TRAFIC.A); c.v = Math.max(0, c.v + acc * step); let ns = c.s + c.v * step; if (ns > lim) { ns = Math.max(c.s, lim); c.v = Math.min(c.v, 0.5); } c.s = ns;
       if (c.v < 0.3) c.stuck += step; else c.stuck = 0;
       if (Math.abs(c.latT - c.lat) > 0.01) { let free = true; for (const j of N.occ[d]) { if (j === i) continue; const q = cars[j]; if (Math.abs(q.s - c.s) < TRAFIC.L + 2 && Math.abs(q.lat - c.latT) < 1.9) { free = false; break; } } if (free) c.lat += clamp(c.latT - c.lat, -0.9 * step, 0.9 * step); }
-      if (c.hold >= 0 && c.d !== c.holdD && c.s > N.rS[c.d] + TRAFIC.L / 2 + 0.5) trafRelease(N, c);
+      if (c.hold >= 0 && c.d !== c.holdD && !N.jIn[c.d] && c.s > N.rS[c.d] + TRAFIC.L / 2 + 0.5) trafRelease(N, c);
       if (c.s >= L) {                                                          // onto the next street
         if (c.next < 0) { trafOff(N, c); traficPut(i, _tr0); continue; }
-        const nx = c.next, over = c.s - L; if (c.hold < 0 && ctl) trafGrant(N, c); c.prev = d; trafEnter(N, c, nx, Math.min(over, N.dLen[nx] - 0.1)); c.lat = clamp(c.lat, -9, 9);
+        const nx = c.next, over = c.s - L; if (ctl) trafGrant(N, c); c.prev = d; trafEnter(N, c, nx, Math.min(over, N.dLen[nx] - 0.1)); c.lat = clamp(c.lat, -9, 9);
       }
     }
     trafPose(N, c, _tfC); const x = _tfC.x, z = _tfC.z, cdx = x - cam.x, cdz = z - cam.z;

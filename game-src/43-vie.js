@@ -44,7 +44,7 @@ function vieSafe(N, e) {                                                       /
   if (e.car < 0 || !N.E[e.car]) return true; const ce = N.E[e.car], cars = trafic.cars, L = ce.len;
   for (const rev of [0, 1]) { const d = e.car * 2 + rev; if (!N.dOk[d]) continue; const xs = rev ? L - e.xs : e.xs;
     for (const j of N.occ[d]) { const q = cars[j], gap = xs - q.s; if (gap > -3.5 && gap < Math.max(10, q.v * q.v / 4 + 7)) return false; } }
-  for (const [n, s] of [[ce.a, e.xs], [ce.b, L - e.xs]]) if (s < N.nodes[n].r + 8 && N.nodes[n].occ > 0) return false;
+  for (const [n, s] of [[ce.a, e.xs], [ce.b, L - e.xs]]) if (s < N.nodes[n].r + 8 && N.nodes[N.jr[n]].occ > 0) return false;
   return true;
 }
 function viePlace(V, p, first) {                                               // a walker on a line round the camera, out of the foreground once the game runs

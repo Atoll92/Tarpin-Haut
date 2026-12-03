@@ -384,6 +384,12 @@ for li, L in enumerate(LINES):
         a, b = wnode(pc[0]), wnode(pc[-1])
         if a == b and len(pc) < 3: continue
         WE.append(dict(a=a, b=b, p=simp(pc, 0.15), kind=L['kind'], car=L['car'], s=L['s'], src=L['src']))
+# the pieces as they now stand (joins, nodes merged, simplified) checked again every 25 cm: a walk line that is not a crossing never touches the asphalt
+nb = len(WE)
+def _on_asphalt(e):
+    rs = resample(e['p'], 0.25); R_, _, bl_, _ = sample(np.array([q[0] for q in rs]), np.array([q[1] for q in rs])); return bool((R_ >= 100).any() or bl_.any())
+WE = [e for e in WE if e['kind'] == 1 or not _on_asphalt(e)]
+print('walk pieces dropped after the last check', nb - len(WE), flush=True)
 # components: keep those with 40 m of lines or more
 par = list(range(len(WN)))
 def fnd(i):
