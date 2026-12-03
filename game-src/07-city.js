@@ -59,7 +59,7 @@ async function loadCityData(which = 'marseille', activate = true) {
     if (loadUi.on) { loadSay('Construction des rues et des immeubles…'); await new Promise((ok) => setTimeout(ok, 50)); }
   }
   if (/^global/.test(which)) await traficLoad();                            // the streets of the cars and walkers: parked cars keep to the car streets (31-trafic.js)
-  const raw = new Uint8Array(await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  const raw = new Uint8Array(await cityGunzip(gz));                        // in a worker (20-districts.js): on the page's thread it held a frame 130-170 ms
   const hl = new DataView(raw.buffer).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + hl)));
   const part = {}; for (const [k, off, len] of head.index) part[k] = raw.slice(4 + hl + off, 4 + hl + off + len);
   const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
@@ -488,13 +488,34 @@ function cutRects(ax, az, bx, bz, y0, y1, cuts) {
 }
 /* One mesh for a whole city is never culled: every roof is drawn twice a frame (picture and shadow) wherever the drone looks.
    Cut by district, the camera and the sun's shadow box only pay for what they see. */
-function addTiled(G, geo, mat, cast, recv, T, hg, add = true) {
+/* A neighbour district is built a slice a frame (buildCityGen): the heavy helpers are generators too, run through with yield* there and
+   at once elsewhere (cityRun). They touch nothing but their own arrays and the group they are given between two yields. */
+function cityRun(g) { for (;;) { const r = g.next(); if (r.done) return r.value; } }
+const CITY_SLICE = 60000;                                                    // triangles, cells or items between two yields of a heavy loop (a few ms)
+/* geo.computeVertexNormals() of three.js, on the arrays: the same sums in the same order (the same normals, to the last bit), faster, in slices */
+function* cityNormalsGen(geo) {
+  const P = geo.attributes.position.array, nv = P.length / 3; let A = geo.attributes.normal;
+  if (!A || A.count !== nv) { A = new THREE.BufferAttribute(new Float32Array(nv * 3), 3); geo.setAttribute('normal', A); } else A.array.fill(0);
+  const N = A.array, I = geo.index ? geo.index.array : null, nt = Math.floor((I ? I.length : nv) / 3);
+  for (let t = 0; t < nt; t++) {
+    const a = (I ? I[t * 3] : t * 3) * 3, b = (I ? I[t * 3 + 1] : t * 3 + 1) * 3, c = (I ? I[t * 3 + 2] : t * 3 + 2) * 3;
+    const cx = P[c] - P[b], cy = P[c + 1] - P[b + 1], cz = P[c + 2] - P[b + 2], ax = P[a] - P[b], ay = P[a + 1] - P[b + 1], az = P[a + 2] - P[b + 2];
+    const nx = cy * az - cz * ay, ny = cz * ax - cx * az, nz = cx * ay - cy * ax;
+    N[a] += nx; N[a + 1] += ny; N[a + 2] += nz; N[b] += nx; N[b + 1] += ny; N[b + 2] += nz; N[c] += nx; N[c + 1] += ny; N[c + 2] += nz;
+    if (t % CITY_SLICE === CITY_SLICE - 1) yield;
+  }
+  yield;
+  for (let i = 0; i < nv * 3; i += 3) { const x = N[i], y = N[i + 1], z = N[i + 2], k = 1 / (Math.sqrt(x * x + y * y + z * z) || 1); N[i] = x * k; N[i + 1] = y * k; N[i + 2] = z * k; }
+  A.needsUpdate = true;
+}
+function addTiled(G, geo, mat, cast, recv, T, hg, add = true) { return cityRun(addTiledGen(G, geo, mat, cast, recv, T, hg, add)); }
+function* addTiledGen(G, geo, mat, cast, recv, T, hg, add = true) {
   const pos = geo.attributes.position.array, idx = geo.index ? geo.index.array : null, nTri = (idx ? idx.length : pos.length / 3) / 3, tid = new Uint16Array(nTri), cnt = new Uint32Array(T * T), w = 2 * hg / T;
   const vx = (t, j) => idx ? idx[t * 3 + j] : t * 3 + j;
-  for (let t = 0; t < nTri; t++) { const a = vx(t, 0) * 3, b = vx(t, 1) * 3, c = vx(t, 2) * 3, tx = clamp(Math.floor(((pos[a] + pos[b] + pos[c]) / 3 + hg) / w), 0, T - 1), tz = clamp(Math.floor(((pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3 + hg) / w), 0, T - 1); tid[t] = tz * T + tx; cnt[tid[t]]++; }
+  for (let t = 0; t < nTri; t++) { const a = vx(t, 0) * 3, b = vx(t, 1) * 3, c = vx(t, 2) * 3, tx = clamp(Math.floor(((pos[a] + pos[b] + pos[c]) / 3 + hg) / w), 0, T - 1), tz = clamp(Math.floor(((pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3 + hg) / w), 0, T - 1); tid[t] = tz * T + tx; cnt[tid[t]]++; if (t % CITY_SLICE === CITY_SLICE - 1) yield; }
   const start = new Uint32Array(T * T + 1); for (let i = 0; i < T * T; i++) start[i + 1] = start[i] + cnt[i]; const fill = start.slice(0, T * T), order = new Uint32Array(nTri); for (let t = 0; t < nTri; t++) order[fill[tid[t]]++] = t;
   const names = Object.keys(geo.attributes), nv = pos.length / 3, remap = new Int32Array(nv), stamp = new Uint16Array(nv), out = new Array(T * T).fill(null);
-  for (let i = 0; i < T * T; i++) { if (!cnt[i]) continue;
+  for (let i = 0; i < T * T; i++) { if (!cnt[i]) continue; if (cnt[i] > 2000) yield;
     const vl = [], ni = new Uint32Array(cnt[i] * 3); let k = 0;
     for (let q = start[i]; q < start[i + 1]; q++) for (let j = 0; j < 3; j++) { const v = vx(order[q], j); if (stamp[v] !== i + 1) { stamp[v] = i + 1; remap[v] = vl.length; vl.push(v); } ni[k++] = remap[v]; }
     const g = new THREE.BufferGeometry();

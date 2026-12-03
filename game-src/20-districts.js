@@ -131,17 +131,69 @@ function districtBuild(i) {
   if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } districtJobStep(Infinity); }
   districtJobStart(i); districtJobStep(Infinity);
 }
+/* A pack's gzip is undone in a worker: DecompressionStream on the page's own thread held one task 130-170 ms when a neighbour's pack came.
+   Without workers (or if the worker fails) it is done here, as before. */
+let _gzW = null, _gzN = 0; const _gzWait = new Map();
+function cityGunzipHere(gz) { return new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); }
+function cityGunzip(gz) {
+  if (_gzW === false || typeof Worker === 'undefined') return cityGunzipHere(gz);
+  if (!_gzW) {
+    try {
+      const src = "onmessage = async (e) => { const [id, b] = e.data; try { const r = await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); postMessage([id, r], [r]); } catch (err) { postMessage([id, null, String(err)]); } };";
+      const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })); _gzW = new Worker(url); URL.revokeObjectURL(url);
+      _gzW.onmessage = (e) => { const [id, r, err] = e.data, w = _gzWait.get(id); if (!w) return; _gzWait.delete(id); if (r) w.ok(r); else w.no(new Error(err)); };
+      _gzW.onerror = (e) => { e.preventDefault?.(); _gzW.terminate(); _gzW = false; for (const w of _gzWait.values()) cityGunzipHere(w.gz).then(w.ok, w.no); _gzWait.clear(); };
+    } catch { _gzW = false; return cityGunzipHere(gz); }
+  }
+  const id = ++_gzN, whole = gz.byteOffset === 0 && gz.byteLength === gz.buffer.byteLength, b = whole ? gz.buffer : gz.slice().buffer, keep = whole ? gz.slice() : gz;      // a copy stays here in case the worker fails
+  return new Promise((ok, no) => { _gzWait.set(id, { ok, no, gz: keep }); _gzW.postMessage([id, b], [b]); });
+}
+/* A large picture (2048 px and more) is sent to the card in bands of rows, a few a frame (texBands): sent whole, a 4096 × 4096 picture
+   held its frame 130-185 ms in texSubImage2D. The texture's storage is made first (every mipmap level), the rows are copied into it from
+   the ImageBitmap (copyTextureToTexture with a source rectangle), and the mipmaps are made after the last band. Pictures and pixels are
+   the same as a whole upload (checked by reading both back, levels 0 and 3). */
+const TEX_BAND = 128, TEX_BUDGET = 5;
+function texBandable(t) { const b = t && t.image; return !IS_SOFTWARE_GL && typeof ImageBitmap !== 'undefined' && b instanceof ImageBitmap && b.width * b.height >= 2048 * 2048 && !t.flipY && t.userData.own && !t.isDataTexture && !t.isCompressedTexture && !!renderer.copyTextureToTexture && !renderer.properties.get(t.source).__version; }
+function texBands(t) {
+  const bmp = t.image, W = bmp.width, H = bmp.height, src = new THREE.Texture(bmp), mip = t.generateMipmaps, box = new THREE.Box2(), at = new THREE.Vector2(); src.flipY = false;
+  t.image = { width: W, height: H }; t.source.dataReady = false; renderer.initTexture(t);         // storage only: no pixels sent
+  let y = 0;
+  const job = {
+    done: false,
+    step() { if (job.done) return true; const h = Math.min(TEX_BAND, H - y), last = y + h >= H; box.min.set(0, y); box.max.set(W, y + h); at.set(0, y); t.generateMipmaps = mip && last;
+      try { renderer.copyTextureToTexture(src, t, box, at); } finally { t.generateMipmaps = mip; }
+      y += h; if (last) job.end(); return job.done; },
+    end() { job.done = true; t.source.dataReady = true; try { bmp.close(); } catch { /* gone */ } },
+    finish() { while (!job.done) job.step(); },
+    abort() { if (!job.done) { job.done = true; try { bmp.close(); } catch { /* gone */ } } },      // the district was let go meanwhile
+  };
+  return job;
+}
 /* A neighbour just built is not put in the scene at once: its shaders are compiled in the background (compileAsync), then its textures are
-   sent to the card one a frame (initTexture), and only then is its group added. Each of those took 0.1 to 0.5 s in the frame that first
-   saw it. A swap to a neighbour not yet shown shows it at once (the old way); a jump (districtGoto) waits for it. */
+   sent to the card (initTexture, or in bands for the large ones: TEX_BUDGET ms a frame), and only then is its group added. Each of those took
+   0.1 to 0.5 s in the frame that first saw it. A swap to a neighbour not yet shown shows it at once, the rest of its pictures sent then
+   (the old way); a jump (districtGoto) waits for it. The pack's road and paint masks live in uniforms the traversal does not see: added by hand. */
 function districtStage(d) {
   const st = d.state; if (!st) return; const g = st.group; st.shown = false;
-  st.show = () => { if (d.state !== st || st.shown) return; st.shown = true; scene.add(g); };
+  const tex = new Set(), list = [], jobs = [];
+  st.show = () => { if (d.state !== st || st.shown) return; st.shown = true; for (const j of jobs) j.finish(); scene.add(g); };
   if (IS_SOFTWARE_GL) { st.show(); st.ready = Promise.resolve(); return; }
-  const tex = new Set(); g.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k in m) { const v = m[k]; if (v && v.isTexture && v.image) tex.add(v); } });
-  const list = [...tex];
+  g.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k in m) { const v = m[k]; if (v && v.isTexture && v.image) tex.add(v); } });
+  const D = st.data; for (const t of [D && D.road, D && D.paint]) if (t && t.image) tex.add(t);
+  list.push(...tex);
   st.ready = (renderer.compileAsync ? renderer.compileAsync(g, camera, scene) : Promise.resolve()).catch(() => { /* compiled on first sight then */ }).then(() => new Promise((res) => {
-    const step = () => { if (d.state !== st || st.shown) return res(); const t = list.shift(); if (!t) { st.show(); return res(); } try { renderer.initTexture(t); } catch { /* sent on first sight */ } requestAnimationFrame(step); };
+    let cur = null;
+    const step = () => {
+      if (d.state !== st || st.shown) { if (!st.shown) for (const j of jobs) j.abort(); return res(); }
+      const t0 = performance.now();
+      do {
+        if (cur) { if (cur.step()) cur = null; continue; }
+        const t = list.shift(); if (!t) { st.show(); return res(); }
+        if (texBandable(t)) { try { cur = texBands(t); jobs.push(cur); } catch { cur = null; } }
+        else { try { renderer.initTexture(t); } catch { /* sent on first sight */ } break; }      // a small picture: one a frame, as before
+      } while (performance.now() - t0 < TEX_BUDGET);
+      requestAnimationFrame(step);
+    };
     requestAnimationFrame(step);
   }));
 }
