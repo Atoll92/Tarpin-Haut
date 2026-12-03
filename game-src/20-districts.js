@@ -112,6 +112,7 @@ function districtJobStart(i) {
 function districtJobCancel() {
   const J = dist.job; if (!J) return; dist.job = null;
   try { J.gen.return(); } catch { /* already over */ }
+  if (J.st.group) natureDrop(J.st.group);
   if (J.st.group) cityGroupFree(J.st.group, [...Object.values(city.mat || {}), J.st.skyMat]);
 }
 function districtJobStep(budget) {
