@@ -1185,7 +1185,7 @@ function initAudio() {
     const tf = ctx.createBiquadFilter(); tf.type = 'lowpass'; tf.frequency.value = 220; const tg = ctx.createGain(); tg.gain.value = 0.05; loop().connect(tf); tf.connect(tg); tg.connect(master);
     const hum = ctx.createOscillator(); hum.frequency.value = 100; const hg = ctx.createGain(); hg.gain.value = 0.004; hum.connect(hg); hg.connect(master); hum.start();
     Object.assign(audio, { ctx, master, comp, wet, noiseBuf: nb });
-    audio.son = sonBuild(ctx, master, wet, nb);                       // motors, air and rivals (53-son.js)
+    audio.son = sonBuild(ctx, master, wet, nb, LITE);                       // motors, air and rivals (53-son.js)
   } catch { /* no audio available */ }
 }
 /* Opening the audio device takes some 250 ms of the main thread: never in the task that starts a flight. The context is made at idle after
@@ -13621,16 +13621,16 @@ const SON = {
 const son = { vol: (() => { const v = parseFloat(store.get('tarpin-volume-moteur')); return v >= 0 && v <= 1 ? v : 0.5; })(),
   st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, load: 1, w: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
 
-function sonBuild(ctx, dest, wet, noise) {
+function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, LITE): one low-pass, no compressor of its own
   const g = (v = 0) => { const n = ctx.createGain(); n.gain.value = v; return n; };
   const bq = (type, f, q) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q !== undefined) b.Q.value = q; return b; };
   const wave = (h) => ctx.createPeriodicWave(new Float32Array(h.length), Float32Array.from(h), { disableNormalization: false });
   const src = (off) => { const s = ctx.createBufferSource(); s.buffer = noise; s.loop = true; s.start(0, off); return s; };
   const W = { motor: wave(SON.MOTOR), trott: wave(SON.TROTT) };
   // motors -> two low-passes (24 dB/oct) -> level -> compressor -> out, and a send to the room
-  const lp1 = bq('lowpass', 900, 0.55), lp2 = bq('lowpass', 900, 0.55), lvl = g(0), comp = ctx.createDynamicsCompressor(), send = g(0.12);
-  comp.threshold.value = -30; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = 0.006; comp.release.value = 0.25;
-  lp1.connect(lp2); lp2.connect(lvl); lvl.connect(comp); comp.connect(dest); comp.connect(send); if (wet) send.connect(wet);
+  const lp1 = bq('lowpass', 900, lite ? 0.5 : 0.55), lp2 = lite ? null : bq('lowpass', 900, 0.55), lvl = g(0), comp = lite ? g(1) : ctx.createDynamicsCompressor(), send = g(0.12);
+  if (!lite) { comp.threshold.value = -30; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = 0.006; comp.release.value = 0.25; }
+  if (lp2) { lp1.connect(lp2); lp2.connect(lvl); } else lp1.connect(lvl); lvl.connect(comp); comp.connect(dest); comp.connect(send); if (wet) send.connect(wet);
   const osc = [], mg = [];
   for (let i = 0; i < 4; i++) { const o = ctx.createOscillator(); o.setPeriodicWave(W.motor); o.frequency.value = 120; const m = g(0.25); o.connect(m); m.connect(lp1); o.start(); osc.push(o); mg.push(m); }
   // the props' wash: soft noise round the blade note
@@ -13640,10 +13640,10 @@ function sonBuild(ctx, dest, wet, noise) {
   const whBp = bq('bandpass', 900, 5), whLp = bq('lowpass', 1900, 0.5), whistle = g(0); n1.connect(whBp); whBp.connect(whLp); whLp.connect(whistle); whistle.connect(dest);
   const rumLp = bq('lowpass', 140, 0.7), gust = g(1), rumble = g(0); src(1.4).connect(rumLp); rumLp.connect(gust); gust.connect(rumble); rumble.connect(dest);
   for (const [f, a] of [[0.53, 0.28], [1.7, 0.16]]) { const l = ctx.createOscillator(); l.frequency.value = f; const lg = g(a); l.connect(lg); lg.connect(gust.gain); l.start(); }
-  // the rivals: a voice each, filtered by distance and panned
-  const riv = [0, 1, 2].map(() => { const o = ctx.createOscillator(); o.setPeriodicWave(W.motor); o.frequency.value = 150; const lp = bq('lowpass', 800, 0.6), lv = g(0);
+  // the rivals: a voice each, filtered by distance and panned; built the first time a rival is heard (never for a flight without rivals)
+  const mkRiv = () => [0, 1, 2].map(() => { const o = ctx.createOscillator(); o.setPeriodicWave(W.motor); o.frequency.value = 150; const lp = bq('lowpass', 800, 0.6), lv = g(0);
     const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null; o.connect(lp); lp.connect(lv); if (pan) { lv.connect(pan); pan.connect(comp); } else lv.connect(comp); o.start(); return { o, lp, lv, pan }; });
-  return { W, osc, mg, lp1, lp2, lvl, send, wash, washBp, rush, rushBp, whistle, whBp, rumble, rumLp, riv, wave: 'motor', t0: -1, pSlow: 0, pPrev: 0, dyn: 0, last: new Float32Array(64).fill(NaN) };
+  return { W, osc, mg, lp1, lp2, lvl, send, wash, washBp, rush, rushBp, whistle, whBp, rumble, rumLp, riv: null, mkRiv, wave: 'motor', t0: -1, pSlow: 0, pPrev: 0, dyn: 0, last: new Float32Array(64).fill(NaN) };
 }
 /* an AudioParam moved only when its value changed by more than a hair (each call is an automation event for the audio thread) */
 function sonSet(G, k, param, v, t, tau) { const L = G.last[k]; if (L === L && Math.abs(v - L) <= 0.004 * Math.abs(L) + 1e-5) return; G.last[k] = v; param.setTargetAtTime(v, t, tau); }
@@ -13662,7 +13662,7 @@ function sonApply(G, S, t) {
     sonSet(G, 4 + i, G.mg[i].gain, hi ? SON.TROTT_MIX[i] : 0.25 * (0.75 + 0.25 * Math.min(1.4, m / Math.max(0.05, p))), t, 0.05);
   }
   const fc = (hi ? 700 + 1100 * p : 520 + 1600 * p) * (fpv ? 1 : 0.68) * Math.min(1, 0.5 + 0.5 * rate);
-  sonSet(G, 8, G.lp1.frequency, fc, t, 0.05); sonSet(G, 9, G.lp2.frequency, fc * 1.15, t, 0.05);
+  sonSet(G, 8, G.lp1.frequency, fc, t, 0.05); if (G.lp2) sonSet(G, 9, G.lp2.frequency, fc * 1.15, t, 0.05);
   sonSet(G, 10, G.lvl.gain, level, t, 0.06);
   sonSet(G, 11, G.send.gain, fpv ? 0.12 : 0.5, t, 0.2);
   sonSet(G, 12, G.wash.gain, on && !hi ? vol * S.loud * p * p * 0.05 : 0, t, 0.06); sonSet(G, 13, G.washBp.frequency, (260 + 900 * p) * rate, t, 0.05);
@@ -13673,6 +13673,7 @@ function sonApply(G, S, t) {
   sonSet(G, 16, G.rumble.gain, airK * 0.22 * Math.pow(s, 1.5) * (1 + 0.9 * gx), t, 0.12); sonSet(G, 17, G.rumLp.frequency, 90 + 120 * Math.min(1, s), t, 0.2);
   sonSet(G, 18, G.whistle.gain, airK * 0.11 * x * x, t, 0.1); sonSet(G, 19, G.whBp.frequency, 620 + 760 * x, t, 0.1);
   // the rivals
+  if (!G.riv) { if (!on || !(S.riv[0].on || S.riv[1].on || S.riv[2].on)) return; G.riv = G.mkRiv(); }
   for (let i = 0; i < 3; i++) {
     const R = S.riv[i], V = G.riv[i], k = 20 + i * 4, live = on && R.on;
     const f = (78 + 185 * R.p) * rate * SON.SPREAD[i + 1] * R.dop;
