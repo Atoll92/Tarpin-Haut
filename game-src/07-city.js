@@ -208,28 +208,31 @@ function seaLand(Hd, id, R, box) {
    band of one flat dark blue fills the rest, over hills and over stripes of made-up heights: it stood on the horizon as a dark slab.
    The far relief leaves those cells out, and the disc of the sea shows there, as sea or as land (seaLand). */
 const FAR_SEA_TOP = 8, FAR_SEA_DOWN = -3, FAR_SEA_COL = [23, 42, 56];
-function farSea(D, C) {
+function farSea(D, C) { return cityRun(farSeaGen(D, C)); }
+function* farSeaGen(D, C) {                                                  // in slices: whole-grid passes and floods yield every 64 k cells (built a few ms a frame)
   const m = C.n, sea = new Uint8Array(m * m), el = (i) => C.zmin + D.ctx[i] / 10, todo = []; let px = null;
   try { const c = newCanvas(m, m), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(D.ctxOrtho.image, 0, 0, m, m); px = g.getImageData(0, 0, m, m).data; } catch { /* a light build lets the picture go once the card has it: then only the cells without data count, and the colour is the usual one */ }
   const blue = (i) => { if (!px) return false; const r = px[i * 4], gr = px[i * 4 + 1], b = px[i * 4 + 2]; return b > r + 10 && gr > r && r + gr + b < 300; };
-  for (let i = 0; i < m * m; i++) { const e = el(i); if (e <= -0.5 || (e <= 0.25 && blue(i))) { sea[i] = 1; todo.push(i); } }
-  while (todo.length) { const i = todo.pop(), c = i % m; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) if (j >= 0 && j < m * m && !sea[j] && el(j) <= FAR_SEA_TOP && blue(j)) { sea[j] = 1; todo.push(j); } }
+  yield;
+  for (let i = 0; i < m * m; i++) { if ((i & 0xffff) === 0xffff) yield; const e = el(i); if (e <= -0.5 || (e <= 0.25 && blue(i))) { sea[i] = 1; todo.push(i); } }
+  for (let q = 0; todo.length; q++) { if ((q & 0xffff) === 0xffff) yield; const i = todo.pop(), c = i % m; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) if (j >= 0 && j < m * m && !sea[j] && el(j) <= FAR_SEA_TOP && blue(j)) { sea[j] = 1; todo.push(j); } }
   const col = [0, 0, 0], box = [0, 0, m, m]; let n = 0;
   if (px) { const flat = (i0, step) => { for (let k = 1; k < m; k++) for (let ch = 0; ch < 3; ch++) if (Math.abs(px[(i0 + k * step) * 4 + ch] - px[i0 * 4 + ch]) > 4) return false; return true; };       // a whole row or column of one colour, at an edge
     while (box[1] < m / 2 && flat(box[1] * m, 1)) box[1]++; while (box[3] > m / 2 && flat((box[3] - 1) * m, 1)) box[3]--; while (box[0] < m / 2 && flat(box[0], m)) box[0]++; while (box[2] > m / 2 && flat(box[2] - 1, m)) box[2]--;
     for (let k = 0; k < 4; k++) if (box[k] !== [0, 0, m, m][k]) box[k] += k < 2 ? 1 : -1;                  // and one more: the photograph's last line is smeared into the flat colour
-    for (let r = box[1]; r < box[3]; r++) for (let c = box[0]; c < box[2]; c++) { const i = r * m + c; if (sea[i] && blue(i)) { col[0] += px[i * 4]; col[1] += px[i * 4 + 1]; col[2] += px[i * 4 + 2]; n++; } }
+    yield;
+    for (let r = box[1]; r < box[3]; r++) for (let c = box[0]; c < box[2]; c++) { const i = r * m + c; if (c === box[0] && (r & 63) === 63) yield; if (sea[i] && blue(i)) { col[0] += px[i * 4]; col[1] += px[i * 4 + 1]; col[2] += px[i * 4 + 2]; n++; } }
     // what is left standing in the water with nothing but water in its photograph is no land: a ship that was there for the surface
     // model and gone for the photograph, or heights made up along the edge of the data (60 to 140 m of them north of the Catalans)
-    const seen = new Uint8Array(m * m);
-    for (let i0 = 0; i0 < m * m; i0++) { if (sea[i0] || seen[i0]) continue; const part = [i0]; let wet = true; seen[i0] = 1;
-      for (let k = 0; k < part.length; k++) { const i = part[k], c = i % m; if (wet && !blue(i)) wet = false; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) if (j >= 0 && j < m * m && !sea[j] && !seen[j]) { seen[j] = 1; part.push(j); } }
+    const seen = new Uint8Array(m * m); let work = 0;
+    for (let i0 = 0; i0 < m * m; i0++) { if ((i0 & 0xffff) === 0xffff) yield; if (sea[i0] || seen[i0]) continue; const part = [i0]; let wet = true; seen[i0] = 1;
+      for (let k = 0; k < part.length; k++) { if ((++work & 0xffff) === 0) yield; const i = part[k], c = i % m; if (wet && !blue(i)) wet = false; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) if (j >= 0 && j < m * m && !sea[j] && !seen[j]) { seen[j] = 1; part.push(j); } }
       if (wet) for (const i of part) sea[i] = 1; }
     // and a patch that is water in the photograph, higher than FAR_SEA_TOP, and mostly surrounded by sea: the ground model drawn
     // over a moored ferry or cruise ship, a hump of 10 to 28 m in the basins of the port (it stood in the harbour as a blue swell)
     const own = new Int32Array(m * m).fill(-1);
-    for (let i0 = 0; i0 < m * m; i0++) { if (sea[i0] || own[i0] >= 0 || !blue(i0)) continue; const part = [i0]; own[i0] = i0; let rim = 0, wetRim = 0;
-      for (let k = 0; k < part.length; k++) { const i = part[k], c = i % m; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) { if (j < 0 || j >= m * m || own[j] === i0) continue;
+    for (let i0 = 0; i0 < m * m; i0++) { if ((i0 & 0xffff) === 0xffff) yield; if (sea[i0] || own[i0] >= 0 || !blue(i0)) continue; const part = [i0]; own[i0] = i0; let rim = 0, wetRim = 0;
+      for (let k = 0; k < part.length; k++) { if ((++work & 0xffff) === 0) yield; const i = part[k], c = i % m; for (const j of [c > 0 ? i - 1 : -1, c < m - 1 ? i + 1 : -1, i - m, i + m]) { if (j < 0 || j >= m * m || own[j] === i0) continue;
         if (!sea[j] && blue(j)) { own[j] = i0; part.push(j); } else { rim++; if (sea[j]) wetRim++; } } }
       if (wetRim * 2 >= rim && rim) for (const i of part) sea[i] = 1; } }
   return { sea, col: n > 200 ? col.map((v) => v / n) : FAR_SEA_COL, box };
@@ -580,12 +583,12 @@ function* buildCityGen(D, opt = {}) {
     const dist = new Uint8Array(n * n).fill(255); let front = [];
     for (let r = 0; r < n; r++) { if ((r & 255) === 255) yield; for (let c = 0; c < n; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; if (r === 0 || c === 0 || r === n - 1 || c === n - 1 || ids[i - 1] !== id || ids[i + 1] !== id || ids[i - n] !== id || ids[i + n] !== id) { dist[i] = 1; front.push(i); } } }
     yield;
-    for (let d = 2; d <= 6 && front.length; d++) { const next = []; for (const i of front) for (const j of [i - 1, i + 1, i - n, i + n]) if (j >= 0 && j < n * n && ids[j] === ids[i] && dist[j] === 255) { dist[j] = d; next.push(j); } front = next; }
+    for (let d = 2, w = 0; d <= 6 && front.length; d++) { const next = []; for (const i of front) { if ((++w & 0x3ffff) === 0) yield; for (const j of [i - 1, i + 1, i - n, i + n]) if (j >= 0 && j < n * n && ids[j] === ids[i] && dist[j] === 255) { dist[j] = d; next.push(j); } } front = next; }
     yield;
     for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (ids[i] && dist[i] <= 6) { const e = Bs[ids[i] - 1].eave; roof[i] = clamp(roof[i], e - dist[i] * 0.5 * CM / S, e + (dist[i] - 0.5) * 0.45 * CM / S); } }
     const med = roof.slice(), w9 = new Float32Array(9);                                             // chimneys and aerials come out as needles at 50 cm: a median takes them off
     yield;
-    for (let r = 1; r < n - 1; r++) { for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let k = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const j = i + dr * n + dc; w9[k++] = ids[j] === id ? med[j] : med[i]; } w9.sort(); roof[i] = w9[4]; } if ((r & 63) === 63) yield; }
+    for (let r = 1; r < n - 1; r++) { for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let k = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const j = i + dr * n + dc; w9[k++] = ids[j] === id ? med[j] : med[i]; } w9.sort(); roof[i] = w9[4]; } if ((r & 15) === 15) yield; }
   }
   yield;
   { const tmp = roof.slice();                                                                     // light smoothing inside a roof: LiDAR noise would shade as bumps
@@ -601,10 +604,10 @@ function* buildCityGen(D, opt = {}) {
     for (let r = n - 2; r > 0; r--) { if ((r & 255) === 0) yield; for (let c = n - 2; c > 0; c--) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i + 1] + 1, dd[i + n] + 1, dd[i + n + 1] + 1.414, dd[i + n - 1] + 1.414); } }
     yield;
     const rise = Bs.map(() => []), pitch = Bs.map(() => []);
-    for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; { const id = ids[i]; if (!id || dd[i] >= BIG) continue; const b = Bs[id - 1], v = (z0 + D.dsm[i] / 100) / S - b.eave; rise[id - 1].push(v); if (dd[i] >= 2 && v > 0.25 / S) pitch[id - 1].push(v / ((dd[i] - 0.5) * cg)); } }
+    for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; { const id = ids[i]; if (!id || dd[i] >= BIG) continue; const b = Bs[id - 1], v = (z0 + D.dsm[i] / 100) / S - b.eave; rise[id - 1].push(v); if (dd[i] >= 2 && v > 0.25 / S) pitch[id - 1].push(v / ((dd[i] - 0.5) * cg)); } }
     yield;
     const pct = (a, q) => { if (!a.length) return 0; a.sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(a.length * q))]; };
-    for (let bi = 0; bi < Bs.length; bi++) { if ((bi & 255) === 255) yield; const b = Bs[bi]; const big = b.usage === 2, h = clamp(pct(rise[bi], big ? 0.8 : 0.7), 0, (big ? 9 : 3.6) / S), t = pitch[bi].length > 6 ? clamp(pct(pitch[bi], 0.5), 0.18, big ? 0.9 : 0.42) : 0.33; /* canal tiles do not hold on more than a gentle slope: what the LiDAR shows above that is a set-back storey, not a roof */ b.ridge = h < 0.7 / S ? 0 : h; b.pitch = t; b.flat = h < 0.7 / S ? clamp(pct(rise[bi], 0.5), 0, 1 / S) : 0; }
+    for (let bi = 0, w = 0; bi < Bs.length; bi++) { w += 64 + rise[bi].length + pitch[bi].length; if (w > 120000) { w = 0; yield; } const b = Bs[bi]; const big = b.usage === 2, h = clamp(pct(rise[bi], big ? 0.8 : 0.7), 0, (big ? 9 : 3.6) / S), t = pitch[bi].length > 6 ? clamp(pct(pitch[bi], 0.5), 0.18, big ? 0.9 : 0.42) : 0.33; /* canal tiles do not hold on more than a gentle slope: what the LiDAR shows above that is a set-back storey, not a roof */ b.ridge = h < 0.7 / S ? 0 : h; b.pitch = t; b.flat = h < 0.7 / S ? clamp(pct(rise[bi], 0.5), 0, 1 / S) : 0; }
     yield;
     for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; { const id = ids[i]; if (!id) continue; const b = Bs[id - 1]; roof[i] = b.eave + (b.ridge ? Math.min(Math.max(0, dd[i] - 0.6) * cg * b.pitch, b.ridge) : b.flat); } }
   }
@@ -912,7 +915,7 @@ function* buildCityGen(D, opt = {}) {
   // ---- the city beyond: 2 km of surface model at 8 m, in the haze
   farTower(D, G, S);
   yield;
-  const wet = farSea(D, Hd.ctx);
+  const wet = yield* farSeaGen(D, Hd.ctx);
   yield;
   { const C = Hd.ctx, m = C.n, cc = C.cs / S, hh = C.half / S, zc = C.zmin - Hd.alt0, pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx = [];
     for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) { const i = r * m + c, x = -hh + (c + 0.5) * cc, z = -hh + (r + 0.5) * cc; pos[i * 3] = x; pos[i * 3 + 1] = (wet.sea[i] ? Math.min(zc + D.ctx[i] / 10, FAR_SEA_DOWN - Hd.alt0) : zc + D.ctx[i] / 10) / S; pos[i * 3 + 2] = z; uv[i * 2] = (x + hh) / (2 * hh); uv[i * 2 + 1] = (z + hh) / (2 * hh); }
