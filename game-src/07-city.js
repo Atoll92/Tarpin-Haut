@@ -7,6 +7,7 @@ const city = { data: null, built: false, key: '', off: new V3(), group: new THRE
 city.group.visible = false; scene.add(city.group);
 const CITY_PALETTE = [0xe9dcc3, 0xdfc79d, 0xe5cbb8, 0xdcd6c8, 0xecdcab, 0xe7e3da, 0xdbb093, 0xd9c9b0, 0xe8d3bd, 0xcfd3d0];
 
+const PACK_PARTS = new Set(['global-cal1']);                             // district packs over 12 MiB, cut in parts (tools/split-pack.py)
 async function loadCityData(which = 'marseille', activate = true) {
   city.packs = city.packs || {};
   const had = city.packs[which];                                           // a pack whose pictures went to the card and left main memory (spent) is fetched again, unless it is the city on show
@@ -29,7 +30,7 @@ async function loadCityData(which = 'marseille', activate = true) {
       }
     };
     let loadedSplit = false;
-    if (which === 'global' || which === 'bb') {
+    if (which === 'global' || which === 'bb' || PACK_PARTS.has(which)) {
       const mr = await fetch(`${dir}/city.pack.parts.json`, { cache: 'no-cache' });           // always asked again: it names the version of the parts
       if (mr.ok) {
         const manifest = await mr.json();
@@ -65,8 +66,8 @@ async function loadCityData(which = 'marseille', activate = true) {
   const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
   const fit = (max) => (big ? { resizeWidth: max, resizeHeight: max, resizeQuality: 'medium' } : {});
   const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), max ? fit(max) : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
-  head.id = which;
-  const DD = city.packs[which] = {
+  head.id = which; const natD = await natureFetch(which);                  // a calanque's vegetation and trails (52-nature.js), beside its pack
+  const DD = city.packs[which] = { nature: natD,
     head, dsm: new Uint16Array(part.dsm.buffer), dtm: new Uint16Array(part.dtm.buffer), ids: new Uint16Array(part.ids.buffer), coords: new Int16Array(part.coords.buffer), flags: part.flags,
     trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: await image(big && part.ortho_m ? part.ortho_m : part.ortho, big ? (LITE_SMALL ? 2048 : 4096) : 0), ctxOrtho: await image(part.ctxortho),
     photo: part.photo ? new Float32Array(part.photo.buffer) : null, photoTex: [], road: null, paint: null, boats: part.boats ? new Float32Array(part.boats.buffer) : null, addr: part.addr ? new Int16Array(part.addr.buffer) : null,
@@ -233,20 +234,20 @@ function farSea(D, C) {
       if (wetRim * 2 >= rim && rim) for (const i of part) sea[i] = 1; } }
   return { sea, col: n > 200 ? col.map((v) => v / n) : FAR_SEA_COL, box };
 }
-function groundLayers(mat, mask, span, paint, seaY = -1e9) {
+function groundLayers(mat, mask, span, paint, seaY = -1e9, pave = 1) {
   groundTextures();
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight; sh.uniforms.uWind = amb.uni.uWind; sh.uniforms.uSeaY = { value: seaY };
+    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uPave = { value: pave }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight; sh.uniforms.uWind = amb.uni.uWind; sh.uniforms.uSeaY = { value: seaY };
     const U = city.sky && city.sky.material.uniforms; sh.uniforms.uHorizon = U ? U.uHorizon : { value: new THREE.Color(0.7, 0.8, 0.9) }; sh.uniforms.uZenith = U ? U.uZenith : { value: new THREE.Color(0.3, 0.5, 0.8) };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGW = (modelMatrix * vec4(position, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uSpan, uWet, uTime, uNight, uWind, uSeaY; uniform vec3 uHorizon, uZenith; varying vec3 vGW; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0, gSea = 0.0;\n' + SEA_WAVES)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uPave; uniform float uSpan, uWet, uTime, uNight, uWind, uSeaY; uniform vec3 uHorizon, uZenith; varying vec3 vGW; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0, gSea = 0.0;\n' + SEA_WAVES)
       .replace('#include <map_fragment>', `#include <map_fragment>
       { vec3 photo = sqrt(max(diffuseColor.rgb, 0.0)); vec3 lay = texture2D(uRoad, vMapUv).rgb; vec2 m = vMapUv * uSpan; float water = 0.0; ${paint ? 'water = lay.g; lay.g = texture2D(uPaint, vMapUv).r;' : ''}
         float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), shade = clamp(0.74 + lum * 1.2, 0.74, 1.15);
         vec3 big = texture2D(uAsphalt, m / 23.0 + 0.37).rgb;
         vec3 asp = texture2D(uAsphalt, m / 3.3).rgb * (0.95 + 1.5 * big.g) * shade;
         vec3 pav = texture2D(uPaving, m / 2.4).rgb * (0.66 + 0.6 * big.r) * shade;
-        diffuseColor.rgb = mix(diffuseColor.rgb, pav, lay.b);
+        diffuseColor.rgb = mix(diffuseColor.rgb, pav, lay.b * uPave);
         diffuseColor.rgb = mix(diffuseColor.rgb, asp, lay.r);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.82, 0.78) * min(shade, 1.0), lay.g * (0.6 + 1.6 * big.b));
         gWater = water * (1.0 - smoothstep(0.34, 0.55, lum));                                    // the harbour: dark, glossy water; boats and pontoons (bright in the photo) stay
@@ -459,7 +460,7 @@ function cityGroupFree(g, keepMats) {
   for (const m of mats) { for (const k in m) { const v = m[k]; if (v && v.isTexture && !usedT.has(v) && (v.userData.own || v.isCanvasTexture || (v.image && v.image.getContext))) v.dispose(); } m.dispose(); }
 }
 function disposeCity() {
-  cityGroupFree(city.group, [city.sky?.material, ...Object.values(city.mat || {})]);
+  natureDrop(city.group); cityGroupFree(city.group, [city.sky?.material, ...Object.values(city.mat || {})]);
   const old = city.packs && city.packs[city.key.split(':')[0]]; if (old && old !== city.data) cityPackFree(old);      // the level left: its pack goes (fetched again on the way back)
   city.group.clear(); city.built = false; city.kiosque = null; city.col = null; city.key = '';
 }
@@ -580,13 +581,16 @@ function* buildCityGen(D, opt = {}) {
     // a district of a larger level keeps its ground inside its rectangles of real data (its neighbours cover the rest): rows next to an edge are moved onto it
     const trim = Hd.district ? [Hd.box, ...(Hd.boxes || [])].filter(Boolean) : null, step = cg * gs, snap = (v, es) => { for (const e of es) if (Math.abs(v - e) <= step * 0.5001) return e; return v; };
     const ex = trim ? trim.flatMap((b) => [b[0], b[2]]) : [], ez = trim ? trim.flatMap((b) => [b[1], b[3]]) : [], inData = (x, z) => !trim || trim.some((b) => x > b[0] && x < b[2] && z > b[1] && z < b[3]);
-    for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) { const x = c === 0 ? -hg : c === m - 1 ? hg : snap(-hg + (c + 0.5) * cg * gs, ex), z = r === 0 ? -hg : r === m - 1 ? hg : snap(-hg + (r + 0.5) * cg * gs, ez), i = r * m + c; pos[i * 3] = x;      // the last rows reach the edge of the frame: a neighbouring district starts there
-      pos[i * 3 + 1] = AR ? archMeshY(AR, x, z, groundAt(x, z)) : groundAt(x, z); pos[i * 3 + 2] = z; uv[i * 2] = uvOf(x); uv[i * 2 + 1] = uvOf(z); }
+    for (let r = 0; r < m; r++) { for (let c = 0; c < m; c++) { const x = c === 0 ? -hg : c === m - 1 ? hg : snap(-hg + (c + 0.5) * cg * gs, ex), z = r === 0 ? -hg : r === m - 1 ? hg : snap(-hg + (r + 0.5) * cg * gs, ez), i = r * m + c; pos[i * 3] = x;      // the last rows reach the edge of the frame: a neighbouring district starts there
+      pos[i * 3 + 1] = AR ? archMeshY(AR, x, z, groundAt(x, z)) : groundAt(x, z); pos[i * 3 + 2] = z; uv[i * 2] = uvOf(x); uv[i * 2 + 1] = uvOf(z); } if ((r & 255) === 255) yield; }      // a slice every 256 rows (cal1's ground is 1068 rows: 0.4 s in one slice)
     for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const a = r * m + c; if (trim && !inData((pos[a * 3] + pos[(a + 1) * 3]) / 2, (pos[a * 3 + 2] + pos[(a + m) * 3 + 2]) / 2)) continue; idx[k++] = a; idx[k++] = a + m; idx[k++] = a + 1; idx[k++] = a + 1; idx[k++] = a + m; idx[k++] = a + m + 1; }
+    yield;
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(new THREE.BufferAttribute(trim ? idx.slice(0, k) : idx, 1)); geo.computeVertexNormals();
+    yield;
     const tar = surfaceMaterial('beton', 0x8f8f8f, 2 * hg * S, 2 * hg * S);                // fine grain under the photo, which is only 5 cm per texel at this scale
     const mat = new THREE.MeshStandardMaterial({ map: D.ortho, normalMap: tar.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.93, metalness: 0 });
-    if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint, (2.5 - Hd.alt0) / S);
+    if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint, (2.5 - Hd.alt0) / S, natureOn(Hd) ? 0 : 1);      // the calanques: the paths are not paved (52-nature.js draws them)
+    if (NATURE.rock.has(Hd.id)) mat.color.setRGB(...NATURE.ground);                 // bare limestone in the June sun turned white as snow on the slopes facing it (52-nature.js)
     if (AR) archDeck(AR, G, mat, uvOf, D);
     const cs4 = gs === 4 ? 2 : 4, ci = []; for (let r = 0; r + cs4 < m; r += cs4) for (let c = 0; c + cs4 < m; c += cs4) { const a = r * m + c; ci.push(a, a + cs4 * m, a + cs4, a + cs4, a + cs4 * m, a + cs4 * m + cs4); }
     const far = new THREE.BufferGeometry(); for (const nm of ['position', 'uv', 'normal']) far.setAttribute(nm, geo.attributes[nm]); far.setIndex(trim ? geo.index : new THREE.BufferAttribute(new Uint32Array(ci), 1));
@@ -864,6 +868,7 @@ function* buildCityGen(D, opt = {}) {
     if (LMk.ndg) cs.push([LMk.ndg.x / S, (LMk.ndg.top - 8) / S, LMk.ndg.z / S, 90 / S, 9]);
     if (!cs.length) cs.push([Hd.spawn[0], 45 / S, Hd.spawn[1], 120 / S, 8]);
     amb.gulls = null; buildGulls(G, cs, S); }
+  yield* natureBuildGen(D, Hd, G, groundAt, S, hg);                         // the calanques: garrigue, pines, trails (52-nature.js)
   mute = false; buildLandmarks(D, G, groundAt, segs, spheres, S); buildMonuments(D, G, groundAt, segs, spheres, S); colinExtras(D, G, S, Bs, segs); buildStreetIndex(D, Hd);
   yield;
 
@@ -872,9 +877,11 @@ function* buildCityGen(D, opt = {}) {
   const wet = farSea(D, Hd.ctx);
   { const C = Hd.ctx, m = C.n, cc = C.cs / S, hh = C.half / S, zc = C.zmin - Hd.alt0, pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx = [];
     for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) { const i = r * m + c, x = -hh + (c + 0.5) * cc, z = -hh + (r + 0.5) * cc; pos[i * 3] = x; pos[i * 3 + 1] = (wet.sea[i] ? Math.min(zc + D.ctx[i] / 10, FAR_SEA_DOWN - Hd.alt0) : zc + D.ctx[i] / 10) / S; pos[i * 3 + 2] = z; uv[i * 2] = (x + hh) / (2 * hh); uv[i * 2 + 1] = (z + hh) / (2 * hh); }
+    { const B = wet.box || [0, 0, m, m], low = (FAR_SEA_DOWN - Hd.alt0 - 40) / S;      // the rim of the far relief goes down under the sea: its last row seen side-on from the coast showed as land afloat over the sky
+      for (let r = Math.max(0, B[1]); r < Math.min(m, B[3]); r++) for (let c = Math.max(0, B[0]); c < Math.min(m, B[2]); c++) if (r === Math.max(0, B[1]) || c === Math.max(0, B[0]) || r === Math.min(m, B[3]) - 1 || c === Math.min(m, B[2]) - 1) pos[(r * m + c) * 3 + 1] = low; }
     for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) { const a = r * m + c, x0 = pos[a * 3], z0b = pos[a * 3 + 2]; if (Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0b), Math.abs(z0b + cc)) <= hg || c < wet.box[0] || r < wet.box[1] || c + 1 >= wet.box[2] || r + 1 >= wet.box[3]) continue; idx.push(a, a + m, a + 1, a + 1, a + m, a + m + 1); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
-    const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); far.position.y = -0.12; G.add(far);
+    const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); if (NATURE.rock.has(Hd.id)) far.material.color.setRGB(...NATURE.ground); far.position.y = -0.12; G.add(far);
     city.far = { mesh: far, m, cc, hg, box: wet.box }; ilesAttach(D, far, S); }          // the Frioul and If beyond it (42-iles.js)
 
   yield;
@@ -891,18 +898,20 @@ function* buildCityGen(D, opt = {}) {
     ? { t: 2, cx: s[1], cz: s[2], y0: s[3], y1: s[4], hx: s[5], hz: s[6], ca: s[7], sa: s[8], ax: Math.abs(s[7]) * s[5] + Math.abs(s[8]) * s[6], az: Math.abs(s[8]) * s[5] + Math.abs(s[7]) * s[6] }
     : { t: 0, ax: s[0], az: s[1], bx: s[2], bz: s[3], y0: s[4], y1: s[5], r: s[6] || 0 });
   for (const s of spheres) if (s[3] > 0) items.push({ t: 1, x: s[0], y: s[1], z: s[2], r: s[3] });
+  const cliff = natureCliffs(Hd, gnd, n, cg, hg, CELL, items);                 // the calanques: steep ground as triangles of the collision grid (52-nature.js); null elsewhere
   // the items of each 4 m cell, as one list of indices and where each cell starts in it (two passes: count, then fill)
   const bOff = new Uint32Array(gw * gw + 1), span = (it, fn) => {
     let x0, x1, z0b, z1;
     if (it.t === 1) { const pad = 0.25 + it.r; x0 = it.x - pad; x1 = it.x + pad; z0b = it.z - pad; z1 = it.z + pad; }
     else if (it.t === 2) { x0 = it.cx - it.ax - 0.25; x1 = it.cx + it.ax + 0.25; z0b = it.cz - it.az - 0.25; z1 = it.cz + it.az + 0.25; }
+    else if (it.t === 3) { x0 = it.x0 + 0.01; x1 = it.x1 - 0.01; z0b = it.z0 + 0.01; z1 = it.z1 - 0.01; }
     else { const pad = 0.25 + (it.r || 0); x0 = Math.min(it.ax, it.bx) - pad; x1 = Math.max(it.ax, it.bx) + pad; z0b = Math.min(it.az, it.bz) - pad; z1 = Math.max(it.az, it.bz) + pad; }
     for (let k = clamp(Math.floor((z0b + hg) / CELL), 0, gw - 1); k <= clamp(Math.floor((z1 + hg) / CELL), 0, gw - 1); k++) for (let j = clamp(Math.floor((x0 + hg) / CELL), 0, gw - 1); j <= clamp(Math.floor((x1 + hg) / CELL), 0, gw - 1); j++) fn(k * gw + j);
   };
   items.forEach((it) => span(it, (c) => { bOff[c + 1]++; })); for (let c = 0; c < gw * gw; c++) bOff[c + 1] += bOff[c];
   const bIdx = new Uint32Array(bOff[gw * gw]), bFill = bOff.slice(0, gw * gw); items.forEach((it, i) => span(it, (c) => { bIdx[bFill[c]++] = i; }));
   let gmin = 1e9; for (let i = 0; i < n * n; i++) if (gnd[i] < gmin) gmin = gnd[i];
-  city.col = { n, cg, hg, gnd, roof, ids, groundAt, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, arche: AR };
+  city.col = { n, cg, hg, gnd, roof, ids, groundAt: cliff ? natureGround(gnd, n, cg, hg, cliff) : groundAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, arche: AR };
   city.built = true; city.key = opt.key || Hd.id + ':S' + S; landmarkCollision(D, city.col, S);
   // the working lists of this function would live as long as the ground function kept in city.col (same scope): several hundred megabytes of plain arrays. Emptied here.
   for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0;
@@ -926,6 +935,7 @@ function cityCollide(p, r, onHit) {
   const j0 = clamp(Math.floor((p.x - r + C.hg) / C.CELL), 0, C.gw - 1), j1 = clamp(Math.floor((p.x + r + C.hg) / C.CELL), 0, C.gw - 1), k0 = clamp(Math.floor((p.z - r + C.hg) / C.CELL), 0, C.gw - 1), k1 = clamp(Math.floor((p.z + r + C.hg) / C.CELL), 0, C.gw - 1);
   for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let q = C.bOff[k * C.gw + j], qe = C.bOff[k * C.gw + j + 1]; q < qe; q++) { const ii = C.bIdx[q];
     if (C.stamp[ii] === mark) continue; C.stamp[ii] = mark; const it = C.items[ii];
+    if (it.t === 3) { natureCollide(C, it, p, r, onHit); continue; }
     if (it.t === 1) {
       const dx = p.x - it.x, dy = p.y - it.y, dz = p.z - it.z, rr = r + it.r, d2 = dx * dx + dy * dy + dz * dz;
       if (d2 >= rr * rr || d2 < 1e-12) continue;

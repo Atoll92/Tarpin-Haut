@@ -1,5 +1,5 @@
 # Stage 1: sun estimate, shadow removal, canopy, trees, building table. Writes intermediate npz + debug images.
-import sys, json, numpy as np, cv2
+import sys, os, json, numpy as np, cv2
 from PIL import Image, ImageDraw
 from scipy import ndimage as ndi
 d, out = sys.argv[1], sys.argv[2]
@@ -135,7 +135,7 @@ ld, ll = float(np.median(dark.mean(-1))), float(np.median(lit.mean(-1))); del om
 full = np.array(PH); del PH
 SH8 = up8(sh, OW, cv2.INTER_LINEAR); G8 = up8(gmask, OW, cv2.INTER_NEAREST); CM8 = up8(ndi.binary_dilation(veg & (h > 1.2) & (ids == 0), iterations=2), OW, cv2.INTER_LINEAR); V8 = up8((h < 0.6) & (ids == 0) & ~veg, OW, cv2.INTER_NEAREST)
 gimg = np.zeros_like(full); fixed8 = np.zeros_like(full); TS = 1536; PADT = 400; rng = np.random.default_rng(3)
-for ty in range(0, OW, TS):
+for ty in (range(0, OW, TS) if os.environ.get('KEEPPHOTO') != '1' else []):      # KEEPPHOTO=1 (the calanques, 3 December 2026): the photograph as it is; lifting the hills' shadows and painting out the pinewoods bleached the massif white
     for tx in range(0, OW, TS):
         r0, r1, c0, c1 = max(ty - PADT, 0), min(ty + TS + PADT, OW), max(tx - PADT, 0), min(tx + TS + PADT, OW); W = (slice(r0, r1), slice(c0, c1))
         ortho = full[W].astype(np.float32) / 255; shf = cv2.GaussianBlur(SH8[W].astype(np.float32) / 255, (0, 0), 1.2); g16 = G8[W] > 127
@@ -157,6 +157,7 @@ for ty in range(0, OW, TS):
         res = (np.clip(fixed * (1 - cmf) + fill * cmf, 0, 1) * 255).astype(np.uint8); a0, b0 = ty - r0, tx - c0; a1, b1 = min(TS, OW - ty), min(TS, OW - tx)
         gimg[ty:ty + a1, tx:tx + b1] = res[a0:a0 + a1, b0:b0 + b1]; fixed8[ty:ty + a1, tx:tx + b1] = (fixed[a0:a0 + a1, b0:b0 + b1] * 255).astype(np.uint8)
     print('photo row', ty, flush=True)
+if os.environ.get('KEEPPHOTO') == '1': gimg = full; fixed8 = full
 Image.fromarray(gimg).save(out + '/ground_fixed.png', compress_level=1)
 Image.fromarray(fixed8).resize((1280, 1280), Image.LANCZOS).save(out + '/deshadow_view.jpg', quality=88)
 Image.fromarray(gimg).resize((1280, 1280), Image.LANCZOS).save(out + '/ground_view.jpg', quality=88)

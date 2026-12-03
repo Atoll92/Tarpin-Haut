@@ -26,6 +26,7 @@ function livInPlay(x, z) {
 }
 /* the spot on the roadway in front of a door: on the nearest street, on the door's side of it */
 function livStreet(x, z) {
+  if (natureCoreLocal(x, z)) return null;                                  // no kitchen and no customer in the core of the Parc national (52-nature.js)
   const S = city.col.S, G = liv.segs; let best = 60 / S, px = 0, pz = 0, w = 5;
   for (let i = 0; i < G.length; i += 5) {
     const ax = G[i], az = G[i + 1], ex = G[i + 2] - ax, ez = G[i + 3] - az, L2 = ex * ex + ez * ez || 1e-9, t = clamp(((x - ax) * ex + (z - az) * ez) / L2, 0, 1), qx = ax + ex * t, qz = az + ez * t, d = Math.hypot(x - qx, z - qz);
