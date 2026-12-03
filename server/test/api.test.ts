@@ -72,6 +72,17 @@ function dailyBody(pilotId: string, f: ReturnType<typeof fly>, over: Record<stri
 
 after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
+describe('migrations', () => {
+  test('migration 3 adds the flight mode to runs, older runs keep NULL', () => {
+    const db = openDb(':memory:', 2);
+    db.prepare("INSERT INTO runs (pilot_name, board, mode, score, status, created_at) VALUES ('Vieux', 'course:x', 'race', 0, 'ok', '2026-12-01')").run();
+    migrate(db);
+    assert.equal(db.pragma('user_version', { simple: true }), 3);
+    assert.equal((db.prepare('SELECT flight FROM runs').get() as { flight: string | null }).flight, null);
+    db.close();
+  });
+});
+
 describe('game data', () => {
   test('courses and quarters are read from game-src', () => {
     assert.equal(CORNICHE.gates.length, 26);
@@ -203,6 +214,19 @@ describe('daily challenge: submissions and cheating', () => {
     assert.equal(d.json.ghostPilot, 'Minot du Panier');
   });
 
+  test('the daily board shows each run’s mode and filters by it', async () => {
+    const f = fly(CORNICHE, 9.2);
+    const r = await call(s, 'POST', '/api/daily/submit', dailyBody('p-manuel', f, { flight: 'manual' }));
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const all = await call(s, 'GET', '/api/daily');
+    assert.equal(all.json.leaderboard.find((x: { pilotId: string }) => x.pilotId === 'p-manuel').flight, 'manual');
+    const only = await call(s, 'GET', '/api/daily?flight=manual');
+    assert.deepEqual(only.json.leaderboard.map((x: { pilotId: string }) => x.pilotId), ['p-manuel']);
+    const none = await call(s, 'GET', '/api/daily?flight=acro');
+    assert.equal(none.json.leaderboard.length, 0);
+    assert.ok(none.json.ghost, 'the ghost stays the day’s #1 whatever the filter');
+  });
+
   test('a crash put back at the last gate is not taken for a teleport', async () => {
     const r = await call(s, 'POST', '/api/daily/submit', dailyBody('p-crash', fly(CORNICHE, 7, { jumpAt: 9 })));
     assert.equal(r.json.status, 'ok', JSON.stringify(r.json.reasons));
@@ -295,6 +319,28 @@ describe('official course records', () => {
     assert.equal(r.json.rank, 1);
     const l = await call(s, 'GET', '/api/runs?course=' + GT.id);
     assert.equal(l.json.runs[0].timeSec, f.timeSec);
+  });
+
+  test('a run carries the way it was flown: badge on the board, filter by mode, unknown modes dropped', async () => {
+    const f = fly(GT, 8.5);
+    const r = await call(s, 'POST', '/api/runs', { pilotId: 'p-acro', deviceKey: 'key-acro-0123456789', courseId: GT.id, craft: 'quad', flight: 'acro', timeSec: f.timeSec, maxKmh: 150,
+      proof: { v: 1, course: GT.id, gates: f.gates, frames: f.frames } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const g = fly(GT, 8);
+    const r2 = await call(s, 'POST', '/api/runs', { pilotId: 'p-odd', deviceKey: 'key-odd-0123456789', courseId: GT.id, craft: 'quad', flight: 'turbo-cheat', timeSec: g.timeSec, maxKmh: 150,
+      proof: { v: 1, course: GT.id, gates: g.gates, frames: g.frames } });
+    assert.equal(r2.status, 200, JSON.stringify(r2.json));
+    const all = await call(s, 'GET', '/api/runs?course=' + GT.id);
+    const acro = all.json.runs.find((x: { pilotId: string }) => x.pilotId === 'p-acro'), odd = all.json.runs.find((x: { pilotId: string }) => x.pilotId === 'p-odd');
+    assert.equal(acro.flight, 'acro');
+    assert.equal(odd.flight, undefined);
+    const only = await call(s, 'GET', '/api/runs?course=' + GT.id + '&flight=acro');
+    assert.deepEqual(only.json.runs.map((x: { pilotId: string }) => x.pilotId), ['p-acro']);
+    assert.equal(only.json.flight, 'acro');
+    const bad = await call(s, 'GET', '/api/runs?course=' + GT.id + '&flight=nimporte');
+    assert.equal(bad.json.runs.length, all.json.runs.length);
+    const row = s.db.prepare("SELECT flight FROM runs WHERE player_id = 'p-odd'").get() as { flight: string | null };
+    assert.equal(row.flight, null);
   });
 
   test('a sample of another course is refused', async () => {

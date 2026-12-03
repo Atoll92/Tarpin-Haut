@@ -29,7 +29,7 @@ export interface PlayerRow {
 export interface RunRow {
   id: number; player_id: string | null; pilot_name: string; board: string; course_id: string | null; mode: string; craft: string; score: number;
   time_sec: number | null; time_left: number | null; gates_passed: number | null; won: number | null; best_combo: number; max_kmh: number;
-  status: Status; reasons: string | null; proof: number; created_at: string;
+  status: Status; reasons: string | null; proof: number; created_at: string; flight: string | null;
 }
 
 const S_KMH = (S: number) => Math.round(PHYS.V_SOFT * S * 3.6);          // the top speed a tally may claim (288 km/h)
@@ -44,8 +44,13 @@ function playerOut(p: PlayerRow) {
 function dailyRunOut(r: RunRow) {
   return { pilotId: r.player_id || undefined, pilotName: r.pilot_name, score: r.score, bestCombo: r.best_combo, maxKmh: r.max_kmh,
     timeSec: r.time_sec ?? undefined, timeLeft: r.time_left ?? undefined, gatesPassed: r.gates_passed ?? undefined,
-    won: r.won === null ? undefined : !!r.won, createdAt: r.created_at };
+    won: r.won === null ? undefined : !!r.won, flight: r.flight ?? undefined, createdAt: r.created_at };
 }
+/** the way a run was flown, as the game sends it (chrono.flight); the scooter is always 'trott' */
+export const FLIGHTS = ['assist', 'mouse', 'manual', 'acro', 'trott'] as const;
+export const cleanFlight = (v: unknown, craft = 'quad'): string | null => (craft === 'car' ? 'trott' : typeof v === 'string' && v !== 'trott' && (FLIGHTS as readonly string[]).includes(v) ? v : null);
+/** a board's filter (?flight=acro): one of FLIGHTS, else none */
+const flightFilter = (v: unknown) => (typeof v === 'string' && (FLIGHTS as readonly string[]).includes(v) ? v : '');
 
 export interface PilotFor { p: PlayerRow | null; ok: boolean; keyless?: boolean; moved?: boolean }
 
@@ -57,9 +62,9 @@ export interface Ctx {
   ipOf: (req: Request) => string;
   dirty: () => void;
   renameTx: (id: string, name: string) => number;
-  courseTop: (board: string, n: number) => ReturnType<typeof courseRunOut>[];
+  courseTop: (board: string, n: number, flight?: string) => ReturnType<typeof courseRunOut>[];
 }
-export const courseRunOut = (r: RunRow) => ({ pilotId: r.player_id, pilotName: r.pilot_name, timeSec: r.time_sec, maxKmh: r.max_kmh, createdAt: r.created_at });
+export const courseRunOut = (r: RunRow) => ({ pilotId: r.player_id, pilotName: r.pilot_name, timeSec: r.time_sec, maxKmh: r.max_kmh, flight: r.flight ?? undefined, createdAt: r.created_at });
 
 export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), now = Date.now }: AppDeps) {
   const app = express();
@@ -178,9 +183,9 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
   /* ---------------------------------------------------------------- course records (official courses and community circuits) */
   const courseTopQ = db.prepare(`SELECT * FROM (
       SELECT r.*, ROW_NUMBER() OVER (PARTITION BY r.player_id ORDER BY r.time_sec ASC) AS rn
-      FROM runs r JOIN players p ON p.id = r.player_id WHERE r.board = ? AND r.status = 'ok' AND p.banned = 0)
+      FROM runs r JOIN players p ON p.id = r.player_id WHERE r.board = ? AND r.status = 'ok' AND p.banned = 0 AND (? = '' OR r.flight = ?))
     WHERE rn = 1 ORDER BY time_sec ASC LIMIT ?`);
-  const courseTop = (board: string, n: number) => (courseTopQ.all(board, n) as RunRow[]).map(courseRunOut);
+  const courseTop = (board: string, n: number, flight = '') => (courseTopQ.all(board, flight, flight, n) as RunRow[]).map(courseRunOut);
 
   const ctx: Ctx = { db, game, cfg, limits, now, iso, limited, pilotFor, courseTop, ipOf, dirty, renameTx };
   const circuits = makeCircuits(ctx);
@@ -264,26 +269,26 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
   /* ---------------------------------------------------------------- the daily challenge */
   const boardTop = db.prepare(`SELECT * FROM (
       SELECT r.*, ROW_NUMBER() OVER (PARTITION BY coalesce(r.player_id, 'anon-' || r.id) ORDER BY r.score DESC, coalesce(r.time_sec, 1e9) ASC) AS rn
-      FROM runs r LEFT JOIN players p ON p.id = r.player_id WHERE r.board = ? AND r.status = 'ok' AND coalesce(p.banned, 0) = 0)
+      FROM runs r LEFT JOIN players p ON p.id = r.player_id WHERE r.board = ? AND r.status = 'ok' AND coalesce(p.banned, 0) = 0 AND (? = '' OR r.flight = ?))
     WHERE rn = 1 ORDER BY score DESC, coalesce(time_sec, 1e9) ASC, best_combo DESC LIMIT ?`);
   const ghostOf = db.prepare('SELECT pilot_name, frames FROM ghosts WHERE board = ?');
 
-  function dailyState(day: string) {
+  function dailyState(day: string, flight = '') {
     const board = 'daily:' + day;
     const g = ghostOf.get(board) as { pilot_name: string; frames: string } | undefined;
-    return { board, leaderboard: (boardTop.all(board, 10) as RunRow[]).map(dailyRunOut), ghost: g ? (JSON.parse(g.frames) as number[][]) : null, ghostPilot: g ? g.pilot_name : '' };
+    return { board, flight: flight || undefined, leaderboard: (boardTop.all(board, flight, flight, 10) as RunRow[]).map(dailyRunOut), ghost: g ? (JSON.parse(g.frames) as number[][]) : null, ghostPilot: g ? g.pilot_name : '' };
   }
 
-  api.get('/daily', (_req, res) => {
+  api.get('/daily', (req, res) => {
     const day = parisDayKey(new Date(now()));
     const challenge = dailyChallengeFor(db, day);
-    const st = dailyState(day);
+    const st = dailyState(day, flightFilter(req.query.flight));          // ?flight=acro: that way of flying only (the ghost stays the day's #1)
     bump(db, 'home');
-    res.json({ challenge, leaderboard: st.leaderboard, ghost: st.ghost, ghostPilot: st.ghostPilot });
+    res.json({ challenge, leaderboard: st.leaderboard, ghost: st.ghost, ghostPilot: st.ghostPilot, ...(st.flight ? { flight: st.flight } : {}) });
   });
 
-  const insRun = db.prepare(`INSERT INTO runs (player_id, pilot_name, board, course_id, mode, craft, score, time_sec, time_left, gates_passed, won, best_combo, max_kmh, status, reasons, proof, created_at)
-    VALUES (@player_id, @pilot_name, @board, @course_id, @mode, @craft, @score, @time_sec, @time_left, @gates_passed, @won, @best_combo, @max_kmh, @status, @reasons, @proof, @created_at)`);
+  const insRun = db.prepare(`INSERT INTO runs (player_id, pilot_name, board, course_id, mode, craft, flight, score, time_sec, time_left, gates_passed, won, best_combo, max_kmh, status, reasons, proof, created_at)
+    VALUES (@player_id, @pilot_name, @board, @course_id, @mode, @craft, @flight, @score, @time_sec, @time_left, @gates_passed, @won, @best_combo, @max_kmh, @status, @reasons, @proof, @created_at)`);
 
   api.post('/daily/submit', (req, res) => {
     const body = req.body as Record<string, unknown>;
@@ -331,12 +336,12 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
     }
     if (status !== 'rejected' && !(score > 0)) return void res.status(400).json({ error: 'Score invalide' });
 
-    const prevTop = (boardTop.all('daily:' + day, 1) as RunRow[])[0]?.score ?? 0;
+    const prevTop = (boardTop.all('daily:' + day, '', '', 1) as RunRow[])[0]?.score ?? 0;
     let isNewRecord = false;
     const info = db.transaction(() => {
       if (p && status === 'ok' && runName !== p.name) renameTx(p.id, runName);
       const r = insRun.run({ player_id: p ? p.id : null, pilot_name: runName, board: 'daily:' + day, course_id: course ? course.id : null,
-        mode: course ? 'race' : 'style', craft: 'quad', score, time_sec: timeSec, time_left: timeLeft, gates_passed: gatesPassed, won: won === null ? null : won ? 1 : 0,
+        mode: course ? 'race' : 'style', craft: 'quad', flight: cleanFlight(body.flight), score, time_sec: timeSec, time_left: timeLeft, gates_passed: gatesPassed, won: won === null ? null : won ? 1 : 0,
         best_combo: bestCombo, max_kmh: maxKmh, status, reasons: reasons.length ? JSON.stringify(reasons) : null, proof: proofOk ? 1 : 0, created_at: iso() });
       if (status === 'ok' && score > prevTop && ghost && ghost.length >= 10) {
         db.prepare('INSERT OR REPLACE INTO ghosts (board, run_id, pilot_name, frames, created_at) VALUES (?, ?, ?, ?, ?)')
@@ -369,7 +374,8 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
     const f = courseFor(String(req.query.course || ''));
     if (!f || f.gone) return void res.status(404).json({ error: 'Parcours inconnu', courses: [...game.courses.keys()] });
     const c = f.c;
-    res.json({ course: { id: c.id, title: c.title, gates: c.gates.length, km: c.km }, runs: courseTop('course:' + c.id, 20) });
+    const flight = flightFilter(req.query.flight);                       // ?flight=acro: that way of flying only
+    res.json({ course: { id: c.id, title: c.title, gates: c.gates.length, km: c.km }, runs: courseTop('course:' + c.id, 20, flight), ...(flight ? { flight } : {}) });
   });
 
   api.post('/runs', (req, res) => {
@@ -389,7 +395,7 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
     const proof = (body.proof && typeof body.proof === 'object' && !Array.isArray(body.proof) ? body.proof : null) as Proof | null;
     const v = checkRace(c, game.courses, { timeSec, gatesPassed: c.gates.length, won: true }, proof, { proofMissing: cfg.proofMissing });
     const maxKmh = Math.min(int(body.maxKmh, 0, 400, 0), v.maxSpeed > 0 ? maxKmhCap(v.maxSpeed, game.S) : S_KMH(game.S));
-    const r = insRun.run({ player_id: p.id, pilot_name: p.name, board: 'course:' + c.id, course_id: c.id, mode: 'race', craft, score: 0,
+    const r = insRun.run({ player_id: p.id, pilot_name: p.name, board: 'course:' + c.id, course_id: c.id, mode: 'race', craft, flight: cleanFlight(body.flight, craft), score: 0,
       time_sec: Number.isFinite(timeSec) ? +timeSec.toFixed(2) : null, time_left: null, gates_passed: c.gates.length, won: 1, best_combo: 1, max_kmh: maxKmh,
       status: v.status, reasons: v.reasons.length ? JSON.stringify(v.reasons) : null, proof: v.proofOk ? 1 : 0, created_at: iso() });
     bump(db, 'run-' + v.status);
@@ -418,7 +424,7 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
     res.json({
       player,
       identites: db.prepare('SELECT id, kind, created_at, last_seen FROM pilot_identities WHERE pilot_id = ? ORDER BY id').all(p.id),
-      runs: db.prepare(`SELECT pilot_name, board, course_id, mode, craft, score, time_sec, time_left, gates_passed, won, best_combo, max_kmh, status, reasons, proof, created_at
+      runs: db.prepare(`SELECT pilot_name, board, course_id, mode, craft, flight, score, time_sec, time_left, gates_passed, won, best_combo, max_kmh, status, reasons, proof, created_at
         FROM runs WHERE player_id = ? ORDER BY id`).all(p.id),
       ghosts: db.prepare('SELECT g.board, g.pilot_name, g.frames, g.created_at FROM ghosts g JOIN runs r ON r.id = g.run_id WHERE r.player_id = ?').all(p.id),
       quartiers: db.prepare('SELECT quartier, km, eur, sard FROM quartier_tallies WHERE player_id = ?').all(p.id),

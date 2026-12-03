@@ -87,6 +87,7 @@ export interface DailyRun {
   timeLeft?: number;
   gatesPassed?: number;
   won?: boolean;
+  flight?: string;                                                         // assist | mouse | manual | acro | trott (game-src/50-chrono.js)
   createdAt: string;
 }
 
@@ -110,6 +111,7 @@ export interface DailyFinishPayload {
   bestCombo: number;
   maxKmh: number;
   ghost: number[][];
+  flight?: string;
 }
 
 export interface StreetEntry {

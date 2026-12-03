@@ -29,6 +29,7 @@ import type {
   TarpinState,
 } from './types/tarpin';
 import { fetchJsonSafe, sendSync, submitDaily } from './serveur';
+import { CourseBoard, FlightBadge, FlightFilter, type Flight } from './Pilotage';
 import ServeurOverlay from './ServeurOverlay';
 import PiloteDonnees from './PiloteDonnees';
 
@@ -287,6 +288,8 @@ export default function App() {
   const [submitResult, setSubmitResult] = useState<{ isNewRecord: boolean; done: boolean; message?: string; refused?: boolean } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isStaticMode, setIsStaticMode] = useState(false);
+  const [dailyFlight, setDailyFlight] = useState<'' | Flight>('');           // the daily board's filter by way of flying (src/Pilotage.tsx)
+  const dailyFlightRef = useRef<'' | Flight>('');
 
   const ruasFetching = useRef(false);
 
@@ -301,8 +304,8 @@ export default function App() {
     setPlayers(rankLocalPlayers(readLocalPlayers()));
   }, []);
 
-  const refreshDaily = useCallback(async () => {
-    const json = await fetchJsonSafe<DailyResponse>('./api/daily');
+  const refreshDaily = useCallback(async (flight: '' | Flight = dailyFlightRef.current) => {
+    const json = await fetchJsonSafe<DailyResponse>(flight ? `./api/daily?flight=${flight}` : './api/daily');
     if (json && json.challenge) {
       setIsStaticMode(false);
       setDailyData(json);
@@ -313,7 +316,7 @@ export default function App() {
     const bucket = readLocalDailyBucket(challenge.date);
     setDailyData({
       challenge,
-      leaderboard: bucket.runs.slice(0, 10),
+      leaderboard: bucket.runs.filter((r) => !flight || r.flight === flight).slice(0, 10),
       ghost: bucket.ghost,
       ghostPilot: bucket.ghostPilot,
     });
@@ -621,6 +624,7 @@ export default function App() {
         timeLeft: dailyFinish.timeLeft,
         gatesPassed: dailyFinish.gatesPassed,
         won: dailyFinish.won,
+        flight: dailyFinish.flight,
         createdAt: new Date().toISOString(),
       });
       bucket.runs.sort((a, b) => b.score - a.score || (a.timeSec ?? 9999) - (b.timeSec ?? 9999) || b.bestCombo - a.bestCombo);
@@ -1305,12 +1309,20 @@ export default function App() {
               </div>
 
               <div>
-                <div className="mb-2 font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">
-                  Les 10 meilleurs du jour
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">Les 10 meilleurs du jour</div>
+                  <FlightFilter
+                    value={dailyFlight}
+                    onChange={(f) => {
+                      setDailyFlight(f);
+                      dailyFlightRef.current = f;
+                      refreshDaily(f);
+                    }}
+                  />
                 </div>
                 {dailyData.leaderboard.length === 0 ? (
                   <div className="rounded border border-[#2b4558] bg-[#0c1822] p-4 text-center text-sm text-[#9fb2bf]">
-                    Personne n’a encore battu l’IA aujourd’hui. À vous d’ouvrir le tableau : votre vol deviendra le fantôme à battre.
+                    {dailyFlight ? 'Aucun pilote dans ce mode de pilotage aujourd’hui.' : 'Personne n’a encore battu l’IA aujourd’hui. À vous d’ouvrir le tableau : votre vol deviendra le fantôme à battre.'}
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -1326,6 +1338,7 @@ export default function App() {
                           <span className="font-body font-semibold text-[#f3efe4]">
                             {run.pilotName}
                           </span>
+                          <FlightBadge flight={run.flight} />
                           {run.won && (
                             <span className="rounded bg-[#123326] px-1.5 py-0.5 text-[10px] uppercase text-[#86dba8]">
                               IA battue
@@ -1635,6 +1648,8 @@ export default function App() {
                     ))}
                   </div>
                 </div>
+
+                <CourseBoard courseId={selectedCourse} pilotId={gameState?.pilotId} />
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
