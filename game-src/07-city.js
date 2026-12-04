@@ -19,7 +19,6 @@ async function loadCityData(which = 'marseille', activate = true) {
      decoded, and how much memory several at once take on a phone was not measured. */
   const par = !LITE, natP = par ? natureFetch(which) : null, voitP = par ? voituresLoad() : null;
   let gz; if (/^global/.test(which)) traficLoad();
-  if (typeof transPrefetch === 'function') transPrefetch();                // trams, buses, lamps: their files asked for with the pack (27-tram.js, 29-lampes.js, 30-bus.js)
   const el = which === 'marseille' ? document.getElementById('data-marseille') : null;
   if (el) {                                                                // a single-file build carries the home level inside the page
     const b64 = el.textContent.trim(), bin = atob(b64); gz = new Uint8Array(bin.length);
@@ -65,6 +64,7 @@ async function loadCityData(which = 'marseille', activate = true) {
     }
     if (loadUi.on) { loadSay('Construction des rues et des immeubles…'); await new Promise((ok) => setTimeout(ok, 50)); }
   }
+  if (typeof transPrefetch === 'function') transPrefetch(which);           // trams, lamps, buses, boats, islands (27-tram.js; Marseille global only, it looks at `which`): asked for once the pack is here, while it is unpacked and built. Not earlier: nineteen requests ahead of the pack's parts on a server without http2 (six connections) would hold them back
   if (/^global/.test(which)) await traficLoad();                            // the streets of the cars and walkers: parked cars keep to the car streets (31-trafic.js)
   const raw = new Uint8Array(await cityGunzip(gz));                        // in a worker (20-districts.js): on the page's thread it held a frame 130-170 ms
   const hl = new DataView(raw.buffer).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + hl)));
@@ -535,9 +535,12 @@ function cutRects(ax, az, bx, bz, y0, y1, cuts) {
    ground, walls and roofs, the instanced tiles of trees, lamp posts and parked cars, the far relief, the sky, the sea). three.js otherwise
    composes each object's matrix and multiplies it by its parent's on every frame (2 800 of the centre's objects). What other modules add
    (monuments, the kiosk, the vegetation's tiles…) is left as they made it: an object that updates itself still does under a still group.
-   Rule for whoever adds to a district's group later an object with matrixAutoUpdate off: call its updateMatrixWorld(true) once
-   (52-nature.js does); tools/tests/perf/ville.sh matrix checks every still object of the scene. */
-function cityStill(o) { o.updateMatrix(); o.matrixAutoUpdate = false; o.updateMatrixWorld(true); return o; }
+   A still object added later straight to a district's group is given its world matrices by the group (cityStillAdd); one added deeper,
+   under a still object of the group, must call its own updateMatrixWorld(true) once (52-nature.js does for its tiles);
+   tools/tests/perf/ville.sh matrix checks every still object of the scene. */
+function cityStill(o) { o.updateMatrix(); o.matrixAutoUpdate = false; o.updateMatrixWorld(true); if (o.isGroup) o.add = cityStillAdd; return o; }
+/* what is added to a still group gets its world matrices at once: a still object added later would otherwise keep the ones it had without a parent */
+function cityStillAdd(...os) { THREE.Object3D.prototype.add.apply(this, os); if (!this.matrixAutoUpdate) for (const o of os) if (o && o.isObject3D && o.parent === this) o.updateMatrixWorld(true); return this; }
 function cityRun(g) { for (;;) { const r = g.next(); if (r.done) return r.value; } }
 const CITY_SLICE = 15000;                                                    // triangles, cells or items between two yields of a heavy loop (a few ms)
 /* geo.computeVertexNormals() of three.js, on the arrays: the same sums in the same order (the same normals, to the last bit), faster, in slices */
@@ -1148,7 +1151,8 @@ function citySun(x, y, z) {                                         // the shado
    variant of every program on show, used for nothing else (some sixty programs: 1.3 s in one frame at the first probe, as much at the first
    change of sky). Now the environment stays a probe-shaped texture at intensity 0 (the last probe when it has the size of the next one,
    else a texture of zeros: cityEnvBlank) and the glow stays in the scene at intensity 0: the same programs as the frame's, the same
-   pixels as before (0 × the map, 0 × the light; tools/tests/k75.py reads the faces back both ways).
+   picture as before (0 × the map, 0 × the light; tools/tests/perf/ville.sh probe reads the six faces back both ways: 5 or 6 values
+   of 294 912 differ, by the last bit of a half float).
    `done`: a promise kept by the job, resolved when the new probe is the scene's environment (or the job gave way). */
 let cityEnvJob = null, cityEnvZero = null;
 function cityEnvSize() { return fx.quality === 'ultra' ? 512 : 128; }
@@ -1168,13 +1172,13 @@ function cityEnvFace(rt, cam, face, size, mips) {
   if (cam.coordinateSystem !== renderer.coordinateSystem) { cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); }
   const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible), envWas = scene.environment, envI = scene.environmentIntensity; hide.forEach((o) => { o.visible = false; });
   const gl = drone.glow, glP = gl && gl.parent, glAt = glP ? glP.children.indexOf(gl) : -1, glI = gl ? gl.intensity : 0, glV = gl ? gl.visible : false;      // the craft's glow: counted as in the frame, lighting nothing
-  if (glP) { scene.add(gl); gl.intensity = 0; gl.visible = true; }
+  if (glP && glV) { scene.add(gl); gl.intensity = 0; }                        // (a glow switched off, the ghost craft of a replay, is not counted in the frame either: left hidden with the craft)
   const cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled, gm = rt.texture.generateMipmaps;
   renderer.xr.enabled = false; rt.texture.generateMipmaps = mips ? gm : false; scene.environment = cityEnvFits(envWas, size) ? envWas : cityEnvBlank(size); scene.environmentIntensity = 0;
   try { renderer.setRenderTarget(rt, face, 0); renderer.render(scene, cam.children[face]); }
   finally {
     rt.texture.generateMipmaps = gm; renderer.setRenderTarget(cur, cf, cm); renderer.xr.enabled = xr; scene.environment = envWas; scene.environmentIntensity = envI; hide.forEach((o, i) => { o.visible = was[i]; });
-    if (glP) { glP.add(gl); const k = glP.children.indexOf(gl); if (k !== glAt && glAt >= 0) { glP.children.splice(k, 1); glP.children.splice(glAt, 0, gl); } gl.intensity = glI; gl.visible = glV; }
+    if (glP && glV) { glP.add(gl); const k = glP.children.indexOf(gl); if (k !== glAt && glAt >= 0) { glP.children.splice(k, 1); glP.children.splice(glAt, 0, gl); } gl.intensity = glI; }
   }
 }
 function captureCityEnv(at) {
@@ -1195,7 +1199,8 @@ function captureCityEnv(at) {
   requestAnimationFrame(step);
 }
 /* The probe under way, awaited (enterCity): resolved when it is the scene's environment, or when no face has been drawn for `stall` ms
-   (a hidden tab gets no frames: the level must open all the same; the probe then ends when the tab is seen again). */
+   (frames that stop without the page being hidden; a hidden tab is citySeen's business: the level must open all the same, the probe
+   then ends when frames come again). */
 function cityEnvWait(stall = 1500) {
   const J = cityEnvJob; if (!J) return Promise.resolve();
   return new Promise((ok) => { let over = false; const end = () => { if (!over) { over = true; clearInterval(iv); ok(); } };
@@ -1237,19 +1242,34 @@ async function enterCity(which = 'marseille', first = 0) {
   setGates(list);
   amb.envAt = null; amb.id = rollAmbiance(); amb.played = false; applyAmbiance();                                       // the hour and the weather: sun, sky, haze, reflections
   districtsEnter(which, d1 ? first : 0); departHome();
-  if (typeof transPrebuild === 'function') await transPrebuild();           // trams, buses and lamps built behind the loading screen (27-tram.js, 29-lampes.js, 30-bus.js), when those modules offer it
-  if (typeof viePrebuild === 'function') await viePrebuild();               // the same for the walkers and the boats (43-vie.js)
+  /* What follows only makes the menu's first frames lighter, and all of it waits for frames or timers, which a hidden tab does not get
+     (no frames at all, timers once a second, later once a minute): each wait ends the moment the page is hidden (citySeen), and none is
+     begun in a hidden page. What was not done is done as it always was, by each module's own update and at first sight. */
+  if (typeof transPrebuild === 'function') await citySeen(() => transPrebuild());      // trams, buses and lamps built behind the loading screen (27-tram.js, 29-lampes.js, 30-bus.js), when those modules offer it
+  if (typeof viePrebuild === 'function') await citySeen(() => viePrebuild());          // the same for the walkers and the boats (43-vie.js)
   /* Shaders before the menu. The probe asked for by applyAmbiance above is awaited (seven frames behind the loading screen), then whatever
      the frames drawn meanwhile did not compile is compiled in the background (compileAsync), with the environment the frames will have.
      It used to be one synchronous compile here, with the studio's environment still in place (another height: another key): every program
      was compiled for nothing, then again in the menu, at the probe's first face and when the probe arrived (1.5 to 2 s of long tasks).
      Behind the loading screen the environment is at once a texture of zeros of the probe's size, so the frames drawn while the probe is
      made compile the final programs too. Software renderer, or no compileAsync: as before. */
-  if (IS_SOFTWARE_GL) return;
+  if (IS_SOFTWARE_GL || document.hidden) return;
   if (!renderer.compileAsync) { try { fxCompile(scene, null, false); } catch { /* ignore */ } return; }
-  if (cityEnvJob && loadUi.on && !cityEnvFits(scene.environment, cityEnvJob.size)) scene.environment = cityEnvBlank(cityEnvJob.size);
-  await cityEnvWait();
-  try { await Promise.race([fxCompile(scene, null, true), new Promise((ok) => setTimeout(ok, 4000))]); } catch { /* compiled on first sight then */ }
+  const envWas = scene.environment; let blank = null;
+  if (cityEnvJob && loadUi.on && !cityEnvFits(envWas, cityEnvJob.size)) scene.environment = blank = cityEnvBlank(cityEnvJob.size);
+  await citySeen(() => cityEnvWait());
+  if (blank && scene.environment === blank) { scene.environment = envWas; cityEnvBlankFree(); }      // the probe did not come (no frames: a hidden tab): the menu opens as it always did, with the environment it had, until the probe is done
+  await citySeen(() => Promise.race([fxCompile(scene, null, true), new Promise((ok) => setTimeout(ok, 4000))]));      // (a failed compile: compiled on first sight then)
+}
+/* what `make` starts, awaited while the page is seen: resolved when it ends (or fails), or at once when the page is or becomes hidden */
+function citySeen(make) {
+  if (document.hidden) return Promise.resolve();
+  return new Promise((ok) => {
+    const end = () => { document.removeEventListener('visibilitychange', on); ok(); }, on = () => { if (document.hidden) end(); };
+    document.addEventListener('visibilitychange', on);
+    let p; try { p = Promise.resolve(make()); } catch (e) { p = Promise.reject(e); }
+    p.then(end, (e) => { console.error(e); end(); });
+  });
 }
 /* which tiles of trees, cars and lamp posts are drawn, from where the camera is: checked five times a second, for the city and for every neighbour on show */
 const tierClock = { t: 0 };
