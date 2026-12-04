@@ -36,11 +36,14 @@ function boatsBuild() {
   }
 }
 function boatsLeave() { const T = boats; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.list = []; }
+function boatsStart() { return transFetch(boats, BATEAU.url); }
+function boatsReady() {                                                      // the fleet, built once the data is there; false until then
+  const T = boats, key = transOn() ? world.cityId : '';
+  if (key !== T.key) { T.key = key; boatsLeave(); } if (!key) return false;
+  if (!T.data) { boatsStart(); return false; } if (!T.root) boatsBuild(); return true;
+}
 function updateBateaux(dt) {
-  const T = boats, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
-  if (key !== T.key) { T.key = key; boatsLeave(); } if (!key) return;
-  if (!T.data) { if (!T.loading && !T.failed) { T.loading = true; fetch(BATEAU.url).then((r) => { if (!r.ok) throw new Error(BATEAU.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); } return; }
-  if (!T.root) boatsBuild();
+  const T = boats; if (!boatsReady()) return;
   const S = city.col.S, u = 1 / S, sea = (0.4 - city.data.head.alt0) / S + city.off.y, moving = game.state === 'play' || game.state === 'menu', rpv = vrec.play, step = Math.min(dt, 0.1), night = amb.uni.uNight.value || 0, cam = camera.position, Bx = BATEAU.box; let bi = 0;
   T.t += step; T.mats.win.emissiveIntensity = night * 0.9;
   for (const b of T.list) { const P = b.P, F = b.F;

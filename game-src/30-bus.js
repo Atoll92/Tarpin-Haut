@@ -4,8 +4,8 @@
    of the route that lies on the map. A bus enters at one end, keeps to the right of the route's line, slows in the bends, stops twelve
    seconds at each stop and leaves at the other end; the next one follows a headway later. Standard 12 m buses in the orange livery of
    the network. They share the path machinery of the trams (27-tram.js). Marseille global only. */
-const BUS = { url: 'levels/global/bus.json', vmax: 10.5, acc: 1.0, brk: 1.3, dwell: 12, L: 12, W: 2.55, H: 3.05, side: 1.7 };
-const bus = { key: '', data: null, loading: false, failed: false, root: null, lines: [], mesh: null, mat: null, seen: [], t: 0, boxes: [], n: 0 };
+const BUS = { url: 'levels/global/bus.json', ms: 3, vmax: 10.5, acc: 1.0, brk: 1.3, dwell: 12, L: 12, W: 2.55, H: 3.05, side: 1.7 };
+const bus = { key: '', data: null, loading: false, failed: false, root: null, lines: [], mesh: null, mat: null, seen: [], t: 0, boxes: [], n: 0, job: null };
 function busMaterial() {
   const sheet = (lit) => { const c = newCanvas(1024, 512), x = c.getContext('2d'), W = 512, H = 512, O = '#f0641e';
     x.fillStyle = lit ? '#000' : O; x.fillRect(0, 0, 1024, 512);
@@ -44,13 +44,25 @@ function busBuild() {
     T.lines.push(P); }
   T.n = n; T.flat = T.lines.flatMap((P) => P.cars); T.mat = busMaterial(); T.mesh = new THREE.InstancedMesh(busGeo(u), T.mat, n); T.mesh.frustumCulled = false; T.mesh.castShadow = true; T.mesh.receiveShadow = true; for (let i = 0; i < n; i++) T.mesh.setMatrixAt(i, _tr0); root.add(T.mesh);
 }
-function busLeave() { const T = bus; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.lines = []; T.flat = null; T.mesh = null; T.seen = []; }
+function busLeave() { const T = bus; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.lines = []; T.flat = null; T.mesh = null; T.seen = []; T.job = null; }
+function busStart() { return transFetch(bus, BUS.url); }
+function busReady() {                                                        // the lines and the buses, built once the data is there; false until then
+  const T = bus, key = transOn() && !LITE ? world.cityId : '';
+  if (key !== T.key) { T.key = key; busLeave(); } if (!key) return false;
+  if (!T.data) { busStart(); return false; } if (!T.root) busBuild(); return true;
+}
+/* the heights of the routes in a district whose ground came or went: a few lines a frame (BUS.ms), each smoothed once its heights are set.
+   All 88 paths at once held a frame for 17 to 34 ms. A district is finished before the next one is looked at. */
+function busJobStart(i) { const T = bus, c = tramCol(i); T.seen[i] = c ? c[0] : null; T.job = { i, on: !!c, k: 0 }; }
+function busJobStep(ms) {
+  const T = bus, J = T.job, t0 = performance.now();
+  while (J.k < T.lines.length) { const P = T.lines[J.k++]; if (tramHeights(P, J.i, J.on)) tramSmooth(P); if (J.k < T.lines.length && performance.now() - t0 >= ms) return; }
+  T.job = null;
+}
 function updateBus(dt) {
-  const T = bus, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col && !LITE, key = on ? world.cityId : '';
-  if (key !== T.key) { T.key = key; busLeave(); } if (!key) return;
-  if (!T.data) { if (!T.loading && !T.failed) { T.loading = true; fetch(BUS.url).then((r) => { if (!r.ok) throw new Error(BUS.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); } return; }
-  if (!T.root) busBuild();
-  if ((T.t -= dt) <= 0) { T.t = 0.7; const n = dist.list ? dist.list.length : 1; for (let i = 0; i < n; i++) { const c = tramCol(i), id = c ? c[0] : null; if (T.seen[i] !== id) { T.seen[i] = id; for (const P of T.lines) if (tramHeights(P, i, !!c)) tramSmooth(P); break; } } }
+  const T = bus; if (!busReady()) return;
+  T.t -= dt; if (T.job) { if (tramToken()) busJobStep(BUS.ms); }
+  else if (T.t <= 0) { const i = tramPending(T.seen); if (i < 0) T.t = 0.7; else if (tramToken()) { T.t = 0.7; busJobStart(i); busJobStep(BUS.ms); } }
   const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'menu', rpv = vrec.play, cam = camera.position, hl = BUS.L / 2 - 0.4; let bi = 0;      // in the replay: where the flight saw them (54-replay-vehicules.js)
   for (const P of T.lines) for (const c of P.cars) {
     if (moving) { if (c.wait > 0) { c.wait -= step; if (c.wait <= 0 && c.away) { c.away = false; c.s = hl + 1; c.v = BUS.vmax * 0.6; c.next = 0; } }
