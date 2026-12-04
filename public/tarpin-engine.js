@@ -1546,6 +1546,7 @@ function updateDrone(dt) {
   const nSub = car ? clamp(Math.ceil(Math.hypot(d.vel.x, d.vel.z) * dt / 0.025), 1, 6) : 1, wasDown = d.grounded;
   d.grounded = false;
   for (let i = 0; i < nSub; i++) { d.pos.addScaledVector(d.vel, dt / nSub); collideSphere(d.pos, craftR(), onHit); }
+  canopStep(dt);                                                                     // the crowns of the calanques: brushed, not hit (65-canopee.js)
   if (car && d.state === 'fly' && world.groundAt) {                                  // it follows the ground over a gentle crest, and takes off from a sharp one
     const gy = groundUnder(d.pos), rate = (gy - (d.gy0 ?? gy)) / dt;
     if (!d.grounded && wasDown && !d.launch && d.pos.y - CAR_R - gy < 0.08 && (d.gr0 || 0) - rate < 2.5 * G * dt + 0.02) { d.pos.y = gy + CAR_R; d.vel.y = Math.min(d.vel.y, rate); d.grounded = true; }
@@ -3228,6 +3229,7 @@ function* buildCityGen(D, opt = {}) {
 
   // ---- trees: where the LiDAR saw canopy, sized and tinted from the data
   const T = D.trees, nt = T.length / 8, spheres = [];
+  const canOn = canopOn(Hd), cans = []; let canSets = null;      // the calanques: soft crowns, solid trunks (65-canopee.js)
   // What a tile of trees or street furniture shows depends on how far it is: city.tiers lists each tiled object with the band of distances (metres)
   // in which it is drawn. A tree 600 m away is a 20-triangle crown, not 250 triangles of leaves, core and limbs; a parked car a kilometre off is not drawn at all.
   city.tiers = []; const tw2 = 2 * hg / TILES, tileAt = (x, z) => clamp(Math.floor((z + hg) / tw2), 0, TILES - 1) * TILES + clamp(Math.floor((x + hg) / tw2), 0, TILES - 1);
@@ -3276,8 +3278,10 @@ function* buildCityGen(D, opt = {}) {
         const a = rnd() * 6.28, len = ry * 1.1; dir.set(Math.cos(a) * 0.55, 1, Math.sin(a) * 0.55).normalize(); qq.setFromUnitVectors(up, dir);
         trunks.setMatrixAt(si * 3 + 1 + b, m4.compose(pp.set(x, cy - ry * 0.75, z).addScaledVector(dir, len / 2), qq, sc.set(tr * 0.55, len, tr * 0.55)));
       }
-      spheres.push([x, cy, z, Math.min(rad, ry) * 0.9]); segs.push([x, z, x, z, gy, cy, 0.3 / S]);
+      if (canOn) { cans.push(x, cy, z, rad * CANOP.GROW, ry * CANOP.GROW, tileOf[i], si); segs.push([x, z, x, z, gy, Math.max(gy + 0.05, cy - ry * CANOP.TRUNK), 0.3 / S]); }
+      else { spheres.push([x, cy, z, Math.min(rad, ry) * 0.9]); segs.push([x, z, x, z, gy, cy, 0.3 / S]); }
     }
+    canSets = sets;
     sets.forEach((st, k) => { if (!st) return; const { crowns, cores, trunks } = st; crowns.castShadow = cores.castShadow = trunks.castShadow = true; crowns.receiveShadow = cores.receiveShadow = true; for (const m of [crowns, cores, trunks]) { m.computeBoundingSphere(); m.computeBoundingBox(); } G.add(crowns, cores, trunks);
       tier(trunks, k, 0, 240); tier(crowns, k, 0, 480); tier(cores, k, 0, 480); });
     fars.forEach((far, k) => { if (!far) return; far.receiveShadow = true; far.computeBoundingSphere(); far.computeBoundingBox(); G.add(far);      // drawn from 200 m of its tile on: nearer trees keep it inside their leaves, like a second core, so nothing shows when a small tile changes hands
@@ -3418,11 +3422,11 @@ function* buildCityGen(D, opt = {}) {
   yield;
   const gAt = cliff ? natureGround(gnd, n, cg, hg, cliff) : groundAt;
   yield;
-  city.col = { n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
+  city.col = { can: canOn ? canopIndex(cans, hg, S, canSets) : null, n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
   city.built = true; city.key = opt.key || Hd.id + ':S' + S; landmarkCollision(D, city.col, S);
   yield;
   // the working lists of this function would live as long as the ground function kept in city.col (same scope): several hundred megabytes of plain arrays. Emptied here.
-  for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0;
+  for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0; cans.length = 0; canSets = null;
   /* The pack's three grids (surface, ground, building numbers: 28 MB for a district the size of the centre) were only read here: let go
      once the city is built, its ceiling kept (cityTop). A build that was cancelled keeps them (nothing below ran). The home level keeps
      them: the world level builds it again at another scale and reads its ground (10-monde.js). */
@@ -14417,7 +14421,7 @@ const SON = {
   K: 1.0,                                                 // the motors' overall level (at « Volume moteur » 1)
 };
 const son = { vol: (() => { const v = parseFloat(store.get('tarpin-volume-moteur')); return v >= 0 && v <= 1 ? v : 0.5; })(),
-  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
+  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, brush: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
 
 function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, LITE): one low-pass, no compressor of its own
   const g = (v = 0) => { const n = ctx.createGain(); n.gain.value = v; return n; };
@@ -14438,10 +14442,13 @@ function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, L
   const whBp = bq('bandpass', 900, 5), whLp = bq('lowpass', 1900, 0.5), whistle = g(0); n1.connect(whBp); whBp.connect(whLp); whLp.connect(whistle); whistle.connect(dest);
   const rumLp = bq('lowpass', 140, 0.7), gust = g(1), rumble = g(0); src(1.4).connect(rumLp); rumLp.connect(gust); gust.connect(rumble); rumble.connect(dest);
   for (const [f, a] of [[0.53, 0.28], [1.7, 0.16]]) { const l = ctx.createOscillator(); l.frequency.value = f; const lg = g(a); l.connect(lg); lg.connect(gust.gain); l.start(); }
+  // the needles of a crown brushed (65-canopee.js): dry noise through a band round 2 kHz, cut above 5 kHz; its level flickers by frame (crackle).
+  // Built the first time a crown is brushed (a noise source is never silent for the audio thread: it would cost in every level)
+  const mkRs = () => { const rsHp = bq('highpass', 700, 0.6), rsBp = bq('bandpass', 2000, 0.9), rsLp = bq('lowpass', 5200, 0.5), rustle = g(0); src(2.1).connect(rsHp); rsHp.connect(rsBp); rsBp.connect(rsLp); rsLp.connect(rustle); rustle.connect(dest); return { rustle, rsBp }; };
   // the rivals: a voice each, filtered by distance and panned; built the first time a rival is heard (never for a flight without rivals)
   const mkRiv = () => [0, 1, 2].map(() => { const o = ctx.createOscillator(); o.setPeriodicWave(W.motor); o.frequency.value = 150; const lp = bq('lowpass', 800, 0.6), lv = g(0);
     const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null; o.connect(lp); lp.connect(lv); if (pan) { lv.connect(pan); pan.connect(comp); } else lv.connect(comp); o.start(); return { o, lp, lv, pan }; });
-  return { W, osc, mg, lp1, lp2, lvl, send, wash, washBp, rush, rushBp, whistle, whBp, rumble, rumLp, riv: null, mkRiv, wave: 'motor', t0: -1, pSlow: 0, pPrev: 0, dyn: 0, last: new Float32Array(64).fill(NaN) };
+  return { W, osc, mg, lp1, lp2, lvl, send, wash, washBp, rush, rushBp, whistle, whBp, rumble, rumLp, rs: null, mkRs, riv: null, mkRiv, wave: 'motor', t0: -1, pSlow: 0, pPrev: 0, dyn: 0, last: new Float32Array(64).fill(NaN) };
 }
 /* an AudioParam moved only when its value changed by more than a hair (each call is an automation event for the audio thread) */
 function sonSet(G, k, param, v, t, tau) { const L = G.last[k]; if (L === L && Math.abs(v - L) <= 0.004 * Math.abs(L) + 1e-5) return; G.last[k] = v; param.setTargetAtTime(v, t, tau); }
@@ -14473,6 +14480,10 @@ function sonApply(G, S, t) {
   sonSet(G, 14, G.rush.gain, airK * 0.13 * s * s * (1 + 0.55 * prox), t, 0.1); sonSet(G, 15, G.rushBp.frequency, 280 + 820 * Math.min(1, s) + 260 * prox * Math.min(1, s), t, 0.1);
   sonSet(G, 16, G.rumble.gain, airK * 0.22 * Math.pow(s, 1.5) * (1 + 0.9 * gx + 0.35 * prox), t, 0.12); sonSet(G, 17, G.rumLp.frequency, 90 + 120 * Math.min(1, s), t, 0.2);
   sonSet(G, 18, G.whistle.gain, airK * 0.11 * x * x, t, 0.1); sonSet(G, 19, G.whBp.frequency, 620 + 760 * x, t, 0.1);
+  // a crown brushed: level by frame with a random flicker (dry crackle), brighter with the speed
+  const br = on && S.brush > 0 ? S.brush : 0;
+  if (br > 0 && !G.rs) G.rs = G.mkRs();
+  if (G.rs && (br > 0 || G.last[40] > 0)) { sonSet(G, 40, G.rs.rustle.gain, br > 0 ? 0.16 * br * (0.45 + 1.1 * Math.random()) : 0, t, br > 0 ? 0.012 : 0.08); sonSet(G, 41, G.rs.rsBp.frequency, 1500 + 1500 * Math.min(1, s), t, 0.05); }
   // the rivals
   if (!G.riv) { if (!on || !(S.riv[0].on || S.riv[1].on || S.riv[2].on)) return; G.riv = G.mkRiv(); }
   for (let i = 0; i < 3; i++) {
@@ -14502,6 +14513,7 @@ function sonRead(S, power, loud, high, rate) {
     if (world.city && typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) prox = 1;
   }
   S.prox = prox;
+  S.brush = typeof canop !== 'undefined' ? canop.snd : 0;
   if (ac) for (let i = 0; i < 4; i++) S.m[i] = acro.r[i];
   else { const MOT = ACRO.MOT, k = 0.012; for (let i = 0; i < 4; i++) S.m[i] = power * clamp(1 + k * (MOT[i][0] * d.rr - MOT[i][1] * d.pr) + 0.004 * MOT[i][2] * d.yawRate, 0.9, 1.1); }
   // the rivals, against the camera: distance, pan, Doppler (active in both play and replay)
@@ -16966,6 +16978,135 @@ function loisFrame(dt) {
   loisTrainFrame(step, cx, cz, nightK); loisBaseFrame(step, cx, cz, night, storm); loisPortFrame(step, cx, cz, nightK, storm);
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { lois, LOIS, loisFrame, loisFeuShow, loisAlt, loisY, loisCanAt, loisGround, LOIS_CAN, LOIS_KITE, LOIS_CERF, LOIS_PLONGE, LOIS_TRAIN, LOIS_BASE, LOIS_PORT, loisTrainAt, voilesSea }); });
+
+/* === 65-canopee.js === */
+/* ------------------------------------------------------------------ canopée: crowns one can brush (4 December 2026)
+   The owner: the Aleppo pines of the calanques were either ghosts or hard walls. Before, every tree of every district was, in the collision
+   grid of buildCityGen (07-city.js), a hard sphere of 0.9 × min(crown radius, crown half-height) round the crown's centre (well inside the
+   drawn crown, 1.12 to 1.24 × its radius: the outer leaves were a ghost, the middle a wall) and a capsule of 0.3 m from the ground to the
+   crown's centre (the trunk). In the districts of CANOP.ids the crown is no longer in the collision grid: it is a soft zone, an ellipsoid
+   the size of the drawn crown, kept in a grid of its own (city.col.can); only the trunk stays solid, up to 0.35 of the crown's half-height
+   under its centre (the top of the crown can be flown through), with the game's usual crash rule when it is hit hard.
+   Inside a crown, for the player's craft (canopStep, from updateDrone after its collisions; every flight mode, acro included):
+   - drag: the velocity is multiplied by exp(-k dt), k = depth × (KL + KQ × speed) capped at KMAX, depth 0 at the crown's skin and 1 at
+     its centre (normalised ellipsoid distance, grown by the craft's radius): a pass through slows, never stops (a multiplication), and the
+     loss per crossing hardly depends on the speed until the cap;
+   - a small rate jolt (pitch, roll, yaw) that the flight controller takes back, and a short camera shake (drone.shake, none when the
+     system asks for reduced motion);
+   - a dry rustle of needles (53-son.js: noise through a band-pass, level and colour by frame from canop.snd, no audio file);
+   - a few needles and bits of bark flying (burst into fxSmoke of 09-cannon.js: the shared pool of soft particles, no new draw call);
+   - the crown brushed sways and settles (its instance matrix turned about the trunk's foot, two crowns at most at a time, one instance
+     sent to the card: addUpdateRange).
+   Nothing when no crown is within reach: one grid cell looked up a step (CANOP.CELL = 8 m).
+   Rivals (41-ia.js) use cityCollide like the craft: in these districts they and their planner see the trunk only, and get no drag.
+   Top-level names start with canop / CANOP (one shared scope). */
+const CANOP = {
+  ids: new Set(['global-cal0', 'global-cal1', 'global-cal2', 'global-ile1']),      // the calanques; the city's plane trees keep their hard crowns (courses and AI times there were made with them)
+  CELL: 8,               // metres: the crowns' grid
+  GROW: 1.15,            // the soft zone against the pack's crown radius and half-height (the drawn crown is 1.12 to 1.24 × them)
+  TRUNK: 0.35,           // the solid trunk ends this many crown half-heights under the crown's centre
+  KL: 0.6,               // drag rate (1/s) at depth 1, at rest
+  KQ: 0.35,              // more drag (1/s per unit/s of speed) at depth 1
+  VCAP: 9,               // speed (units/s) beyond which the drag rate stops growing
+  KMAX: 3.2,             // drag rate cap (1/s)
+  JOLT: 50,              // rate jolt (rad/s per second at full brush): random each step, taken back by the controller
+  SHAKE: 0.2,            // camera shake at full brush (drone.shake: 1 is a hard knock)
+  BITS: 70,              // needles a second at full brush
+};
+const canop = { I: 0, snd: 0, depth: 0, emit: 0, sway: [null, null], n: 0, stepMs: 0, steps: 0, lost: 0 };      // lost: speed taken by the crowns (units/s, summed; read by k85)
+
+function canopOn(Hd) { return !!Hd && CANOP.ids.has(Hd.id); }
+
+/* the crowns' grid, built once per district at the end of buildCityGen: list = [x, cy, z, rx, ry, tile, slot] per crown (city units of the
+   district), sets = the tiles' instanced meshes (for the sway) */
+function canopIndex(list, hg, S, sets) {
+  const N = list.length / 7; if (!N) return null; const t0 = performance.now();
+  const cell = CANOP.CELL / S, gw = Math.ceil(2 * hg / cell), pad = DRONE_R + 0.05, d = Float32Array.from(list), off = new Uint32Array(gw * gw + 1);
+  const each = (i, fn) => { const x = d[i * 7], z = d[i * 7 + 2], r = d[i * 7 + 3] + pad;
+    const j0 = clamp(Math.floor((x - r + hg) / cell), 0, gw - 1), j1 = clamp(Math.floor((x + r + hg) / cell), 0, gw - 1), k0 = clamp(Math.floor((z - r + hg) / cell), 0, gw - 1), k1 = clamp(Math.floor((z + r + hg) / cell), 0, gw - 1);
+    for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) fn(k * gw + j); };
+  const cnt = (c) => { off[c + 1]++; }; for (let i = 0; i < N; i++) each(i, cnt);
+  for (let c = 0; c < gw * gw; c++) off[c + 1] += off[c];
+  const idx = new Uint32Array(off[gw * gw]), fill = off.slice(0, gw * gw);
+  let cur = 0; const put = (c) => { idx[fill[c]++] = cur; }; for (cur = 0; cur < N; cur++) each(cur, put);
+  return { N, d, off, idx, gw, cell, hg, sets, ms: performance.now() - t0 };      // ms: its build time (k85; the perf reviewer's budget: under 5 ms on the M1, else slice it)
+}
+
+/* ---- a step of the player's craft */
+/* the bits that fly (burst options kept, not made a step): needles, and now and then a flake of bark */
+const CANOP_NEEDLE = { speed: 1, life: 1.3, size: [0.014, 0.009], c0: [0.17, 0.2, 0.09], drag: 2.2, grav: G * 0.3, up: 0.25, jitter: 0.06, alpha: 0.95 }, CANOP_BARK = { ...CANOP_NEEDLE, c0: [0.32, 0.24, 0.13] };
+const _cpM = new THREE.Matrix4(), _cpR = new THREE.Matrix4(), _cpT = new THREE.Matrix4(), _cpA = new V3(), _cpV = new V3();
+function canopStep(dt) {
+  const d = drone;
+  canop.I = 0;
+  const C = world.city && city.col && city.col.can; if (!C || d.state === 'held' || dt <= 0) { canop.snd = 0; canop.depth = 0; canopSwayStep(dt); return; }
+  const t0 = performance.now();
+  const o = city.off, px = d.pos.x - o.x, py = d.pos.y - o.y, pz = d.pos.z - o.z;
+  const j = Math.floor((px + C.hg) / C.cell), k = Math.floor((pz + C.hg) / C.cell);
+  let depth = 0, best = -1, bx = 0, bz = 0;
+  if (j >= 0 && k >= 0 && j < C.gw && k < C.gw) {
+    const D = C.d, R = craftR(), c = k * C.gw + j;
+    for (let q = C.off[c], qe = C.off[c + 1]; q < qe; q++) {
+      const i = C.idx[q] * 7, dx = px - D[i], dy = py - D[i + 1], dz = pz - D[i + 2], ex = D[i + 3] + R, ey = D[i + 4] + R;
+      const q2 = (dx * dx + dz * dz) / (ex * ex) + dy * dy / (ey * ey); if (q2 >= 1) continue;
+      const dep = 1 - Math.sqrt(q2); if (dep > depth) { depth = dep; best = C.idx[q]; bx = dx; bz = dz; }
+    }
+  }
+  canop.depth = depth;
+  if (depth > 0) {
+    canop.steps++;
+    const sp = d.vel.length(), car = isCar(), kd = Math.min(CANOP.KMAX, depth * (CANOP.KL + CANOP.KQ * Math.min(sp, CANOP.VCAP)));
+    if (!car) { const e = Math.exp(-kd * dt); canop.lost += sp * (1 - e); d.vel.multiplyScalar(e); }               // the scooter's speed is its own (vF): it only rustles
+    const I = clamp(depth * 1.6, 0, 1) * (0.25 + 0.75 * Math.min(1, sp / 4)); canop.I = I;
+    if (!car && d.state === 'fly') { const a = CANOP.JOLT * I * dt; d.pr += rand(-1, 1) * a; d.rr += rand(-1, 1) * a; d.yawRate += rand(-1, 1) * a * 0.4; }
+    if (typeof reduceMotion === 'undefined' || !reduceMotion) d.shake = Math.max(d.shake, CANOP.SHAKE * I);
+    canop.emit += dt * CANOP.BITS * (LITE ? 0.5 : 1) * I;
+    if (canop.emit >= 1) { const n = Math.min(6, canop.emit | 0); canop.emit -= n;
+      _cpV.copy(d.vel).multiplyScalar(0.35);
+      const B = Math.random() < 0.7 ? CANOP_NEEDLE : CANOP_BARK; B.speed = 0.5 + 0.12 * Math.min(sp, 9); burst(fxSmoke, d.pos, n, B);
+      for (let m = 0; m < n; m++) { const s = ((fxSmoke.next - 1 - m) % fxSmoke.max + fxSmoke.max) % fxSmoke.max; fxSmoke.vel[s * 3] += _cpV.x; fxSmoke.vel[s * 3 + 1] += _cpV.y; fxSmoke.vel[s * 3 + 2] += _cpV.z; } }      // they leave with the craft's wake
+    if (best >= 0) canopSwayKick(C, best, bx, bz, I, d.vel);
+  }
+  canop.snd = canop.I;
+  canopSwayStep(dt);
+  const ms = performance.now() - t0; canop.stepMs += ms; canop.n++;
+}
+
+/* ---- the crown brushed sways: a damped spring on an angle about a horizontal axis through the trunk's foot */
+function canopSwayKick(C, i, dx, dz, I, vel) {
+  if (!C.sets) return;
+  let s = canop.sway.find((w) => w && w.C === C && w.i === i);
+  if (!s) {
+    const slot = canop.sway[0] === null ? 0 : canop.sway[1] === null ? 1 : (Math.abs(canop.sway[0].a) < Math.abs(canop.sway[1].a) ? 0 : 1);
+    if (canop.sway[slot]) canopSwayEnd(slot);
+    const D = C.d, set = C.sets[D[i * 7 + 5]]; if (!set) return;
+    const si = D[i * 7 + 6], m0 = [new THREE.Matrix4(), new THREE.Matrix4()]; set.crowns.getMatrixAt(si, m0[0]); set.cores.getMatrixAt(si, m0[1]);
+    s = canop.sway[slot] = { C, i, set, si, m0, a: 0, w: 0, ax: 0, az: 1, fx: D[i * 7], fy: D[i * 7 + 1] - D[i * 7 + 4] * 1.6, fz: D[i * 7 + 2] };
+  }
+  // pushed the way the craft goes, harder the deeper and faster
+  const hx = vel.x, hz = vel.z, hl = Math.hypot(hx, hz);
+  if (hl > 1e-3) { s.ax = hz / hl; s.az = -hx / hl; }                    // axis ⟂ to the travel, horizontal: the crown leans along it
+  s.w += I * Math.min(hl, 9) * 0.02;
+}
+function canopSwayStep(dt) {
+  const cur = world.city && city.col ? city.col.can : null;
+  for (let k = 0; k < 2; k++) { const s = canop.sway[k]; if (!s) continue;
+    if (s.C !== cur) { canopSwayEnd(k); continue; }                      // another district became the city: the crown is put back at once, nothing of the old district kept
+    s.w += (-38 * s.a - 3.2 * s.w) * dt; s.a += s.w * dt; s.a = clamp(s.a, -0.12, 0.12);
+    if (Math.abs(s.a) < 4e-4 && Math.abs(s.w) < 4e-3) { canopSwayEnd(k); continue; }
+    _cpA.set(s.ax, 0, s.az); _cpR.makeRotationAxis(_cpA, s.a);
+    _cpT.makeTranslation(s.fx, s.fy, s.fz).multiply(_cpR).multiply(_cpM.makeTranslation(-s.fx, -s.fy, -s.fz));
+    canopSwaySet(s, _cpT); }
+}
+function canopSwaySet(s, M) {
+  // one instance sent: three r180 merges the ranges, sends each with bufferSubData and clears them after the upload. Nothing else sets
+  // needsUpdate on these instanceMatrix after the build; if something did while a range waits, only the range would be sent.
+  for (let m = 0; m < 2; m++) { const mesh = m ? s.set.cores : s.set.crowns; _cpM.multiplyMatrices(M, s.m0[m]); mesh.setMatrixAt(s.si, _cpM);
+    const A = mesh.instanceMatrix; if (A.addUpdateRange) A.addUpdateRange(s.si * 16, 16); A.needsUpdate = true; }
+}
+function canopSwayEnd(k) { const s = canop.sway[k]; if (!s) return; _cpT.identity(); canopSwaySet(s, _cpT); canop.sway[k] = null; }
+
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { canop, CANOP, canopOn, canopStep, canopIndex }); });
 
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
