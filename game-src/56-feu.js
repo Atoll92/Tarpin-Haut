@@ -181,7 +181,7 @@ function feugMats() {
     fragmentShader: `uniform sampler2D uMap; uniform float uTime, uNight; varying vec2 vUv; varying vec2 vW; ${FEUG_NOISE}
       void main(){ vec4 t = texture2D(uMap, vUv); float n = fn(vW * 1.1) * 0.6 + fn(vW * 3.7) * 0.4, b = smoothstep(0.28, 0.6, t.r + (n - 0.5) * 0.5), wet = t.b * (1.0 - b) * 0.42, al = max(b * 0.94, wet); if (al < 0.01) discard;
         vec3 col = mix(vec3(0.02, 0.018, 0.016), vec3(0.085, 0.08, 0.075), fn(vW * 0.45 + 9.0) * n); col = mix(col, vec3(0.17, 0.165, 0.16), smoothstep(0.72, 0.95, fn(vW * 2.3 + 3.0)) * 0.55); col = mix(vec3(0.05, 0.075, 0.11), col, b / max(b + wet, 0.001));
-        vec2 r = vec2(vW.x * 0.8 + vW.y * 0.6, vW.y * 0.8 - vW.x * 0.6); float e = fb(r * 1.7 + vec2(uTime * 0.11, -uTime * 0.07)) * fn(r * 6.3 - uTime * 0.2); col += vec3(1.0, 0.3, 0.04) * t.g * t.g * b * (0.08 + e * e * 5.0) * (0.4 + 0.9 * uNight);
+        vec2 r = vec2(vW.x * 0.8 + vW.y * 0.6, vW.y * 0.8 - vW.x * 0.6); float e = fb(r * 1.7 + vec2(uTime * 0.11, -uTime * 0.07)) * fb(r * 3.1 - vec2(uTime * 0.09, uTime * 0.05)) * 1.6; col += vec3(1.0, 0.3, 0.04) * t.g * t.g * b * (0.08 + e * e * 5.0) * (0.4 + 0.9 * uNight);
         gl_FragColor = vec4(col, al); }` });
   const shell = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, emissive: 0x2f7fd0, emissiveIntensity: 0.9, roughness: 0.25 });      // a water capsule
   const ring = new THREE.MeshBasicMaterial({ color: 0x9fe1ff, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false });
@@ -475,7 +475,7 @@ function feugBegin(sc, set, seed) {
   Object.assign(F, { acc: 0, tank: FEUG.TANK, cd: 0, shots: 0, hits: 0, fill: 0, uT: 0, visT: 0, texT: 0, vegT: 0, hudT: 0, liveT: 0.5, saidT: 0, near: 1e9, parcT: 12, result: null, stats: { sim: 0, vis: 0, shadow: 0, n: 0, worst: 0, build: 0 } });
   for (const j of F.sim.ev) feugSeeFire(j); F.sim.ev.length = 0; for (const j of F.sim.evOut) feugSeeOut(j, false); F.sim.evOut.length = 0;
   feugFlames(); feugPuffs(); feugTexture();
-  if (!IS_SOFTWARE_GL) { try { fxCompile(F.grp, scene, false); } catch { /* compiled at first sight then */ } }      // every program of the exercise now, behind the fade: none is compiled in flight
+  if (!IS_SOFTWARE_GL) { const hid = [F.ring, ...F.rings].filter((o) => !o.visible); for (const o of hid) o.visible = true; try { fxCompile(F.grp, scene, false); } catch { /* compiled at first sight then */ } for (const o of hid) o.visible = false; }      // every program of the exercise now, behind the fade: none is compiled in flight
   F.onKey = feugKey; window.addEventListener('keydown', F.onKey, true);
   $('feug-hud').hidden = false; $('fg-nom').textContent = sc.nom; $('fg-parc').textContent = FEUG.PARC; $('fg-parc').hidden = false; feugHud(); feugMsg('F ou clic : larguer une capsule d\'eau · le cercle montre où elle tombe · rase la mer pour écoper', 8);
   showBanner('Feu de garrigue · exercice', sc.txt, 3.6); F.stats.build = performance.now() - t0;

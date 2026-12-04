@@ -326,6 +326,7 @@ async function restoreLevel() {
 let levelBusy = false;
 async function setLevel(id) {
   if (levelBusy || game.state === 'play') return;
+  if (feug.on) feugStop();                                   // an exercise of 56-feu.js does not outlive its level
   if (id === 'monde') {
     if (world.monde) return;
     levelBusy = true; scanStatus('Chargement du Carton dans Marseille…');

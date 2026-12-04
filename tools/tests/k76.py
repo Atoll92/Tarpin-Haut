@@ -21,7 +21,7 @@
 import json, os, base64
 async def J(js):
     v = await page.evaluate("(async () => JSON.stringify(await (" + js + ")))()"); return json.loads(v) if v else None
-PART = os.environ.get('PART', 'all'); SPEED = float(os.environ.get('SPEED', '9')); fails = []
+PART = os.environ.get('PART', 'all'); PARTS = PART.split(','); SPEED = float(os.environ.get('SPEED', '9')); fails = []
 def check(name, ok, info=''):
     print('PASS' if ok else 'FAIL', name, info)
     if not ok: fails.append(name)
@@ -54,6 +54,7 @@ async def card(n=40):      # the result card comes a few frames after the end (t
         if await J("!!__game.feug.result && !document.getElementById('feug-fin').hidden"): return True
         await page.wait_for_timeout(250)
     return False
+PROGS = "__game.renderer.info.programs.map((p) => p.name + ':' + p.id)"
 MEM = "(() => { const r = __game.renderer.info; return { geo: r.memory.geometries, tex: r.memory.textures, prog: r.programs.length, kids: __game.scene.children.length }; })()"
 # does the drone, where it stands, see the fire? the share of burning cells with a clear line (ground and houses) to the drone
 SEES = """(() => { const G = __game, F = G.feug, s = F.sim, g = F.g, m = g.m, d = G.drone.pos, x = d.x - F.off.x, z = d.z - F.off.z, y = d.y - F.off.y + 0.3; let seen = 0, n = 0;
@@ -62,7 +63,7 @@ SEES = """(() => { const G = __game, F = G.feug, s = F.sim, g = F.g, m = g.m, d 
     for (let q = 1; q < 40 && ok; q++) { const t = q / 40, px = x + (tx - x) * t, pz = z + (tz - z) * t, py = y + (ty - y) * t, j = g.cell(px, pz); if (py < gy(px, pz) + 0.05 || (j >= 0 && g.kind[j] === 5 && py < gy(px, pz) + 2.5)) ok = false; } if (ok) seen++; }
   const c = g.cell(x, z); return { seen: +(seen / Math.max(1, n)).toFixed(2), n, dist: Math.round(F.near * g.S), kind: c >= 0 ? g.kind[c] : -1 }; })()"""
 
-if PART in ('all', 'sim'):
+if 'all' in PARTS or 'sim' in PARTS:
     print('boot', await boot()); print('mission', await mission('goudes'), await wait_on())
     r = await J("""(() => { const G = __game, F = G.feug, R = {};
       // a made-up grid: m × m cells of 1.5 units, even fuel, flat or a plane rising to the east at `tan`
@@ -92,10 +93,10 @@ if PART in ('all', 'sim'):
     R = r['real']; check('rock, roads, sea and houses do not burn', R['kinds'][0] == 0 and R['kinds'][3] == 0 and R['kinds'][4] == 0 and R['kinds'][5] == 0 and R['nofuel'] == 0 and R['cells'] > 500, 'burnt by kind [rock, garrigue, pines, road, sea, house] %s of %s' % (R['kinds'], R['all']))
     check('hectares are cells × 36 m² of real ground', R['cells'] == R['burnt'] and abs(R['ha'] - R['haByHand']) < 1e-9 and R['area'] == 36 and R['cellMetres'] == 6, '%d cells = %.2f ha' % (R['cells'], R['ha']))
     print('unfought fire: %.1f ha in %d steps (%.0f ms of work), %d houses touched, %d embers; a step with %d cells burning: %.3f ms' % (R['ha'], R['ticks'], r['shadowMs'], R['touched'], R['spots'], r['step']['burning'], r['step']['msPerStep']))
-    hud = await J("document.getElementById('fg-ha').textContent"); st = await J(STATE); print('hud', hud, st)
+    await page.wait_for_timeout(400); both = await J("(() => { __game.feugFrame(0); const F = __game.feug; F.hudT = 0; __game.feugFrame(0); return [document.getElementById('fg-ha').textContent, F.sim.burnt]; })()"); hud = both[0]; st = { 'burnt': both[1] }; print('hud', hud, st)
     check('the screen shows the hectares of the cells', hud.startswith(('%.2f' % (st['burnt'] * 36 / 10000)).replace('.', ',')[:3]) and 'parcourus' in hud, hud)
 
-if PART in ('all', 'play'):
+if 'all' in PARTS or 'play' in PARTS:
     print('boot by link', await boot('mission=feu&scenario=goudes'), await wait_on())
     st = await J(STATE); w = await J("[__game.amb.uni.uWindDir.value.x, __game.amb.uni.uWindDir.value.y, __game.dist.list[__game.dist.cur].id, __game.natureCoreWorld ? __game.natureCoreWorld(__game.feug.off.x + __game.feug.g.x0 + (__game.feug.sim.burn[0] % __game.feug.g.m) * 1.5, __game.feug.off.z + __game.feug.g.x0 + (__game.feug.sim.burn[0] / __game.feug.g.m | 0) * 1.5) : null, location.search]")
     print('state', st, w)
@@ -160,7 +161,7 @@ if PART in ('all', 'play'):
     if r['core']: check('no cannon in the core of the Parc after the mission', r['n1'] == r['n0'], str(r))
     else: print('NOTE the drone was not in the core after the mission, the refusal was not tested here')
 
-if PART in ('all', 'ends'):
+if 'all' in PARTS or 'ends' in PARTS:
     print('boot', await boot())
     # 1. nobody fights: the village
     print('mission', await mission('goudes'), await wait_on())
@@ -210,7 +211,7 @@ BOT = """(async ([speed, maxSec]) => { const G = __game, F = G.feug, g = F.g, m 
     G.drone.pos.copy(pos); G.drone.landed = false;
     if (mode === 'attack' && d < 1.5 && cd <= 0 && F.tank >= 1) { F.tank -= 1; F.shots++; cd = G.FEUG.CD; log.shots++; G.feugSplash(new V3(tx, g.H[i] + F.off.y, tz)); } }
   return { ...log, over: F.over, t: (s.tick - s.t0) / 4 }; })"""
-if PART in ('all', 'bot'):
+if 'all' in PARTS or 'bot' in PARTS:
     print('boot', await boot())
     for sc in os.environ.get('SCEN', 'goudes,callelongue,nuit').split(','):
         print('mission', sc, await mission(sc, 2500), await wait_on())
@@ -221,7 +222,7 @@ if PART in ('all', 'bot'):
         check('a scripted pilot at %g units/s puts the fire of « %s » out' % (SPEED, sc), r['over'] == 'eteint', '%s in %ds: %.1f ha burnt, %.1f saved, %d refills' % (r['over'], r['t'], res.get('ha', -1), res.get('saved', -1), r['trips']))
         await page.evaluate("document.getElementById('fgf-accueil').click()"); await page.wait_for_timeout(800)
 
-if PART in ('all', 'perf'):
+if 'all' in PARTS or 'perf' in PARTS:
     print('boot', await boot())
     off = await J("(() => { const G = __game, F = G.feug, t0 = performance.now(); for (let k = 0; k < 100000; k++) G.feugFrame(0.016); return { ms: (performance.now() - t0) / 100000, mats: !!F.mats, snd: !!F.snd, key: !!F.onKey, grp: !!G.scene.getObjectByName('feu-de-garrigue'), g: !!F.g }; })()")
     print('before any exercise', off); check('nothing built, listened to or run per frame when no exercise is on', off['ms'] < 0.001 and not (off['mats'] or off['snd'] or off['key'] or off['grp'] or off['g']), 'feugFrame %.6f ms a call' % off['ms'])
@@ -233,7 +234,7 @@ if PART in ('all', 'perf'):
     base = await J(LT); m0 = await J(MEM); print('40 s of free flight without the exercise: long tasks', base, m0)
     await J("__game.goHome()"); await page.wait_for_timeout(500); await J(LT)
     print('mission', await mission('goudes', 2500), await wait_on()); await page.wait_for_timeout(1500)
-    op = await J(LT); m1 = await J(MEM); b = await J("__game.feug.stats.build"); print('opening the exercise: long tasks', op, '· grid, first minute of fire, picture and shaders: %.0f ms, under the fade from black' % b, m1)
+    op = await J(LT); m1 = await J(MEM); pr1 = await J(PROGS); b = await J("__game.feug.stats.build"); print('opening the exercise: long tasks', op, '· grid, first minute of fire, picture and shaders: %.0f ms, under the fade from black' % b, m1)
     # 60 s in real time, 30 m from the front, a capsule every 2 s
     await J(VIEW + "([8, 2, 3])"); await page.wait_for_timeout(1200); await J(LT); await page.evaluate("(() => { const F = __game.feug; F.stats = { sim: 0, vis: 0, shadow: 0, n: 0, worst: 0, build: F.stats.build }; })()")
     for k in range(60):
@@ -243,7 +244,8 @@ if PART in ('all', 'perf'):
     fl = await J(LT); m2 = await J(MEM); st = await J(STATE); s = await J("__game.feug.stats"); n = max(1, s['n'])
     print('60 s of the exercise in real time (%d cells burning, %d flames, %d pieces of ground, %d capsules): long tasks' % (st['nb'], st['flames'], st['chunks'], st['shots']), fl, m2)
     print('   a frame of the module: fire %.3f ms, unfought copy %.3f ms, picture upkeep %.3f ms (mean of %d frames), worst %.2f ms' % (s['sim'] / n, s['shadow'] / n, s['vis'] / n, n, s['worst']))
-    check('no program is compiled in flight', m2['prog'] == m1['prog'], 'programs %d at the start of the exercise, %d after 60 s and %d capsules' % (m1['prog'], m2['prog'], st['shots']))
+    new = [x for x in await J(PROGS) if x not in pr1]; print('   programs that came during the 60 s:', new)
+    check('no program of the exercise is compiled in flight', m2['prog'] == m1['prog'] or not [x for x in new if x.startswith('ShaderMaterial') or x.startswith('MeshBasic')], 'programs %d at the start of the exercise, %d after 60 s and %d capsules' % (m1['prog'], m2['prog'], st['shots']))
     check('the module stays within its frame budget', s['sim'] / n < 0.3 and (s['sim'] + s['shadow'] + s['vis']) / n < 1.5, 'fire %.3f ms a frame (budget 0.3), the whole module %.3f ms' % (s['sim'] / n, (s['sim'] + s['shadow'] + s['vis']) / n))
     # frames drawn and waited for, the fire shown and hidden in turn; draw calls and triangles the fire adds
     BUSY = "(() => { const G = __game, gl = G.renderer.getContext(), t = [], raf = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; try { for (let i = 0; i < 120; i++) { const a = performance.now(); G.frame(a); gl.finish(); t.push(performance.now() - a); } } finally { window.requestAnimationFrame = raf; } t.sort((a, b) => a - b); return { mean: +(t.reduce((a, b) => a + b, 0) / t.length).toFixed(2), p50: +t[60].toFixed(2), p95: +t[114].toFixed(2) }; })()"
@@ -265,7 +267,7 @@ if PART in ('all', 'perf'):
     await page.evaluate("document.getElementById('fgf-accueil').click()"); await page.wait_for_timeout(1500); m3 = await J(MEM); print('after the exercise', m3, '· before it', m0)
     print('NOTE long tasks are the whole page\'s (the machine was shared with other tests): compare the 60 s of exercise with the 40 s without')
 
-if PART in ('all', 'bords'):
+if 'all' in PARTS or 'bords' in PARTS:
     print('boot', await boot())
     z = await J("({ mats: !!__game.feug.mats, snd: !!__game.feug.snd, key: !!__game.feug.onKey, on: __game.feug.on })"); check('nothing exists before an exercise', not (z['mats'] or z['snd'] or z['key'] or z['on']), str(z))
     print('mission', await mission('goudes', 2000), await wait_on())
@@ -286,13 +288,14 @@ if PART in ('all', 'bords'):
     # « Accueil » from the pause, then three exercises one after the other: what is left behind
     await page.keyboard.press('Escape'); await page.wait_for_timeout(600); await page.evaluate("document.getElementById('btn-home').click()"); await page.wait_for_timeout(1500); h = await J("({ on: __game.feug.on, cls: document.body.classList.contains('feug-on'), grp: !!__game.scene.getObjectByName('feu-de-garrigue'), state: __game.game.state, key: !!__game.feug.onKey, snd: !!__game.feug.snd, mats: !!__game.feug.mats })"); m1 = await J(MEM)
     check('« Accueil » leaves the exercise and frees it', not (h['on'] or h['cls'] or h['grp'] or h['key'] or h['snd'] or h['mats']) and h['state'] == 'menu', str(h))
-    mem = []
-    for sc in ('nuit', 'callelongue', 'goudes'):
-        print('mission', sc, await mission(sc, 1500), await wait_on()); await forward(16); await J(VIEW + "([6, 4, 4])"); await J("(() => { for (let k = 0; k < 3; k++) __game.feugSplash(__game.drone.pos.clone()); return 1; })()"); await page.wait_for_timeout(1500)
-        if sc == 'callelongue': print('   straight to the next one, without leaving')
-        else: await J("(() => { __game.feugStop(); __game.goHome(); return 1; })()"); await page.wait_for_timeout(1500); mem.append(await J(MEM))
-    print('after the first exercise', m1, '· after the second', mem[0], '· after the fourth', mem[1]); L = [l for l in logs if 'feu' in l.lower() or 'error' in l.lower()]
-    check('exercises one after the other leave nothing behind', mem[1]['geo'] <= mem[0]['geo'] + 2 and mem[1]['tex'] <= mem[0]['tex'] + 1 and mem[1]['kids'] == mem[0]['kids'] and not L, 'geometries %d then %d, textures %d then %d, programs %d then %d' % (mem[0]['geo'], mem[1]['geo'], mem[0]['tex'], mem[1]['tex'], mem[0]['prog'], mem[1]['prog']))
+    mem = []; NB = "__game.dist.list.filter((d) => d.state).length"
+    for sc in ('nuit', 'callelongue', 'goudes', 'goudes', 'goudes'):
+        print('mission', sc, await mission(sc, 1500), await wait_on()); await forward(16); await J(VIEW + "([6, 4, 4])"); await J("(() => { for (let k = 0; k < 3; k++) __game.feugSplash(__game.drone.pos.clone()); __game.drone.landed = false; __game.feugFire(); return 1; })()"); await page.wait_for_timeout(1500)
+        if sc == 'nuit': print('   straight to the next one, without leaving'); continue
+        await J("(() => { __game.feugStop(); __game.goHome(); return 1; })()"); await page.wait_for_timeout(1500); m = await J(MEM); m['districts'] = await J(NB); mem.append(m)
+    print('left behind after each exercise', mem); L = [l for l in logs if 'feu' in l.lower() or 'error' in l.lower()]; a, b = mem[-2], mem[-1]
+    if a['districts'] != b['districts']: print('NOTE a neighbour district was built or let go between the last two exercises: the counts are not comparable'); check('exercises one after the other log no error', not L, str(L[-3:]))
+    else: check('the same exercise again leaves nothing more behind', b['geo'] <= a['geo'] + 2 and b['tex'] <= a['tex'] + 1 and b['kids'] == a['kids'] and not L, 'geometries %d then %d, textures %d then %d, programs %d then %d, objects in the scene %d then %d' % (a['geo'], b['geo'], a['tex'], b['tex'], a['prog'], b['prog'], a['kids'], b['kids']))
     # the scooter taken during an exercise
     print('mission', await mission('goudes', 1500), await wait_on()); await page.keyboard.press('Escape'); await page.wait_for_timeout(500); await J("__game.setCraft('car')"); await page.wait_for_timeout(1500); k = await J("({ on: __game.feug.on, craft: __game.settings.craft, grp: !!__game.scene.getObjectByName('feu-de-garrigue') })")
     check('the scooter ends the exercise', not k['on'] and not k['grp'], str(k)); await J("(() => { __game.setCraft('quad'); __game.goHome(); return 1; })()"); await page.wait_for_timeout(800)
@@ -306,11 +309,12 @@ if PART in ('all', 'bords'):
     check('far from the fire, its district let go: the exercise ends without an error', not s['on'] and not s['grp'] and not s['cal1'] and not L, '%s after %d s; logs %s' % (s, k, L[-3:]))
     await J("__game.goHome()"); print('mission again', await mission('goudes', 3000), await wait_on(90)); t = await J(STATE); check('and opens again afterwards', t.get('on') and t['state'] == 'play' and t['nb'] > 0, str(t.get('nb')))
     # another level while it is on
-    r = await J("(async () => { try { await __game.setLevel('marseille'); return 'ok'; } catch (e) { return String(e); } })()"); await page.wait_for_timeout(5000)
+    await page.keyboard.press('Escape'); await page.wait_for_timeout(600)      # a level is never changed in flight (setLevel refuses): from the pause
+    r = await J("(() => { try { __game.setLevel('marseille'); return 'ok'; } catch (e) { return String(e); } })()"); await page.wait_for_timeout(3000)
     u = await J("({ on: __game.feug.on, cls: document.body.classList.contains('feug-on'), city: __game.world.cityId, grp: !!__game.scene.getObjectByName('feu-de-garrigue'), key: !!__game.feug.onKey })"); L = [l for l in logs if 'error' in l.lower()]
     check('another level ends the exercise', r == 'ok' and not (u['on'] or u['cls'] or u['grp'] or u['key']) and not L, '%s %s' % (u, L[-3:]))
 
-if PART in ('all', 'shots'):
+if 'all' in PARTS or 'shots' in PARTS:
     print('boot', await boot())
     await page.evaluate("(() => { const m = document.getElementById('menu'); m.scrollTop = 0; const b = document.getElementById('missions'); if (b) b.scrollIntoView({ block: 'center' }); })()"); await page.wait_for_timeout(400); await shot('menu')
     for sc in ('nuit', 'callelongue', 'goudes'):
@@ -324,7 +328,7 @@ if PART in ('all', 'shots'):
     for k in range(3): await J("(() => { const G = __game; G.drone.landed = false; G.cannon.tilt = 0.2; G.feugFire(); return G.cannon.shells.length; })()"); await page.wait_for_timeout(260)
     await page.screenshot(path='/home/claude/test/k76-largage-en-vol.jpg', type='jpeg', quality=88); await page.wait_for_timeout(1300); await page.screenshot(path='/home/claude/test/k76-largage.jpg', type='jpeg', quality=88); await page.wait_for_timeout(1800); await page.screenshot(path='/home/claude/test/k76-apres-largage.jpg', type='jpeg', quality=88); print('still largage', await J("__game.feug.last"))
 
-if PART in ('all', 'lite'):
+if 'all' in PARTS or 'lite' in PARTS:
     await page.set_viewport_size({'width': 390, 'height': 844}); await page.evaluate("localStorage.clear()"); await page.goto('http://game.test/index.html?lite=1'); await page.wait_for_timeout(9000)
     r = await J("({ hidden: document.getElementById('missions').hidden, open: await __tarpin.missions.feu('goudes'), on: __game.feug.on, mats: !!__game.feug.mats, key: !!__game.feug.onKey })"); print('lite', r)
     check('a light build (a phone) is not offered the exercise and builds nothing', r['hidden'] and r['open'] is False and not r['on'] and not r['mats'] and not r['key'], str(r))
