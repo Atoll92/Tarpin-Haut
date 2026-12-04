@@ -3032,6 +3032,7 @@ function* buildCityGen(D, opt = {}) {
     const mat = new THREE.MeshStandardMaterial({ map: D.ortho, normalMap: tar.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.93, metalness: 0 });
     if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint, (2.5 - Hd.alt0) / S, natureOn(Hd) ? 0 : 1);      // the calanques: the paths are not paved (52-nature.js draws them)
     if (NATURE.rock.has(Hd.id)) mat.color.setRGB(...NATURE.ground);                 // bare limestone in the June sun turned white as snow on the slopes facing it (52-nature.js)
+    teinteGround(mat, Hd);                                                  // 57-teinte-photo-jour.js
     if (AR) archDeck(AR, G, mat, uvOf, D);
     const cs4 = gs === 4 ? 2 : 4, ci = []; for (let r = 0; r + cs4 < m; r += cs4) for (let c = 0; c + cs4 < m; c += cs4) { const a = r * m + c; ci.push(a, a + cs4 * m, a + cs4, a + cs4, a + cs4 * m, a + cs4 * m + cs4); }
     yield;
@@ -3177,6 +3178,7 @@ function* buildCityGen(D, opt = {}) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); yield; geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(I), 1)); yield* cityNormalsGen(geo);
     yield;
     const roofMat = new THREE.MeshStandardMaterial({ map: D.ortho, roughness: 0.88, metalness: 0 }); roofTiles(roofMat, 2 * Hd.half);
+    teinteRoof(roofMat, Hd);                                                // 57-teinte-photo-jour.js
     // far districts: one flat cap per building at its eaves
     const P2 = [], U2 = [], I2 = [];
     for (let bi = 0; bi < Bs.length; bi++) { if ((bi & 255) === 255) yield; const b = Bs[bi]; if (b.r1 < 0 || ghost.has(bi)) continue; const con = b.rings[0].map((v) => new THREE.Vector2(v[0], v[1])), holes = b.rings.slice(1).map((r) => r.map((v) => new THREE.Vector2(v[0], v[1]))), base = P2.length / 3;
@@ -3343,6 +3345,7 @@ function* buildCityGen(D, opt = {}) {
     } else yield* cityNormalsGen(geo);
     yield;
     const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); if (NATURE.rock.has(Hd.id)) far.material.color.setRGB(...NATURE.ground); far.position.y = -0.12; G.add(far);
+    teinteFar(far.material, Hd);                                            // 57-teinte-photo-jour.js: the photograph as an albedo, not lit twice
     city.far = { mesh: far, m, cc, hg, box: wet.box }; if (fix) city.far.ix = fix; ilesAttach(D, far, S); }          // the Frioul and If beyond it (42-iles.js)
 
   yield;
@@ -5467,6 +5470,7 @@ function applyAmbiance(recapture = true) {
   districtAmb(P);
   for (const m of city.photoMesh || []) if (m) m.material.emissiveIntensity = P.glow;
   if (fx.lens) { const u = fx.lens.uniforms; u.uHi.value.fromArray(P.grade.hi); u.uLo.value.fromArray(P.grade.lo); u.uSat.value = P.grade.sat; u.uCon.value = P.grade.con; }
+  teinteAmbiance(P);                                                      // 57-teinte-photo-jour.js: less haze by day over Marseille global
   syncFx(); ambLabel();
   if (recapture && city.built) { const c = game.state === 'play' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); captureCityEnv(amb.envAt || (game.state === 'play' || game.state === 'paused' ? c.clone().setY(c.y + 1.5) : undefined)); scene.environmentIntensity = P.env; }
 }
@@ -7186,12 +7190,40 @@ const TRAM = { url: 'levels/global/tram.json', vmax: 11.5, acc: 0.95, brk: 1.15,
 const tram = { key: '', data: null, loading: false, failed: false, root: null, parts: [], seen: [], t: 0, lines: [], mid: null, cab: null, panto: null, mats: [], boxes: [], labels: new Map(), shared: null, n: 0 };
 const _trm = new THREE.Matrix4(), _trq = new THREE.Quaternion(), _tre = new THREE.Euler(), _trp = new V3(), _trs = new V3(1, 1, 1), _tr0 = new THREE.Matrix4().makeScale(0, 0, 0);
 
+/* the rectangles of the built districts, flat [i, x0, z0, x1, z1, …] in the order districtRects gives them. tramDistrict is asked for every
+   point of every path and every lamp: districtRects made new arrays for each. The list is checked at every call against what it was made
+   from (the list, the active district, its pack, every district's state) and made again only when one of them changed. */
+const tramRc = { a: [], list: null, cur: -1, data: null, st: [] };
+function tramRects() {
+  const C = tramRc, L = dist.list; let ok = C.list === L && C.cur === dist.cur && C.data === city.data;
+  if (ok) for (let i = 0; i < L.length; i++) if (C.st[i] !== L[i].state) { ok = false; break; }
+  if (ok) return C.a;
+  const a = C.a; a.length = 0; C.list = L; C.cur = dist.cur; C.data = city.data; C.st.length = L.length;
+  for (let i = 0; i < L.length; i++) { C.st[i] = L[i].state; if (i !== dist.cur && !L[i].state) continue; for (const r of districtRects(L[i], i)) a.push(i, r[0], r[1], r[2], r[3]); }
+  return a;
+}
 function tramDistrict(x, z) {                                                // the built district under a point of the level, or -1
-  const L = dist.list; if (!L) return city.col ? 0 : -1;
-  for (let i = 0; i < L.length; i++) { if (i !== dist.cur && !L[i].state) continue; for (const r of districtRects(L[i], i)) if (x > r[0] && x < r[2] && z > r[1] && z < r[3]) return i; }
+  if (!dist.list) return city.col ? 0 : -1;
+  const a = tramRects(); for (let k = 0; k < a.length; k += 5) if (x > a[k + 1] && x < a[k + 3] && z > a[k + 2] && z < a[k + 4]) return a[k];
   return -1;
 }
-function tramCol(i) { const L = dist.list; if (!L) return i === 0 && city.col ? [city.col, city.off] : null; return i === dist.cur ? (city.col ? [city.col, city.off] : null) : L[i] && L[i].state && L[i].state.col ? [L[i].state.col, L[i].state.off] : null; }
+/* the collision grids and the origin of a built district, as a pair [col, off]. The pair is kept (the cars and the walkers ask for it for
+   each of them, every frame): one for the active city, filled again at each call, one on the state of each built neighbour. Read it at
+   once: the active city's pair changes with the city. */
+const _trc = [null, null];
+function tramCol(i) {
+  const L = dist.list;
+  if (L ? i === dist.cur : i === 0) { if (!city.col) return null; _trc[0] = city.col; _trc[1] = city.off; return _trc; }
+  const s = L && L[i] && L[i].state; if (!s || !s.col) return null;
+  const p = s.tramPair; return p && p[0] === s.col && p[1] === s.off ? p : (s.tramPair = [s.col, s.off]);
+}
+/* trams, lamps and buses each build what they have in a district when its ground comes or goes: one of them a frame, and none in the
+   frame where the active district has just changed. updateTram counts the frames (it runs first, every frame). */
+const tramTok = { fr: 0, used: -1, cur: -1, hold: -1 };
+function tramToken() { const K = tramTok; if (K.used === K.fr || K.hold === K.fr) return false; K.used = K.fr; return true; }
+function tramPending(seen) {                                                 // the first district whose ground is not the one last built for (a district never built counts as built for nothing), or -1
+  const n = dist.list ? dist.list.length : 1; for (let i = 0; i < n; i++) { const c = tramCol(i); if ((seen[i] || null) !== (c ? c[0] : null)) return i; } return -1;
+}
 function tramResample(flat, S, step) {                                       // a polyline in metres -> points every `step` metres, in scene units, with their distance along it in metres
   const X = [], Z = [], D = []; let acc = 0, next = 0;
   for (let i = 0; i + 3 < flat.length; i += 2) { const ax = flat[i], az = flat[i + 1], bx = flat[i + 2], bz = flat[i + 3], l = Math.hypot(bx - ax, bz - az); if (l < 1e-6) continue;
@@ -7213,10 +7245,11 @@ function tramSmooth(P) {                                                     // 
   for (let k = 0; k < P.n; k++) { if (P.Y[k] !== P.Y[k]) { out[k] = NaN; continue; } let s = 0, c = 0; for (let j = Math.max(0, k - w); j <= Math.min(P.n - 1, k + w); j++) if (P.Y[j] === P.Y[j]) { s += P.Y[j]; c++; } out[k] = Math.max(s / c, P.Y[k] - 0.03); }
 }
 
-async function tramStart() {
-  const T = tram; if (T.data || T.loading || T.failed) return; T.loading = true;
-  try { const r = await fetch(TRAM.url); if (!r.ok) throw new Error(TRAM.url + ' : ' + r.status); T.data = await r.json(); } catch (e) { console.error(e); T.failed = true; } T.loading = false;
+function transFetch(T, url) {                                                // the data of one of these modules, asked for once; the promise never rejects (T.failed says so)
+  if (!T.req) { T.loading = true; T.req = fetch(url).then((r) => { if (!r.ok) throw new Error(url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); }
+  return T.req;
 }
+function tramStart() { return transFetch(tram, TRAM.url); }
 function tramTextures() {
   // one sheet per kind of module: left half the side (windows, doors), top right the roof, bottom right the end
   const sheet = (cab, lit) => { const c = newCanvas(1024, 512), x = c.getContext('2d'), W = 512, H = 512, wood = cab ? 0.56 : 1;
@@ -7307,7 +7340,9 @@ function tramDistrictBuild(i) {
     for (const sx of [-6, 6]) for (const ry of [0, Math.PI]) { const lg = new THREE.PlaneGeometry(3.4 * u, 0.62 * u); lg.rotateY(ry); lg.translate(sx * u, 2.38 * u, (3.95 + (ry ? -0.035 : 0.035)) * u); const m = new THREE.Mesh(put(lg), tramLabel(st.n, P.colour)); G_.add(m); }
   }
   for (const [list, mat, cast] of [[slab, T.shared.slab, true], [glass, T.shared.glass, false], [frame, T.shared.frame, true]]) if (list.length) { const m = new THREE.Mesh(mergeGeometries(list, false), mat); m.castShadow = cast; m.receiveShadow = true; G_.add(m); for (const g of list) g.dispose(); }
+  transFreeze(G_);                                                                                                              // rails, wire, poles, stops: placed in the level's own axes, never moved
 }
+function transFreeze(root) { root.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; }); }                        // a fixed thing: its matrix is set once (updateMatrix marks its world matrix to be made at the next frame)
 function tramAt(P, s, out) {                                                 // the point of a path at distance s (metres); false where the track is not built or runs underground
   const f = clamp(s, 0, P.len - 0.01) / TRAM.step, k = Math.min(P.n - 2, Math.floor(f)), t = f - k, a = P.Ys[k], b = P.Ys[k + 1];
   if (a !== a || b !== b || P.tun[k]) return false; out.set(P.X[k] + (P.X[k + 1] - P.X[k]) * t, a + (b - a) * t, P.Z[k] + (P.Z[k + 1] - P.Z[k]) * t); return true;
@@ -7321,12 +7356,18 @@ function tramLeave() {
   dropColliders(T.boxes);
   T.root = null; T.parts = []; T.seen = []; T.lines = []; T.flat = null; T.ways = []; T.mid = T.cab = T.panto = null; T.mats = [];
 }
+function transOn() { return !!(world.city && !world.monde && world.cityId === 'global' && city.data && city.col); }      // Marseille global, built
+function tramReady() {                                                       // the level's own part of the network, built once its data is there; false until then
+  const T = tram, key = transOn() ? world.cityId : '';
+  if (key !== T.key) { T.key = key; tramLeave(); } if (!key) return false;
+  if (!T.data) { tramStart(); return false; } if (!T.root) tramBuild(); return true;
+}
+function tramDistrictSeen(i) { const c = tramCol(i); tram.seen[i] = c ? c[0] : null; tramDistrictBuild(i); }
 function updateTram(dt) {
-  const T = tram, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
-  if (key !== T.key) { T.key = key; tramLeave(); } if (!key) return;
-  if (!T.data) { tramStart(); return; } if (!T.root) tramBuild();
+  const T = tram, K = tramTok; K.fr++; if (K.cur !== dist.cur) { K.cur = dist.cur; K.hold = K.fr; }
+  if (!tramReady()) return;
   // ---- the fixed network follows the districts that are built
-  if ((T.t -= dt) <= 0) { T.t = 0.5; const n = dist.list ? dist.list.length : 1; for (let i = 0; i < n; i++) { const c = tramCol(i), id = c ? c[0] : null; if (T.seen[i] !== id) { T.seen[i] = id; tramDistrictBuild(i); break; } } }       // one district per pass: each costs a frame
+  if ((T.t -= dt) <= 0) { const i = tramPending(T.seen); if (i < 0) T.t = 0.5; else if (tramToken()) { T.t = 0.5; tramDistrictSeen(i); } }       // one district per pass: each costs a frame (tried again the next frame when the lamps or the buses had this one)
   if (!T.lines.length) return;
   // ---- the trams
   const S = city.col.S, u = 1 / S, M = TRAM.mods, nm = M.length, total = M.reduce((a, b) => a + b, 0) + TRAM.gap * (nm - 1), night = amb.uni.uNight.value, cam = camera.position; let ci = 0, mi = 0, bi = 0;
@@ -7353,6 +7394,34 @@ function updateTram(dt) {
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { const b = T.boxes[k]; b.min[1] = -9999; b.max[1] = -9998; }
   for (const m of [T.mid, T.cab, T.panto]) m.instanceMatrix.needsUpdate = true; for (const m of T.mats) m.emissiveIntensity = (night || 0) * 1.15;
 }
+
+/* ------------------------------------------------------------------ asked for with the pack, built behind the loading screen
+   transPrefetch: the data of the trams, lamps, buses, boats and islands of Marseille global, fetched while the city's pack comes (07-city.js
+   calls it beside traficLoad; before, each was asked for at the first frame of the menu). transPrebuild: once the city is built and
+   entered, what the first frames of the menu used to build (the network and the trams, the lamps, the buses and their heights, the boats),
+   a step a frame, so that the city is whole when the loading screen goes. It waits 1.5 s at most for the data, and a frame is never waited
+   for longer than 60 ms (a hidden tab draws none). Whatever is not there by then is built as before, by its own update. */
+function transPrefetch(which) {
+  if (which !== undefined && !/^global/.test(which)) return;
+  tramStart(); lampesStart(); if (!LITE) busStart(); boatsStart(); ilesFetch();
+}
+async function transPrebuild() {
+  if (!transOn()) return;
+  const all = [tramStart(), lampesStart(), boatsStart()]; if (!LITE) all.push(busStart());
+  let tm = 0; await Promise.race([Promise.all(all), new Promise((r) => { tm = setTimeout(r, 1500); })]); clearTimeout(tm);
+  const frame = () => new Promise((r) => { const t = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(t); r(); }); }), cur = () => (dist.list ? dist.cur : 0);
+  const due = (seen) => { const c = tramCol(cur()); return !!c && (seen[cur()] || null) !== c[0]; };                          // the active district's share is still to build
+  const steps = [
+    () => !tram.root && tramReady(),
+    () => { if (!tram.root || !due(tram.seen)) return false; tramDistrictSeen(cur()); return true; },
+    () => { if (!lampesReady() || !due(lampes.seen)) return false; lampesDistrictSeen(cur()); return true; },
+    () => !LITE && !bus.root && busReady(),
+    () => { if (LITE || !bus.root || bus.job || !due(bus.seen)) return false; busJobStart(cur()); busJobStep(Infinity); return true; },
+    () => !boats.root && boatsReady()];
+  for (const f of steps) { if (!transOn()) return; let did = false; try { did = f(); } catch (e) { console.error(e); } if (did) await frame(); }
+}
+function transLeave() { tramLeave(); lampesLeave(); busLeave(); boatsLeave(); tram.key = lampes.key = bus.key = boats.key = ''; }      // for the tests (k75.py): everything let go, to be built again
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { tramRc, tramTok, tramDistrict, tramCol, transPrefetch, transPrebuild, transLeave, lampes, districtRects }); });
 
 /* === 28-bateaux.js === */
 /* ------------------------------------------------------------------ the boats of the RTM: the Ferry Boat of the Vieux-Port and the shuttles to the islands and along the coast
@@ -7393,11 +7462,14 @@ function boatsBuild() {
   }
 }
 function boatsLeave() { const T = boats; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.list = []; }
+function boatsStart() { return transFetch(boats, BATEAU.url); }
+function boatsReady() {                                                      // the fleet, built once the data is there; false until then
+  const T = boats, key = transOn() ? world.cityId : '';
+  if (key !== T.key) { T.key = key; boatsLeave(); } if (!key) return false;
+  if (!T.data) { boatsStart(); return false; } if (!T.root) boatsBuild(); return true;
+}
 function updateBateaux(dt) {
-  const T = boats, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
-  if (key !== T.key) { T.key = key; boatsLeave(); } if (!key) return;
-  if (!T.data) { if (!T.loading && !T.failed) { T.loading = true; fetch(BATEAU.url).then((r) => { if (!r.ok) throw new Error(BATEAU.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); } return; }
-  if (!T.root) boatsBuild();
+  const T = boats; if (!boatsReady()) return;
   const S = city.col.S, u = 1 / S, sea = (0.4 - city.data.head.alt0) / S + city.off.y, moving = game.state === 'play' || game.state === 'menu', rpv = vrec.play, step = Math.min(dt, 0.1), night = amb.uni.uNight.value || 0, cam = camera.position, Bx = BATEAU.box; let bi = 0;
   T.t += step; T.mats.win.emissiveIntensity = night * 0.9;
   for (const b of T.list) { const P = b.P, F = b.F;
@@ -7429,7 +7501,9 @@ function updateBateaux(dt) {
    kind, drawn as a lamp's 4.4 m halo half a metre above the ground: 2 900 balls of light lying on the pavements, 44 of them round
    the Hôtel de Ville, which the owner saw as a bug. Every district draws its own, three instanced meshes and two clouds of glows that
    come up with the night.
-   The lamp turns towards the nearest street. Marseille global only (its districts then leave out the lamp posts they used to invent). */
+   The lamp turns towards the nearest street. Marseille global only (its districts then leave out the lamp posts they used to invent).
+   The posts of a square are left out of a frame whose view does not hold them (the sphere round all of them, taken once they are placed:
+   they cast no shadow, so nothing else needs them); the glows are few points and stay. Nothing here ever moves: matrices are set once. */
 const LAMPES = { url: 'levels/global/lampes.json', h: [8.2, 5.6, 7.6] };                                          // height of the lantern by kind (m)
 const lampes = { key: '', data: null, loading: false, failed: false, root: null, parts: [], seen: [], t: 0, mats: null, near: [], boxes: [], scan: 0 };
 function lampesGeos(u) {
@@ -7455,23 +7529,31 @@ function lampesBuildDistrict(i) {
     if (kind === 9) { low.push(x, y + 0.12 * u, z); continue; } if (kind === 7) { low.push(x, y + 6 * u, z); continue; } if (kind === 8) { glow.push(x, y + 7.5 * u, z); continue; } if (LITE && kind === 1) { glow.push(x, y + LAMPES.h[1] * u, z); continue; }
     const yaw = toward(lx, lz), h = LAMPES.h[kind], r = kind === 1 ? 0.95 : 1.45; { const ck = kind + ':' + Math.floor(x / CH) + ':' + Math.floor(z / CH); let l = lists.get(ck); if (!l) lists.set(ck, l = []); l.push([x, y, z, yaw]); } glow.push(x + Math.sin(yaw) * r * u, y + (h - 0.25) * u, z + Math.cos(yaw) * r * u); if (kind !== 1) keep.push(x, y, z); }
   const count = [0, 0, 0];                                                                                                     // one mesh per kind and per square of 420 m: only the squares round the camera are drawn
-  lists.forEach((Lk, ck) => { const [kind, cx, cz] = ck.split(':').map(Number), m = new THREE.InstancedMesh(T.geos[kind], T.mats.post, Lk.length); count[kind] += Lk.length; Lk.forEach(([x, y, z, yaw], n) => { m4.compose(p4.set(x, y, z), q4.setFromEuler(e4.set(0, yaw, 0)), one); m.setMatrixAt(n, m4); }); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; m.userData.c = [(cx + 0.5) * CH, (cz + 0.5) * CH]; m.visible = false; G_.add(m); });
+  lists.forEach((Lk, ck) => { const [kind, cx, cz] = ck.split(':').map(Number), m = new THREE.InstancedMesh(T.geos[kind], T.mats.post, Lk.length); count[kind] += Lk.length; Lk.forEach(([x, y, z, yaw], n) => { m4.compose(p4.set(x, y, z), q4.setFromEuler(e4.set(0, yaw, 0)), one); m.setMatrixAt(n, m4); }); m.computeBoundingSphere(); m.frustumCulled = true; m.castShadow = false; m.receiveShadow = false; m.userData.c = [(cx + 0.5) * CH, (cz + 0.5) * CH]; m.visible = false; G_.add(m); });
   if (glow.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(glow, 3)); const pts = new THREE.Points(g, T.mats.glow); pts.frustumCulled = false; pts.renderOrder = 4; G_.add(pts); }
   if (low.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(low, 3)); const pts = new THREE.Points(g, T.mats.low); pts.frustumCulled = false; pts.renderOrder = 4; G_.add(pts); }
   G_.userData = { posts: Float32Array.from(keep), n: count, glow: glow.length / 3, low: low.length / 3 };
+  transFreeze(G_);
 }
 function lampesLeave() { const T = lampes; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.parts = []; T.seen = []; }
-function updateLampes(dt) {
-  const T = lampes, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
-  if (key !== T.key) { T.key = key; lampesLeave(); } if (!key) return;
-  if (!T.data) { if (!T.loading && !T.failed) { T.loading = true; fetch(LAMPES.url).then((r) => { if (!r.ok) throw new Error(LAMPES.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); } return; }
+function lampesStart() { return transFetch(lampes, LAMPES.url); }
+function lampesReady() {                                                     // the root and the materials, made once the data is there; false until then
+  const T = lampes, key = transOn() ? world.cityId : '';
+  if (key !== T.key) { T.key = key; lampesLeave(); } if (!key) return false;
+  if (!T.data) { lampesStart(); return false; }
   const S = city.col.S, u = 1 / S;
-  if (!T.root) { T.root = new THREE.Group(); scene.add(T.root); T.geos = T.geos || lampesGeos(u);
+  if (!T.root) { T.root = new THREE.Group(); transFreeze(T.root); scene.add(T.root); T.geos = T.geos || lampesGeos(u);
     const gc = newCanvas(64, 64), gx = gc.getContext('2d'), gr = gx.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,236,190,1)'); gr.addColorStop(0.25, 'rgba(255,205,130,0.55)'); gr.addColorStop(1, 'rgba(255,180,90,0)'); gx.fillStyle = gr; gx.fillRect(0, 0, 64, 64);
     T.mats = { post: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.25, emissive: 0xffc878, emissiveIntensity: 0 }), glow: new THREE.PointsMaterial({ map: toTex(gc, true, false), size: 4.4 * u, sizeAttenuation: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffd9a0 }) };
     T.mats.low = new THREE.PointsMaterial({ map: T.mats.glow.map, size: 0.9 * u, sizeAttenuation: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffe2b4 });      // the lights in the ground and the floodlights: a fifth of a lamp's halo, and nothing at all from far
     T.mats.glow.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>\n\tgl_PointSize = max(gl_PointSize, 3.0);'); }; }      // from high up a lamp is still a point of light, never less than three pixels
-  if ((T.t -= dt) <= 0) { T.t = 0.6; const n = dist.list ? dist.list.length : 1; for (let i = 0; i < n; i++) { const c = tramCol(i), id = c ? c[0] : null; if (T.seen[i] !== id) { T.seen[i] = id; lampesBuildDistrict(i); break; } } }
+  return true;
+}
+function lampesDistrictSeen(i) { const c = tramCol(i); lampes.seen[i] = c ? c[0] : null; lampesBuildDistrict(i); }
+function updateLampes(dt) {
+  const T = lampes; if (!lampesReady()) return;
+  const S = city.col.S, u = 1 / S;
+  if ((T.t -= dt) <= 0) { const i = tramPending(T.seen); if (i < 0) T.t = 0.6; else if (tramToken()) { T.t = 0.6; lampesDistrictSeen(i); } }      // one district per pass, in a frame where neither the trams nor the buses build theirs
   const night = amb.uni.uNight.value || 0; T.mats.glow.opacity = night * 0.95; T.mats.glow.visible = night > 0.03; T.mats.low.opacity = night * 0.8; T.mats.low.visible = night > 0.03; T.mats.post.emissiveIntensity = night * 0.25;
   // what the drone can hit: the posts within a few metres of it
   if ((T.scan -= dt) <= 0) { T.scan = 0.25; const p = drone.pos, R = 14 * u, cam = camera.position, far = 800 * u; let bi = 0;
@@ -7488,8 +7570,8 @@ function updateLampes(dt) {
    of the route that lies on the map. A bus enters at one end, keeps to the right of the route's line, slows in the bends, stops twelve
    seconds at each stop and leaves at the other end; the next one follows a headway later. Standard 12 m buses in the orange livery of
    the network. They share the path machinery of the trams (27-tram.js). Marseille global only. */
-const BUS = { url: 'levels/global/bus.json', vmax: 10.5, acc: 1.0, brk: 1.3, dwell: 12, L: 12, W: 2.55, H: 3.05, side: 1.7 };
-const bus = { key: '', data: null, loading: false, failed: false, root: null, lines: [], mesh: null, mat: null, seen: [], t: 0, boxes: [], n: 0 };
+const BUS = { url: 'levels/global/bus.json', ms: 3, vmax: 10.5, acc: 1.0, brk: 1.3, dwell: 12, L: 12, W: 2.55, H: 3.05, side: 1.7 };
+const bus = { key: '', data: null, loading: false, failed: false, root: null, lines: [], mesh: null, mat: null, seen: [], t: 0, boxes: [], n: 0, job: null };
 function busMaterial() {
   const sheet = (lit) => { const c = newCanvas(1024, 512), x = c.getContext('2d'), W = 512, H = 512, O = '#f0641e';
     x.fillStyle = lit ? '#000' : O; x.fillRect(0, 0, 1024, 512);
@@ -7528,13 +7610,25 @@ function busBuild() {
     T.lines.push(P); }
   T.n = n; T.flat = T.lines.flatMap((P) => P.cars); T.mat = busMaterial(); T.mesh = new THREE.InstancedMesh(busGeo(u), T.mat, n); T.mesh.frustumCulled = false; T.mesh.castShadow = true; T.mesh.receiveShadow = true; for (let i = 0; i < n; i++) T.mesh.setMatrixAt(i, _tr0); root.add(T.mesh);
 }
-function busLeave() { const T = bus; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.lines = []; T.flat = null; T.mesh = null; T.seen = []; }
+function busLeave() { const T = bus; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.lines = []; T.flat = null; T.mesh = null; T.seen = []; T.job = null; }
+function busStart() { return transFetch(bus, BUS.url); }
+function busReady() {                                                        // the lines and the buses, built once the data is there; false until then
+  const T = bus, key = transOn() && !LITE ? world.cityId : '';
+  if (key !== T.key) { T.key = key; busLeave(); } if (!key) return false;
+  if (!T.data) { busStart(); return false; } if (!T.root) busBuild(); return true;
+}
+/* the heights of the routes in a district whose ground came or went: a few lines a frame (BUS.ms), each smoothed once its heights are set.
+   All 88 paths at once held a frame for 17 to 34 ms. A district is finished before the next one is looked at. */
+function busJobStart(i) { const T = bus, c = tramCol(i); T.seen[i] = c ? c[0] : null; T.job = { i, on: !!c, k: 0 }; }
+function busJobStep(ms) {
+  const T = bus, J = T.job, t0 = performance.now();
+  while (J.k < T.lines.length) { const P = T.lines[J.k++]; if (tramHeights(P, J.i, J.on)) tramSmooth(P); if (J.k < T.lines.length && performance.now() - t0 >= ms) return; }
+  T.job = null;
+}
 function updateBus(dt) {
-  const T = bus, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col && !LITE, key = on ? world.cityId : '';
-  if (key !== T.key) { T.key = key; busLeave(); } if (!key) return;
-  if (!T.data) { if (!T.loading && !T.failed) { T.loading = true; fetch(BUS.url).then((r) => { if (!r.ok) throw new Error(BUS.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); } return; }
-  if (!T.root) busBuild();
-  if ((T.t -= dt) <= 0) { T.t = 0.7; const n = dist.list ? dist.list.length : 1; for (let i = 0; i < n; i++) { const c = tramCol(i), id = c ? c[0] : null; if (T.seen[i] !== id) { T.seen[i] = id; for (const P of T.lines) if (tramHeights(P, i, !!c)) tramSmooth(P); break; } } }
+  const T = bus; if (!busReady()) return;
+  T.t -= dt; if (T.job) { if (tramToken()) busJobStep(BUS.ms); }
+  else if (T.t <= 0) { const i = tramPending(T.seen); if (i < 0) T.t = 0.7; else if (tramToken()) { T.t = 0.7; busJobStart(i); busJobStep(BUS.ms); } }
   const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'menu', rpv = vrec.play, cam = camera.position, hl = BUS.L / 2 - 0.4; let bi = 0;      // in the replay: where the flight saw them (54-replay-vehicules.js)
   for (const P of T.lines) for (const c of P.cars) {
     if (moving) { if (c.wait > 0) { c.wait -= step; if (c.wait <= 0 && c.away) { c.away = false; c.s = hl + 1; c.v = BUS.vmax * 0.6; c.next = 0; } }
@@ -7577,8 +7671,10 @@ function traficLoad() {                                                       //
   const T = trafic; if (!T.loading) T.loading = fetch(TRAFIC.url).then((r) => { if (!r.ok) throw new Error(TRAFIC.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; });
   return T.loading;
 }
+let _tDiL = null, _tDiR = null;                                                // the districts' rectangles, flat (x0, z0, x1, z1, district), in the order they are tried: made once, nothing allocated a call
 function traficDi(x, z) {                                                     // the district of Marseille global under a point of the level (game units), or -1
-  const L = DISTRICTS.global; for (let i = 0; i < L.length; i++) { const d = L[i]; for (const b of [d.box, ...(d.boxes || [])]) if (x > b[0] && x < b[2] && z > b[1] && z < b[3]) return i; } return -1;
+  const L = DISTRICTS.global; if (_tDiL !== L) { const R = []; for (let i = 0; i < L.length; i++) { const d = L[i]; for (const b of [d.box, ...(d.boxes || [])]) R.push(b[0], b[1], b[2], b[3], i); } _tDiR = Float64Array.from(R); _tDiL = L; }
+  const R = _tDiR; for (let k = 0; k < R.length; k += 5) if (x > R[k] && x < R[k + 2] && z > R[k + 1] && z < R[k + 3]) return R[k + 4]; return -1;
 }
 function traficGround(di) { if (di < 0) return null; const c = tramCol(di); return c; }
 /* the car network in game units (positions) and metres (lengths, widths, speeds); directed edge d = 2 * edge + (against the drawing) */
@@ -7668,19 +7764,29 @@ function traficBuild() {
   for (const m of [T.body, T.cabin, T.wheel]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; T.g.add(m); for (let i = 0; i < n; i++) m.setMatrixAt(i, _tr0); } T.body.instanceColor.needsUpdate = true;
   if (VK) {                                                                             // real cars: each car of the traffic is one of the four models, in one of the ten paints
     for (const m of [T.body, T.cabin, T.wheel]) m.visible = false;
-    T.mod = VK.geos.map((geo) => { const im = new THREE.InstancedMesh(geo, VK.mat, n); for (let i = 0; i < n; i++) { im.setMatrixAt(i, _tr0); im.setColorAt(i, _fc.setRGB((Math.random() * voit.n) | 0, 0, 0)); } im.frustumCulled = false; im.castShadow = false; im.receiveShadow = true; T.g.add(im); return im; });
+    const per = Math.ceil(n / VK.geos.length);                                          // car i is instance floor(i / K) of model i % K (traficPut): each mesh holds its own cars only, not n places of which three in four stayed empty
+    T.mod = VK.geos.map((geo) => { const im = new THREE.InstancedMesh(geo, VK.mat, per); for (let i = 0; i < per; i++) { im.setMatrixAt(i, _tr0); im.setColorAt(i, _fc.setRGB((Math.random() * voit.n) | 0, 0, 0)); } im.frustumCulled = false; im.castShadow = false; im.receiveShadow = true; T.g.add(im); return im; });
   }
+  T.meshes = T.mod || [T.body, T.cabin, T.wheel];
 }
-function traficPut(i, m) { const T = trafic; if (T.mod) T.mod[i % T.mod.length].setMatrixAt(i, m); else { T.body.setMatrixAt(i, m); T.cabin.setMatrixAt(i, m); T.wheel.setMatrixAt(i, m); } }
+/* a car's matrix into its instanced mesh; the mesh is marked when a value really changed, and sent to the card only then (traficFlush):
+   at pause nothing is sent */
+function traficSet(im, k, m) { const a = im.instanceMatrix.array, e = m.elements, o = k * 16; let ch = false; for (let j = 0; j < 16; j++) { const v = Math.fround(e[j]); if (a[o + j] !== v) ch = true; a[o + j] = v; } if (ch) im.userData.moved = true; }
+function traficPut(i, m) { const T = trafic, M = T.mod; if (M) { const K = M.length; traficSet(M[i % K], (i / K) | 0, m); } else { traficSet(T.body, i, m); traficSet(T.cabin, i, m); traficSet(T.wheel, i, m); } }
+function traficFlush() { const L = trafic.meshes; for (let k = 0; k < L.length; k++) { const m = L[k]; if (m.userData.moved) { m.userData.moved = false; m.instanceMatrix.needsUpdate = true; } } }
 function traficLeave() { const T = trafic; if (T.g) { disposeTree(T.g); scene.remove(T.g); } dropColliders(T.boxes); if (T.net) { for (const L of T.net.occ) L.length = 0; for (const n of T.net.nodes) { n.occ = 0; n.from = -1; n.grp = -1; n.nl = 0; n.starve = -1; } } T.g = null; T.cars = []; }
 /* buses and trams on the way: their boxes this frame (from their instanced meshes), x, z, direction, half length, half width (metres) */
 function trafObstacles(S) {
-  const T = trafic, O = T.obs, cam = camera.position, r2 = (TRAFIC.near / S) ** 2; let n = 0;
-  const add = (m, hl, hw) => { if (!m || !m.visible) return; const a = m.instanceMatrix.array; for (let i = 0; i < m.count && n < 96; i++) { const o = i * 16, sx = Math.hypot(a[o], a[o + 2]); if (sx < 1e-6) continue; const x = a[o + 12], z = a[o + 14], dx = x - cam.x, dz = z - cam.z; if (dx * dx + dz * dz > r2) continue;
-    O[n * 6] = x; O[n * 6 + 1] = z; O[n * 6 + 2] = a[o] / sx; O[n * 6 + 3] = a[o + 2] / sx; O[n * 6 + 4] = hl; O[n * 6 + 5] = hw; n++; } };
-  if (bus.mesh && bus.root && bus.root.visible !== false) add(bus.mesh, BUS.L / 2, BUS.W / 2);
-  if (tram.cab) { add(tram.cab, 3.6, TRAM.wid / 2); add(tram.mid, 2.9, TRAM.wid / 2); }
+  const T = trafic, r2 = (TRAFIC.near / S) ** 2; let n = 0;
+  if (bus.mesh && bus.root && bus.root.visible !== false) n = trafObsAdd(bus.mesh, BUS.L / 2, BUS.W / 2, n, r2);
+  if (tram.cab) { n = trafObsAdd(tram.cab, 3.6, TRAM.wid / 2, n, r2); n = trafObsAdd(tram.mid, 2.9, TRAM.wid / 2, n, r2); }
   T.nobs = n;
+}
+function trafObsAdd(m, hl, hw, n, r2) {
+  if (!m || !m.visible) return n; const O = trafic.obs, cam = camera.position, a = m.instanceMatrix.array;
+  for (let i = 0; i < m.count && n < 96; i++) { const o = i * 16, sx = Math.hypot(a[o], a[o + 2]); if (sx < 1e-6) continue; const x = a[o + 12], z = a[o + 14], dx = x - cam.x, dz = z - cam.z; if (dx * dx + dz * dz > r2) continue;
+    O[n * 6] = x; O[n * 6 + 1] = z; O[n * 6 + 2] = a[o] / sx; O[n * 6 + 3] = a[o + 2] / sx; O[n * 6 + 4] = hl; O[n * 6 + 5] = hw; n++; }
+  return n;
 }
 /* free metres ahead of a point along a heading, among the cars of the traffic (buses and trams ask before moving on) */
 function traficAhead(x, z, hx, hz, halfW, range) {
@@ -7767,7 +7873,7 @@ function updateTrafic(dt) {
     if (bi < 12 && Math.abs(x - drone.pos.x) < 30 * u && Math.abs(z - drone.pos.z) < 30 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++; setObb(bx, x, z, y + 0.05 * u, y + 1.42 * u, 1.98 * u, 0.85 * u, Math.cos(c.yaw), -Math.sin(c.yaw)); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
-  for (const m of T.mod || [T.body, T.cabin, T.wheel]) m.instanceMatrix.needsUpdate = true;
+  traficFlush();
 }
 /* parked cars (07-city.js): on the asphalt of a car street only, along its edge, clear of its moving lanes; x, z in game units of the level.
    The car is moved to 1 m inside the edge of the asphalt the ground shows (the kerb strip); null: no car here (a pedestrian street, a
@@ -11733,9 +11839,11 @@ function ilesSink(D) {
 function ilesFetch() {
   if (!iles.load) iles.load = (async () => {
     const pic = async (u, raw) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return createImageBitmap(await r.blob(), raw ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {}); };
-    const meta = await (await fetch('levels/global/iles.json')).json(), out = {};
-    for (const k of ILES_GRIDS) { if (!meta[k] || (LITE && k !== 'frioul' && k !== 'if')) continue;      /* a light build: the Frioul and If only */ const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
-      const c = newCanvas(h.width, h.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(h, 0, 0); out[k] = { ...meta[k], px: g.getImageData(0, 0, h.width, h.height).data, photo: p }; h.close?.(); }
+    const meta = await (await fetch('levels/global/iles.json')).json(), out = {}; let turn = Promise.resolve();
+    // every island is asked for at once (one after the other, the last came seven round trips late); each height picture is then read in a task of its own, in turn
+    await Promise.all(ILES_GRIDS.map(async (k) => { if (!meta[k] || (LITE && k !== 'frioul' && k !== 'if')) return;      /* a light build: the Frioul and If only */ const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
+      await (turn = turn.then(() => new Promise((r) => setTimeout(r, 0))));
+      const c = newCanvas(h.width, h.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(h, 0, 0); out[k] = { ...meta[k], px: g.getImageData(0, 0, h.width, h.height).data, photo: p }; h.close?.(); }));
     return { grids: out, castle: meta.castle };
   })().catch((e) => { console.warn('îles :', e.message); return null; });
   return iles.load;
@@ -11836,7 +11944,7 @@ queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { iles, i
    - Sails (`voiles`): sailing yachts and a few motor boats out in the rade, between the coast and the islands and off the Prado beaches,
      within some 2.6 km of the camera, on a reach to the wind of the sky (the mistral heels them more), tacking away from the coast (SEA_COAST, kept 250 m off) and from the
      islands (42-iles.js); the motor boats leave a wake. Two to four draw calls for the whole bay. */
-const VIE = { n: LITE ? 140 : 460, near: 260, far: 320, top: 220 };
+const VIE = { n: LITE ? 140 : 460, near: 260, far: 320, top: 220, cell: 128, slack: 48, fill: false };    // cell, slack (metres): the grid of the lines a walker may be put on (viePlace)
 // where people walk most: level axes of Marseille global (game units, as LIEUX), radius (game units), weight
 const VIE_HOT = [[-83, 76, 95, 1], [-20, 40, 70, 1], [10, 23, 60, 1], [40, 60, 40, 0.8], [97, 123, 40, 1], [151, 91, 45, 0.9], [-231, -49, 55, 0.8], [111, 326, 45, 0.8],
   [-59, 1052, 140, 1], [-330, 50, 50, 0.7], [-560, 357, 35, 0.8], [-175, 1490, 90, 0.8], [-283, -32, 35, 0.6], [28.9, -122, 35, 0.7]];
@@ -11857,7 +11965,20 @@ function vieNetBuild(j, N) {
     return o; });
   for (const ce of N.E) if (ce.xs.length) ce.xo = new Int16Array(ce.xs.length);
   const live = []; E.forEach((e, i) => { if (e.len > 4 && e.kind === 0) live.push(i); });
-  return { E, nodes, live };
+  /* the live lines by cell of VIE.cell metres (of their middle point), so that viePlace draws among those round the camera */
+  const c = VIE.cell / S; let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const i of live) { const e = E[i]; x0 = Math.min(x0, e.mx); x1 = Math.max(x1, e.mx); z0 = Math.min(z0, e.mz); z1 = Math.max(z1, e.mz); }
+  const gx = live.length ? Math.floor((x1 - x0) / c) + 1 : 0, gz = live.length ? Math.floor((z1 - z0) / c) + 1 : 0, start = new Int32Array(gx * gz + 1), items = new Int32Array(live.length), cellOf = (e) => Math.floor((e.mz - z0) / c) * gx + Math.floor((e.mx - x0) / c);
+  for (const i of live) start[cellOf(E[i]) + 1]++; for (let k = 0; k < gx * gz; k++) start[k + 1] += start[k];
+  const fillAt = start.slice(0, gx * gz); for (const i of live) items[fillAt[cellOf(E[i])]++] = i;
+  return { E, nodes, live, grid: { x0, z0, c, gx, gz, start, items }, cand: new Int32Array(live.length), nc: 0, cx: NaN, cz: NaN };
+}
+/* the lines a walker may be put on now: those of the cells within VIE.near + VIE.slack of the camera, so every line within VIE.near of it
+   until it has moved VIE.slack (viePlace then asks again). A few hundred to a few thousand of the 30 000 odd. */
+function vieCand(W, cx, cz, S) {
+  const G = W.grid, R = (VIE.near + VIE.slack) / S, C = W.cand; let n = 0;
+  const i0 = Math.max(0, Math.floor((cx - R - G.x0) / G.c)), i1 = Math.min(G.gx - 1, Math.floor((cx + R - G.x0) / G.c)), j0 = Math.max(0, Math.floor((cz - R - G.z0) / G.c)), j1 = Math.min(G.gz - 1, Math.floor((cz + R - G.z0) / G.c));
+  for (let j = j0; j <= j1; j++) for (let k = G.start[j * G.gx + i0], e = i0 <= i1 ? G.start[j * G.gx + i1 + 1] : k; k < e; k++) C[n++] = G.items[k];
+  W.nc = n; W.cx = cx; W.cz = cz;
 }
 function vieAt(V, e, s, lat, o) {                                              // a point s metres along walk edge e, lat metres to its right (x, z game units; tx, tz along the edge)
   const c = e.cum, p = e.pts, L = e.len, S = trafic.net.S; s = s < 0 ? 0 : s > L ? L : s; let lo = 0, hi = c.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= s) lo = m; else hi = m; }
@@ -11866,14 +11987,25 @@ function vieAt(V, e, s, lat, o) {                                              /
 }
 function vieSafe(N, e) {                                                       // may a walker step onto crossing e: no car coming on the street it crosses, no car in the junction next to it
   if (e.car < 0 || !N.E[e.car]) return true; const ce = N.E[e.car], cars = trafic.cars, L = ce.len;
-  for (const rev of [0, 1]) { const d = e.car * 2 + rev; if (!N.dOk[d]) continue; const xs = rev ? L - e.xs : e.xs;
-    for (const j of N.occ[d]) { const q = cars[j], gap = xs - q.s; if (gap > -3.5 && gap < Math.max(10, q.v * q.v / 4 + 7)) return false; } }
-  for (const [n, s] of [[ce.a, e.xs], [ce.b, L - e.xs]]) if (s < N.nodes[n].r + 8 && N.nodes[N.jr[n]].occ > 0) return false;
+  for (let rev = 0; rev < 2; rev++) { const d = e.car * 2 + rev; if (!N.dOk[d]) continue; const xs = rev ? L - e.xs : e.xs, O = N.occ[d];
+    for (let k = 0; k < O.length; k++) { const q = cars[O[k]], gap = xs - q.s; if (gap > -3.5 && gap < Math.max(10, q.v * q.v / 4 + 7)) return false; } }
+  if (e.xs < N.nodes[ce.a].r + 8 && N.nodes[N.jr[ce.a]].occ > 0) return false;
+  if (L - e.xs < N.nodes[ce.b].r + 8 && N.nodes[N.jr[ce.b]].occ > 0) return false;
   return true;
 }
-function viePlace(V, p, first) {                                               // a walker on a line round the camera, out of the foreground once the game runs
-  const W = V.net, S = trafic.net.S, cx = camera.position.x, cz = camera.position.z, lo = first ? 0 : 150 / S, hi = VIE.near / S;
-  for (let t = 0; t < 24; t++) { const i = W.live[(Math.random() * W.live.length) | 0], e = W.E[i], d = Math.hypot(e.mx - cx, e.mz - cz); if (d < lo || d > hi || Math.random() > e.hot || !traficGround(e.di)) continue;
+/* a walker on a line round the camera, out of the foreground once the game runs. As before: 24 tries among all the live lines of the city,
+   a try kept when its line is within VIE.near of the camera (and past 150 m), passes its weight (e.hot) and lies on built ground. Nearly
+   every try fell on a line elsewhere in the city (the hypot and the line's record read for nothing: 1.3 s of a four-minute flight). Now
+   only the tries that fall on a line near the camera are made: how many of the 24 are skipped before each is drawn from the law the old
+   loop followed (a try lands near the camera with probability q = lines near / all lines, so the count of misses before a hit is
+   geometric), and the line of a hit is drawn among the near ones (vieCand). Same chances for every line, same pace of the crowd filling.
+   VIE.fill (off; tools/tests/ktrafic.py PART=crowd FILL=1) skips no try: the pavements fill at once, a denser crowd in fast flight. */
+function viePlace(V, p, first) {
+  const W = V.net, S = trafic.net.S, cx = camera.position.x, cz = camera.position.z, lo = first ? 0 : 150 / S, hi = VIE.near / S, mx = cx - W.cx, mz = cz - W.cz, sl = VIE.slack / S;
+  if (!(mx * mx + mz * mz <= sl * sl)) vieCand(W, cx, cz, S);
+  const nc = W.nc, C = W.cand, q = nc / W.live.length, lq = q < 1 && !VIE.fill ? Math.log(1 - q) : 0;
+  if (nc) for (let t = 0; ;) { t += lq ? 1 + Math.floor(Math.log(1 - Math.random()) / lq) : 1; if (t > 24) break;
+    const i = C[(Math.random() * nc) | 0], e = W.E[i], d = Math.hypot(e.mx - cx, e.mz - cz); if (d < lo || d > hi || Math.random() > e.hot || !traficGround(e.di)) continue;
     p.e = i; p.dir = Math.random() < 0.5 ? 1 : -1; p.s = Math.random() * e.len; p.on = true; p.wait = 0; p.nx = -1; p.x = 0; return; }
   p.on = false;
 }
@@ -11885,8 +12017,10 @@ function vieBuild() {
   V.legs = new THREE.InstancedMesh(legs, mat(), n); V.body = new THREE.InstancedMesh(body, mat(), n); V.head = new THREE.InstancedMesh(head, mat(), n);
   V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ e: 0, dir: 1, s: 0, lat: 0.3 + Math.random() * 0.7, on: false, vis: false, wait: 0, nx: -1, ndir: 1, xing: -1, x: 0, z: 0, yaw: null, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
     V.legs.setColorAt(i, _vc.set(VIE_LEGS[(Math.random() * VIE_LEGS.length) | 0])); V.body.setColorAt(i, _vc.set(VIE_TOPS[(Math.random() * VIE_TOPS.length) | 0])); V.head.setColorAt(i, _vc.set(VIE_SKIN[(Math.random() * VIE_SKIN.length) | 0])); }
-  for (const m of [V.legs, V.body, V.head]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.instanceColor.needsUpdate = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); m.userData.noAO = true; V.g.add(m); }
+  V.meshes = [V.legs, V.body, V.head];
+  for (const m of V.meshes) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.instanceColor.needsUpdate = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); m.userData.noAO = true; V.g.add(m); }
 }
+function vieHide(V, i, p) { if (!p.vis) return false; p.vis = false; V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); return true; }
 function vieCross(V, p, on) { const e = V.net.E[p.xing]; if (e && e.xi >= 0) { const ce = trafic.net.E[e.car]; if (ce && ce.xo) ce.xo[e.xi] = Math.max(0, ce.xo[e.xi] + (on ? 1 : -1)); } }
 function vieOff(V, p) { if (p.xing >= 0) { vieCross(V, p, false); p.xing = -1; } p.on = false; }
 function vieLeave() { const V = vie; if (V.g) { disposeTree(V.g); scene.remove(V.g); } if (V.net && trafic.net) for (const ce of trafic.net.E) if (ce.xo) ce.xo.fill(0); V.g = null; V.ppl = []; }
@@ -11910,12 +12044,11 @@ function vieUpdate(dt) {
   if (!V.first && V.acc < 0.032) return;
   const step = Math.min(V.acc, 0.1); V.acc = 0;
   const moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', far2 = (VIE.far * u) ** 2, night = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].night > 0.5, t = performance.now() * 0.001;
-  const hide = (i, p) => { if (!p.vis) return false; p.vis = false; V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); return true; };
   let shown = 0, dirty = false;
   for (let i = 0; i < V.ppl.length; i++) {
-    const p = V.ppl[i]; if (night && p.night) { if (p.on) vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
-    if (!p.on) { if (V.first || (moving && Math.random() < step * 2)) viePlace(V, p, V.first); if (!p.on) { if (hide(i, p)) dirty = true; continue; } }
-    let e = W.E[p.e]; const g = traficGround(e.di); if (!g) { vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
+    const p = V.ppl[i]; if (night && p.night) { if (p.on) vieOff(V, p); if (vieHide(V, i, p)) dirty = true; continue; }
+    if (!p.on) { if (V.first || (moving && Math.random() < step * 2)) viePlace(V, p, V.first); if (!p.on) { if (vieHide(V, i, p)) dirty = true; continue; } }
+    let e = W.E[p.e]; const g = traficGround(e.di); if (!g) { vieOff(V, p); if (vieHide(V, i, p)) dirty = true; continue; }
     let walking = moving;
     if (moving) {
       if (p.wait > 0) {                                                        // at the kerb, waiting to cross
@@ -11934,7 +12067,7 @@ function vieUpdate(dt) {
     }
     const room = e.kind === 1 ? 0.3 : e.room, edge = Math.min(p.s, e.len - p.s), lat = p.lat * room * p.dir * Math.min(1, edge / 1.5);   // to the right of the way it walks, less near the ends of a line
     vieAt(V, e, p.s, lat, _tfA); const x = _tfA.x, z = _tfA.z, dx = x - cam.x, dz = z - cam.z;
-    if (dx * dx + dz * dz > far2) { vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
+    if (dx * dx + dz * dz > far2) { vieOff(V, p); if (vieHide(V, i, p)) dirty = true; continue; }
     const want = Math.atan2(_tfA.tx * p.dir, _tfA.tz * p.dir); if (p.yaw === null) p.yaw = want; let dy = want - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, step * 8);
     p.x = x; p.z = z; const y = g[0].groundAt(x - g[1].x, z - g[1].z) + g[1].y, w = walking ? t * p.v * 5.2 + p.ph : p.ph, bob = walking ? Math.abs(Math.sin(w)) * 0.035 * u : 0;
     _vq.setFromEuler(_ve.set(0, p.yaw, walking ? Math.sin(w) * 0.035 : 0)); _vs.set(1, p.h, 1);
@@ -11942,9 +12075,24 @@ function vieUpdate(dt) {
     p.vis = true; shown++; dirty = true;
   }
   V.first = false; V.shown = shown; V.g.visible = shown > 0;
-  if (dirty) for (const m of [V.legs, V.body, V.head]) m.instanceMatrix.needsUpdate = true;
+  if (dirty) for (let k = 0; k < V.meshes.length; k++) V.meshes[k].instanceMatrix.needsUpdate = true;
 }
-queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vie, vieSafe }); });
+/* The networks and the meshes of the cars and the walkers made behind the loading screen, a step a frame, instead of in the first frame
+   of the menu (vieNetBuild alone held it 170 ms). Called by enterCity when it knows it (07-city.js, under `typeof viePrebuild`); without
+   that call, or outside Marseille global, or while trafic.json has not come (or failed), updateTrafic and vieUpdate build as before, at
+   their first frame: every step here is the one they would take, under the same test, so whichever comes first does it once. It waits
+   for nothing but a frame (and 60 ms at most for that one: a hidden tab has no frames). */
+async function viePrebuild() {
+  const T = trafic, V = vie, ok = () => world.city && !world.monde && world.cityId === 'global' && city.data && city.col && T.data && !T.failed;
+  const frame = () => new Promise((r) => { let done = false; const f = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(f); setTimeout(f, 60); });
+  if (!ok()) return;
+  if (T.key !== 'global') { T.key = 'global'; traficLeave(); } if (V.key !== 'global') { V.key = 'global'; vieLeave(); }
+  const had = T.net; let N = traficNet(city.col.S); if (!N) return; if (N !== had) { await frame(); if (!ok() || T.key !== 'global') return; }      // a frame is waited for only after a step that built something
+  if (!T.g) { N = traficNet(city.col.S); if (!N) return; traficBuild(); T.first = true; await frame(); if (!ok() || V.key !== 'global') return; }
+  N = traficNet(city.col.S); if (!N) return; if (!V.net || V.netFor !== N) { V.net = vieNetBuild(T.data, N); V.netFor = N; for (const p of V.ppl) p.on = false; await frame(); if (!ok() || V.key !== 'global') return; }
+  if (!V.g) { vieBuild(); V.first = true; }
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vie, VIE, vieSafe, viePrebuild, viePlace }); });
 
 /* ---- sails in the bay: level frame, metres */
 const VOILES = { n: LITE ? 12 : 30, motor: 0.2, box: [-9000, -3500, 2000, 13800], near: [250, 2600], far: 3600 };          // box: the frame metres they may sail in (covers bay, Marseilleveyre, Jarre & Riou)
@@ -14326,9 +14474,314 @@ function vrecTrafic() {
     const y = g[0].groundAt(c.rx - g[1].x, c.rz - g[1].z) + g[1].y; _fm.compose(_fp.set(c.rx, y, c.rz), _fq.setFromEuler(_fe.set(0, c.ryaw, 0)), _fs); traficPut(i, _fm);
   }
   for (const b of T.boxes) { b.min[1] = -9999; b.max[1] = -9998; }
-  for (const m of T.mod || [T.body, T.cabin, T.wheel]) m.instanceMatrix.needsUpdate = true;
+  traficFlush();
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vrec, VREC, vrecBytes, vrecFrame, vrecWrite, tram, bus, boats, trafic, voiles }); });
+
+/* === 57-teinte-photo-jour.js === */
+/* ---- The aerial photograph re-lit by day (4 December 2026; the owner: « rendre la ville plus réaliste encore »).
+   Roofs, ground and far relief of a district wear the aerial photograph as their albedo (`map: D.ortho`, `D.ctxOrtho`). That
+   photograph already holds the sun of the day it was flown, and the game then lights it a second time (sun 4.8, hemisphere 0.84,
+   exposure 1.22): by day roofs came out pale pink-white and the ground milky (stills at 30 m: mean luma 146–182 of 255 on the lower
+   half of the frame, against 108 for the photograph itself). Here the photograph is read as a picture already lit and turned back
+   into an albedo: a gain under one, a soft knee on what is nearly white, a little gamma for the shadows, a touch of saturation, and
+   where the photograph is warm (tile) a push towards terracotta; zinc, gravel and concrete stay neutral. The sea of the photograph
+   and the harbour's water are left as they are (the open sea's disc was matched to them), the procedural asphalt and paving get a
+   factor of their own.
+   Only the districts of Marseille global (TEINTE.levels); the rock districts of the calanques (NATURE.rock) already tint their
+   ground and far relief and only get the roofs. Everything is a uniform shared by every material (teinte.uni): tuned live from
+   window.__game.teinte, no #define, no needsUpdate. `?teinte=0` (read once, here) leaves the materials as they were.
+   No texture read, no draw call: a few dozen arithmetic operations a pixel. One program variant more per material ('-teinte'). */
+const TEINTE = {
+  on: (() => { try { return new URLSearchParams(location.search).get('teinte') !== '0'; } catch { return true; } })(),
+  levels: /^global/,
+  gain: 0.42,          // the photograph's linear value × gain = albedo
+  knee: 0.20,          // albedo over which highlights are folded down (soft: never above knee + span)
+  span: 0.10,
+  gamma: 1.22,         // > 1 deepens what is darker than the pivot (0.18 of the photograph), leaves what is brighter
+  sat: 1.14,
+  warm: 0.80,          // how far a warm (tile) pixel goes towards TERRA at its own luminance
+  terra: [1.90, 0.77, 0.42],      // terracotta, as multipliers of the luminance (their weighted sum is 1)
+  grain: 0.55,         // canal tiles: ridges, tile-to-tile and weathering, where the photograph is warm
+  asphalt: 0.80, paving: 0.48,    // the procedural layers of the streets (the paving came out near white: 227/218/206)
+  night: 0.0,          // how much of the ground's and far relief's correction is given back at night (0: kept; 1: none at night)
+  by: {},              // a factor on the gain per district id, if one photograph needs its own (none so far)
+  // the day's haze over Marseille global (teinteAmbiance): factors on the preset's density, low layer and sun scatter, and contrast added to its grade
+  amb: { jour: { dens: 0.72, low: 0.35, scatter: 0.75, con: 0.08 }, mistral: { dens: 1, low: 1, scatter: 1, con: 0.03 } },
+};
+const teinte = { warned: {}, n: { roof: 0, ground: 0, far: 0 }, uni: {
+  uTeinteA: { value: new THREE.Vector4(TEINTE.gain, TEINTE.knee, TEINTE.span, TEINTE.gamma) },
+  uTeinteB: { value: new THREE.Vector4(TEINTE.sat, TEINTE.warm, TEINTE.grain, 1) },                   // w: 1 on, 0 off (live A/B)
+  uTeinteC: { value: new THREE.Vector4(TEINTE.asphalt, TEINTE.paving, TEINTE.night, 0) },
+  uTeinteT: { value: new THREE.Vector3(...TEINTE.terra) } } };
+/* TEINTE's numbers into the uniforms, after a change by hand (window.__game.teinte.set({ gain: 0.5 })). */
+function teinteSet(o) {
+  if (o) Object.assign(TEINTE, o); const U = teinte.uni;
+  U.uTeinteA.value.set(TEINTE.gain, TEINTE.knee, TEINTE.span, TEINTE.gamma); U.uTeinteB.value.set(TEINTE.sat, TEINTE.warm, TEINTE.grain, U.uTeinteB.value.w); U.uTeinteC.value.set(TEINTE.asphalt, TEINTE.paving, TEINTE.night, 0); U.uTeinteT.value.fromArray(TEINTE.terra);
+  return TEINTE;
+}
+teinte.set = teinteSet; teinte.live = (v) => { teinte.uni.uTeinteB.value.w = v ? 1 : 0; if (amb.on) applyAmbiance(false); };       // live A/B for the tests (the haze follows)
+const TEINTE_GLSL = `
+uniform vec4 uTeinteA, uTeinteB, uTeinteC; uniform vec3 uTeinteT; uniform float uTeinteK, uTeinteN;
+/* how warm the photograph is at a pixel: red over green over blue (tile, ochre render, bare earth), not grey, zinc or foliage */
+float teinteWarm(vec3 c) { float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); return smoothstep(0.012, 0.075, c.r - max(c.g, c.b)) * smoothstep(0.0, 0.03, c.g - c.b + 0.012) * smoothstep(0.02, 0.08, l); }
+/* the photograph (linear, already lit by its own sun) as an albedo */
+vec3 teinteAlbedo(vec3 c, float warm) {
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722)) + 1e-4;
+  float a = l * uTeinteA.x * uTeinteK * pow(min(l / 0.18, 1.0), uTeinteA.w - 1.0);            // gain, and the shadows a little deeper
+  float over = max(a - uTeinteA.y, 0.0); a = min(a, uTeinteA.y) + uTeinteA.z * over / (over + uTeinteA.z);        // soft knee
+  vec3 o = c * (a / l); o = max(mix(vec3(a), o, uTeinteB.x), 0.0);                            // saturation round the new luminance
+  return mix(o, a * uTeinteT, warm * uTeinteB.y);                                             // tile: towards terracotta, same luminance
+}
+`;
+function teinteFor(Hd) { return TEINTE.on && !!Hd && TEINTE.levels.test(Hd.id || ''); }
+/* Chains onto the material's own onBeforeCompile: `edit(fragment)` gives the new fragment shader, or null when its anchor is gone. */
+function teinteWrap(mat, Hd, kind, edit) {
+  const before = mat.onBeforeCompile, key = mat.customProgramCacheKey, k = { value: TEINTE.by[Hd.id] ?? 1 };
+  mat.onBeforeCompile = (sh, r) => {
+    if (before) before.call(mat, sh, r);
+    const f = edit(sh.fragmentShader);
+    if (f == null) { if (!teinte.warned[kind]) { teinte.warned[kind] = true; console.warn('teinte: anchor not found in the ' + kind + ' shader, the photograph is left as it is'); } return; }
+    sh.fragmentShader = f.replace('#include <common>', '#include <common>\n' + TEINTE_GLSL);
+    Object.assign(sh.uniforms, teinte.uni); sh.uniforms.uTeinteK = k; sh.uniforms.uTeinteN = amb.uni.uNight;
+  };
+  mat.customProgramCacheKey = () => (key ? key.call(mat) : '') + '-teinte';
+  mat.userData.teinte = kind; teinte.n[kind]++;
+}
+const TEINTE_ROOF_AT = 'diffuseColor.rgb = mix(c, c * (0.72 + 0.42 * row), warm * 0.8); }';
+const TEINTE_GROUND_AT = 'diffuseColor.rgb *= 1.0 - 0.38 * uWet * (1.0 - gWater); }';
+/* Roofs (every district of Marseille global, the rock ones too): after roofTiles' own block, whose `c` is the untouched photograph.
+   The grain is arithmetic and fades with the pixel's footprint (fwidth): ridges of the canal tiles (0.2 m), one tile lighter or
+   darker than the next (0.2 × 0.4 m), and patches of weathering a few metres wide that are still there from 30 m up. */
+function teinteRoof(mat, Hd) {
+  if (!teinteFor(Hd)) return;
+  teinteWrap(mat, Hd, 'roof', (f) => !f.includes(TEINTE_ROOF_AT) ? null : f.replace(TEINTE_ROOF_AT, TEINTE_ROOF_AT.slice(0, -1) + `
+        { float tw = teinteWarm(c); vec3 ta = teinteAlbedo(diffuseColor.rgb, tw);
+          vec2 tq = (abs(vWN.x) > abs(vWN.z) ? m.yx : m) * 8.0; float tf = max(fwidth(tq.x), fwidth(tq.y));
+          float tr = cos(6.2832 * tq.x) * (1.0 - smoothstep(0.2, 0.6, tf));
+          vec2 tc = floor(vec2(tq.x, tq.y * 0.5)); float th = (fract(sin(dot(tc, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.0 - smoothstep(0.35, 1.0, tf));
+          float tp = sin(tq.x * 0.31 + 1.7 * sin(tq.y * 0.23)) * sin(tq.y * 0.27 + 1.3 * sin(tq.x * 0.19)) * (1.0 - smoothstep(4.0, 12.0, tf));
+          ta *= 1.0 + tw * uTeinteB.z * (0.16 * tr + 0.38 * th + 0.22 * tp);
+          diffuseColor.rgb = mix(diffuseColor.rgb, ta, uTeinteB.w); } }`));
+}
+/* Ground: at the end of groundLayers' block, after it has read the untouched photograph for its water, sea and shade. */
+function teinteGround(mat, Hd) {
+  if (!teinteFor(Hd) || NATURE.rock.has(Hd.id)) return;
+  teinteWrap(mat, Hd, 'ground', (f) => !f.includes(TEINTE_GROUND_AT) ? null : f.replace(TEINTE_GROUND_AT, TEINTE_GROUND_AT.slice(0, -1) + `
+        { float tSea = smoothstep(0.015, 0.06, photo.b - photo.r) * smoothstep(-0.02, 0.01, photo.g - photo.r) * (1.0 - smoothstep(1.05, 1.3, photo.r + photo.g + photo.b)) * (1.0 - smoothstep(uSeaY, uSeaY + 0.5, vGW.y));
+          float tKeep = max(max(gWater, gSea), tSea), tStreet = clamp(lay.r + lay.b * uPave, 0.0, 1.0);
+          vec3 tp = photo * photo; vec3 ta = teinteAlbedo(diffuseColor.rgb, teinteWarm(tp) * (1.0 - tStreet) * 0.3);
+          ta = mix(ta, diffuseColor.rgb * mix(uTeinteC.y, uTeinteC.x, lay.r / max(lay.r + lay.b * uPave, 1e-3)) * uTeinteK, tStreet);
+          diffuseColor.rgb = mix(diffuseColor.rgb, ta, uTeinteB.w * (1.0 - tKeep) * (1.0 - uTeinteC.z * uTeinteN)); } }`));
+}
+/* Far relief (the 8 km context photograph): the same albedo, so no seam shows where a district's own ground ends. Its sea cells
+   are under the sea's disc; what blue is left along the shore is kept as it is. */
+function teinteFar(mat, Hd) {
+  if (!teinteFor(Hd) || NATURE.rock.has(Hd.id)) return;
+  teinteWrap(mat, Hd, 'far', (f) => !f.includes('#include <map_fragment>') ? null : f.replace('#include <map_fragment>', `#include <map_fragment>
+      { vec3 tc = diffuseColor.rgb, ts = sqrt(max(tc, 0.0));
+        float tSea = smoothstep(0.015, 0.06, ts.b - ts.r) * smoothstep(-0.02, 0.01, ts.g - ts.r) * (1.0 - smoothstep(1.05, 1.3, ts.r + ts.g + ts.b));
+        diffuseColor.rgb = mix(tc, teinteAlbedo(tc, teinteWarm(tc) * 0.45), uTeinteB.w * (1.0 - tSea) * (1.0 - uTeinteC.z * uTeinteN)); }`));
+}
+/* The day's haze, Marseille global only (one line at the end of applyAmbiance's uniforms; never per frame). The presets of
+   15-ambiance.js are shared with Marseille BB, the small level and the office, and stay as they are: by « Plein jour » their low
+   layer of haze (four times the density at street level) whitened everything beyond 300 m, which no albedo can undo. */
+function teinteAmbiance(P) {
+  const A = TEINTE.on && teinte.uni.uTeinteB.value.w > 0 && TEINTE.levels.test(world.cityId || '') ? TEINTE.amb[amb.id] : null; if (!A || P.plain) return;
+  if (amb.pass && amb.usePass) { const u = amb.pass.uniforms; u.uDensity.value *= A.dens; u.uLow.value = P.fog.low * A.low; u.uScatter.value = P.scatter * A.scatter; }
+  if (fx.lens) fx.lens.uniforms.uCon.value = P.grade.con + A.con;
+}
+
+/* === 59-terrasses-marches.js === */
+/* ------------------------------------------------------------------ café terraces and markets (4 December 2026)
+   The quays and squares were bare paving. levels/global/terrasses.json (tools/pipeline/terrasses/mkterrasses.py, from OpenStreetMap, ODbL,
+   and the packs' own ground and walls) lists the terraces of the real cafés, bars and restaurants of Marseille global: tier 0 the places
+   OpenStreetMap tags with outdoor seating, tier 1 a guess (a café or restaurant whose wall faces a pedestrian area or deep paved ground;
+   `TERR.guess = false` hides them). Each is a patch of tables along its wall, already checked against the ground mask, the buildings and
+   the walkers' lines; here they only get their height, from the district they stand in.
+   Drawn by tiles of 192 m, made when the camera comes within reach (TERR.reach by quality; nothing in « low », under LITE, or from more
+   than 250 m up) and disposed of beyond 1.3 × reach or when their district is dropped. Two InstancedMeshes a tile: the furniture (a table
+   and two chairs; a table for four is the same instance again, turned a quarter) and the parasols (one mesh, its geometry swapped: open by
+   day, folded at night, in the storm and in the mistral; same matrices). One material, no texture, no name, no logo. Only the parasols of
+   the tiles within 80 m cast a shadow (a market's stalls too). No collisions: the craft flies through them.
+   Markets (`TERR_MARCHES`): stalls where OpenStreetMap has a marketplace, on the weekdays and hours OpenStreetMap gives (its
+   `opening_hours`, read on 4 December 2026: not the city's own list), by Marseille's calendar (Europe/Paris). Shown under a morning sky
+   (« aube », « jour », « mistral », no weather; « heure dorée » too for a market open till the evening), under « Météo réelle » at the real
+   hour; never at night or in the storm. One merged mesh a market, made within reach only. While a market is open it has an entry in
+   `VIE_HOT` (43-vie.js) so the walkers gather there (their number does not change). */
+const TERR = { url: 'levels/global/terrasses.json', tile: 192, reach: { ultra: 300, high: 220, medium: 140 }, out: 1.3, top: 250, shadow: 80, perFrame: 2, guess: true, prof: false,
+  skip: [[-90, 141, 2.5]],                                                             // [x, z, radius] in game units: no table there (the tutorial's landing circle, cours d'Estienne-d'Orves)
+  off: /[?&]terrasses=0/.test(location.search),
+  // parasols: mostly cream and ecru, some red, yellow, green, navy, white, terracotta
+  toile: [0xe9dfc6, 0xe9dfc6, 0xf1e9d6, 0xf1e9d6, 0xddd0b2, 0xe4d8bd, 0xf4f1e8, 0xf4f1e8, 0x9a3a32, 0xa2443a, 0xcf9f2e, 0x2f5a3c, 0x1f2f55, 0xb4623f, 0xece2c8, 0xdfd3b6],
+  // furniture: aluminium, rattan, dark green, black, red, white, wood
+  meuble: [0xb9bcc0, 0xb9bcc0, 0xb08f62, 0xb08f62, 0x2f4a3c, 0x26272a, 0x9c2a25, 0xdedcd4, 0x7a5a3c, 0xa8abb0] };
+/* key (as in terrasses.json): name, weekdays (0 Sunday … 6 Saturday), opening and closing hour. Hours: OpenStreetMap's opening_hours. */
+const TERR_MARCHES = {
+  'poissons': { nom: 'Marché aux poissons', j: [0, 1, 2, 3, 4, 5, 6], h: [8, 13], kind: 'poisson' },                       // quai des Belges, Mo–Su 08:00–13:00
+  'plaine': { nom: 'Marché de la Plaine', j: [2, 4, 6], h: [8, 13.5] },                                                    // Tu, Th, Sa 08:00–13:30
+  'fleurs': { nom: 'Marché aux fleurs', j: [3], h: [8, 13.5], kind: 'fleurs' },                                            // We 08:00–13:30
+  'castellane-impair': { nom: 'Marché de Castellane (Prado, côté impair)', j: [1, 2, 3, 4, 5, 6], h: [7.5, 13] },          // Mo–Sa 07:30–13:00
+  'castellane-pair': { nom: 'Marché de Castellane (Prado, côté pair)', j: [2, 4, 6], h: [7.5, 13] },                       // Tu, Th, Sa
+  'capucins': { nom: 'Marché des Capucins', j: [1, 2, 3, 4, 5, 6], h: [8, 19] },                                           // Noailles, Mo–Sa 08:00–19:00
+  'pointe-rouge': { nom: 'Marché de la Pointe Rouge', j: [1, 2, 3, 4, 5, 6], h: [8, 13] },
+  'sebastopol': { nom: 'Marché Sébastopol', j: [1, 2, 3, 4, 5, 6], h: [8, 13] },
+  'joseph-etienne': { nom: 'Marché Joseph-Étienne', j: [1, 2, 3, 4, 5, 6], h: [8, 13] },
+  'stalingrad': { nom: 'Marché du square Stalingrad', j: [2, 6], h: [8, 13] } };
+const terr = { key: '', data: null, loading: false, failed: false, root: null, tiles: null, live: 0, drawn: 0, open: true, t: 0, lx: 1e9, lz: 1e9, geo: null, mat: null, n: null,
+  ms: { index: 0, tile: 0, last: 0, parse: 0 }, made: 0, made0: 0, freed: 0, markets: [], mt: 0, msig: '', mAmb: '', mChoice: '', mNight: false, mForce: null, fmt: null, force: null, now: { day: -1, hour: -1 }, stalls: 0, off: null };
+const _terM = new THREE.Matrix4(), _terQ = new THREE.Quaternion(), _terE = new THREE.Euler(), _terP = new V3(), _terS = new V3(), _terC = new THREE.Color();
+function terrHash(a, b) { let h = (Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263)) >>> 0; h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+/* the district a point of the level belongs to (its rectangles, built or not), as the converter chose it: the first that holds it */
+function terrDistrict(x, z) { const L = dist.list; if (!L) return 0; for (let i = 0; i < L.length; i++) { const d = L[i]; if (d.box && x > d.box[0] && x < d.box[2] && z > d.box[1] && z < d.box[3]) return i; if (d.boxes) for (const b of d.boxes) if (x > b[0] && x < b[2] && z > b[1] && z < b[3]) return i; } return -1; }
+/* the collision grid of a district when it is built (tramCol without its array); its offset goes to terr.off */
+function terrCol(i) { const L = dist.list; if (!L || i === dist.cur) { terr.off = city.off; return city.col || null; } const st = L[i] && L[i].state; if (st && st.col) { terr.off = st.off; return st.col; } return null; }
+/* ---- geometries (game units; local +Z looks away from the wall), flat-shaded, a grey per vertex that the instance's colour tints */
+function terrGeos(u) {
+  const part = (g, grey) => { g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv'); const n = g.attributes.position.count, a = new Float32Array(n * 3).fill(grey); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+  const B = (w, h, d, x, y, z, grey) => part(new THREE.BoxGeometry(w * u, h * u, d * u).translate(x * u, y * u, z * u), grey);
+  const tris = (P, grey) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(P, (v) => v * u), 3)); g.computeVertexNormals(); return part(g, grey); };
+  const quad = (a, b, c, d) => [...a, ...b, ...c, ...a, ...c, ...d];
+  const cross = (w, y0, y1, x, z) => [...quad([x - w, y0, z], [x + w, y0, z], [x + w, y1, z], [x - w, y1, z]), ...quad([x, y0, z - w], [x, y0, z + w], [x, y1, z + w], [x, y1, z - w])];
+  // a chair at (x, 0), its back away from the table: seat, back, two side frames for legs
+  const chair = (x, s) => [B(0.4, 0.035, 0.4, x, 0.45, 0, 0.86), B(0.03, 0.42, 0.4, x + s * 0.2, 0.68, 0, 0.8),
+    tris([...quad([x - 0.19, 0, -0.19], [x + 0.19, 0, -0.19], [x + 0.19, 0.45, -0.19], [x - 0.19, 0.45, -0.19]), ...quad([x - 0.19, 0, 0.19], [x + 0.19, 0, 0.19], [x + 0.19, 0.45, 0.19], [x - 0.19, 0.45, 0.19])], 0.5)];
+  const furn = mergeGeometries([B(0.7, 0.035, 0.7, 0, 0.735, 0, 1), tris(cross(0.035, 0, 0.72, 0, 0), 0.45), B(0.36, 0.025, 0.36, 0, 0.012, 0, 0.4), ...chair(-0.64, -1), ...chair(0.64, 1)], false);
+  // parasols: a unit square (the instance's x, z scale is its side in units of 1 m… here 1 = one metre × u); pole, foot, canopy with a valance
+  const pole = () => [tris(cross(0.011, 0, 2.5, 0, 0), 0.22), B(0.19, 0.07, 0.19, 0, 0.035, 0, 0.14)];
+  const e = 0.5, y0 = 2.1, y1 = 2.52, v = 0.16, C = [[-e, -e], [e, -e], [e, e], [-e, e]], can = [], val = [];
+  for (let k = 0; k < 4; k++) { const a = C[k], b = C[(k + 1) % 4]; can.push(a[0], y0, a[1], 0, y1, 0, b[0], y0, b[1]); val.push(...quad([a[0], y0 - v, a[1]], [b[0], y0 - v, b[1]], [b[0], y0, b[1]], [a[0], y0, a[1]])); }
+  const open = mergeGeometries([...pole(), tris(can, 1), tris(val, 0.9)], false);
+  const f0 = 0.062, f1 = 0.02, fold = [];
+  for (let k = 0; k < 4; k++) { const a = C[k], b = C[(k + 1) % 4], s0 = f0 / e, s1 = f1 / e; fold.push(...quad([a[0] * s0, 1.2, a[1] * s0], [b[0] * s0, 1.2, b[1] * s0], [b[0] * s1, 2.5, b[1] * s1], [a[0] * s1, 2.5, a[1] * s1])); }
+  const closed = mergeGeometries([...pole(), tris(fold, 0.94)], false);
+  // a market stall (not instanced: copied into one mesh a market), front towards -Z: four posts, an awning in six stripes, a trestle table, three crates
+  const st = [];
+  for (const [px, pz] of [[-1.45, -1.05], [1.45, -1.05], [-1.45, 1.05], [1.45, 1.05]]) st.push(tris(cross(0.025, 0, pz < 0 ? 2.05 : 2.35, px, pz), 0.5));
+  for (let k = 0; k < 6; k++) { const xa = -1.6 + k * 3.2 / 6, xb = xa + 3.2 / 6; st.push(tris(quad([xa, 2.0, -1.3], [xb, 2.0, -1.3], [xb, 2.4, 1.15], [xa, 2.4, 1.15]), k & 1 ? 2 : 0.97)); }      // grey 2: the stall's own colour (see terrMarketMesh)
+  st.push(tris(quad([-1.6, 1.82, -1.3], [1.6, 1.82, -1.3], [1.6, 2.0, -1.3], [-1.6, 2.0, -1.3]), 2));
+  st.push(B(2.7, 0.78, 0.85, 0, 0.39, -0.55, 0.82));
+  for (let k = 0; k < 3; k++) st.push(B(0.78, 0.16, 0.6, -0.9 + k * 0.9, 0.86, -0.55, 3 + k));                                                 // grey 3, 4, 5: what is sold
+  const stall = mergeGeometries(st, false);
+  for (const g of [furn, open, closed, stall]) g.computeBoundingSphere();
+  return { furn, open, closed, stall };
+}
+/* ---- the file: fetched at idle the first time the level and the quality allow it; sorted into tiles at idle too */
+function terrIdle(f) { (window.requestIdleCallback || ((g) => setTimeout(g, 60)))(f, { timeout: 1500 }); }
+function terrLoad() {
+  const T = terr; if (T.loading || T.failed) return; T.loading = true;
+  terrIdle(() => { fetch(TERR.url).then((r) => { if (!r.ok) throw new Error(TERR.url + ' : ' + r.status); return r.text(); })
+    .then((s) => new Promise((res) => terrIdle(() => { const t0 = performance.now(), j = JSON.parse(s); T.ms.parse = performance.now() - t0; res(j); })))
+    .then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); });
+}
+function terrIndex() {
+  const T = terr, t0 = performance.now(), S = city.col.S, k = 1 / (10 * S), Tl = TERR.tile / S, map = new Map(), tiles = [], J = T.data.t; let nt = 0, na = 0, ntab = 0;
+  for (let q = 0; q < J.length; q++) { const [x10, z10, yawDeg, tier, seed, tabs] = J[q]; if (tier && !TERR.guess) continue; const x = x10 * k, z = z10 * k, i = terrDistrict(x, z); if (i < 0) continue;
+    const key = i * 1048576 + (Math.floor(x / Tl) + 512) * 1024 + (Math.floor(z / Tl) + 512); let tl = map.get(key);
+    if (!tl) { tl = { i, x0: 1e9, z0: 1e9, x1: -1e9, z1: -1e9, d: [], n: 0, g: null, col: null, far: true }; map.set(key, tl); tiles.push(tl); }
+    const yaw = yawDeg * DEG, nx = Math.sin(yaw), nz = Math.cos(yaw), step = tabs.length >= 4 ? Math.hypot(tabs[2] - tabs[0], tabs[3] - tabs[1]) / 10 : 2, style = seed % 8;      // style 7: no parasol; 5, 6: one table in two
+    let n = 0;
+    for (let c = 0; c < tabs.length; c += 2) { const tx = x + tabs[c] * k, tz = z + tabs[c + 1] * k; let skip = false; for (const s of TERR.skip) if ((tx - s[0]) * (tx - s[0]) + (tz - s[1]) * (tz - s[1]) < s[2] * s[2]) skip = true; if (skip) continue;
+      const across = (tabs[c] * nx + tabs[c + 1] * nz) / 10, h = terrHash(x10 + tabs[c], z10 + tabs[c + 1]);
+      // x, z, heading, 1 when four sit there, side of the parasol in metres (0: none), colours
+      tl.d.push(tx, tz, yaw + (h - 0.5) * 0.14, across >= 1.3 && h < 0.45 ? 1 : 0, style === 7 || (style >= 5 && ((c >> 1) & 1)) ? 0 : style >= 5 ? 2.4 + (seed % 3) * 0.2 : clamp(step * 1.04, 1.9, 3.1), seed);
+      if (tx < tl.x0) tl.x0 = tx; if (tx > tl.x1) tl.x1 = tx; if (tz < tl.z0) tl.z0 = tz; if (tz > tl.z1) tl.z1 = tz; tl.n++; n++; ntab++; }
+    if (n) { nt++; if (!tier) na++; } }
+  for (const tl of tiles) tl.d = Float32Array.from(tl.d);
+  T.tiles = tiles.filter((tl) => tl.n); T.n = { terrasses: nt, a: na, b: nt - na, tables: ntab, tuiles: T.tiles.length, marches: 0, etals: 0 };
+  // the markets
+  T.markets = [];
+  for (const [key, x10, z10, yawDeg, st] of T.data.m || []) { const M = TERR_MARCHES[key]; if (!M) continue; const x = x10 * k, z = z10 * k, i = terrDistrict(x, z); if (i < 0) continue;
+    const d = new Float32Array(st.length); let r = 0; for (let c = 0; c < st.length; c += 2) { d[c] = x + st[c] * k; d[c + 1] = z + st[c + 1] * k; r = Math.max(r, Math.hypot(st[c], st[c + 1]) * k); }
+    T.markets.push({ key, M, i, x, z, r, yaw: yawDeg * DEG, d, on: false, g: null, col: null, hot: [x, z, Math.max(14, r + 6), 1] }); T.n.marches++; T.n.etals += st.length / 2; }
+  T.msig = ''; T.ms.index = performance.now() - t0;
+}
+function terrTileFree(tl) { if (!tl.g) return; const T = terr; for (const m of tl.g.children) m.dispose(); T.root.remove(tl.g); tl.g = null; tl.col = null; T.live--; T.freed++; }
+function terrTileMake(tl, col, off) {
+  const T = terr, t0 = performance.now(), d = tl.d, n = tl.n, cx = (tl.x0 + tl.x1) / 2, cz = (tl.z0 + tl.z1) / 2, u = 1 / city.col.S; let nf = n, np = 0;
+  for (let q = 0; q < n; q++) { if (d[q * 6 + 3]) nf++; if (d[q * 6 + 4]) np++; }
+  const g = new THREE.Group(), furn = new THREE.InstancedMesh(T.geo.furn, T.mat, nf), par = np ? new THREE.InstancedMesh(T.open ? T.geo.open : T.geo.closed, T.mat, np) : null, Y = new Float32Array(n); let f = 0, p = 0;
+  for (let q = 0; q < n; q++) { const x = d[q * 6], z = d[q * 6 + 1], yaw = d[q * 6 + 2], side = d[q * 6 + 4], seed = d[q * 6 + 5], y = col.groundAt(x - off.x, z - off.z); Y[q] = y + off.y;
+    _terP.set(x - cx, y, z - cz); _terQ.setFromEuler(_terE.set(0, yaw, 0)); _terC.setHex(TERR.meuble[(terrHash(seed, 7) * TERR.meuble.length) | 0]);
+    furn.setMatrixAt(f, _terM.compose(_terP, _terQ, _terS.set(1, 1, 1))); furn.setColorAt(f++, _terC);
+    if (d[q * 6 + 3]) { _terQ.setFromEuler(_terE.set(0, yaw + Math.PI / 2, 0)); furn.setMatrixAt(f, _terM.compose(_terP, _terQ, _terS)); furn.setColorAt(f++, _terC); }
+    if (side) { _terQ.setFromEuler(_terE.set(0, yaw, 0)); _terC.setHex(TERR.toile[(seed >> 3) % TERR.toile.length]); par.setMatrixAt(p, _terM.compose(_terP, _terQ, _terS.set(side, 1, side))); par.setColorAt(p++, _terC); } }
+  for (const m of [furn, par]) if (m) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.position.set(cx, off.y, cz); m.matrixAutoUpdate = false; m.updateMatrix(); m.receiveShadow = true; m.castShadow = false; g.add(m); }
+  if (par) { par.geometry = T.geo.open; par.computeBoundingSphere(); par.geometry = T.open ? T.geo.open : T.geo.closed; par.userData.par = true; } furn.computeBoundingSphere();
+  g.matrixAutoUpdate = false; g.userData = { Y, u }; T.root.add(g); g.updateMatrixWorld(true); tl.g = g; tl.col = col; tl.far = true; T.live++; T.made++;
+  const ms = performance.now() - t0; T.ms.last = ms; if (ms > T.ms.tile) T.ms.tile = ms;
+}
+/* ---- the markets: which are open (asked once a minute at most, or when the sky changes), their meshes, the walkers' hot spots */
+function terrClock() {
+  const T = terr; if (T.force) { T.now.day = T.force.day; T.now.hour = T.force.hour; return; }
+  try { T.fmt = T.fmt || new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    let wd = '', h = 0, mi = 0; for (const p of T.fmt.formatToParts(new Date())) { if (p.type === 'weekday') wd = p.value; else if (p.type === 'hour') h = +p.value; else if (p.type === 'minute') mi = +p.value; }
+    T.now.day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(wd); T.now.hour = h + mi / 60;
+  } catch { const d = new Date(); T.now.day = d.getDay(); T.now.hour = d.getHours() + d.getMinutes() / 60; }
+}
+function terrMarketOpen(M) {
+  const T = terr, id = amb.id, P = AMBIANCES[id] || {}; if (!M.j.includes(T.now.day) || P.storm || id === 'nuit' || (amb.uni.uNight.value || 0) > 0.5) return false;
+  if (settings.ambChoice === 'reel' || (T.force && T.force.reel)) return T.now.hour >= M.h[0] && T.now.hour < M.h[1];
+  return id === 'aube' || id === 'jour' || id === 'mistral' || id === 'base' || (id === 'doree' && M.h[1] >= 17);
+}
+function terrMarketFree(m) { if (!m.g) return; m.g.geometry.dispose(); terr.root.remove(m.g); m.g = null; m.col = null; terr.stalls -= m.d.length / 2; }
+const TERR_ETAL = [0xb5302a, 0x1f4f8f, 0x2f6b3f, 0xd08a1e, 0xc24a2a, 0x2a6f7f];
+const TERR_VENTE = { def: [0xd6452b, 0xe0a62a, 0x5d8f3a, 0xe8792a, 0x8a3a6b, 0xcfc23a, 0xb8322a, 0x7fa83a], poisson: [0xc9d3da, 0xb6c4cf, 0xe8a08a, 0xd9dee2, 0x9fb2c0], fleurs: [0xe24a7a, 0xf0c22a, 0xf2f0ea, 0xd83a3a, 0x9a4fc0, 0xf08a2a] };
+function terrMarketMesh(m, col, off) {
+  const T = terr, G = T.geo.stall, P = G.attributes.position.array, N = G.attributes.normal.array, C = G.attributes.color.array, nv = P.length / 3, ns = m.d.length / 2;
+  const pos = new Float32Array(ns * nv * 3), nor = new Float32Array(ns * nv * 3), colr = new Float32Array(ns * nv * 3), sell = TERR_VENTE[m.M.kind] || TERR_VENTE.def, ax = Math.sin(m.yaw), az = Math.cos(m.yaw);
+  for (let s = 0; s < ns; s++) { const x = m.d[s * 2], z = m.d[s * 2 + 1], y = col.groundAt(x - off.x, z - off.z), side = (x - m.x) * az - (z - m.z) * ax, h = terrHash(Math.round(x * 40), Math.round(z * 40));
+    // the long side of the stall along the market's axis, its front towards the aisle (the axis)
+    const a = m.yaw + Math.PI / 2 + (side > 0 ? 0 : Math.PI), ca = Math.cos(a), sa = Math.sin(a), o = s * nv * 3; _terC.setHex(m.M.kind === 'poisson' ? 0x2a5f9f : TERR_ETAL[(h * 97 | 0) % TERR_ETAL.length]); const tr = _terC.r, tg = _terC.g, tb = _terC.b;
+    for (let v = 0; v < nv; v++) { const px = P[v * 3], py = P[v * 3 + 1], pz = P[v * 3 + 2], k = o + v * 3; pos[k] = x - m.x + px * ca + pz * sa; pos[k + 1] = y + py; pos[k + 2] = z - m.z - px * sa + pz * ca;
+      nor[k] = N[v * 3] * ca + N[v * 3 + 2] * sa; nor[k + 1] = N[v * 3 + 1]; nor[k + 2] = -N[v * 3] * sa + N[v * 3 + 2] * ca; const c = C[v * 3];
+      if (c === 2) { colr[k] = tr; colr[k + 1] = tg; colr[k + 2] = tb; } else if (c >= 3) { _terC.setHex(sell[((h * 131 | 0) + (c - 3) * 3 + s) % sell.length]); colr[k] = _terC.r; colr[k + 1] = _terC.g; colr[k + 2] = _terC.b; } else { colr[k] = colr[k + 1] = colr[k + 2] = c; } } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(colr, 3)); g.computeBoundingSphere();
+  const mesh = new THREE.Mesh(g, T.mat); mesh.position.set(m.x, off.y, m.z); mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.castShadow = false; mesh.receiveShadow = true; T.root.add(mesh); mesh.updateMatrixWorld(true); m.g = mesh; m.col = col; T.stalls += ns;
+}
+function terrMarkets(reach, cam, night) {
+  const T = terr, now = performance.now();
+  if (now > T.mt || amb.id !== T.mAmb || settings.ambChoice !== T.mChoice || night !== T.mNight || T.force !== T.mForce || !T.msig) { T.mt = now + 60000; T.mAmb = amb.id; T.mChoice = settings.ambChoice; T.mNight = night; T.mForce = T.force; T.msig = 'vu'; terrClock();
+    for (const m of T.markets) { const on = terrMarketOpen(m.M); if (on === m.on) continue; m.on = on; const k = VIE_HOT.indexOf(m.hot); if (on && k < 0) VIE_HOT.push(m.hot); else if (!on && k >= 0) VIE_HOT.splice(k, 1); } }
+  for (const m of T.markets) { const d = Math.hypot(m.x - cam.x, m.z - cam.z) - m.r, col = m.on && d < reach * TERR.out ? terrCol(m.i) : null;
+    if (m.g && (!col || col !== m.col)) terrMarketFree(m);
+    if (m.g) { const cast = d < TERR.shadow / city.col.S; if (m.g.castShadow !== cast) m.g.castShadow = cast; }
+    if (!m.g && col && d < reach && T.made0 < TERR.perFrame) { const t0 = performance.now(); terrMarketMesh(m, col, T.off); T.made0++; const ms = performance.now() - t0; if (ms > T.ms.tile) T.ms.tile = ms; } }
+}
+function terrLeave() {
+  const T = terr; if (T.tiles) for (const tl of T.tiles) { if (tl.g) for (const m of tl.g.children) m.dispose(); tl.g = null; tl.col = null; }
+  for (const m of T.markets) { if (m.g) m.g.geometry.dispose(); m.g = null; m.col = null; m.on = false; const k = VIE_HOT.indexOf(m.hot); if (k >= 0) VIE_HOT.splice(k, 1); }
+  if (T.root) { T.root.clear(); scene.remove(T.root); T.root = null; } T.live = 0; T.stalls = 0; T.tiles = null; T.markets = []; T.lx = 1e9; T.msig = '';
+}
+/* ---- each frame: nothing but a timer unless the camera moved 8 m or an eighth of a second passed */
+function terrFrame(dt) {                                                               // TERR.prof (tests): time of each call
+  if (!TERR.prof) { terrStep(dt); return; } const t0 = performance.now(); terrStep(dt); const ms = performance.now() - t0, P = terr.ms; P.n = (P.n || 0) + 1; P.sum = (P.sum || 0) + ms; if (ms > (P.max || 0)) P.max = ms;
+}
+function terrStep(dt) {
+  const T = terr, on = !TERR.off && !LITE && world.city && !world.monde && world.cityId === 'global' && city.col && fx.quality !== 'low' && TERR.reach[fx.quality], key = on ? 'global' : '';
+  if (key !== T.key) { T.key = key; terrLeave(); } if (!key) return;
+  if (!T.data) { terrLoad(); return; }
+  const cam = camera.position, mx = cam.x - T.lx, mz = cam.z - T.lz; T.t -= dt; if (T.t > 0 && mx * mx + mz * mz < 4) return;
+  T.t = 0.125; T.lx = cam.x; T.lz = cam.z; const S = city.col.S, u = 1 / S;
+  if (!T.root) { T.root = new THREE.Group(); T.root.matrixAutoUpdate = false; scene.add(T.root);
+    if (!T.geo) { T.geo = terrGeos(u); T.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02, side: THREE.DoubleSide });
+      // the programs (instanced with colours, and the plain one of the markets) compiled now, off the flight, not at the first tile
+      const dummy = new THREE.Group(), im = new THREE.InstancedMesh(T.geo.furn, T.mat, 1), pm = new THREE.Mesh(T.geo.stall, T.mat); im.setMatrixAt(0, _terM.identity()); im.setColorAt(0, _terC.setHex(0xffffff)); im.receiveShadow = pm.receiveShadow = true; dummy.add(im, pm); dummy.position.set(cam.x, -500, cam.z); dummy.updateMatrixWorld(true);
+      try { const pr = fxCompile(dummy, scene, !!renderer.compileAsync); if (pr && pr.then) pr.catch(() => { /* compiled at the first tile then */ }).then(() => im.dispose()); else im.dispose(); } catch { im.dispose(); } } }
+  if (!T.tiles) { terrIndex(); T.t = 0; return; }                                       // its own slice (1 to 3 ms), the tiles from the next one
+  const high = (cam.y - world.groundAt(cam.x, cam.z)) * S > TERR.top; T.root.visible = !high; if (high) return;
+  const reach = TERR.reach[fx.quality] * u, out = reach * TERR.out, sh = TERR.shadow * u, night = (amb.uni.uNight.value || 0) > 0.5, P = AMBIANCES[amb.id] || {}, open = !(night || P.storm || amb.id === 'mistral' || amb.id === 'nuit');
+  if (open !== T.open) { T.open = open; for (const tl of T.tiles) if (tl.g) for (const m of tl.g.children) if (m.userData.par) m.geometry = open ? T.geo.open : T.geo.closed; }
+  let made = 0, drawn = 0, b0 = null, b1 = null, d0 = 1e9, d1 = 1e9;
+  for (const tl of T.tiles) { const dx = cam.x < tl.x0 ? tl.x0 - cam.x : cam.x > tl.x1 ? cam.x - tl.x1 : 0, dz = cam.z < tl.z0 ? tl.z0 - cam.z : cam.z > tl.z1 ? cam.z - tl.z1 : 0, d = Math.hypot(dx, dz);
+    if (tl.g) { if (d > out || terrCol(tl.i) !== tl.col) { terrTileFree(tl); continue; } drawn += tl.n; const far = d > sh; if (far !== tl.far) { tl.far = far; for (const m of tl.g.children) if (m.userData.par) m.castShadow = !far; } continue; }
+    if (d < reach) { if (d < d0) { d1 = d0; b1 = b0; d0 = d; b0 = tl; } else if (d < d1) { d1 = d; b1 = tl; } } }
+  if (b0 && TERR.perFrame > 0) { const col = terrCol(b0.i); if (col) { terrTileMake(b0, col, T.off); made++; drawn += b0.n; } }
+  if (b1 && TERR.perFrame > 1) { const col = terrCol(b1.i); if (col) { terrTileMake(b1, col, T.off); made++; drawn += b1.n; } }
+  if (b1 && made) T.t = 0;                                                               // maybe more waiting: the next two on the next frame
+  T.drawn = drawn; T.made0 = made; if (T.markets.length) terrMarkets(reach, cam, night);
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { terr, TERR, TERR_MARCHES, terrFrame, terrLeave, terrIndex, terrDistrict, VIE_HOT }); });
 
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
@@ -15083,6 +15536,7 @@ function frame(now) {
   if (world.city) {
     pf('facadeLod', () => updateFacadeLod(dt)); pf('streetOsd', () => updateStreetOsd(dt)); pf('ambiance', () => updateAmbiance(dt, now));
     pf('places', () => { updateFete(dt); updateFeu(dt); updateLongchamp(dt); updateVelodrome(dt); updateConcert(dt); updatePort(); vrecFrame(dt); updateTram(dt); updateBateaux(dt); updateLampes(dt); updateBus(dt); updateTrafic(dt); natureFrame(dt); });
+    pf('terrasses', () => terrFrame(dt));
     pf('delivery', () => updateDeliveryHud(dt)); pf('districts', () => { districtUpdate(dt); updateTiers(dt); });
   }
   if (game.state === 'play') {
@@ -15193,4 +15647,4 @@ function start(saved) {
 }
 window.claude?.hot?.snapshot?.(() => ({ mode: settings.mode, cam: settings.cam, craft: settings.craft }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-window.__game = { paintGates, succ, succ_, succFrame, succFinish, iaSurf, chrono, chronoFrame, chronoSetPb, chronoRef, chronoReset, rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, iaFrame, iaZones, iaHere, iaSolid, iaCollide, iaJobNeed, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };
+window.__game = { teinte, TEINTE, paintGates, succ, succ_, succFrame, succFinish, iaSurf, chrono, chronoFrame, chronoSetPb, chronoRef, chronoReset, rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, iaFrame, iaZones, iaHere, iaSolid, iaCollide, iaJobNeed, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };

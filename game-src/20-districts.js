@@ -244,6 +244,7 @@ async function districtGoto(j) {
   if (dist.job && dist.job.fin) districtJobStep(Infinity);                 // a neighbour built, not yet staged
   if (!d.state) {
     while (d.loading) await new Promise((r) => setTimeout(r, 120));
+    if (d.data && (d.data.spent || !d.data.dsm)) d.data = null;                              // a pack freed after an earlier build (its grids gone): fetched again
     if (!d.data) { d.loading = true; d.failed = false; try { d.data = await loadCityData(d.id, false); } finally { d.loading = false; } }
     if (dist.list !== L) return;                                           // the level was left meanwhile
     if (!d.state && j !== dist.cur) { d.failed = false; d.told = true; districtBuild(j); }
@@ -297,6 +298,7 @@ function districtUpdate(dt) {
     }
     if (d.state) { if (i !== 0 && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } continue; }
     if (gap > nearM) continue;
+    if (d.data && (d.data.spent || !d.data.dsm)) d.data = null;                              // the same guard: a spent pack is never built again
     if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } continue; }
     if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.08; break; }
     if (!builtOne) { districtJobStart(i); builtOne = true; dist.t = 0.5; break; }

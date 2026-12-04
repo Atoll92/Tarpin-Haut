@@ -204,11 +204,14 @@ function writeLocalDailyBucket(day: string, bucket: LocalDailyBucket) {
 let engineBootPromise: Promise<unknown> | null = null;
 function bootGameEngine(): Promise<unknown> {
   if (!engineBootPromise) {
-    // the engine and its stylesheet have fixed names: the build's version in their address makes a reload after a deploy fetch the new ones
+    // the engine and its stylesheet have fixed names: the build's version in their address makes a reload after a deploy fetch the new ones.
+    // play.html already asks for both at that address (scripts/build-game.mjs: the stylesheet's link and a modulepreload of the engine,
+    // so neither is fetched twice); the link is corrected here only when the page was not written by the same build as this bundle.
     const v = __TARPIN_BUILD__.id && __TARPIN_BUILD__.id !== 'dev' ? `?v=${encodeURIComponent(__TARPIN_BUILD__.id)}` : '';
     if (v) {
       const css = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"][href*="tarpin-engine.css"]');
-      if (css && !css.href.includes('?v=')) css.href = new URL('tarpin-engine.css' + v, document.baseURI).href;
+      const want = new URL('tarpin-engine.css' + v, document.baseURI).href;
+      if (css && css.href !== want) css.href = want;
     }
     const engineUrl = new URL('tarpin-engine.js' + v, document.baseURI).href;
     engineBootPromise = import(/* @vite-ignore */ engineUrl);

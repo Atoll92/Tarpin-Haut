@@ -11,12 +11,40 @@ const TRAM = { url: 'levels/global/tram.json', vmax: 11.5, acc: 0.95, brk: 1.15,
 const tram = { key: '', data: null, loading: false, failed: false, root: null, parts: [], seen: [], t: 0, lines: [], mid: null, cab: null, panto: null, mats: [], boxes: [], labels: new Map(), shared: null, n: 0 };
 const _trm = new THREE.Matrix4(), _trq = new THREE.Quaternion(), _tre = new THREE.Euler(), _trp = new V3(), _trs = new V3(1, 1, 1), _tr0 = new THREE.Matrix4().makeScale(0, 0, 0);
 
+/* the rectangles of the built districts, flat [i, x0, z0, x1, z1, …] in the order districtRects gives them. tramDistrict is asked for every
+   point of every path and every lamp: districtRects made new arrays for each. The list is checked at every call against what it was made
+   from (the list, the active district, its pack, every district's state) and made again only when one of them changed. */
+const tramRc = { a: [], list: null, cur: -1, data: null, st: [] };
+function tramRects() {
+  const C = tramRc, L = dist.list; let ok = C.list === L && C.cur === dist.cur && C.data === city.data;
+  if (ok) for (let i = 0; i < L.length; i++) if (C.st[i] !== L[i].state) { ok = false; break; }
+  if (ok) return C.a;
+  const a = C.a; a.length = 0; C.list = L; C.cur = dist.cur; C.data = city.data; C.st.length = L.length;
+  for (let i = 0; i < L.length; i++) { C.st[i] = L[i].state; if (i !== dist.cur && !L[i].state) continue; for (const r of districtRects(L[i], i)) a.push(i, r[0], r[1], r[2], r[3]); }
+  return a;
+}
 function tramDistrict(x, z) {                                                // the built district under a point of the level, or -1
-  const L = dist.list; if (!L) return city.col ? 0 : -1;
-  for (let i = 0; i < L.length; i++) { if (i !== dist.cur && !L[i].state) continue; for (const r of districtRects(L[i], i)) if (x > r[0] && x < r[2] && z > r[1] && z < r[3]) return i; }
+  if (!dist.list) return city.col ? 0 : -1;
+  const a = tramRects(); for (let k = 0; k < a.length; k += 5) if (x > a[k + 1] && x < a[k + 3] && z > a[k + 2] && z < a[k + 4]) return a[k];
   return -1;
 }
-function tramCol(i) { const L = dist.list; if (!L) return i === 0 && city.col ? [city.col, city.off] : null; return i === dist.cur ? (city.col ? [city.col, city.off] : null) : L[i] && L[i].state && L[i].state.col ? [L[i].state.col, L[i].state.off] : null; }
+/* the collision grids and the origin of a built district, as a pair [col, off]. The pair is kept (the cars and the walkers ask for it for
+   each of them, every frame): one for the active city, filled again at each call, one on the state of each built neighbour. Read it at
+   once: the active city's pair changes with the city. */
+const _trc = [null, null];
+function tramCol(i) {
+  const L = dist.list;
+  if (L ? i === dist.cur : i === 0) { if (!city.col) return null; _trc[0] = city.col; _trc[1] = city.off; return _trc; }
+  const s = L && L[i] && L[i].state; if (!s || !s.col) return null;
+  const p = s.tramPair; return p && p[0] === s.col && p[1] === s.off ? p : (s.tramPair = [s.col, s.off]);
+}
+/* trams, lamps and buses each build what they have in a district when its ground comes or goes: one of them a frame, and none in the
+   frame where the active district has just changed. updateTram counts the frames (it runs first, every frame). */
+const tramTok = { fr: 0, used: -1, cur: -1, hold: -1 };
+function tramToken() { const K = tramTok; if (K.used === K.fr || K.hold === K.fr) return false; K.used = K.fr; return true; }
+function tramPending(seen) {                                                 // the first district whose ground is not the one last built for (a district never built counts as built for nothing), or -1
+  const n = dist.list ? dist.list.length : 1; for (let i = 0; i < n; i++) { const c = tramCol(i); if ((seen[i] || null) !== (c ? c[0] : null)) return i; } return -1;
+}
 function tramResample(flat, S, step) {                                       // a polyline in metres -> points every `step` metres, in scene units, with their distance along it in metres
   const X = [], Z = [], D = []; let acc = 0, next = 0;
   for (let i = 0; i + 3 < flat.length; i += 2) { const ax = flat[i], az = flat[i + 1], bx = flat[i + 2], bz = flat[i + 3], l = Math.hypot(bx - ax, bz - az); if (l < 1e-6) continue;
@@ -38,10 +66,11 @@ function tramSmooth(P) {                                                     // 
   for (let k = 0; k < P.n; k++) { if (P.Y[k] !== P.Y[k]) { out[k] = NaN; continue; } let s = 0, c = 0; for (let j = Math.max(0, k - w); j <= Math.min(P.n - 1, k + w); j++) if (P.Y[j] === P.Y[j]) { s += P.Y[j]; c++; } out[k] = Math.max(s / c, P.Y[k] - 0.03); }
 }
 
-async function tramStart() {
-  const T = tram; if (T.data || T.loading || T.failed) return; T.loading = true;
-  try { const r = await fetch(TRAM.url); if (!r.ok) throw new Error(TRAM.url + ' : ' + r.status); T.data = await r.json(); } catch (e) { console.error(e); T.failed = true; } T.loading = false;
+function transFetch(T, url) {                                                // the data of one of these modules, asked for once; the promise never rejects (T.failed says so)
+  if (!T.req) { T.loading = true; T.req = fetch(url).then((r) => { if (!r.ok) throw new Error(url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); }
+  return T.req;
 }
+function tramStart() { return transFetch(tram, TRAM.url); }
 function tramTextures() {
   // one sheet per kind of module: left half the side (windows, doors), top right the roof, bottom right the end
   const sheet = (cab, lit) => { const c = newCanvas(1024, 512), x = c.getContext('2d'), W = 512, H = 512, wood = cab ? 0.56 : 1;
@@ -132,7 +161,9 @@ function tramDistrictBuild(i) {
     for (const sx of [-6, 6]) for (const ry of [0, Math.PI]) { const lg = new THREE.PlaneGeometry(3.4 * u, 0.62 * u); lg.rotateY(ry); lg.translate(sx * u, 2.38 * u, (3.95 + (ry ? -0.035 : 0.035)) * u); const m = new THREE.Mesh(put(lg), tramLabel(st.n, P.colour)); G_.add(m); }
   }
   for (const [list, mat, cast] of [[slab, T.shared.slab, true], [glass, T.shared.glass, false], [frame, T.shared.frame, true]]) if (list.length) { const m = new THREE.Mesh(mergeGeometries(list, false), mat); m.castShadow = cast; m.receiveShadow = true; G_.add(m); for (const g of list) g.dispose(); }
+  transFreeze(G_);                                                                                                              // rails, wire, poles, stops: placed in the level's own axes, never moved
 }
+function transFreeze(root) { root.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; }); }                        // a fixed thing: its matrix is set once (updateMatrix marks its world matrix to be made at the next frame)
 function tramAt(P, s, out) {                                                 // the point of a path at distance s (metres); false where the track is not built or runs underground
   const f = clamp(s, 0, P.len - 0.01) / TRAM.step, k = Math.min(P.n - 2, Math.floor(f)), t = f - k, a = P.Ys[k], b = P.Ys[k + 1];
   if (a !== a || b !== b || P.tun[k]) return false; out.set(P.X[k] + (P.X[k + 1] - P.X[k]) * t, a + (b - a) * t, P.Z[k] + (P.Z[k + 1] - P.Z[k]) * t); return true;
@@ -146,12 +177,18 @@ function tramLeave() {
   dropColliders(T.boxes);
   T.root = null; T.parts = []; T.seen = []; T.lines = []; T.flat = null; T.ways = []; T.mid = T.cab = T.panto = null; T.mats = [];
 }
+function transOn() { return !!(world.city && !world.monde && world.cityId === 'global' && city.data && city.col); }      // Marseille global, built
+function tramReady() {                                                       // the level's own part of the network, built once its data is there; false until then
+  const T = tram, key = transOn() ? world.cityId : '';
+  if (key !== T.key) { T.key = key; tramLeave(); } if (!key) return false;
+  if (!T.data) { tramStart(); return false; } if (!T.root) tramBuild(); return true;
+}
+function tramDistrictSeen(i) { const c = tramCol(i); tram.seen[i] = c ? c[0] : null; tramDistrictBuild(i); }
 function updateTram(dt) {
-  const T = tram, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
-  if (key !== T.key) { T.key = key; tramLeave(); } if (!key) return;
-  if (!T.data) { tramStart(); return; } if (!T.root) tramBuild();
+  const T = tram, K = tramTok; K.fr++; if (K.cur !== dist.cur) { K.cur = dist.cur; K.hold = K.fr; }
+  if (!tramReady()) return;
   // ---- the fixed network follows the districts that are built
-  if ((T.t -= dt) <= 0) { T.t = 0.5; const n = dist.list ? dist.list.length : 1; for (let i = 0; i < n; i++) { const c = tramCol(i), id = c ? c[0] : null; if (T.seen[i] !== id) { T.seen[i] = id; tramDistrictBuild(i); break; } } }       // one district per pass: each costs a frame
+  if ((T.t -= dt) <= 0) { const i = tramPending(T.seen); if (i < 0) T.t = 0.5; else if (tramToken()) { T.t = 0.5; tramDistrictSeen(i); } }       // one district per pass: each costs a frame (tried again the next frame when the lamps or the buses had this one)
   if (!T.lines.length) return;
   // ---- the trams
   const S = city.col.S, u = 1 / S, M = TRAM.mods, nm = M.length, total = M.reduce((a, b) => a + b, 0) + TRAM.gap * (nm - 1), night = amb.uni.uNight.value, cam = camera.position; let ci = 0, mi = 0, bi = 0;
@@ -178,3 +215,31 @@ function updateTram(dt) {
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { const b = T.boxes[k]; b.min[1] = -9999; b.max[1] = -9998; }
   for (const m of [T.mid, T.cab, T.panto]) m.instanceMatrix.needsUpdate = true; for (const m of T.mats) m.emissiveIntensity = (night || 0) * 1.15;
 }
+
+/* ------------------------------------------------------------------ asked for with the pack, built behind the loading screen
+   transPrefetch: the data of the trams, lamps, buses, boats and islands of Marseille global, fetched while the city's pack comes (07-city.js
+   calls it beside traficLoad; before, each was asked for at the first frame of the menu). transPrebuild: once the city is built and
+   entered, what the first frames of the menu used to build (the network and the trams, the lamps, the buses and their heights, the boats),
+   a step a frame, so that the city is whole when the loading screen goes. It waits 1.5 s at most for the data, and a frame is never waited
+   for longer than 60 ms (a hidden tab draws none). Whatever is not there by then is built as before, by its own update. */
+function transPrefetch(which) {
+  if (which !== undefined && !/^global/.test(which)) return;
+  tramStart(); lampesStart(); if (!LITE) busStart(); boatsStart(); ilesFetch();
+}
+async function transPrebuild() {
+  if (!transOn()) return;
+  const all = [tramStart(), lampesStart(), boatsStart()]; if (!LITE) all.push(busStart());
+  let tm = 0; await Promise.race([Promise.all(all), new Promise((r) => { tm = setTimeout(r, 1500); })]); clearTimeout(tm);
+  const frame = () => new Promise((r) => { const t = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(t); r(); }); }), cur = () => (dist.list ? dist.cur : 0);
+  const due = (seen) => { const c = tramCol(cur()); return !!c && (seen[cur()] || null) !== c[0]; };                          // the active district's share is still to build
+  const steps = [
+    () => !tram.root && tramReady(),
+    () => { if (!tram.root || !due(tram.seen)) return false; tramDistrictSeen(cur()); return true; },
+    () => { if (!lampesReady() || !due(lampes.seen)) return false; lampesDistrictSeen(cur()); return true; },
+    () => !LITE && !bus.root && busReady(),
+    () => { if (LITE || !bus.root || bus.job || !due(bus.seen)) return false; busJobStart(cur()); busJobStep(Infinity); return true; },
+    () => !boats.root && boatsReady()];
+  for (const f of steps) { if (!transOn()) return; let did = false; try { did = f(); } catch (e) { console.error(e); } if (did) await frame(); }
+}
+function transLeave() { tramLeave(); lampesLeave(); busLeave(); boatsLeave(); tram.key = lampes.key = bus.key = boats.key = ''; }      // for the tests (k75.py): everything let go, to be built again
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { tramRc, tramTok, tramDistrict, tramCol, transPrefetch, transPrebuild, transLeave, lampes, districtRects }); });

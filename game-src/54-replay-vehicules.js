@@ -134,6 +134,6 @@ function vrecTrafic() {
     const y = g[0].groundAt(c.rx - g[1].x, c.rz - g[1].z) + g[1].y; _fm.compose(_fp.set(c.rx, y, c.rz), _fq.setFromEuler(_fe.set(0, c.ryaw, 0)), _fs); traficPut(i, _fm);
   }
   for (const b of T.boxes) { b.min[1] = -9999; b.max[1] = -9998; }
-  for (const m of T.mod || [T.body, T.cabin, T.wheel]) m.instanceMatrix.needsUpdate = true;
+  traficFlush();
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vrec, VREC, vrecBytes, vrecFrame, vrecWrite, tram, bus, boats, trafic, voiles }); });
