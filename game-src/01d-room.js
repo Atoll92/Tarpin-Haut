@@ -139,6 +139,22 @@ function lightsOn() {
   for (const p of [...lights.windows, ...lights.bounce]) p.visible = p.intensity > 0;
   lights.gate.visible = !freeRoam(); for (const b of blasts) b.l.visible = !!settings.combat;
 }
+/* Every lit material's program holds the number of point lights: when that number changes, each program is compiled again the first time
+   its object is drawn, in one frame for all that is in view (1.3 s measured at a first take-off in FPV) and then at first sight for the rest.
+   So the number never changes in flight (in FPV the craft's own glow is put out by its intensity, not taken off the count: ghostDrone),
+   and when it changes in a menu (way of playing, combat, craft) the whole scene is compiled there, off the frame, not during the flight. */
+function lightsCount() {
+  let n = (lights.gate.visible ? 1 : 0) + (drone.quadG.visible ? 1 : 0); for (const p of lights.windows) if (p.visible) n++; for (const p of lights.bounce) if (p.visible) n++;
+  for (const b of blasts) if (b.l.visible) n++; return n;
+}
+function lightsWarm(n0) {
+  if (lightsCount() === n0 || !world.city || IS_SOFTWARE_GL || game.state === 'play' || !renderer.compileAsync) return;
+  /* Two frames later: the menu's own picture first links what it shows, as it always did; only then the rest of the scene, in the background
+     (asked for at once, the picture waited for its programs behind all the others: 75 instead of 35 at the Vieux-Port). */
+  const go = () => { if (game.state === 'play' || !world.city || city.building || !city.built) return;
+    try { const p = fxCompile(scene, null, true); if (p && p.catch) p.catch(() => { /* compiled on first sight then */ }); } catch { /* the same */ } };
+  requestAnimationFrame(() => requestAnimationFrame(go));
+}
 /* ------------------------------------------------------------------ gates: LED hoops hung from the ceiling or set on a stand */
 const GATE_LED = { next: [0xff6410, 7.5], later: [0xdfe9ff, 1.3], done: [0x44ff96, 1.2] };
 const gateFx = { beacon: null, holo: null, line: null, burst: null, burstT: 0, burstR: 1 };

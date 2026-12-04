@@ -247,7 +247,7 @@ function toggleSound() {
 
 /* ------------------------------------------------------------------ the craft: a cinewhoop drone or an electric scooter
    One object carries whichever craft is flown, so gates, dog, camera and HUD treat both alike. */
-const DRONE_R = 0.13, CAR_R = 0.05;
+const DRONE_R = 0.13, CAR_R = 0.05, DRONE_GLOW = 0.3;      // DRONE_GLOW: the strength of the orange light under the quad
 const craftR = () => (isCar() ? CAR_R : DRONE_R);
 const drone = {
   pos: new V3(), vel: new V3(), quat: new THREE.Quaternion(), yaw: 0, pitch: 0, roll: 0, pr: 0, rr: 0, yawRate: 0, omega: new V3(),
@@ -255,7 +255,7 @@ const drone = {
   steer: 0, slip: 0, camYaw: 0,
   group: new THREE.Group(), quadG: new THREE.Group(), carG: new THREE.Group(), props: [], surf: {}, wheels: [],
 };
-function buildQuad() {
+function buildQuad(raw) {                                            // raw: every part left a mesh of its own (the tests compare the two pictures)
   const g = drone.quadG; drone.group.add(g);
   const carbon = flat(0x14161a, 0.38, 0.45), duct = flat(0x202328, 0.5, 0.1), accent = flat(0xff7a1a, 0.42, 0.1), metal = flat(0xa3a8ae, 0.28, 1), dark = flat(0x0c0d0f, 0.3, 0.2);
   const add = (geo, mat, x, y, z, cast = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cast; g.add(m); return m; };
@@ -282,14 +282,14 @@ function buildQuad() {
     const shell = add(new THREE.CylinderGeometry(0.0525, 0.0495, 0.03, 36, 1, true), duct, x, 0.012, z); shell.material.side = THREE.DoubleSide;
     for (const [yy, rr] of [[0.027, 0.0525], [-0.003, 0.0495]]) add(new THREE.TorusGeometry(rr, 0.0032, 8, 36), duct, x, yy, z).rotation.x = Math.PI / 2;
     for (let k = 0; k < 3; k++) { const a = k * 2.094 + 0.5, st = add(new THREE.BoxGeometry(0.04, 0.003, 0.004), duct, x + Math.cos(a) * 0.031, -0.001, z + Math.sin(a) * 0.031, false); st.rotation.y = -a; }
-    const disc = add(new THREE.CircleGeometry(0.046, 24), drone.discMat, x, 0.021, z, false); disc.rotation.x = -Math.PI / 2;
+    const disc = add(new THREE.CircleGeometry(0.046, 24), drone.discMat, x, 0.021, z, false); disc.rotation.x = -Math.PI / 2; disc.userData.keep = true;
     const hub = new THREE.Group(); hub.position.set(x, 0.019, z); g.add(hub);
     for (let k = 0; k < 3; k++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(0.043, 0.0014, 0.011), drone.bladeMat); bl.position.set(Math.cos(k * 2.094) * 0.023, 0, Math.sin(k * 2.094) * 0.023); bl.rotation.set(0.25, -k * 2.094, 0); hub.add(bl); }
-    drone.props.push({ blade: hub, dir: sx * sz });
+    hub.traverse((o) => { o.userData.keep = true; }); drone.props.push({ blade: hub, dir: sx * sz });      // keep: the hub turns, its blades are never welded into the airframe
   }
   const led = (c, x, z, w) => add(new THREE.BoxGeometry(w, 0.003, 0.004), new THREE.MeshStandardMaterial({ color: 0, emissive: c, emissiveIntensity: 6 }), x, 0.0, z, false);
-  led(0xff2a1a, 0, 0.076, 0.04); led(0xffffff, 0, -0.07, 0.018);
-  drone.glow = new THREE.PointLight(0xff7a1a, 0.3, 1.3, 2); drone.glow.position.set(0, -0.03, 0); g.add(drone.glow);
+  led(0xff2a1a, 0, 0.076, 0.04).userData.keep = true; led(0xffffff, 0, -0.07, 0.018).userData.keep = true;
+  drone.glow = new THREE.PointLight(0xff7a1a, DRONE_GLOW, 1.3, 2); drone.glow.position.set(0, -0.03, 0); g.add(drone.glow);
 }
 /* The ground craft: an electric scooter and its rider (it replaced the RC buggy). */
 function buildCar() {
@@ -331,6 +331,7 @@ function buildDrone() {
   drone.group.traverse((o) => { if (o.isMesh && o.material.transparent) o.userData.noAO = true; });
   scene.add(drone.group); showCraft();
 }
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { buildQuad, ghostDrone, renderFrame, lightsCount, viewOf, iaMesh }); });      // the handles of tools/tests/kp-drone.py
 function showCraft() { drone.quadG.visible = settings.craft === 'quad'; drone.carG.visible = isCar(); }
 const _up = new V3(), _fwd = new V3(), _rt = new V3(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _v = new V3(), _t = new V3(), _vb = new V3(), _ab = new V3(), _f = new V3();
 const aimDir = (out) => out.set(-Math.sin(aim.yaw) * Math.cos(aim.pitch), Math.sin(aim.pitch), -Math.cos(aim.yaw) * Math.cos(aim.pitch));

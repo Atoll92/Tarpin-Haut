@@ -497,7 +497,7 @@ function setCraft(c) {
     depart.home.copy(sp0.pos); depart.homeYaw = sp0.yaw; world.bed.copy(depart.home);
     if (!freeRoam()) { world.spawn.pos.copy(sp0.pos); world.spawn.yaw = sp0.yaw; }
   } else if (world.city && world.gates[0]) world.spawn.yaw = Math.atan2(-(world.gates[0].pos.x - world.spawn.pos.x), -(world.gates[0].pos.z - world.spawn.pos.z));
-  showCraft(); labelView(); labelSticks(); renderKeys();
+  const nl = lightsCount(); showCraft(); lightsWarm(nl); labelView(); labelSticks(); renderKeys();
   if (game.state !== 'play') { resetRun(); openMenu('menu'); }
 }
 function motorPower() { return settings.mode === 'acro' ? clamp((acro.r[0] + acro.r[1] + acro.r[2] + acro.r[3]) / 4, 0, 1) : clamp(drone.thrust / (G * 2.2), 0, 1); }      // acro: the motors' mean speed, as a real quad sounds
@@ -505,7 +505,7 @@ function setPlay(p, quiet) {
   if (p !== 'course') { circOff(); if (typeof viral !== 'undefined' && viral.daily.mode === 'race') { viral.daily.active = false; viral.daily.stress = 0; } }                                     // free roam gives the level its own course back
   settings.play = p === 'course' ? 'course' : 'libre'; store.set('drone-bureau-jeu', settings.play);
   $('play-libre').setAttribute('aria-pressed', String(freeRoam())); $('play-course').setAttribute('aria-pressed', String(!freeRoam()));
-  world.gateGroup.visible = !freeRoam() && !livOn(); syncGateGuides(game.next); lightsOn(); renderKeys();
+  const nl = lightsCount(); world.gateGroup.visible = !freeRoam() && !livOn(); syncGateGuides(game.next); lightsOn(); lightsWarm(nl); renderKeys();
   if (!quiet && game.state !== 'play') { recClear(); resetRun(); openMenu('menu'); departSync(); }
 }
 function setDelivery(on) {
@@ -515,7 +515,7 @@ function setDelivery(on) {
 }
 function setCombat(on) {
   settings.combat = on; store.set('drone-bureau-combat', on ? 'oui' : 'non');
-  lightsOn(); $('btn-combat').setAttribute('aria-pressed', String(on)); $('btn-combat').textContent = on ? 'Combat : activé · cibles Marseille' : 'Combat : désactivé';
+  const nl = lightsCount(); lightsOn(); lightsWarm(nl); $('btn-combat').setAttribute('aria-pressed', String(on)); $('btn-combat').textContent = on ? 'Combat : activé · cibles Marseille' : 'Combat : désactivé';
   if (game.state !== 'play') resetTargets(); renderKeys();
 }
 function setDogAsleep(on) {
@@ -779,7 +779,7 @@ function frame(now) {
   if (!film) { if (IS_SOFTWARE_GL) afterDraw(frame); else requestAnimationFrame(frame); }
 }
 function ghostDrone(on) {
-  if (drone.ghost === on) return; drone.ghost = on; drone.group.userData.noAO = on; drone.glow.visible = !on;
+  if (drone.ghost === on) return; drone.ghost = on; drone.group.userData.noAO = on; drone.glow.intensity = on ? 0 : DRONE_GLOW;      // put out, not hidden: a hidden light changes the count of lights, and every program with it (lightsCount, 01d-room.js)
   drone.group.traverse((o) => { if (o.isMesh) { o.material.colorWrite = !on; if (!o.material.transparent && o.material !== drone.surf.bladeMat) o.material.depthWrite = !on; } });
 }
 
