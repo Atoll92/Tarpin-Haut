@@ -2929,20 +2929,23 @@ function addLod(G, fine, coarse, T, hg, dist) {
 /* buildCity runs the generator at once (the city one opens); a neighbour district runs it a slice a frame (districtJob, 20-districts.js),
    with the city of the moment put aside around each slice. The yields sit between the big loops, never inside the helpers. */
 function buildCity(D, opt = {}) { const g = buildCityGen(D, opt); while (!g.next().done) { /* all at once */ } }
-/* the first district of a level, behind the loading screen, in slices of `budget` ms (no long task of 5-7 s); a hidden tab gets no frames: timers there */
+/* the first district of a level, behind the loading screen, in slices of `budget` ms (no long task of 5-7 s). Meanwhile the game loop does nothing
+   (city.building, frame() in 04-game.js): no module reads a half-built city and nothing draws it. A hidden tab gets no frames and its timers
+   come once a second: there the rest is built at once */
 function buildCityAsync(D, opt = {}, budget = 14) {
   return new Promise((resolve, reject) => {
-    const g = buildCityGen(D, opt), later = (f) => (document.hidden ? setTimeout(f, 0) : requestAnimationFrame(f));
+    const g = buildCityGen(D, opt), end = (e) => { city.building = false; if (e) reject(e); else resolve(); };
+    city.building = true;
     const step = () => {
-      const t0 = performance.now();
+      const t0 = performance.now(), B = document.hidden ? Infinity : budget;
       try {
-        while (performance.now() - t0 < budget) {
-          if (g.next().done) { resolve(); return; }
+        while (performance.now() - t0 < B) {
+          if (g.next().done) { end(); return; }
         }
-      } catch (e) { reject(e); return; }
-      later(step);
+      } catch (e) { end(e); return; }
+      if (document.hidden) setTimeout(step, 0); else requestAnimationFrame(step);
     };
-    later(step);
+    if (document.hidden) setTimeout(step, 0); else requestAnimationFrame(step);
   });
 }
 function* buildCityGen(D, opt = {}) {
@@ -14925,6 +14928,7 @@ function afterDraw(cb) {
 }
 function frame(now) {
   const film = pro.exp && now === pro.exp.now; if (pro.exp && !film) { requestAnimationFrame(frame); return; }      // a film is being written (Pilote Pro): the export steps the frames itself
+  if (city.building) { last = now; requestAnimationFrame(frame); return; }      // the first district is being built in slices (buildCityAsync, 07-city.js): nothing runs on, nor draws, a half-built city; the loading screen stays
   if (PROF) { PROF.n++; renderer.info.autoReset = false; PROF.calls = renderer.info.render.calls; PROF.tris = renderer.info.render.triangles; renderer.info.reset(); }
   const raw = Math.max(0, (now - last) / 1000), dt = Math.min(0.1, raw); last = now;   // up to 10 fps the game keeps real time
   if (city.mirror) { const M = city.mirror; M.mesh.visible = !!world.city && fx.quality !== 'low' && camera.position.y < M.y + city.off.y && Math.hypot(camera.position.x - M.x - city.off.x, camera.position.z - M.z - city.off.z) < 32; }
