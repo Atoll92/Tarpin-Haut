@@ -267,5 +267,20 @@ if PART == 'who':
       return { late: [...late.values()], out: out.slice(0, 40), n: out.length }; })()""")
     print('programs made after the loading screen went:', r['late'], '; used by', r['n'], 'materials'); [print('  ', o) for o in r['out']]
 
+if PART == 'warm':
+    # where the time of new programs goes: every program keyed on the environment is made again (an environment of another size), frames held:
+    # compileAsync (its own task, then the wait), the uniforms and attributes of each new program read, the first frame drawn
+    await ready('?lieu=' + LIEU); await page.wait_for_timeout(5000); await probe_done()
+    for mode in os.environ.get('MODES', 'plain warm').split():
+        r = await J("""__ev(`(async () => { const size = %d, n0 = renderer.info.programs.length, gl = renderer.getContext(); city.building = true; const keep = scene.environment; scene.environment = cityEnvBlank(size);
+          const t0 = performance.now(), pr = fxCompile(scene, null, true), t1 = performance.now(); await pr; const t2 = performance.now();
+          const P = renderer.info.programs.slice(n0); let t3 = t2, worst = 0;
+          if ('%s' === 'warm') { for (const p of P) { const a = performance.now(); p.getUniforms(); p.getAttributes(); worst = Math.max(worst, performance.now() - a); } t3 = performance.now(); }
+          city.building = false; const f = () => new Promise((ok) => requestAnimationFrame(() => ok(performance.now())));
+          const a = await f(), b = await f(); gl.finish(); const c = performance.now(), d = await f();
+          const out = { size, made: P.length, compileSync: Math.round(t1 - t0), compileWait: Math.round(t2 - t1), warm: Math.round(t3 - t2), warmWorst: Math.round(worst), frame1: Math.round(b - a), finish: Math.round(c - b), frame2: Math.round(d - c), after: renderer.info.programs.length - n0 - P.length };
+          await f(); await f(); return out; })()`)""" % (256 if mode == 'plain' else 64, mode))
+        print(mode, r, 'load', up(), flush=True)
+
 print('RESULT', 'PASS' if res['ok'] else 'FAIL', 'load', up())
 print('LOGS', [l[:300] for l in logs if 'ERR_FAILED' not in l][:8])
