@@ -290,6 +290,12 @@ function buildQuad(raw) {                                            // raw: eve
   const led = (c, x, z, w) => add(new THREE.BoxGeometry(w, 0.003, 0.004), new THREE.MeshStandardMaterial({ color: 0, emissive: c, emissiveIntensity: 6 }), x, 0.0, z, false);
   led(0xff2a1a, 0, 0.076, 0.04).userData.keep = true; led(0xffffff, 0, -0.07, 0.018).userData.keep = true;
   drone.glow = new THREE.PointLight(0xff7a1a, DRONE_GLOW, 1.3, 2); drone.glow.position.set(0, -0.03, 0); g.add(drone.glow);
+  /* The airframe is rigid: its 54 fixed parts are welded by material and shadow flag into 10 meshes (compactGroup, 13-monuments.js: same
+     triangles, same materials, same shadows), so the quad is 28 draw calls instead of 72, and as many fewer for each AI rival, a clone of it.
+     Left as they are: the four hubs with their blades (they turn; `drone.props`), the four blurred discs and the blades (transparent),
+     the two LEDs, the lens. Nothing else refers to a mesh of the quad: ghostDrone and the rivals' colours work by material, and the rivals
+     find the hubs by their place in the group (iaMesh), which a clone keeps. Done here, before anything clones the quad. */
+  if (!raw) compactGroup(g);
 }
 /* The ground craft: an electric scooter and its rider (it replaced the RC buggy). */
 function buildCar() {
