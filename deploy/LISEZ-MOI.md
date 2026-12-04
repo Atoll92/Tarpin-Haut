@@ -102,7 +102,7 @@ Les circuits de la communauté se modèrent de la même façon (§ 16).
 ## 9. Ce que le serveur garde (RGPD), à reprendre dans les mentions légales
 
 - Un pilote = un identifiant tiré au hasard par l'appareil, le nom de pilote choisi, et ses « identités » : l'empreinte (SHA-256) de la clé aléatoire de chaque appareil lié (§ 17). Pas d'e-mail, pas de compte, pas de cookie.
-- Ses chiffres (km, euros de livraison, sardines, style, vitesse et combo maxi), son quartier, ses temps de course, le « fantôme » (trajectoire échantillonnée) du meilleur temps du jour, ses circuits publiés, ses « j'aime » et ses signalements.
+- Ses chiffres (km, euros de livraison, sardines, style, vitesse et combo maxi), son quartier, ses temps de course, le « fantôme » (trajectoire échantillonnée) du meilleur temps du jour, le « fantôme du rival » (son meilleur vol sur chaque parcours, public avec son nom, § 18), ses circuits publiés, ses « j'aime » et ses signalements.
 - Effacement automatique : pilote sans vol depuis **730 jours** (avec tout ce qui le concerne) ; classements quotidiens après **400 jours** ; fantômes du jour après 30 jours ; temps refusés après 30 jours ; compteurs agrégés après 3 ans.
 - Effacement automatique aussi : codes « autre appareil » expirés ; traces des pilotes effacés (qui empêchent seulement de recréer le même identifiant) après 90 jours ; empreinte d'adresse des signalements après 90 jours ; circuits supprimés après 180 jours.
 - Droits d'accès et d'effacement : dans le jeu, le panneau des pilotes a une barre « Mes données » (Télécharger mes données, Effacer mes données, Confidentialité, Jouer sur un autre appareil), qui appelle `POST /api/me/export` et `POST /api/me/delete`. L'export comprend les identités, les circuits, les « j'aime » et les signalements. Pour un joueur qui a perdu son appareil : une adresse e-mail de contact (`VITE_CONTACT_EMAIL` à la construction ; tant qu'elle manque, la notice affiche « [adresse de contact à renseigner] »), et la commande `…/delete` du § 8. La base efface pour de bon (`secure_delete`) ; les copies de sauvegarde gardent les données effacées jusqu'à 14 jours de plus sur le serveur (plus longtemps dans une copie faite sur le Mac : à dire dans la notice si tu en gardes).
@@ -190,3 +190,13 @@ Un pilote peut voler depuis plusieurs appareils. Chaque appareil lié est une «
 - Limites : 5 codes de suite par pilote, puis 5 par heure ; 5 codes faux par adresse, puis un par heure (même le bon est alors refusé), et 200 par heure pour tout le serveur.
 - La liste « Appareils de ce pilote » permet d'en retirer un (jamais le dernier). L'export et l'effacement (§ 9) couvrent les identités.
 - Édition de bureau (Electron / Steam, prévue pour 2027) : une identité `steam` est prévue, pas encore branchée (`verifySteamTicket` dans `server/identity.ts`). Il faudra alors, dans `tarpin.env` : `STEAM_WEB_API_KEY=` (une clé Web API d'éditeur, à créer sur le compte Steamworks, jamais dans le dépôt) et `STEAM_APP_ID=`.
+
+## 18. Le fantôme du rival
+
+Avant une course, le jeu demande au serveur le « fantôme » du pilote classé juste devant le joueur sur ce parcours (parcours officiels, sprints, défi du jour, circuits de la communauté) et le fait voler à côté de lui, en corail, avec son nom et son temps (voir l'en-tête de `server/fantomes.ts`).
+
+- Stockage : table `run_ghosts` (migration 4, appliquée toute seule au démarrage du serveur) ; un fantôme par pilote et par parcours, celui de son meilleur vol ; 15 à 40 Ko compressé pour un tour de la Corniche, 160 Ko au plus.
+- Un fantôme n'est gardé que si le vol a passé l'anti-triche avec son échantillon (statut `ok`) et s'il suit ce vol : portes dans l'ordre, accord avec l'échantillon de contrôle, pas de vitesse impossible. Sinon le temps compte quand même, sans fantôme (la raison est dans la réponse, champ `fantome`).
+- Un temps que tu refuses ou bannis (§ 8) ne sert plus de fantôme ; un pilote effacé emporte les siens ; à la liaison de deux appareils, le plus rapide des deux est gardé.
+- `GET /api/ghost/next?course=…&pilotId=…` : 20 demandes de suite par adresse, puis une toutes les 3 secondes.
+

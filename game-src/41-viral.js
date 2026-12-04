@@ -943,6 +943,7 @@ window.__tarpin = {
   apiExtras(url) {
     const out = { deviceKey: viral.sync.deviceKey };
     if (/\/api\/(daily\/submit|runs)\b/.test(url)) { if (viral.proof.done) out.proof = viral.proof.done; out.flight = chrono.flight; }      // the way the run was flown (50-chrono.js)
+    if (/\/api\/daily\/submit\b/.test(url) && typeof rivgExtra === 'function') Object.assign(out, rivgExtra('daily'));      // the run's ghost (61-rival.js)
     return out;
   },
   exportPostcard: exportMarseillePostcard,

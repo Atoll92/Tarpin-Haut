@@ -6,7 +6,8 @@
      qw_milli, …] } (integers, 8 a row, game units × 100 and quaternion × 1000). It is kept when the run passed the anti-cheat with its proof
      (status 'ok', proofOk) and is now the pilot's best run on that board; one ghost a pilot a board (its overall best, with the flight
      mode of that run). It is checked first: rows in time order, a quarter second or so apart, a unit quaternion each, ending at the run's
-     time; it must go through every gate of the course in order, agree with the run's own half-second proof samples (within 2.5 units), and
+     time; it must go through every gate of the course in order, agree with the run's own half-second proof samples (within 2.5 units, nine
+     in ten of them), and
      pass the anti-cheat's frame checks (checkFrames: no impossible speed, no teleport). Stored as a column-delta Int32 buffer, deflated:
      about 15 to 40 KB for a Corniche lap (at most GHOST.MAX_BYTES).
      GET /api/ghost/next?course=<id | c:<id> | daily>&pilotId=…&time=…&flight=…
@@ -32,7 +33,7 @@ export const GHOST = {
   MAX_GAP: 3,            // s between two rows (a crash and its respawn take ~1.7 s)
   END_TOL: 1,            // s: the last row against the run's time
   PROOF_TOL: 2.5,        // u: a proof sample against the ghost at the same time
-  PROOF_MISS: 0.05,      // share of proof samples allowed off (respawns between rows)
+  PROOF_MISS: 0.1,       // share of proof samples allowed off (respawns between rows)
   GATE_TOL: 2,           // u beyond the hoop's radius: the ghost's path against each gate's centre
   REACH: 0.7,            // the fallback ghost: no faster than 0.7 × the reference time
 };
@@ -108,9 +109,10 @@ export function checkGhost(course: Course, rows: number[][], T: number, proofGat
       while (j < rows.length - 2 && rows[j + 1][0] < f[0]) j++;
       const a = rows[j], b = rows[j + 1], u = Math.max(0, Math.min(1, (f[0] - a[0]) / Math.max(1e-3, b[0] - a[0])));
       const p = [a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u, a[3] + (b[3] - a[3]) * u];
-      if (dist3(p, f.slice(1)) > GHOST.PROOF_TOL) off++;
+      // a respawn between two rows: the proof sample is taken at once where the craft was put back, the next row is beside it
+      if (Math.min(dist3(p, f.slice(1)), dist3(a.slice(1), f.slice(1)), dist3(b.slice(1), f.slice(1))) > GHOST.PROOF_TOL) off++;
     }
-    if (off > Math.max(2, proofFrames.length * GHOST.PROOF_MISS)) return `ghost-proof:${off}`;
+    if (off > Math.max(3, proofFrames.length * GHOST.PROOF_MISS)) return `ghost-proof:${off}`;
   }
   if (proofGates) {
     const f = checkFrames(course, rows.map((r) => [r[0], r[1], r[2], r[3]]), proofGates, T);

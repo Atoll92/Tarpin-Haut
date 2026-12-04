@@ -97,6 +97,17 @@ export function CourseBoard({ courseId, pilotId }: { courseId: string; pilotId?:
               <span className="text-[#ffd23a]">{fmt(r.timeSec)}</span>
             </div>
           ))}
+          {(() => {
+            // « le fantôme du rival » (game-src/61-rival.js): in a race, the best run of the pilot just ahead flies with you
+            const me = pilotId ? runs.findIndex((r) => r.pilotId === pilotId) : -1;
+            const rival = me === 0 ? null : me > 0 ? runs[me - 1] : runs[runs.length - 1];
+            return rival ? (
+              <div className="pt-1 text-[11px] text-[#9fb2bf]">
+                En course, le fantôme corail de <b className="text-[#ff9a6b]">{rival.pilotName}</b> ({fmt(rival.timeSec)}), juste devant vous, vole avec vous
+                (réglage « Fantôme du rival » du menu).
+              </div>
+            ) : null;
+          })()}
         </div>
       )}
     </div>

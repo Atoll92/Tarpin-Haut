@@ -29,6 +29,7 @@
 | Chiffres de jeu (km, livraisons, sardines, style, vitesse et combo maxi), quartier | classements | idem |
 | Temps de course avec un échantillon du vol | contrôle anti-triche, classements | idem ; temps refusés : 30 jours |
 | « Fantôme » du meilleur temps du jour | le rejouer aux autres joueurs | 30 jours ; classements du jour : 400 jours |
+| « Fantôme » de son meilleur vol sur chaque parcours (position et orientation du drone 4 fois par seconde), **public** avec le nom de pilote et le temps | le faire poursuivre par les pilotes classés juste derrière | tant que ce vol reste son meilleur sur ce parcours (défi du jour : 3 jours), ou effacement demandé |
 | Circuits publiés, « j'aime », signalements | circuits de la communauté | tant que le circuit est en ligne ; un circuit supprimé : 180 jours (pour que l'auteur lise la raison) |
 | Empreinte salée du réseau d'origine d'un signalement (/24 ou /64) | compter des signalements venus de réseaux différents | 90 jours |
 | Code « Jouer sur un autre appareil » | lier un appareil | 15 minutes, une seule utilisation |
