@@ -93,14 +93,14 @@ describe('game data', () => {
     assert.equal(game.quartiers.size, 22);
     assert.ok(game.levels.get('global')!.rects.length >= 12);
   });
-  test('the three sprints are official courses, and the daily challenge runs them on weekdays', () => {
-    for (const id of ['sprint-bonne-mere', 'sprint-panier-major', 'sprint-auffes-pharo']) {
+  test('the four sprints are official courses, and the daily challenge runs them on weekdays', () => {
+    for (const id of ['sprint-bonne-mere', 'sprint-panier-major', 'sprint-auffes-pharo', 'sprint-goudes-callelongue']) {
       const c = game.courses.get(id);
       assert.ok(c && c.gates.length >= 7, id);
       assert.ok(c!.minPath * 4 > 1000 && c!.minPath * 4 < 2500, `${id}: ${c!.minPath * 4} m`);
     }
     const days = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13'].map((d) => themeOfDay(d));
-    assert.deepEqual(days.map((d) => d.courseId), ['sprint-bonne-mere', 'sprint-panier-major', 'sprint-auffes-pharo', 'sprint-bonne-mere', 'sprint-panier-major', 'corniche-velodrome-cma', 'grand-tour-marseille']);
+    assert.deepEqual(days.map((d) => d.courseId), ['sprint-auffes-pharo', 'sprint-goudes-callelongue', 'sprint-bonne-mere', 'sprint-panier-major', 'sprint-auffes-pharo', 'corniche-velodrome-cma', 'grand-tour-marseille']);
     assert.deepEqual(days.map((d) => d.number), [7, 8, 9, 10, 11, 12, 13]);
     for (const d of days) assert.ok(game.courses.has(d.courseId), d.courseId);
   });

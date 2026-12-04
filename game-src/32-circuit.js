@@ -19,7 +19,7 @@ const GRAND_TOUR = {
   spawnFallbackY: -3.2,
   aiBestSec: 365,
   medals: {
-    quad: { or: 360, argent: 435, bronze: 540 },
+    quad: { or: 360, argent: 435, bronze: 540, fort: 334 },        // fort: the hidden Tarpin Fort (68-tarpin-fort.js), min(0.90 × the strong rival's 415.7 s, 0.93 × gold)
   },
   gates: [
     [-90.04, -2.65, 91.33, -1.831, "L'Ombrière"],
@@ -71,7 +71,7 @@ const CORNICHE_TOUR = {
   aiBestSec: 380,
   aiKeyV: 2,                                   // the 3 December 2026 route: AI times kept for the old one are not read
   medals: {
-    quad: { or: 365, argent: 435, bronze: 535 },
+    quad: { or: 365, argent: 435, bronze: 535, fort: 334 },        // fort: min(0.90 × 372.2 s, 0.93 × gold)
   },
   gates: [
     [370.0, 16.5, 771.0, -0.635, 'Envol du Vélodrome'],
@@ -105,7 +105,7 @@ const CORNICHE_TOUR = {
 /* Three sprints of about a minute (3 December 2026, after an outside review: « short tracks for the time trial »), each in one or two
    districts, designed and checked with tools/tests/k69.py (every hoop clear, every leg straight in clear air, trees included) and raced by
    the AI rivals with tools/tests/k65.py at every level without a crash. Medals from the strong rival's time (AI_STRONG_SEC of
-   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45. */
+   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45; the hidden Tarpin Fort (68-tarpin-fort.js) min(T × 0.90, gold × 0.93). */
 const SPRINT_BONNE_MERE = {
   id: 'sprint-bonne-mere',
   title: 'Sprint · Descente de la Bonne Mère',
@@ -116,7 +116,7 @@ const SPRINT_BONNE_MERE = {
   spawnDistrict: 0,
   spawnFallbackY: 31.3,
   aiBestSec: 66,
-  medals: { quad: { or: 64, argent: 77, bronze: 95 } },
+  medals: { quad: { or: 64, argent: 77, bronze: 95, fort: 59 } },
   gates: [
     [-143.0, 31.5, 358.0, -2.930, 'Parvis de la Bonne Mère'],
     [-175.0, 23.0, 318.0, -2.467, "Montée de l'Oratoire"],
@@ -137,7 +137,7 @@ const SPRINT_PANIER = {
   spawnDistrict: 0,
   spawnFallbackY: -3.4,
   aiBestSec: 64,
-  medals: { quad: { or: 61, argent: 74, bronze: 92 } },
+  medals: { quad: { or: 61, argent: 74, bronze: 92, fort: 56 } },
   gates: [
     [-200.0, 3.5, 56.0, -1.546, 'Quai du Port'],
     [-198.0, 1.5, 38.0, 0.110, 'Place Villeneuve-Bargemon'],
@@ -160,7 +160,7 @@ const SPRINT_AUFFES = {
   spawnDistrict: 3,
   spawnFallbackY: 0.8,
   aiBestSec: 73,
-  medals: { quad: { or: 71, argent: 85, bronze: 106 } },
+  medals: { quad: { or: 71, argent: 85, bronze: 106, fort: 65 } },
   gates: [
     [-520.0, 2.8, 364.0, -2.152, 'Vallon des Auffes'],
     [-549.0, -1.8, 368.7, -2.119, 'Port du Vallon des Auffes'],
@@ -173,7 +173,34 @@ const SPRINT_AUFFES = {
     [-315.0, 0.0, 108.0, 1.575, 'Passe du Vieux-Port'],
   ],
 };
-const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR, SPRINT_BONNE_MERE, SPRINT_PANIER, SPRINT_AUFFES];
+/* The calanques sprint (4 December 2026, for the Steam release), all in global-cal1: from the quay of the port of Les Goudes over the village
+   and the col to the port of Callelongue, out of its calanque and west along the cliffs of the Croisette at 5 m over the sea (the sea is at
+   y −3.6 there), to Maïre and through the Passe des Croisettes between the cape and the island. Checked with k69 (every hoop clear, every
+   leg free at radius 0.2, lowest clearance 0.6 at the start, 1.1 to 2.2 elsewhere), raced by k65 without a crash or a respawn: strong
+   73.8 / 77.3 / 81.5 s, medium 96.2 / 101.1 / 106.7, easy 127.4 / 134.0 / 141.4 (route 2.12 km). Jarre does not fit: Callelongue → Jarron
+   is another 1.3 km, past 75 s. */
+const SPRINT_CALANQUES = {
+  id: 'sprint-goudes-callelongue',
+  title: 'Sprint · Les Goudes → Callelongue → Maïre',
+  shortTitle: 'Goudes → Maïre',
+  sprint: true,
+  km: 2.1,
+  spawn: [-613, 2288],
+  spawnDistrict: 13,
+  spawnFallbackY: -3.5,
+  aiBestSec: 74,
+  medals: { quad: { or: 72, argent: 86, bronze: 107, fort: 66 } },
+  gates: [
+    [-556.0, 3.5, 2322.0, 1.039, 'Village des Goudes'],
+    [-470.0, 11.0, 2372.0, 0.768, 'Col de Callelongue'],
+    [-455.0, -1.8, 2400.0, 0.063, 'Port de Callelongue'],
+    [-468.0, -2.4, 2434.0, -1.047, 'Calanque de Callelongue'],
+    [-600.0, -2.4, 2413.0, -1.704, 'Falaises de la Croisette'],
+    [-710.0, -2.4, 2401.0, -1.866, 'Île Maïre'],
+    [-752.0, -2.3, 2379.0, -2.053, 'Passe des Croisettes'],
+  ],
+};
+const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR, SPRINT_BONNE_MERE, SPRINT_PANIER, SPRINT_AUFFES, SPRINT_CALANQUES];
 const officialCourse = { cur: GRAND_TOUR.id };
 function officialCourseById(id) {
   return OFFICIAL_COURSES.find((c) => c.id === id) || GRAND_TOUR;
