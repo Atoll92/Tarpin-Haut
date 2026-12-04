@@ -98,7 +98,7 @@ h1 .mark{display:inline-block;width:.92em;height:auto;margin:0;color:var(--gate)
 #result.medal-or{border-color:rgba(233,187,77,.65)}#result.medal-or em{color:#e9bb4d}
 #result.medal-argent{border-color:rgba(207,214,218,.65)}#result.medal-argent em{color:#cfd6da}
 #result.medal-bronze{border-color:rgba(207,143,94,.65)}#result.medal-bronze em{color:#cf8f5e}
-#result.medal-fort{border-color:rgba(255,92,190,.75);box-shadow:0 0 18px rgba(255,92,190,.25)}#result.medal-fort em{color:#ff5cbe}      /* the hidden fourth medal (62-tarpin-fort.js) */
+#result.medal-fort{border-color:rgba(255,92,190,.75);box-shadow:0 0 18px rgba(255,92,190,.25)}#result.medal-fort em{color:#ff5cbe}      /* the hidden fourth medal (68-tarpin-fort.js) */
 .medals{display:flex;gap:4px 12px;flex-wrap:wrap;margin:-4px 0 0;font-family:var(--font-osd);font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-variant-numeric:tabular-nums}
 .medals[hidden]{display:none}
 .medals span::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:currentColor}
@@ -761,7 +761,7 @@ body.sec-on #style,body.sec-on #btn-gate{display:none!important}
 #sec-fin-note{font-size:11.5px;opacity:.7}
 @media (max-width:700px){#sec-hud{bottom:auto;top:54px;width:min(360px,calc(100vw - 24px));font-size:12px}.sec-row{grid-template-columns:112px 1fr 40px}}
 
-/* manette, carnet (61-manette.js, 62-carnet.js): the pad's focus ring, the cursor over a map, the « Carnet de vol » page */
+/* manette, carnet (62-manette.js, 63-carnet.js): the pad's focus ring, the cursor over a map, the « Carnet de vol » page */
 html.pad-nav :focus,html.pad-nav .pad-focus{outline:3px solid #ffd23a!important;outline-offset:3px;box-shadow:0 0 0 6px rgba(255,122,26,.35),0 0 22px rgba(255,210,58,.35)!important;border-radius:3px}
 html.pad-nav canvas.pad-focus{outline-offset:-6px}
 html.pad-nav input[type=range]:focus{outline-offset:6px}

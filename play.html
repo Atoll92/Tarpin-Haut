@@ -20,7 +20,7 @@
       @font-face{font-family:"Barlow";font-style:normal;font-weight:600;font-display:swap;src:url(./landing/fonts/barlow-latin-600-normal.woff2) format("woff2")}
       @font-face{font-family:"Share Tech Mono";font-style:normal;font-weight:400;font-display:swap;src:url(./landing/fonts/share-tech-mono-latin-400-normal.woff2) format("woff2")}
     </style>
-    <link rel="stylesheet" href="./tarpin-engine.css?v=fcd51dd900-202612042222" />
+    <link rel="stylesheet" href="./tarpin-engine.css?v=1f88837b36-202612042226" />
     <script type="importmap">
       {
         "imports": {
@@ -30,7 +30,7 @@
       }
     </script>
     <!-- preload:begin (written by scripts/build-game.mjs: do not edit) -->
-    <link rel="modulepreload" href="./tarpin-engine.js?v=fcd51dd900-202612042222" vite-ignore />
+    <link rel="modulepreload" href="./tarpin-engine.js?v=1f88837b36-202612042226" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/build/three.module.min.js" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/environments/RoomEnvironment.js" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/geometries/RoundedBoxGeometry.js" vite-ignore />
@@ -238,7 +238,7 @@
         <p id="circ-txt"></p>
         <div class="circ-btns"><button type="button" id="circ-edit" title="La carte du parcours : déplacer, tourner, nommer les portes, tester, vérifier avec l'IA, publier">Éditeur de parcours</button><button type="button" id="circ-run" aria-pressed="false">Courir mon circuit</button><button type="button" id="circ-share" title="Un lien qui ouvre le jeu sur ce circuit, avec votre temps à battre s'il y en a un">Partager le lien</button><button type="button" id="circ-undo">Retirer la dernière porte</button><button type="button" id="circ-clear">Effacer</button><button type="button" id="circ-off">Course du niveau</button></div>
         <div class="circ-btns" id="circ-lib" hidden><input type="text" id="circ-name" maxlength="40" placeholder="Nom du circuit" aria-label="Nom sous lequel garder ce circuit"><button type="button" id="circ-keep" title="Pilote Pro : garder ce circuit sous ce nom, pour en poser un autre">Garder</button><select id="circ-list" aria-label="Circuits gardés"></select><button type="button" id="circ-load" title="Le circuit choisi remplace celui en cours">Reprendre</button><button type="button" id="circ-del">Supprimer</button></div>
-        <div class="circ-btns" id="ia-box"><button type="button" id="ia-n" aria-pressed="false" title="Des drones pilotés par l'IA courent avec vous, chacun avec sa traînée de couleur (en mode Course, en drone)">Rivaux IA : aucun</button><button type="button" id="ia-lvl" hidden title="Vitesse et inclinaison des rivaux">Niveau : moyen</button><button type="button" id="ch-fantome" aria-pressed="true" title="Un drone vert refait votre meilleur vol de ce parcours, au même chrono">Fantôme de mon record : oui</button></div>
+        <div class="circ-btns" id="ia-box"><button type="button" id="ia-n" aria-pressed="false" title="Des drones pilotés par l'IA courent avec vous, chacun avec sa traînée de couleur (en mode Course, en drone)">Rivaux IA : aucun</button><button type="button" id="ia-lvl" hidden title="Vitesse et inclinaison des rivaux">Niveau : moyen</button><button type="button" id="ch-fantome" aria-pressed="true" title="Un drone vert refait votre meilleur vol de ce parcours, au même chrono">Fantôme de mon record : oui</button><button type="button" id="ch-rival" aria-pressed="true" title="Un drone corail refait le meilleur vol du pilote juste devant vous au classement en ligne de ce parcours (son nom et son temps au-dessus)">Fantôme du rival : oui</button></div>
         <p id="ia-txt" hidden></p>
       </div>
 
