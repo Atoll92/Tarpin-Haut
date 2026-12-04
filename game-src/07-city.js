@@ -12,7 +12,7 @@ const PACK_PARTS = new Set(['global-cal1', 'global-cal2']);                     
 async function loadCityData(which = 'marseille', activate = true) {
   city.packs = city.packs || {};
   const had = city.packs[which];                                           // a pack whose pictures went to the card and left main memory (spent) is fetched again, unless it is the city on show
-  if (had && (!had.spent || had === city.data)) return activate ? (city.data = had) : had;
+  if (had && ((!had.spent && (had.dsm || which === 'marseille')) || had === city.data)) return activate ? (city.data = had) : had;
   if (had) { cityPackFree(had); delete city.packs[which]; }
   /* What comes beside the pack is asked for at once, and the pack's four pictures are decoded together (they were fetched and decoded one
      after the other: 1.9 s of decoding in a row for the centre). The light build keeps the queue: its pictures are resized while they are
@@ -351,7 +351,7 @@ function updateFacadeLod(dt) {
         if (city.key !== key || city.data !== D) { bmp.close(); return; }
         const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true);
         return new Promise((ok) => texSendLater(t, ok)).then(() => {                // sent to the card in bands first (20-districts.js): whole, a page held its frame ~200 ms
-          if (city.key !== key || city.data !== D || facadeHiCount() >= facadeHiCap()) { t.dispose(); return; }      // the district was left meanwhile
+          if (city.key !== key || city.data !== D || facadeHiCount() >= facadeHiCap()) { try { t.image?.close?.(); } catch { /* already closed */ } t.dispose(); return; }      // the district was left meanwhile
           D.photoHi.set(i, t); const m = city.photoMesh[i]; if (m) m.material.map = m.material.emissiveMap = t; });
       }).catch((e) => console.warn('façades', P.hi[i], e.message)).finally(() => { D.photoBusy = false; });
       break;
@@ -1161,7 +1161,7 @@ function cityEnvBlankFree() { if (!cityEnvZero) return; if (scene.environment ==
 function cityEnvFace(rt, cam, face, size, mips) {
   if (cam.coordinateSystem !== renderer.coordinateSystem) { cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); }
   const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible), envWas = scene.environment, envI = scene.environmentIntensity; hide.forEach((o) => { o.visible = false; });
-  const gl = drone.glow, glP = gl && gl.parent, glAt = glP ? glP.children.indexOf(gl) : -1, glI = gl ? gl.intensity : 0, glV = gl ? gl.visible : false;      // the craft's glow: counted as in the frame, lighting nothing
+  const gl = drone.glow, glP = gl && gl.parent, glAt = glP ? glP.children.indexOf(gl) : -1, glI = gl ? gl.intensity : 0, glV = gl ? gl.visible && (!drone.group || drone.group.visible) : false;      // the craft's glow: counted as in the frame, lighting nothing
   if (glP && glV) { scene.add(gl); gl.intensity = 0; }                        // (a glow switched off, the ghost craft of a replay, is not counted in the frame either: left hidden with the craft)
   const cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled, gm = rt.texture.generateMipmaps;
   renderer.xr.enabled = false; rt.texture.generateMipmaps = mips ? gm : false; scene.environment = cityEnvFits(envWas, size) ? envWas : cityEnvBlank(size); scene.environmentIntensity = 0;
