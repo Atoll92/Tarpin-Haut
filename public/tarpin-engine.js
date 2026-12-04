@@ -1984,10 +1984,11 @@ function recPush() {
   a[o + 26] = input.yaw; a[o + 27] = (typeof pro !== 'undefined' && pro.radio && pro.thr !== null) ? pro.thr * 2 - 1 : input.throttle; a[o + 28] = input.roll; a[o + 29] = input.pitch;
   rec.n++;
   if (typeof iaRecPush === 'function') iaRecPush();
+  if (typeof vrecPush === 'function') vrecPush(rec.n - 1);                      // the trams, buses, boats, cars and sails near the craft (54-replay-vehicules.js)
 }
 function recStart() { rec.n = 0; rec.t = 0; rec.acc = 0; rec.on = true; rec.events.length = 0; rec.craft = settings.craft; rec.world = world.name; if (typeof iaRecStart === 'function') iaRecStart(); recPush(); }
 function recTick(h) { if (!rec.on) return; rec.t += h; rec.acc += h; if (rec.acc >= 1 / REC_HZ) { rec.acc -= 1 / REC_HZ; recPush(); } }
-function recClear() { rec.n = 0; rec.on = false; if (typeof iaRecClear === 'function') iaRecClear(); }
+function recClear() { rec.n = 0; rec.on = false; if (typeof iaRecClear === 'function') iaRecClear(); if (typeof vrecClear === 'function') vrecClear(); }
 const hasReplay = () => rec.n > REC_HZ * 1.5 && rec.craft === settings.craft && rec.world === world.name;
 for (const k of Object.keys(sfx)) {
   if (k === 'ui') continue;
@@ -7256,11 +7257,11 @@ function tramBuild() {
     const tl = TRAM.mods.reduce((a, b) => a + b, 0) + TRAM.gap * (TRAM.mods.length - 1); P.Ys = new Float32Array(P.n).fill(NaN); P.stops = (Ld.stops || []).map(([n, s]) => ({ n, s: clamp(s, tl / 2 + 0.5, P.len - tl / 2 - 0.5) }));
     if (!P.stops.length || P.stops[P.stops.length - 1].s < P.len - 30) P.stops.push({ n: '', s: P.len - tl / 2 - 1, end: true }); else P.stops[P.stops.length - 1].end = true;
     const sp = (TRAM.headway[Ld.ref] || 330) * 4.0, n = Math.max(1, Math.round(P.len / sp)); P.cars = [];
-    for (let i = 0; i < n; i++) { const s = (i + 0.5 + ((T.lines.length * 0.37) % 1) * 0.5) * P.len / n % P.len; P.cars.push({ s, v: 0, wait: 0, next: tramNext(P, s), vis: false, dist: 1e9 }); }
+    for (let i = 0; i < n; i++) { const s = (i + 0.5 + ((T.lines.length * 0.37) % 1) * 0.5) * P.len / n % P.len; P.cars.push({ s, v: 0, wait: 0, next: tramNext(P, s), vis: false, dist: 1e9, P, rs: 0, rv: 0 }); }
     T.lines.push(P);
   }
-  // ---- the trams: every module of every set is one instance
-  const [mm, cm] = tramTextures(), nc = T.lines.reduce((a, P) => a + P.cars.length, 0); T.mats = [mm, cm]; T.n = nc;
+  // ---- the trams: every module of every set is one instance (T.flat: the sets in that order, for the replay, 54-replay-vehicules.js)
+  const [mm, cm] = tramTextures(), nc = T.lines.reduce((a, P) => a + P.cars.length, 0); T.mats = [mm, cm]; T.n = nc; T.flat = T.lines.flatMap((P) => P.cars);
   const inst = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _tr0); root.add(m); return m; };
   T.mid = inst(tramModule(TRAM.mods[1], false, u), mm, nc * (TRAM.mods.length - 2)); T.cab = inst(tramModule(TRAM.mods[0], true, u), cm, nc * 2);
   const pg = mergeGeometries([new THREE.BoxGeometry(1.6 * u, 0.12 * u, 1.5 * u).translate(0, 5.5 * u, 0), new THREE.BoxGeometry(1.9 * u, 0.06 * u, 0.06 * u).rotateZ(0.62).translate(-0.7 * u, 4.55 * u, 0), new THREE.BoxGeometry(1.9 * u, 0.06 * u, 0.06 * u).rotateZ(-0.62).translate(-0.7 * u, 4.55 * u + 0.0001, 0.3 * u), new THREE.BoxGeometry(1.8 * u, 0.3 * u, 1.3 * u).translate(0, 3.7 * u, 0)], false);
@@ -7318,7 +7319,7 @@ function dropColliders(list) { for (const c of list) { const i = world.colliders
 function tramLeave() {
   const T = tram; if (T.root) { disposeTree(T.root); scene.remove(T.root); } for (const m of T.labels.values()) { m.map.dispose(); m.dispose(); } T.labels.clear();
   dropColliders(T.boxes);
-  T.root = null; T.parts = []; T.seen = []; T.lines = []; T.ways = []; T.mid = T.cab = T.panto = null; T.mats = [];
+  T.root = null; T.parts = []; T.seen = []; T.lines = []; T.flat = null; T.ways = []; T.mid = T.cab = T.panto = null; T.mats = [];
 }
 function updateTram(dt) {
   const T = tram, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
@@ -7329,7 +7330,7 @@ function updateTram(dt) {
   if (!T.lines.length) return;
   // ---- the trams
   const S = city.col.S, u = 1 / S, M = TRAM.mods, nm = M.length, total = M.reduce((a, b) => a + b, 0) + TRAM.gap * (nm - 1), night = amb.uni.uNight.value, cam = camera.position; let ci = 0, mi = 0, bi = 0;
-  const step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu';
+  const step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'menu', rpv = vrec.play;      // in the replay the trams stand where the flight saw them (54-replay-vehicules.js)
   for (const P of T.lines) for (const c of P.cars) {
     if (moving) {
       if (c.wait > 0) { c.wait -= step; if (c.wait <= 0) { if (c.end) { c.end = false; c.s = total / 2 + 1; c.v = 0; c.next = tramNext(P, c.s); } else if (c.vis && c.dist < 45) { const k = clamp(1 - c.dist / 45, 0, 1) * 0.16; blip(1245, 0.55, 'sine', k, 0, 0, 0.6); blip(1245, 0.7, 'sine', k, 0, 0.38, 0.6); } } }
@@ -7338,16 +7339,16 @@ function updateTram(dt) {
         if (d < 0.6 && c.v < 0.5) { c.v = 0; c.s = st.s; if (st.end) { c.wait = TRAM.lay; c.end = true; } else { c.wait = TRAM.dwell; c.next++; } } }
     }
     // each module sits on the track by its two ends: the set bends where the track bends
-    let head = c.s + total / 2, ok = !c.end || c.wait > TRAM.lay - 8; const base = ci * (nm - 2), near = ok && tramAt(P, c.s, _ta2) && cam.distanceTo(_ta2) < 1400 * u;
+    const cs = rpv ? c.rs : c.s; let head = cs + total / 2, ok = rpv ? c.rv === 1 : !c.end || c.wait > TRAM.lay - 8; const base = ci * (nm - 2), near = ok && tramAt(P, cs, _ta2) && cam.distanceTo(_ta2) < 1400 * u;
     for (let m = 0; m < nm; m++) { const a = head, b = head - M[m]; head = b - TRAM.gap; const mesh = m === 0 || m === nm - 1 ? T.cab : T.mid, ix = m === 0 ? ci * 2 : m === nm - 1 ? ci * 2 + 1 : base + m - 1;
       if (!near || !tramAt(P, a, _ta2) || !tramAt(P, b, _tb2)) { mesh.setMatrixAt(ix, _tr0); if (m === 3) T.panto.setMatrixAt(ci, _tr0); continue; }
       const dx = _ta2.x - _tb2.x, dy = _ta2.y - _tb2.y, dz = _ta2.z - _tb2.z, yaw = Math.atan2(-dz, dx) + (m === nm - 1 ? Math.PI : 0), pitch = Math.atan2(dy, Math.hypot(dx, dz)) * (m === nm - 1 ? -1 : 1);
       _trp.set((_ta2.x + _tb2.x) / 2, (_ta2.y + _tb2.y) / 2 + 0.06 * u, (_ta2.z + _tb2.z) / 2); _trq.setFromEuler(_tre.set(0, yaw, pitch, 'YZX')); _trm.compose(_trp, _trq, _trs); mesh.setMatrixAt(ix, _trm); if (m === 3) T.panto.setMatrixAt(ci, _trm);
-      if (bi < 28 && drone.pos.distanceTo(_trp) < 60 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++;                       // what the drone can hit: the modules close to it
+      if (!rpv && bi < 28 && drone.pos.distanceTo(_trp) < 60 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++;                       // what the drone can hit: the modules close to it
         const l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l, isCab = m === 0 || m === nm - 1, off = isCab ? (m === 0 ? -0.22 * u : 0.22 * u) : 0;
         setObb(bx, _trp.x + ux * off, _trp.z + uz * off, _trp.y + 0.15 * u, _trp.y + 3.52 * u, (isCab ? M[m] * 0.46 : M[m] * 0.49) * u, TRAM.wid * 0.48 * u, ux, uz); }
     }
-    c.vis = near; c.dist = near && tramAt(P, c.s, _ta2) ? cam.distanceTo(_ta2) : 1e9; ci++; mi++;
+    if (!rpv) { c.vis = near; c.dist = near && tramAt(P, c.s, _ta2) ? cam.distanceTo(_ta2) : 1e9; } ci++; mi++;
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { const b = T.boxes[k]; b.min[1] = -9999; b.max[1] = -9998; }
   for (const m of [T.mid, T.cab, T.panto]) m.instanceMatrix.needsUpdate = true; for (const m of T.mats) m.emissiveIntensity = (night || 0) * 1.15;
@@ -7397,19 +7398,19 @@ function updateBateaux(dt) {
   if (key !== T.key) { T.key = key; boatsLeave(); } if (!key) return;
   if (!T.data) { if (!T.loading && !T.failed) { T.loading = true; fetch(BATEAU.url).then((r) => { if (!r.ok) throw new Error(BATEAU.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); } return; }
   if (!T.root) boatsBuild();
-  const S = city.col.S, u = 1 / S, sea = (0.4 - city.data.head.alt0) / S + city.off.y, moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', step = Math.min(dt, 0.1), night = amb.uni.uNight.value || 0, cam = camera.position, Bx = BATEAU.box; let bi = 0;
+  const S = city.col.S, u = 1 / S, sea = (0.4 - city.data.head.alt0) / S + city.off.y, moving = game.state === 'play' || game.state === 'menu', rpv = vrec.play, step = Math.min(dt, 0.1), night = amb.uni.uNight.value || 0, cam = camera.position, Bx = BATEAU.box; let bi = 0;
   T.t += step; T.mats.win.emissiveIntensity = night * 0.9;
   for (const b of T.list) { const P = b.P, F = b.F;
     if (moving) { if (b.wait > 0) b.wait -= step; else { const end = b.dir > 0 ? P.len : 0, d = Math.abs(end - b.s), k = clamp(Math.round(b.s / 5), 0, P.n - 1), near = Math.hypot(P.X[k] * S - BATEAU.port[0], P.Z[k] * S - BATEAU.port[1]) < BATEAU.slow;
         const want = Math.min(near ? F.vslow : F.v, Math.sqrt(2 * 0.25 * Math.max(0, d - 0.2)) + 0.05); b.v += clamp(want - b.v, -0.5 * step, 0.3 * step); b.s += b.dir * b.v * step;
         if (d < 0.6) { b.s = end; b.v = 0; b.wait = F.dwell; b.dir = -b.dir; } } }
-    const f = clamp(b.s, 0, P.len - 0.01) / 5, k = Math.min(P.n - 2, Math.floor(f)), t = f - k, x = P.X[k] + (P.X[k + 1] - P.X[k]) * t, z = P.Z[k] + (P.Z[k + 1] - P.Z[k]) * t, mx = x * S, mz = z * S;
-    const show = mx > Bx[0] && mx < Bx[2] && mz > Bx[1] && mz < Bx[3] && Math.hypot(cam.x - x, cam.z - z) < 900; b.g.visible = show; if (!show) continue;
+    const bs = rpv ? b.rs : b.s, f = clamp(bs, 0, P.len - 0.01) / 5, k = Math.min(P.n - 2, Math.floor(f)), t = f - k, x = P.X[k] + (P.X[k + 1] - P.X[k]) * t, z = P.Z[k] + (P.Z[k + 1] - P.Z[k]) * t, mx = x * S, mz = z * S;
+    const show = (rpv ? b.rv : 1) && mx > Bx[0] && mx < Bx[2] && mz > Bx[1] && mz < Bx[3] && Math.hypot(cam.x - x, cam.z - z) < 900; b.g.visible = !!show; if (!show) continue;
     const k0 = Math.max(0, k - 2), k1 = Math.min(P.n - 1, k + 3), head = Math.atan2(-(P.Z[k1] - P.Z[k0]), P.X[k1] - P.X[k0]) + (b.dir < 0 && F.turn ? Math.PI : 0); if (b.yaw === null) b.yaw = head;
-    let dy = head - b.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.yaw += dy * Math.min(1, step * (b.v > 0.3 ? 1.2 : 0.09));                                      // under way she follows her route; at the quay she swings round slowly for the trip back
-    b.g.position.set(x, sea + Math.sin(T.t * 0.9 + b.ph) * 0.05 * u, z); b.g.rotation.set(Math.sin(T.t * 0.7 + b.ph) * 0.018, b.yaw, Math.sin(T.t * 1.1 + b.ph) * 0.01);
-    const D = b.g.userData, wk = D.wake, wl = clamp(b.v / F.v, 0, 1); wk.visible = wl > 0.05; wk.scale.set((4 + wl * D.L * 2.2) * u, 1, (D.B * (0.9 + wl * 1.4)) * u); T.mats.wake.opacity = 0.4;
-    if (drone.pos.distanceTo(b.g.position) < 80 * u && bi < 6) { let c = T.boxes[bi]; if (!c) { c = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(c); } bi++;
+    if (!rpv) { let dy = head - b.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.yaw += dy * Math.min(1, step * (b.v > 0.3 ? 1.2 : 0.09)); }      // under way she follows her route; at the quay she swings round slowly for the trip back (in the replay: as she was)
+    const yaw = rpv ? b.ryaw : b.yaw; b.g.position.set(x, sea + Math.sin(T.t * 0.9 + b.ph) * 0.05 * u, z); b.g.rotation.set(Math.sin(T.t * 0.7 + b.ph) * 0.018, yaw, Math.sin(T.t * 1.1 + b.ph) * 0.01);
+    const D = b.g.userData, wk = D.wake, wl = clamp((rpv ? b.rsp : b.v) / F.v, 0, 1); wk.visible = wl > 0.05; wk.scale.set((4 + wl * D.L * 2.2) * u, 1, (D.B * (0.9 + wl * 1.4)) * u); T.mats.wake.opacity = 0.4;
+    if (!rpv && drone.pos.distanceTo(b.g.position) < 80 * u && bi < 6) { let c = T.boxes[bi]; if (!c) { c = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(c); } bi++;
       { const d = drone, top = c.max[1], over = inObbXZ(d.pos.x, d.pos.z, c, 0.05), on = b.box === c && game.state === 'play' && d.state === 'fly' && (d.grounded || d.landed) && over && Math.abs(d.pos.y - top - craftR()) < 0.1;      // a craft set down on the roof goes with the boat
         if (on) { d.pos.x += x - b.px; d.pos.z += z - b.pz; if (!b.ridden) { b.ridden = true; toast(F.kind === 'ferry' ? 'Posé sur le Ferry Boat : la traversée est offerte' : 'Posé sur la navette : en route pour le large'); if (freeOn()) trottScore(200, F.kind === 'ferry' ? 'Posé sur le Ferry Boat' : 'Posé sur la navette'); } } else if (b.ridden && !over) b.ridden = false;
         b.box = c; b.px = x; b.pz = z; }
@@ -7523,28 +7524,28 @@ function busBuild() {
     P.v = new Float32Array(P.n).fill(BUS.vmax); for (let k = 3; k < P.n - 3; k++) { const a = Math.atan2(P.Z[k] - P.Z[k - 3], P.X[k] - P.X[k - 3]), b = Math.atan2(P.Z[k + 3] - P.Z[k], P.X[k + 3] - P.X[k]); let d = Math.abs(b - a); if (d > Math.PI) d = 2 * Math.PI - d; P.v[k] = clamp(Math.sqrt(1.4 * (d > 1e-4 ? 3 * TRAM.step / d : 1e9)), 2.8, BUS.vmax); }
     for (let k = P.n - 2; k >= 0; k--) P.v[k] = Math.min(P.v[k], Math.sqrt(P.v[k + 1] * P.v[k + 1] + 2 * BUS.brk * 0.8 * TRAM.step));
     P.stops = (Ld.stops || []).filter((s) => s > 12 && s < P.len - 12); P.head = Ld.headway || 600; const sp = P.head * 4.2, nb = Math.max(1, Math.round(P.len / sp)); P.cars = []; P.gap = Math.max(25, P.head * nb - P.len / 4.2);      // the wait off the map that keeps one bus per headway
-    for (let i = 0; i < nb; i++) { const s = ((i + ((T.lines.length * 0.61) % 1)) / nb) * P.len; const nx = P.stops.findIndex((q) => q > s + 4); P.cars.push({ s, v: 0, wait: 0, next: nx < 0 ? P.stops.length : nx, away: false, ix: n++ }); }
+    for (let i = 0; i < nb; i++) { const s = ((i + ((T.lines.length * 0.61) % 1)) / nb) * P.len; const nx = P.stops.findIndex((q) => q > s + 4); P.cars.push({ s, v: 0, wait: 0, next: nx < 0 ? P.stops.length : nx, away: false, ix: n++, P, rs: 0, rv: 0 }); }
     T.lines.push(P); }
-  T.n = n; T.mat = busMaterial(); T.mesh = new THREE.InstancedMesh(busGeo(u), T.mat, n); T.mesh.frustumCulled = false; T.mesh.castShadow = true; T.mesh.receiveShadow = true; for (let i = 0; i < n; i++) T.mesh.setMatrixAt(i, _tr0); root.add(T.mesh);
+  T.n = n; T.flat = T.lines.flatMap((P) => P.cars); T.mat = busMaterial(); T.mesh = new THREE.InstancedMesh(busGeo(u), T.mat, n); T.mesh.frustumCulled = false; T.mesh.castShadow = true; T.mesh.receiveShadow = true; for (let i = 0; i < n; i++) T.mesh.setMatrixAt(i, _tr0); root.add(T.mesh);
 }
-function busLeave() { const T = bus; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.lines = []; T.mesh = null; T.seen = []; }
+function busLeave() { const T = bus; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.lines = []; T.flat = null; T.mesh = null; T.seen = []; }
 function updateBus(dt) {
   const T = bus, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col && !LITE, key = on ? world.cityId : '';
   if (key !== T.key) { T.key = key; busLeave(); } if (!key) return;
   if (!T.data) { if (!T.loading && !T.failed) { T.loading = true; fetch(BUS.url).then((r) => { if (!r.ok) throw new Error(BUS.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); } return; }
   if (!T.root) busBuild();
   if ((T.t -= dt) <= 0) { T.t = 0.7; const n = dist.list ? dist.list.length : 1; for (let i = 0; i < n; i++) { const c = tramCol(i), id = c ? c[0] : null; if (T.seen[i] !== id) { T.seen[i] = id; for (const P of T.lines) if (tramHeights(P, i, !!c)) tramSmooth(P); break; } } }
-  const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, hl = BUS.L / 2 - 0.4; let bi = 0;
+  const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'menu', rpv = vrec.play, cam = camera.position, hl = BUS.L / 2 - 0.4; let bi = 0;      // in the replay: where the flight saw them (54-replay-vehicules.js)
   for (const P of T.lines) for (const c of P.cars) {
     if (moving) { if (c.wait > 0) { c.wait -= step; if (c.wait <= 0 && c.away) { c.away = false; c.s = hl + 1; c.v = BUS.vmax * 0.6; c.next = 0; } }
       else { const end = c.next >= P.stops.length, tgt = end ? P.len - hl - 1 : P.stops[c.next], d = tgt - c.s, k = Math.min(P.n - 1, Math.round(c.s / TRAM.step)); let want = end ? P.v[k] : Math.min(P.v[k], Math.sqrt(2 * BUS.brk * 0.85 * Math.max(0, d - 0.25)));
         let ahead = 1e9; if (c.hx !== undefined) { ahead = traficAhead(c.px, c.pz, c.hx, c.hz, BUS.W / 2, 32) - BUS.L / 2; if (ahead < 30) want = Math.min(want, Math.sqrt(2 * BUS.brk * Math.max(0, ahead - 2.5))); }      // a car of the traffic in its way (31-trafic.js)
         c.v += clamp(want - c.v, -BUS.brk * 1.4 * step, BUS.acc * step); if (ahead < 1.5) c.v = 0; c.s += c.v * step;
         if (end ? d < 1 : (d < 0.6 && c.v < 0.5)) { if (end) { c.away = true; c.wait = P.gap; c.v = 0; } else { c.v = 0; c.s = tgt; c.wait = BUS.dwell; c.next++; } } } }
-    if (c.away || !tramAt(P, c.s + hl, _ta2) || !tramAt(P, c.s - hl, _tb2)) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
+    const cs = rpv ? c.rs : c.s; if ((rpv ? !c.rv : c.away) || !tramAt(P, cs + hl, _ta2) || !tramAt(P, cs - hl, _tb2)) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
     const dx = _ta2.x - _tb2.x, dy = _ta2.y - _tb2.y, dz = _ta2.z - _tb2.z, l = Math.hypot(dx, dz) || 1; _trp.set((_ta2.x + _tb2.x) / 2 - dz / l * BUS.side * u, (_ta2.y + _tb2.y) / 2 + 0.03 * u, (_ta2.z + _tb2.z) / 2 + dx / l * BUS.side * u);
     if (cam.distanceTo(_trp) > 1300 * u) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
-    _trq.setFromEuler(_tre.set(0, Math.atan2(-dz, dx), Math.atan2(dy, l), 'YZX')); _trm.compose(_trp, _trq, _trs); T.mesh.setMatrixAt(c.ix, _trm); c.px = _trp.x; c.pz = _trp.z; c.hx = dx / l; c.hz = dz / l;
+    _trq.setFromEuler(_tre.set(0, Math.atan2(-dz, dx), Math.atan2(dy, l), 'YZX')); _trm.compose(_trp, _trq, _trs); T.mesh.setMatrixAt(c.ix, _trm); if (rpv) continue; c.px = _trp.x; c.pz = _trp.z; c.hx = dx / l; c.hz = dz / l;
     if (bi < 10 && drone.pos.distanceTo(_trp) < 55 * u) { let b = T.boxes[bi]; if (!b) { b = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(b); } bi++; setObb(b, _trp.x, _trp.z, _trp.y + 0.15 * u, _trp.y + (0.28 + BUS.H) * u, BUS.L * 0.49 * u, BUS.W * 0.49 * u, dx / l, dz / l); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
@@ -7721,7 +7722,8 @@ function updateTrafic(dt) {
   if (!T.data) { if (!T.failed) traficLoad(); return; }
   const N = traficNet(city.col.S); if (!N) return;
   if (!T.g) { traficBuild(); T.first = true; }
-  const S = N.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, far2 = (TRAFIC.far * u) ** 2, now = (T.t += moving ? step : 0); let bi = 0;
+  if (vrec.play) { vrecTrafic(); return; }                                      // the replay: the cars where the flight saw them, the simulation left as it was (54-replay-vehicules.js)
+  const S = N.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'menu', cam = camera.position, far2 = (TRAFIC.far * u) ** 2, now = (T.t += moving ? step : 0); let bi = 0;
   camera.updateMatrixWorld(); _tPM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); T.fr.setFromProjectionMatrix(_tPM);
   trafObstacles(S); const O = T.obs, cars = T.cars;
   for (const c of cars) if (!c.on && (T.first || (moving && Math.random() < step * 0.5))) traficPlace(N, c, T.first);
@@ -11966,7 +11968,7 @@ function voilesBuild() {
   V.hull = new THREE.InstancedMesh(hull, new THREE.MeshStandardMaterial({ roughness: 0.4 }), n); V.sail = new THREE.InstancedMesh(sail, new THREE.MeshStandardMaterial({ color: 0xf6f3ea, roughness: 0.7, side: THREE.DoubleSide }), n);
   const wc = newCanvas(32, 128), w = wc.getContext('2d'), gr = w.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); w.fillStyle = gr; w.beginPath(); w.moveTo(14, 0); w.lineTo(18, 0); w.lineTo(32, 128); w.lineTo(0, 128); w.fill();
   const wake = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5); V.wake = new THREE.InstancedMesh(wake, new THREE.MeshBasicMaterial({ map: toTex(wc, true, false), transparent: true, depthWrite: false, fog: true }), n);
-  V.boats = []; for (let i = 0; i < n; i++) { const motor = i < n * VOILES.motor; V.boats.push({ x: 0, z: 0, yaw: 0, motor, len: motor ? 8 + Math.random() * 6 : 9 + Math.random() * 7, v: motor ? 7 + Math.random() * 5 : 2.2 + Math.random() * 1.6, on: false, vis: false, chk: 0, ph: Math.random() * 6.28 });
+  V.boats = []; for (let i = 0; i < n; i++) { const motor = i < n * VOILES.motor; V.boats.push({ x: 0, z: 0, yaw: 0, motor, len: motor ? 8 + Math.random() * 6 : 9 + Math.random() * 7, v: motor ? 7 + Math.random() * 5 : 2.2 + Math.random() * 1.6, on: false, vis: false, chk: 0, ph: Math.random() * 6.28, rv: 0, rx: 0, rz: 0, ryaw: 0 });
     V.hull.setColorAt(i, _vc.set(motor ? [0xffffff, 0xf0f0f0, 0x1d2f4f][i % 3] : [0xffffff, 0xf4f1e8, 0x1d2f4f, 0xffffff, 0x8f1d1d][i % 5])); }
   for (const m of [V.hull, V.sail, V.wake]) { m.frustumCulled = false; m.castShadow = false; m.receiveShadow = m !== V.wake; m.userData.noAO = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); V.g.add(m); } V.hull.instanceColor.needsUpdate = true; V.wake.renderOrder = 2; V.shown = 0;
 }
@@ -11975,11 +11977,11 @@ function voilesUpdate(dt) {
   if (key !== V.key) { V.key = key; if (V.g) { disposeTree(V.g); scene.remove(V.g); V.g = null; } } if (!key) return;
   if (!V.g) voilesBuild();
   const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), sea = (-0.45 - city.data.head.alt0) / S + city.off.y, W = amb.uni.uWindDir.value, P = amb.on ? AMBIANCES[amb.id] : null, wind = P ? P.wind : 0.3, t = (V.t += step);
-  const night = P && P.night > 0.5, storm = P && P.storm, cx = camera.position.x * S, cz = camera.position.z * S;
+  const night = P && P.night > 0.5, storm = P && P.storm, cx = camera.position.x * S, cz = camera.position.z * S, rpv = vrec.play;     // rpv: a replay plays (54-replay-vehicules.js): nothing sails on or is born, the sails written down are drawn where they were
   // Early-out inland when the bay is outside spawn reach (prevents 360+ polygon/island checks every frame over Vélodrome/Longchamp)
   const nearSea = cx <= VOILES.box[2] + VOILES.near[1] && cx >= VOILES.box[0] - VOILES.near[1] && cz >= VOILES.box[1] - VOILES.near[1] && cz <= VOILES.box[3] + VOILES.near[1];
   let spawnBudget = 0;
-  if (nearSea && !storm) {
+  if (nearSea && !storm && !rpv) {
     V.spawnT -= step;
     if (V.spawnT <= 0) { V.spawnT = 0.25; spawnBudget = 4; }
   }
@@ -11987,7 +11989,7 @@ function voilesUpdate(dt) {
   let shown = 0, dirty = false;
   for (let i = 0; i < V.boats.length; i++) {
     const b = V.boats[i];
-    if (b.on && Math.hypot(b.x - cx, b.z - cz) > VOILES.far) b.on = false;                       // left far behind: it sails again somewhere round the camera
+    if (!rpv && b.on && Math.hypot(b.x - cx, b.z - cz) > VOILES.far) b.on = false;                       // left far behind: it sails again somewhere round the camera
     if (!b.on && spawnBudget > 0 && !(night && !b.motor)) {
       spawnBudget--;
       for (let k = 0; k < 6; k++) {
@@ -11996,17 +11998,19 @@ function voilesUpdate(dt) {
         b.x = x; b.z = z; b.yaw = b.motor ? Math.random() * 6.28 : wa + (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.8); b.on = true; b.chk = 0; break;
       }
     }
-    if (!b.on || storm || (night && !b.motor)) {
+    const rv = rpv && b.rv;
+    if (!rv && (!b.on || storm || (night && !b.motor))) {
       if (b.vis) { b.vis = false; V.hull.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _v0); V.wake.setMatrixAt(i, _v0); dirty = true; }
       continue;
     }       // nobody sails in a storm, nor at night
-    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), v = b.motor ? b.v : b.v * (0.6 + 0.6 * Math.min(1.5, wind));
-    b.x += fx * v * step; b.z += fz * v * step;
-    if ((b.chk -= step) <= 0) { b.chk = 1; if (!voilesSea(b.x + fx * 120, b.z + fz * 120)) { b.yaw += Math.PI + (Math.random() - 0.5) * 0.8; if (!voilesSea(b.x, b.z)) b.on = false; } }       // about, away from the coast
-    const heel = b.motor ? 0 : clamp(wind, 0.2, 1.4) * 0.22 * Math.sign(Math.sin(b.yaw - wa) || 1), roll = Math.sin(t * 1.3 + b.ph) * 0.03, pitch = Math.sin(t * 0.9 + b.ph * 2) * 0.02;
-    _vq.setFromEuler(_ve.set(pitch, b.yaw - Math.PI / 2, heel + roll, 'YXZ')); const L = b.len * u;
-    _vm.compose(_vp.set(b.x * u, sea, b.z * u), _vq, _vs.set(L, L, L)); V.hull.setMatrixAt(i, _vm);
-    if (b.motor) { V.sail.setMatrixAt(i, _v0); _vq.setFromEuler(_ve.set(0, b.yaw + Math.PI, 0)); _vm.compose(_vp.set((b.x - fx * b.len * 0.45) * u, sea + 0.06 * u, (b.z - fz * b.len * 0.45) * u), _vq, _vs.set(b.len * 0.7 * u, 1, b.len * 4 * u)); V.wake.setMatrixAt(i, _vm); }
+    if (!rpv) { const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), v = b.motor ? b.v : b.v * (0.6 + 0.6 * Math.min(1.5, wind));
+      b.x += fx * v * step; b.z += fz * v * step;
+      if ((b.chk -= step) <= 0) { b.chk = 1; if (!voilesSea(b.x + fx * 120, b.z + fz * 120)) { b.yaw += Math.PI + (Math.random() - 0.5) * 0.8; if (!voilesSea(b.x, b.z)) b.on = false; } } }       // about, away from the coast
+    const bx = rv ? b.rx * S : b.x, bz = rv ? b.rz * S : b.z, yaw = rv ? b.ryaw : b.yaw, fx = Math.sin(yaw), fz = Math.cos(yaw);      // in the replay: a sail written down near the craft where it was, the others stay put (54-replay-vehicules.js)
+    const heel = b.motor ? 0 : clamp(wind, 0.2, 1.4) * 0.22 * Math.sign(Math.sin(yaw - wa) || 1), roll = Math.sin(t * 1.3 + b.ph) * 0.03, pitch = Math.sin(t * 0.9 + b.ph * 2) * 0.02;
+    _vq.setFromEuler(_ve.set(pitch, yaw - Math.PI / 2, heel + roll, 'YXZ')); const L = b.len * u;
+    _vm.compose(_vp.set(bx * u, sea, bz * u), _vq, _vs.set(L, L, L)); V.hull.setMatrixAt(i, _vm);
+    if (b.motor) { V.sail.setMatrixAt(i, _v0); _vq.setFromEuler(_ve.set(0, yaw + Math.PI, 0)); _vm.compose(_vp.set((bx - fx * b.len * 0.45) * u, sea + 0.06 * u, (bz - fz * b.len * 0.45) * u), _vq, _vs.set(b.len * 0.7 * u, 1, b.len * 4 * u)); V.wake.setMatrixAt(i, _vm); }
     else { V.wake.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _vm); }
     b.vis = true; shown++; dirty = true;
   }
@@ -14159,7 +14163,7 @@ function sonRead(S, power, loud, high, rate) {
   S.sp = on ? d.vel.length() : 0; S.load = on && !high ? d.thrust / G : 1; S.w = on && !high ? Math.hypot(d.pr, d.rr, d.yawRate) : 0;
   S.wash = on && ac ? clamp(acro.washS, 0, 1) : 0;
   let prox = 0;
-  if (on && !high && !d.landed && S.sp > S.vmax * 0.25) {
+  if (world.city && world.groundAt && on && !high && !d.landed && S.sp > S.vmax * 0.25) {      // a city only: the office has no groundAt (and its room is all « near the ground »)
     const aglM = Math.max(0, (d.pos.y - (typeof groundUnder === 'function' ? groundUnder(d.pos) : world.groundAt(d.pos.x, d.pos.z))) * scale);
     if (aglM < 6) prox = Math.max(prox, 1 - aglM / 6);
     if (world.city && typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) prox = 1;
@@ -14184,6 +14188,147 @@ function sonSetVol(v) { son.vol = clamp(v, 0, 1); store.set('tarpin-volume-moteu
 { const el = $('vol-moteur'); if (el) { el.value = String(Math.round(son.vol * 100)); $('vol-moteur-out').textContent = Math.round(son.vol * 100) + ' %'; el.addEventListener('input', (e) => sonSetVol(+e.target.value / 100)); } }
 document.addEventListener('visibilitychange', () => { if (!audio.ctx) return; if (document.hidden) audio.ctx.suspend?.().catch?.(() => {}); else audio.ctx.resume?.().catch?.(() => {}); });      // a tab in the background makes no sound
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { son, SON, sonBuild, sonApply, sonRead, sonSetVol }); });
+
+/* === 54-replay-vehicules.js === */
+/* ------------------------------------------------------------------ the vehicles in the replay (4 December 2026)
+   The trams, the buses, the boats of the RTM, the cars of the traffic and the sails of the bay are simulations that move with the frame's
+   time. The flight recorder (06-replay.js) kept the craft, its camera and the clock, not them: in a replay they went on running, so a pilot
+   who had landed on the Ferry Boat stood on the water while the boat was elsewhere, and flew through a tram that had not been there.
+   Now, five times a second (every VREC.every samples of the recorder), what is near the craft is written down, in 16-bit words:
+   - a tram: its distance along its line's path (centimetres, two words) and whether it is shown (laid up at a terminus it is not);
+   - a bus: its distance along its path (away between two runs it is not written, and not shown);
+   - a boat of the RTM (all of them, the few there are): its distance along its route, its heading, its speed (its wake);
+   - a car of the traffic, a sail of the bay: its place relative to the craft (VREC.r round it, a step of 650 m / 32 000) and its heading.
+   In the replay the simulations stand still (their state is not touched, so the game goes on from where it was when the replay closes) and
+   each vehicle is drawn where it was, between two records by its distance along its path (trams, buses, boats: they keep to their track)
+   or in a straight line (cars, sails); a jump (a tram put back at the start of its line, a car taken off and put somewhere else) is not
+   slid over. A vehicle not written down (further than VREC.r from the craft) is not drawn in the replay; the far sails stay where they are.
+   Each record carries the recorder's time. Cost: about 26 MB an hour with 150 cars round the craft (8 bytes a car, 5 Hz), in blocks of 1 MB; nothing is allocated in a frame. */
+const VREC = { every: 6, r: 600, blk: 1 << 19, span: 650 };
+const vrec = { blocks: [], bi: 0, bo: 0, n: 0, fC: new Uint32Array(4096), fX: new Float32Array(4096), fZ: new Float32Array(4096), fT: new Float32Array(4096), q: 1, play: false, t: 0, due: false };
+const VREC_SZ = [4, 3, 5, 4, 4];                                                // words an entry: tram, bus, boat, car, sail
+
+function vrecClear() { vrec.n = 0; vrec.bi = 0; vrec.bo = 0; vrec.play = false; vrec.due = false; }
+function vrecStart() { vrecClear(); vrec.q = 32000 * (city.col ? city.col.S : 1) / VREC.span; }
+const vrecBytes = () => vrec.n ? (vrec.bi * VREC.blk + vrec.bo) * 2 : 0;
+const vrecQ16 = (v) => (v > 32767 ? 32767 : v < -32767 ? -32767 : Math.round(v));
+const vrecYaw = (a) => vrecQ16(Math.atan2(Math.sin(a), Math.cos(a)) * 10000);
+/* room for a frame of at most `words` words: the next block when this one is full (blocks are kept and reused from one flight to the next) */
+function vrecRoom(words) {
+  const V = vrec; if (!V.blocks.length) { V.blocks.push(new Int16Array(VREC.blk)); V.bi = 0; V.bo = 0; }
+  if (V.bo + words > VREC.blk) { V.bi++; V.bo = 0; if (!V.blocks[V.bi]) V.blocks.push(new Int16Array(VREC.blk)); }
+  if (V.n >= V.fC.length) { const g = (a) => { const b = new a.constructor(a.length * 2); b.set(a); return b; }; V.fC = g(V.fC); V.fX = g(V.fX); V.fZ = g(V.fZ); V.fT = g(V.fT); }
+  return V.blocks[V.bi];
+}
+/* recPush (06-replay.js) says when a record is due: every VREC.every samples. It is written at the start of the next frame, before the
+   vehicles move (vrecFrame): their state is then the one of the recorder's clock rec.t, which is kept with it (fT). Written from inside the
+   physics step it would be up to a frame ahead of the craft (the vehicles move at the start of a frame, the craft after them). */
+function vrecPush(idx) { if (idx === 0) vrecStart(); if (idx % VREC.every === 0) vrec.due = true; }
+function vrecWrite() {
+  const V = vrec; V.due = false; if (V.n && rec.t <= V.fT[V.n - 1]) return;
+  if (!world.city || world.cityId !== 'global' || !city.col) { vrecRoom(5); const A = V.blocks[V.bi]; V.fC[V.n] = V.bi * VREC.blk + V.bo; V.fX[V.n] = drone.pos.x; V.fZ[V.n] = drone.pos.z; V.fT[V.n] = rec.t; A.fill(0, V.bo, V.bo + 5); V.bo += 5; V.n++; return; }
+  const S = city.col.S, r = VREC.r / S, r2 = r * r, px = drone.pos.x, pz = drone.pos.z, q = V.q;
+  const nT = tram.flat ? tram.flat.length : 0, nB = bus.flat ? bus.flat.length : 0, nO = boats.list.length, nC = trafic.cars.length, nS = voiles.boats.length;
+  const A = vrecRoom(5 + nT * 4 + nB * 3 + nO * 5 + nC * 4 + nS * 4), o0 = V.bo; let o = o0 + 5;
+  V.fC[V.n] = V.bi * VREC.blk + o0; V.fX[V.n] = px; V.fZ[V.n] = pz; V.fT[V.n] = rec.t;
+  let c0 = 0;
+  for (let i = 0; i < nT; i++) {                                                // trams: id, s (cm, low and high words), shown
+    const c = tram.flat[i], P = c.P, k = Math.min(P.n - 1, Math.max(0, Math.round(c.s / TRAM.step))), dx = P.X[k] - px, dz = P.Z[k] - pz; if (dx * dx + dz * dz > r2) continue;
+    const s = Math.round(c.s * 100); A[o] = i; A[o + 1] = s & 0xffff; A[o + 2] = s >> 16; A[o + 3] = !c.end || c.wait > TRAM.lay - 8 ? 1 : 0; o += 4; c0++;
+  }
+  A[o0] = c0; c0 = 0;
+  for (let i = 0; i < nB; i++) {                                                // buses: id, s
+    const c = bus.flat[i]; if (c.away) continue; const P = c.P, k = Math.min(P.n - 1, Math.max(0, Math.round(c.s / TRAM.step))), dx = P.X[k] - px, dz = P.Z[k] - pz; if (dx * dx + dz * dz > r2) continue;
+    const s = Math.round(c.s * 100); A[o] = i; A[o + 1] = s & 0xffff; A[o + 2] = s >> 16; o += 3; c0++;
+  }
+  A[o0 + 1] = c0; c0 = 0;
+  for (let i = 0; i < nO; i++) {                                                // boats (all that are shown): id, s, heading, speed
+    const b = boats.list[i]; if (!b.g.visible || b.yaw === null) continue;
+    const s = Math.round(b.s * 100); A[o] = i; A[o + 1] = s & 0xffff; A[o + 2] = s >> 16; A[o + 3] = vrecYaw(b.yaw); A[o + 4] = vrecQ16(b.v * 1000); o += 5; c0++;
+  }
+  A[o0 + 2] = c0; c0 = 0;
+  for (let i = 0; i < nC; i++) {                                                // cars: id, x and z from the craft, heading
+    const c = trafic.cars[i]; if (!c.on || c.yaw === null) continue; const dx = c.x - px, dz = c.z - pz; if (dx * dx + dz * dz > r2) continue;
+    A[o] = i; A[o + 1] = vrecQ16(dx * q); A[o + 2] = vrecQ16(dz * q); A[o + 3] = vrecYaw(c.yaw); o += 4; c0++;
+  }
+  A[o0 + 3] = c0; c0 = 0;
+  if (nS) { const u = 1 / S, night = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].night > 0.5, storm = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].storm;
+    for (let i = 0; i < nS; i++) {                                              // sails: id, x and z from the craft (game units), heading
+      const b = voiles.boats[i]; if (!b.on || storm || (night && !b.motor)) continue; const dx = b.x * u - px, dz = b.z * u - pz; if (dx * dx + dz * dz > r2) continue;
+      A[o] = i; A[o + 1] = vrecQ16(dx * q); A[o + 2] = vrecQ16(dz * q); A[o + 3] = vrecYaw(b.yaw); o += 4; c0++;
+    } }
+  A[o0 + 4] = c0; V.bo = o; V.n++;
+}
+
+/* ---- playback: each frame of the replay, before the vehicles are drawn (04-game.js), every vehicle gets where it was (fields r*) */
+function vrecHideAll() {
+  if (tram.flat) for (const c of tram.flat) c.rv = 0;
+  if (bus.flat) for (const c of bus.flat) c.rv = 0;
+  for (const b of boats.list) b.rv = 0;
+  for (const c of trafic.cars) c.rv = 0;
+  for (const b of voiles.boats) b.rv = 0;
+}
+function vrecFrame(dt) {
+  const V = vrec; if (V.due && rec.on && game.state === 'play') vrecWrite();
+  V.play = game.state === 'replay' && V.n > 0 && world.cityId === 'global'; if (!V.play) return;
+  const t = clamp(rp.t + (rp.paused ? 0 : dt * rp.speed * rp.slow), 0, rp.dur), T = V.fT;      // the time the replay will show this frame (updateReplay runs after the vehicles)
+  let j = Math.min(Math.max(0, V.n - 2), Math.floor(t * REC_HZ / VREC.every)); while (j > 0 && T[j] > t) j--; while (j < V.n - 2 && T[j + 1] <= t) j++;
+  const j1 = Math.min(V.n - 1, j + 1), k = j1 > j && T[j1] > T[j] ? clamp((t - T[j]) / (T[j1] - T[j]), 0, 1) : 0;
+  V.t = t; vrecHideAll();
+  const ca = V.fC[j], cb = V.fC[j1], A = V.blocks[Math.floor(ca / VREC.blk)], B = V.blocks[Math.floor(cb / VREC.blk)]; let oa = ca % VREC.blk, ob = cb % VREC.blk;
+  const ha = oa, hb = ob; oa += 5; ob += 5;
+  for (let kind = 0; kind < 5; kind++) {
+    const na = A[ha + kind], nb = B[hb + kind], sz = VREC_SZ[kind];
+    let m = 0;
+    for (let i = 0; i < na; i++) {
+      const p = oa + i * sz, id = A[p];
+      while (m < nb && B[ob + m * sz] < id) m++;
+      if (m < nb && B[ob + m * sz] === id) vrecSet(kind, id, A, p, B, ob + m * sz, k, j, j1); else vrecSet(kind, id, A, p, A, p, 0, j, j);
+    }
+    m = 0;                                                                      // written down in the next record only (a car just put on its street): shown there at once, not a fifth of a second late
+    for (let i = 0; i < nb; i++) {
+      const q = ob + i * sz, id = B[q];
+      while (m < na && A[oa + m * sz] < id) m++;
+      if (m >= na || A[oa + m * sz] !== id) vrecSet(kind, id, B, q, B, q, 0, j1, j1);
+    }
+    oa += na * sz; ob += nb * sz;
+  }
+}
+const vrecS = (A, p) => ((A[p + 2] << 16) | (A[p + 1] & 0xffff)) / 100;
+function vrecAng(a, b, k) { let d = b - a; d = Math.atan2(Math.sin(d), Math.cos(d)); return a + d * k; }
+function vrecSet(kind, id, A, p, B, q, k, ja, jb) {
+  const V = vrec;
+  if (kind <= 2) {                                                              // along a path
+    const sa = vrecS(A, p), sb = vrecS(B, q), jump = Math.abs(sb - sa) > (kind === 2 ? 5 : 8), kk = jump ? (k < 0.5 ? 0 : 1) : k, s = sa + (sb - sa) * kk;
+    if (kind === 0) { const c = tram.flat && tram.flat[id]; if (!c) return; c.rs = s; c.rv = (kk < 0.5 ? A[p + 3] : B[q + 3]) ? 1 : 2; }       // rv 2: written down but laid up, not shown
+    else if (kind === 1) { const c = bus.flat && bus.flat[id]; if (!c) return; c.rs = s; c.rv = 1; }
+    else { const b = boats.list[id]; if (!b) return; b.rs = s; b.rv = 1; b.ryaw = vrecAng(A[p + 3] / 10000, B[q + 3] / 10000, kk); b.rsp = (A[p + 4] + (B[q + 4] - A[p + 4]) * kk) / 1000; }
+    return;
+  }
+  const iq = 1 / V.q, xa = V.fX[ja] + A[p + 1] * iq, za = V.fZ[ja] + A[p + 2] * iq, xb = V.fX[jb] + B[q + 1] * iq, zb = V.fZ[jb] + B[q + 2] * iq;
+  const S = city.col ? city.col.S : 1, jump = Math.hypot(xb - xa, zb - za) * S > 10, kk = jump ? (k < 0.5 ? 0 : 1) : k;
+  const o = kind === 3 ? trafic.cars[id] : voiles.boats[id]; if (!o) return;
+  const ya = A[p + 3] / 10000, yb = B[q + 3] / 10000; o.rx = xa + (xb - xa) * kk; o.rz = za + (zb - za) * kk; o.ryaw = vrecAng(ya, yb, kk); o.rv = 1;
+  if (kind === 3 && !jump && kk > 0 && kk < 1) {                                // a car through a turn: a cubic along its headings at both ends rather than the chord (a fifth of a second of a junction's curve)
+    const L = Math.hypot(xb - xa, zb - za), ax = Math.cos(ya), az = -Math.sin(ya), bx = Math.cos(yb), bz = -Math.sin(yb);
+    if (L > 1e-5 && (ax * (xb - xa) + az * (zb - za)) > 0.3 * L && (bx * (xb - xa) + bz * (zb - za)) > 0.3 * L) {
+      const t = kk, t2 = t * t, t3 = t2 * t, h10 = (t3 - 2 * t2 + t) * L, h11 = (t3 - t2) * L, h01 = -2 * t3 + 3 * t2;
+      o.rx = xa + (xb - xa) * h01 + ax * h10 + bx * h11; o.rz = za + (zb - za) * h01 + az * h10 + bz * h11;
+    }
+  }
+}
+/* the cars in the replay: drawn where they were, nothing of the simulation touched (31-trafic.js calls this instead of its own loop) */
+function vrecTrafic() {
+  const T = trafic, cars = T.cars;
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i]; if (!c.rv) { traficPut(i, _tr0); continue; }
+    const g = traficGround(traficDi(c.rx, c.rz)); if (!g) { traficPut(i, _tr0); continue; }
+    const y = g[0].groundAt(c.rx - g[1].x, c.rz - g[1].z) + g[1].y; _fm.compose(_fp.set(c.rx, y, c.rz), _fq.setFromEuler(_fe.set(0, c.ryaw, 0)), _fs); traficPut(i, _fm);
+  }
+  for (const b of T.boxes) { b.min[1] = -9999; b.max[1] = -9998; }
+  for (const m of T.mod || [T.body, T.cabin, T.wheel]) m.instanceMatrix.needsUpdate = true;
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vrec, VREC, vrecBytes, vrecFrame, vrecWrite, tram, bus, boats, trafic, voiles }); });
 
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
@@ -14937,7 +15082,7 @@ function frame(now) {
   watchFrameRate(raw); pf('fx', () => { updateCannonFx(dt); if (world.city) animateKiosque(dt); trottFx(dt); });
   if (world.city) {
     pf('facadeLod', () => updateFacadeLod(dt)); pf('streetOsd', () => updateStreetOsd(dt)); pf('ambiance', () => updateAmbiance(dt, now));
-    pf('places', () => { updateFete(dt); updateFeu(dt); updateLongchamp(dt); updateVelodrome(dt); updateConcert(dt); updatePort(); updateTram(dt); updateBateaux(dt); updateLampes(dt); updateBus(dt); updateTrafic(dt); natureFrame(dt); });
+    pf('places', () => { updateFete(dt); updateFeu(dt); updateLongchamp(dt); updateVelodrome(dt); updateConcert(dt); updatePort(); vrecFrame(dt); updateTram(dt); updateBateaux(dt); updateLampes(dt); updateBus(dt); updateTrafic(dt); natureFrame(dt); });
     pf('delivery', () => updateDeliveryHud(dt)); pf('districts', () => { districtUpdate(dt); updateTiers(dt); });
   }
   if (game.state === 'play') {

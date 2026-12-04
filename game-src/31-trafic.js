@@ -167,7 +167,8 @@ function updateTrafic(dt) {
   if (!T.data) { if (!T.failed) traficLoad(); return; }
   const N = traficNet(city.col.S); if (!N) return;
   if (!T.g) { traficBuild(); T.first = true; }
-  const S = N.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, far2 = (TRAFIC.far * u) ** 2, now = (T.t += moving ? step : 0); let bi = 0;
+  if (vrec.play) { vrecTrafic(); return; }                                      // the replay: the cars where the flight saw them, the simulation left as it was (54-replay-vehicules.js)
+  const S = N.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'menu', cam = camera.position, far2 = (TRAFIC.far * u) ** 2, now = (T.t += moving ? step : 0); let bi = 0;
   camera.updateMatrixWorld(); _tPM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); T.fr.setFromProjectionMatrix(_tPM);
   trafObstacles(S); const O = T.obs, cars = T.cars;
   for (const c of cars) if (!c.on && (T.first || (moving && Math.random() < step * 0.5))) traficPlace(N, c, T.first);

@@ -104,7 +104,7 @@ function sonRead(S, power, loud, high, rate) {
   S.sp = on ? d.vel.length() : 0; S.load = on && !high ? d.thrust / G : 1; S.w = on && !high ? Math.hypot(d.pr, d.rr, d.yawRate) : 0;
   S.wash = on && ac ? clamp(acro.washS, 0, 1) : 0;
   let prox = 0;
-  if (on && !high && !d.landed && S.sp > S.vmax * 0.25) {
+  if (world.city && world.groundAt && on && !high && !d.landed && S.sp > S.vmax * 0.25) {      // a city only: the office has no groundAt (and its room is all « near the ground »)
     const aglM = Math.max(0, (d.pos.y - (typeof groundUnder === 'function' ? groundUnder(d.pos) : world.groundAt(d.pos.x, d.pos.z))) * scale);
     if (aglM < 6) prox = Math.max(prox, 1 - aglM / 6);
     if (world.city && typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) prox = 1;
