@@ -10,4 +10,9 @@
   const gen0 = buildCityGen;
   buildCityGen = function* (D, opt) { const it = gen0(D, opt), real = Math.random; let sd = 20261204; const rnd = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
     for (;;) { Math.random = rnd; let r; try { r = it.next(); } finally { Math.random = real; } if (r.done) return r.value; yield r.value; } };
+  /* ville-reseau.py: ?prefetch=none (the transports' files are not asked for with the pack), =start (asked for when loadCityData starts), else where the code asks */
+  const pm = (/[?&]prefetch=(\w+)/.exec(location.search) || [])[1];
+  if (pm && typeof transPrefetch === 'function') { const tp0 = transPrefetch, lc0 = loadCityData;
+    if (pm === 'none') transPrefetch = () => {};
+    if (pm === 'start') loadCityData = function (which, act) { tp0(which); return lc0(which, act); }; }
 }

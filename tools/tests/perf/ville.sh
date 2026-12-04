@@ -1,6 +1,6 @@
 #!/bin/bash
 # Exact checks of the city's performance work (game-src/07-city.js, 20-districts.js, 05-fx.js, 11-landmarks.js, 52-nature.js).
-# Usage: tools/tests/perf/ville.sh PART [more env for ville.py]      PART: probe | print | cmp | matrix | load | shadow | lost  (see ville.py)
+# Usage: tools/tests/perf/ville.sh PART [more env for ville.py]      PART: probe | print | cmp | matrix | relevel | hidden  (see ville.py)
 #   RAW=<a built page>   check another build (a baseline made with `python3 build.py --out …` in another checkout)
 #   TAG=<name>           the name of what is written in .test/perf/ (default: new)
 # Builds the game alone, adds `window.__ev` (eval in the engine's scope) and a few observers before `window.__game`, runs ville.py on the GPU.
