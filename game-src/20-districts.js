@@ -255,7 +255,7 @@ async function districtGotoRun(L, j) {
     if (!d.state && j !== dist.cur) { d.failed = false; d.told = true; districtBuild(j); }
     else if (dist.job && dist.job.i === j) districtJobStep(Infinity);
     if (!d.state) { if (j === dist.cur) return; throw new Error('quartier ' + d.name + ' indisponible'); }
-    if (d.state.ready) { await d.state.ready; if (dist.list !== L) return; if (!d.state) throw new Error('quartier ' + d.name + ' relâché pendant le saut'); }
+    if (d.state.ready) { await d.state.ready; if (dist.list !== L || j === dist.cur) return; if (!d.state) throw new Error('quartier ' + d.name + ' relâché pendant le saut (actif : ' + L[dist.cur].id + ', visé : ' + dist.going + ')'); }      // the craft crossed into it meanwhile (districtUpdate swapped to it): the jump is done
     fx.fade = 0;                                                           // a jump: the picture comes back from black
   }
   if (j !== dist.cur) districtSwap(j, true);
