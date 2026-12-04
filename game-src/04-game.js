@@ -631,7 +631,7 @@ function showBanner(text, sub, dur, tone = '') {
   if (sub) { const s = document.createElement('small'); s.textContent = sub; s.className = tone; el.appendChild(s); }
   el.classList.add('on'); osd.bannerT = dur; osd.banner = { text, sub: sub || '', tone: tone || '' };
 }
-function toast(text) { const el = $('toast'); el.textContent = text; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 3200); }
+function toast(text, ms = 3200) { const el = $('toast'); el.textContent = text; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms); }      // ms: longer for a message that must be read (a mission that could not start)
 function updatePips() {
   const el = $('pips'), n = world.gates.length;
   if (el.childElementCount !== n) { el.textContent = ''; for (let i = 0; i < n; i++) el.appendChild(document.createElement('i')); }

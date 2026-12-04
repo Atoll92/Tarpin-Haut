@@ -247,36 +247,59 @@ function secPick() {
   for (const [n, far] of [[1, 260], [2, 420], [3, 560]]) { const free = (s) => from(s) < far && from(s) > 60 && !out.some((o) => o.site === S.indexOf(s)); let pool = S.filter((s) => s.n === n && free(s)); if (!pool.length) pool = S.filter(free); if (pool.length) out.push(mk(rnd(pool), false)); }
   return out;
 }
-/* every way out of a start that fails says why, gives the settings back and clears the loading line */
-function secFail(why) { secFree(); secGiveBack(); try { scanStatus(''); } catch { /* no status line */ } toast('Secours en calanques : ' + why); secEvent('echec', { why }); return false; }
+/* every way out of a start that fails says why: a toast that stays 9 s, the same line under the menu's title until something else is said
+   there, and console.warn('secours: …') with what was found (the level, the district, the start) */
+function secFail(why, info) {
+  secFree(); secGiveBack(); const msg = 'Secours en calanques : ' + why;
+  try { scanStatus(msg); } catch { /* no status line */ }
+  try { console.warn('secours: ' + why, JSON.stringify({ level: world.cityId, district: dist.list ? dist.list[dist.cur].id : '', state: game.state, at: depart.at, busy: depart.busy, lite: LITE, ...(info || {}) })); } catch { /* nothing to print */ }
+  toast(msg, 9000); secEvent('echec', { why }); return false;
+}
 async function secStart(opt) {
-  if (sec.busy || sec.on || (typeof tuto !== 'undefined' && tuto.on)) return false; sec.busy = true;
+  if (sec.on) return false;
+  if (sec.busy) { console.warn('secours: a start is already under way'); return false; }
+  if (typeof tuto !== 'undefined' && tuto.on) { console.warn('secours: the tutorial is running'); toast('Secours en calanques : termine ou passe d\'abord le tutoriel.', 6000); return false; }
+  sec.busy = true; let saved, prevPlay = null;                                            // saved: the start of free roam the player had kept for Marseille global, while the level opens on Callelongue
   try {
     const o = typeof opt === 'string' ? { variante: opt } : opt || {}; let variant = o.variante === 'hopital' ? 'hopital' : 'relais';
-    if (LITE && variant === 'hopital') { variant = 'relais'; toast('Sur téléphone : le relais de Callelongue (l\'héliportage traverse toute la ville).'); }
+    if (LITE && variant === 'hopital') { variant = 'relais'; toast('Sur téléphone : le relais de Callelongue (l\'héliportage traverse toute la ville).', 5000); }
     if (game.state === 'replay') stopReplay(); if (game.state === 'play' || game.state === 'paused' || game.state === 'finished') goHome();
-    if (!(await tutoLourdOk('global'))) return false;
-    if (world.cityId !== 'global' || !world.city || world.monde) await setLevel('global');
-    if (world.cityId !== 'global' || !world.city) return secFail('Marseille global n\'a pas pu s\'ouvrir.');
-    if (!(await secLoad())) return secFail('les données de la mission manquent.');
+    if (!(await tutoLourdOk('global'))) { console.warn('secours: the whole city was refused on this phone (« Rester léger »)'); return false; }
+    prevPlay = settings.play;
+    if (world.cityId !== 'global' || !world.city || world.monde) {
+      /* the level opens straight on Callelongue (districtFirst reads the saved start of free roam): neither the 50 MB of the centre
+         nor a jump of 2 km across the map, which a phone pays for in memory and seconds */
+      saved = store.get('drone-bureau-depart-global'); if (saved === null || saved === undefined) saved = '';
+      store.set('drone-bureau-depart-global', JSON.stringify({ x: SEC.SPAWN[0], z: SEC.SPAWN[1] })); if (!freeRoam()) setPlay('libre', true);
+      for (let n = 0; levelBusy && n < 240; n++) await new Promise((r) => setTimeout(r, 250));      // a level still opening (the one played last): setLevel would do nothing
+      await setLevel('global');
+      store.set('drone-bureau-depart-global', saved); saved = undefined;
+    }
+    if (world.cityId !== 'global' || !world.city) return secFail('Marseille global n\'a pas pu s\'ouvrir.', { prevPlay });
+    if (!(await secLoad())) return secFail('les données de la mission manquent (levels/global/secours.json).');
     for (let n = 0; (depart.busy || levelBusy) && n < 240; n++) await new Promise((r) => setTimeout(r, 250));       // a start still being applied (the level just opened): departApply would be refused
     if (isCar()) setCraft('quad');
-    sec.prev = { play: settings.play, delivery: settings.delivery, combat: settings.combat, near: dist.near, at: depart.at ? { x: depart.at.x, z: depart.at.z } : null, ia: ia.n };
+    sec.prev = { play: prevPlay, delivery: settings.delivery, combat: settings.combat, near: dist.near, at: depart.at ? { x: depart.at.x, z: depart.at.z } : null, ia: ia.n };
     if (settings.delivery) setDelivery(false); if (settings.combat) setCombat(false); setPlay('libre', true); ia.n = 0;
-    const went = await departApply({ x: SEC.SPAWN[0], z: SEC.SPAWN[1] });
-    if (world.cityId !== 'global' || !dist.list || dist.list[dist.cur].id !== 'global-cal1') return secFail(went === false ? 'le départ de Callelongue a été refusé (un autre chargement est en cours). Réessaie.' : 'Callelongue n\'a pas pu se charger.');
+    const here = () => !!dist.list && dist.list[dist.cur].id === 'global-cal1' && !!depart.at && Math.hypot(depart.at.x - SEC.SPAWN[0], depart.at.z - SEC.SPAWN[1]) < 6;
+    let went = here() ? true : await departApply({ x: SEC.SPAWN[0], z: SEC.SPAWN[1] });
+    if (world.cityId !== 'global' || !dist.list || dist.list[dist.cur].id !== 'global-cal1') {
+      const line = $('scan-status') ? $('scan-status').textContent : '';
+      return secFail(went === false && depart.busy ? 'un autre chargement était en cours. Réessaie.' : 'Callelongue n\'a pas pu se charger' + (line ? ` (${line})` : '') + '. Réessaie.', { went, line });
+    }
     sec.variant = variant; sec.fix = Array.isArray(o.sites) ? o.sites : null; sec.rects = null; sec.way = null; sec.hosp = null;
     await secWarm();                                                       // before sec.on: secFrame leaves a mission it finds in the menu
     for (let n = 0; depart.busy && n < 240; n++) await new Promise((r) => setTimeout(r, 250));      // another start applied meanwhile (a place link still settling): ours again
-    if (!depart.at || Math.hypot(depart.at.x - SEC.SPAWN[0], depart.at.z - SEC.SPAWN[1]) > 6) await departApply({ x: SEC.SPAWN[0], z: SEC.SPAWN[1] });
-    if (depart.busy || game.state !== 'menu' || world.cityId !== 'global' || dist.list[dist.cur].id !== 'global-cal1') return secFail('le départ a changé pendant la préparation. Réessaie.');
+    if (!here()) went = await departApply({ x: SEC.SPAWN[0], z: SEC.SPAWN[1] });
+    if (depart.busy || game.state !== 'menu' || world.cityId !== 'global' || dist.list[dist.cur].id !== 'global-cal1') return secFail('le départ a changé pendant la préparation. Réessaie.', { went });
     sec.on = true;
     document.body.classList.add('sec-on'); secUi();
     startGame();                                                           // → resetRun → secReset: the run itself
     if (game.state !== 'play') { sec.on = false; document.body.classList.remove('sec-on'); return secFail('le décollage a été refusé. Réessaie.'); }
     secEvent('start', { variant });
     return true;
-  } catch (e) { console.error(e); sec.on = false; document.body.classList.remove('sec-on'); secFree(); return secFail('la mission n\'a pas pu démarrer.'); } finally { sec.busy = false; }
+  } catch (e) { console.error(e); sec.on = false; document.body.classList.remove('sec-on'); secFree(); return secFail('la mission n\'a pas pu démarrer (' + (e && e.message || e) + ').'); }
+  finally { if (saved !== undefined) store.set('drone-bureau-depart-global', saved); if (!sec.on && prevPlay && settings.play !== prevPlay && game.state !== 'play') setPlay(prevPlay, true); sec.busy = false; }
 }
 /* from resetRun (04-game.js): a new run of the mission (take-off, « Recommencer ») */
 function secReset() {

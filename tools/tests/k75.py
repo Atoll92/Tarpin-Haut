@@ -8,15 +8,23 @@
 #     built on the way), the helipad set on the roof of the hôpital Saint-Joseph at the roof's own height, the drop on it, the result.
 #     Real flight: the corridor is flown in real time at the urgent speed by an autopilot in the page (the yaw turned towards the pointer,
 #     ArrowUp held, the height kept over the roofs): walls met, crashes, what the leg costs the gauge, long tasks.
-#  PART=phone: a phone (844 × 390, touch, LITE): ?mission=secours&variante=hopital gives the relay after the heavy-city card.
+#     The autopilot flies as a pilot would: ArrowUp held for the speed, the height held with the throttle keys (KeyW / KeyS, the assisted
+#     mode's climb and descent rate, 3 units/s) from the highest ground it sees ahead (up to 260 units; it comes down only when 25 units over what it needs), forward let go only when a slope
+#     ahead is higher than the craft (the stretcher then pays for the stop); the heading is turned gently towards the pointer. The test
+#     never moves the craft during the leg, so the swing points lost are the game's own at that frame rate. If the leg does not arrive, the
+#     craft is carried to the hospital in hops (as to_victim) so that the end is still checked: the helipad on the roof, the drop on it,
+#     the result card, the SEC.HOPITAUX table.
+#  PART=phone: a phone (844 × 390, touch, LITE): ?mission=secours&variante=hopital gives the relay after the heavy-city card; Marseille global
+#     opens straight on Callelongue (not the centre), the saved start of free roam is given back, a failure says why (toast and console).
+#  PART=all (default): the three parts in one go, then a summary per part (each check, PASS or FAIL).
 #  The rough carry and the replay are stepped by the test (G.tick at 1/120 s), not timed on the wall clock.
 #  Stills into /home/claude/test/k75-*.jpg (STILLS=0 none). SKY (default jour).
 # Run: GL=gpu .venv/bin/python tools/tests/run.py tools/tests/k75.py
 import json, os
 PART = os.environ.get('PART', 'all'); SKY = os.environ.get('SKY', 'jour'); STILLS = os.environ.get('STILLS', '1') != '0'
-res = []
+res = []; by_part = {}; cur = ['']
 def check(name, ok, info=''):
-    res.append(bool(ok)); print('PASS' if ok else 'FAIL', name, info)
+    res.append(bool(ok)); by_part.setdefault(cur[0], []).append((bool(ok), name)); print('PASS' if ok else 'FAIL', name, info)
 async def J(js):
     v = await page.evaluate("(async () => JSON.stringify(await (" + js + ")))()"); return json.loads(v) if v else None
 async def wait(js, n=120, ms=500):
@@ -177,31 +185,48 @@ async def part_hopital():
     await page.evaluate(PUT % (c[0], c[1] + 40, c[2])); await page.wait_for_timeout(1500); e0 = (await J(STATE))['etat']
     await page.keyboard.down('ArrowUp'); await page.wait_for_timeout(8000); sp = await J("__game.drone.vel.length()"); ang = await J("__game.sec.ang * 57.3"); await page.keyboard.up('ArrowUp'); await page.wait_for_timeout(2500); e1 = (await J(STATE))['etat']
     check('urgent leg flown on the keys: about 19 units/s', 15 < sp < 21, 'speed %.1f units/s = %.0f km/h, stretcher trailing %.0f°, état %.1f → %.1f in 12 s' % (sp, sp * 4 * 3.6, ang, e0, e1))
-    # the corridor flown in real time at the urgent speed: an autopilot in the page turns the craft towards the pointer (0.35 rad/s at most) and keeps
-    # it 14 units over the roofs ahead; ArrowUp is held. The districts must be built before the craft reaches them (secAhead), or it slows (sec.cap)
-    e0 = 100
-    await page.evaluate("""(() => { const G = __game; window.__ap = { on: true, slow: 0, n: 0, minK: 9, lt: [], c0: G.game.crashes, t0: performance.now(), sh0: G.sec.shake, shL: G.sec.shake, shStart: 0, shTurn: 0, shStraight: 0, lost: 0, eL: 100, seen: [], unb: 0 };
+    # the corridor flown in real time at the urgent speed by an autopilot in the page, on the keys as a pilot would: ArrowUp held, the height
+    # held with KeyW / KeyS from the highest ground seen ahead, the heading turned towards the pointer (0.28 rad/s at most). The craft is
+    # never moved by the test during the leg. The districts must be built before the craft reaches them (secAhead), or it slows (sec.cap)
+    await page.evaluate("""(() => { const G = __game, K = G.keys; window.__ap = { on: true, slow: 0, n: 0, minK: 9, lt: [], c0: G.game.crashes, t0: performance.now(), sh0: G.sec.shake, shL: G.sec.shake, shStart: 0, shTurn: 0, shStraight: 0, shBrake: 0, lost: 0, eL: 100, seen: [], unb: 0, brakes: 0, up: 0, down: 0, minClear: 1e9, fps: [] };
       try { new PerformanceObserver((l) => { for (const e of l.getEntries()) __ap.lt.push(Math.round(e.duration)); }).observe({ entryTypes: ['longtask'] }); } catch (e) {}
-      G.sec.etat = 100; __ap.last = performance.now();
-      const step = () => { const d = G.drone, S = G.sec, A = __ap; if (!A.on) return; requestAnimationFrame(step); const now = performance.now(), dt = Math.min(0.1, (now - A.last) / 1000); A.last = now;
+      G.sec.etat = 100; __ap.last = performance.now(); let fwd = false, brakeT = 0;
+      const key = (k, on) => { if (on) K.add(k); else K.delete(k); };
+      const step = () => { const d = G.drone, S = G.sec, A = __ap; if (!A.on) { for (const k of ['ArrowUp', 'KeyW', 'KeyS']) K.delete(k); return; } requestAnimationFrame(step); const now = performance.now(), dt = Math.min(0.1, (now - A.last) / 1000); A.last = now; if (dt > 0) A.fps.push(dt);
         if (d.state === 'crash' && !A.hitAt) A.hitAt = [+d.pos.x.toFixed(1), +d.pos.y.toFixed(1), +d.pos.z.toFixed(1), G.dist.list[G.dist.cur].id, +(G.secSurf(d.pos.x, d.pos.z) || 0).toFixed(1)];
-        if (G.game.state !== 'play' || d.state !== 'fly') return;
+        if (G.game.state !== 'play' || d.state !== 'fly') { for (const k of ['ArrowUp', 'KeyW', 'KeyS']) K.delete(k); fwd = false; return; }
         const ax = S.aim.x - d.pos.x, az = S.aim.z - d.pos.z; let e = Math.atan2(-ax, -az) - d.yaw; e = Math.atan2(Math.sin(e), Math.cos(e)); d.yaw += Math.max(-0.28 * dt, Math.min(0.28 * dt, e));
-        const fx = -Math.sin(d.yaw), fz = -Math.cos(d.yaw); let top = -1e9; for (const m of [0, 10, 20, 35, 50, 70]) for (const o of [-6, 0, 6]) { const s = G.secSurf(d.pos.x + fx * m - fz * o, d.pos.z + fz * m + fx * o); if (s !== null) top = Math.max(top, s); else if (m === 10 && o === 0 && G.secDistAt(d.pos.x + fx * m, d.pos.z + fz * m) >= 0) A.unb++; }
-        if (top > -1e8) { const want = top + 16; d.pos.y = want > d.pos.y ? Math.min(want, d.pos.y + 14 * dt) : Math.max(want, d.pos.y - 5 * dt); d.vel.y = 0; }
-        const sh = S.shake - A.shL; A.shL = S.shake; if (now - A.t0 < 4000) A.shStart += sh; else if (Math.abs(e) > 0.02) A.shTurn += sh; else A.shStraight += sh; A.lost += Math.max(0, A.eL - S.etat); if (S.etat < 60) S.etat = 100; A.eL = S.etat;
+        const fx = -Math.sin(d.yaw), fz = -Math.cos(d.yaw); let far = -1e9, near = -1e9;
+        for (let m = 0; m <= 260; m += 10) for (const o of [-10, 0, 10]) { const s = G.secSurf(d.pos.x + fx * m - fz * o, d.pos.z + fz * m + fx * o); if (s === null) { if (m === 10 && o === 0 && G.secDistAt(d.pos.x + fx * m, d.pos.z + fz * m) >= 0) A.unb++; continue; } far = Math.max(far, s); if (m <= 40) near = Math.max(near, s); }
+        const under = G.secSurf(d.pos.x, d.pos.z); if (under !== null) A.minClear = Math.min(A.minClear, d.pos.y - under);
+        const want = far > -1e8 ? far + 14 : d.pos.y, up = d.pos.y < want - 1, down = d.pos.y > want + 25;          // within that band the assisted mode holds the height by itself (no throttle)
+        key('KeyW', up); key('KeyS', down && !up); if (up) A.up += dt; if (down && !up) A.down += dt;
+        const wall = near > -1e8 && near > d.pos.y - 5;                     // a slope close ahead higher than the craft: forward is let go while it climbs
+        if (wall) brakeT = 0.8; else brakeT = Math.max(0, brakeT - dt);
+        const go = brakeT <= 0; if (go !== fwd) { fwd = go; key('ArrowUp', go); if (!go) A.brakes++; }
+        const sh = S.shake - A.shL; A.shL = S.shake; if (now - A.t0 < 4000) A.shStart += sh; else if (!fwd || brakeT > 0) A.shBrake += sh; else if (Math.abs(e) > 0.02) A.shTurn += sh; else A.shStraight += sh; A.lost += Math.max(0, A.eL - S.etat); if (S.etat < 60) S.etat = 100; A.eL = S.etat;
         A.n++; if (S.kNow < S.kWant - 0.05) A.slow++; A.minK = Math.min(A.minK, S.kNow); const id = G.dist.list[G.dist.cur].id; if (!A.seen.includes(id)) A.seen.push(id);
       }; requestAnimationFrame(step); })()""")
-    await page.keyboard.down('ArrowUp'); arrived = False
+    arrived = False
     for k in range(360):
         await page.wait_for_timeout(1000)
         st = await J("(() => { const G = __game, d = G.drone, p = G.secHosp().pad; return { far: Math.hypot(d.pos.x - p[0], d.pos.z - p[1]), sp: G.drone.vel.length(), state: G.game.state, over: G.sec.over, phase: G.sec.phase }; })()")
         if st['over'] or st['phase'] != 'porte': break
         if st['far'] < 14: arrived = True; break
-    await page.keyboard.up('ArrowUp')
-    ap = await J("(() => { const A = __ap, G = __game; A.on = false; const lt = A.lt.filter((x) => x > 50); return { s: +((performance.now() - A.t0) / 1000).toFixed(1), mission_s: +G.sec.t.toFixed(1), crashes: G.game.crashes - A.c0, slowed_ticks: A.slow, ticks: A.n, minK: +A.minK.toFixed(2), unbuilt_10_ahead: A.unb, crash_at: A.hitAt || null, long_tasks_over_50: lt.length, worst_ms: Math.max(0, ...lt), shake: +(G.sec.shake - A.sh0).toFixed(1), shake_first_4s: +A.shStart.toFixed(1), shake_turning: +A.shTurn.toFixed(1), shake_straight: +A.shStraight.toFixed(1), gauge_lost_in_all: +A.lost.toFixed(1), seen: A.seen }; })()")
-    print('  corridor flown (the gauge is put back to 100 whenever it falls under 60, so that the leg is flown to its end)', ap)
-    check('the corridor flown in real time at the urgent speed: arrives over the hospital, no crash, never against a district not built', arrived and ap['crashes'] == 0 and ap['unbuilt_10_ahead'] == 0, ap)
+    ap = await J("(() => { const A = __ap, G = __game; A.on = false; for (const k of ['ArrowUp', 'KeyW', 'KeyS']) G.keys.delete(k); const lt = A.lt.filter((x) => x > 50), f = A.fps.slice().sort((a, b) => a - b); return { s: +((performance.now() - A.t0) / 1000).toFixed(1), mission_s: +G.sec.t.toFixed(1), crashes: G.game.crashes - A.c0, slowed_ticks: A.slow, ticks: A.n, fps_median: f.length ? +(1 / f[f.length >> 1]).toFixed(1) : 0, fps_p10: f.length ? +(1 / f[Math.floor(f.length * 0.9)]).toFixed(1) : 0, minK: +A.minK.toFixed(2), unbuilt_10_ahead: A.unb, crash_at: A.hitAt || null, long_tasks_over_50: lt.length, worst_ms: Math.max(0, ...lt), climb_s: +A.up.toFixed(1), descend_s: +A.down.toFixed(1), forward_let_go: A.brakes, min_clearance: +A.minClear.toFixed(1), shake: +(G.sec.shake - A.sh0).toFixed(1), shake_first_4s: +A.shStart.toFixed(1), shake_braking: +A.shBrake.toFixed(1), shake_turning: +A.shTurn.toFixed(1), shake_straight: +A.shStraight.toFixed(1), gauge_lost_in_all: +A.lost.toFixed(1), seen: A.seen }; })()")
+    print('  corridor flown on the keys (the gauge is put back to 100 whenever it falls under 60, so that the leg is flown to its end)', ap)
+    check('the corridor flown in real time at the urgent speed, height on the throttle keys: arrives over the hospital, no crash, never against a district not built', arrived and ap['crashes'] == 0 and ap['unbuilt_10_ahead'] == 0, ap)
+    print('  swing points lost on the leg: %s in all, %s flying straight, %s turning, %s braking for a slope, %s in the first 4 s (SEC.SWING and SEC.SWING_RATE unchanged: for the owner to judge)' % (ap['shake'], ap['shake_straight'], ap['shake_turning'], ap['shake_braking'], ap['shake_first_4s']))
+    if not arrived:                                            # the end of the part is still checked: the craft carried to the hospital in hops, the districts built on the way
+        st = await J("({ over: __game.sec.over, phase: __game.sec.phase })")
+        if not st['over'] and st['phase'] == 'porte':
+            hops = await J("(() => { const G = __game, d = G.drone, p = G.secHosp().pad, far = (q) => Math.hypot(q[0] - p[0], q[1] - p[1]), me = far([d.pos.x, d.pos.z]); return G.SEC.WAY.filter((w) => far(w) < me).concat([p]); })()")      # along the corridor (the districts only touch through Montredon)
+            for x, z in hops:
+                for k in range(60):
+                    g = await J("__game.secSurf(%f, %f)" % (x, z)); await page.evaluate("__game.sec.etat = Math.max(__game.sec.etat, 60)")
+                    await page.evaluate(PUT % (x, (g if g is not None else 30) + 15, z)); await page.wait_for_timeout(500)
+                    if g is not None: break
+            print('  carried to the hospital by the test after the leg', await J("({ d: __game.dist.list[__game.dist.cur].id, phase: __game.sec.phase })"))
     await page.evaluate("__game.drone.vel.set(0, 0, 0)"); await page.wait_for_timeout(1500)
     ok = await wait("!!__game.sec.pad && __game.sec.pad.visible", 60); pad = await J("(() => { const G = __game, P = G.sec.pad; if (!P) return null; const [x, z] = G.secHosp().pad, C = G.city.col, o = G.city.off, i = Math.floor((z - o.z + C.hg) / C.cg) * C.n + Math.floor((x - o.x + C.hg) / C.cg); return { y: P.position.y, y_m: +(P.position.y * 4).toFixed(1), roof: G.citySurf(x, z), ground: G.world.groundAt(x, z), building: C.ids[i], d: G.dist.list[G.dist.cur].id, etat: G.sec.etat }; })()")
     check('the helipad stands on the roof of Saint-Joseph (building 1211 of global-sud) at the roof\'s height', ok and pad and pad['building'] == 1211 and abs(pad['y'] - pad['roof']) < 0.02 and pad['roof'] - pad['ground'] > 2, pad)
@@ -215,7 +240,9 @@ async def part_hopital():
         fin = await J("({ shown: !document.getElementById('sec-fin').hidden, k: document.getElementById('sec-fin-k').textContent, t: document.getElementById('sec-fin-t').textContent, d: document.getElementById('sec-fin-d').textContent, rec: JSON.parse(localStorage.getItem('tarpin-secours') || 'null') })")
         check('result of the héliportage, the hospital named', fin['shown'] and 'Saint-Joseph' in fin['k'] and fin['rec'] and 'hopital' in fin['rec'], fin)
         tx = await J("({ menu: document.getElementById('sec-go-hopital').lastElementChild.textContent, sign: __game.secHosp(), timone: __game.SEC.HOPITAUX[0] })"); check('the interface says the helipad is made up and the Timone off the map; a Timone pad waits in the table', 'fictive' in tx['menu'] and 'Timone' in tx['menu'] and tx['sign']['id'] == 'saint-joseph' and tx['timone']['id'] == 'timone', tx); await shot('resultat-hopital')
-        # a landing on the pad also counts: a second run, the craft landed on the deck with the stretcher beside it
+    else:
+        check('the victim set down on the helipad', False, 'no helipad'); check('result of the héliportage, the hospital named', False, 'no helipad')
+        tx = await J("({ sign: __game.secHosp(), timone: __game.SEC.HOPITAUX[0] })"); check('SEC.HOPITAUX: Saint-Joseph used, a Timone pad waits in the table', tx['sign']['id'] == 'saint-joseph' and tx['timone']['id'] == 'timone', tx)
     await page.evaluate("__tarpin.missions.secoursQuitter()"); await page.wait_for_timeout(2500)
     back = await J("({ on: __game.sec.on, near: __game.dist.near, state: __game.game.state })"); check('left by the bridge', not back['on'] and back['near'] == 600, back)
 async def part_phone():
@@ -243,10 +270,12 @@ async def part_phone():
         await pg.locator('#tl-yes').tap(); on = False
         for k in range(720):
             await pg.wait_for_timeout(500)
-            st = await pg.evaluate("({ on: __game.sec.on, busy: __game.sec.busy, state: __game.game.state, level: __game.world.cityId, d: __game.dist.list ? __game.dist.list[__game.dist.cur].id : '', variant: __game.sec.variant, n: __game.sec.list.length })")
+            st = await pg.evaluate("({ on: __game.sec.on, busy: __game.sec.busy, state: __game.game.state, level: __game.world.cityId, d: __game.dist.list ? __game.dist.list[__game.dist.cur].id : '', centre_built: !!(__game.dist.list && (__game.dist.cur === 0 || __game.dist.list[0].state)), variant: __game.sec.variant, n: __game.sec.list.length, toast: document.getElementById('toast').textContent, status: document.getElementById('scan-status').textContent, saved: localStorage.getItem('drone-bureau-depart-global') })")
             if st['on'] and st['state'] == 'play': on = True; break
             if not st['busy'] and k > 6: break
         check('phone: the mission starts at Callelongue as the relay (the héliportage is not offered)', on and st['d'] == 'global-cal1' and st['variant'] == 'relais' and st['n'] == 3, st)
+        if not on: print('  phone: why (console.warn secours: …)', [l for l in plog if 'secours' in l][:4])
+        check('phone: Marseille global opened straight on Callelongue (the centre never built), the saved start of free roam given back', on and not st['centre_built'] and not st['saved'], st)
         if on:
             await pg.wait_for_timeout(2500); hud = await pg.evaluate("({ hud: !document.getElementById('sec-hud').hidden, near: __game.dist.near, hop: document.getElementById('sec-go-hopital').hidden, w: document.getElementById('sec-hud').getBoundingClientRect().width })")
             check('phone: the display is on, the reach of the districts unchanged', hud['hud'] and hud['near'] == 600 and hud['hop'], hud)
@@ -255,6 +284,11 @@ async def part_phone():
     await ctx.close()
 for name, part in (('relais', part_relais), ('hopital', part_hopital), ('phone', part_phone)):
     if PART not in ('all', name): continue
+    cur[0] = name; print('== part', name)
     try: await part()
     except Exception as e: check('part %s ran to its end' % name, False, repr(e)[:400]); print('  console', logs[-6:])
+print('== summary')
+for name, rs in by_part.items():
+    print('%s %s %d/%d' % ('PASS' if all(ok for ok, _ in rs) else 'FAIL', name, sum(ok for ok, _ in rs), len(rs)))
+    for ok, n in rs: print('   %s %s' % ('ok  ' if ok else 'FAIL', n))
 print('k75', 'PASS' if res and all(res) else 'FAIL', '%d/%d' % (sum(res), len(res)))

@@ -17,7 +17,7 @@ const DISTRICTS = { global: [{ id: 'global', off: [0, 0], box: [-300, -412.5, 30
   { id: 'global-cal1', off: [-625, 2287.5], box: [-1025, 2025, -225, 2550], name: 'Les Goudes · Callelongue · Maïre' },
   { id: 'global-cal2', off: [50, 2287.5], box: [-225, 2025, 325, 2550], name: 'Marseilleveyre' },
   { id: 'global-ile1', off: [-225, 2737.5], box: [-425, 2550, -25, 2925], name: 'Jarre' }] };      // 3 December 2026: x −4100..−900, z 8100..10200 m; frame centre (−2500, 9150) m, half 1602 (52-nature.js draws its garrigue, pines, trails and cliffs)      // 3 December 2026: south of the Pointe Rouge to z = 8100 m, where Les Goudes (global-cal1) will begin
-const dist = { list: null, cur: 0, t: 0, near: 600, far: 1700, pending: false };             // far: beyond it a neighbour that is not the first district is let go (built again on the way back)                        // near: metres from a border at which the neighbour is fetched and built
+const dist = { list: null, cur: 0, t: 0, near: 600, far: 1700, pending: false, going: -1 };             // far: beyond it a neighbour that is not the first district is let go (built again on the way back)                        // near: metres from a border at which the neighbour is fetched and built
 const CITY_KEYS = ['data', 'built', 'key', 'group', 'col', 'sky', 'photoMesh', 'photoQuads', 'stats', 'cars', 'carGrid', 'furniture', 'kiosque', 'mirror', 'far', 'sea', 'tiers'];
 function cityState() { const s = { toSun: city.toSun.clone(), off: city.off.clone(), night: amb.night.slice(), gulls: amb.gulls, skyMat: amb.sky, street: streetView.ix }; for (const k of CITY_KEYS) s[k] = city[k]; return s; }
 function citySet(s) { for (const k of CITY_KEYS) city[k] = s[k]; city.toSun.copy(s.toSun); city.off.copy(s.off); amb.night.length = 0; amb.night.push(...s.night); amb.gulls = s.gulls; amb.sky = s.skyMat; streetView.ix = s.street; streetView.cur = -1; }
@@ -240,7 +240,12 @@ function districtSwap(j, quiet) {
 }
 /* straight to a district, wherever the craft is (a start picked on the map): fetched and built if need be, then made the active one */
 async function districtGoto(j) {
-  const L = dist.list; if (!L || j === dist.cur || !L[j]) return; const d = L[j];
+  const L = dist.list; if (!L || j === dist.cur || !L[j]) return;
+  dist.going = j;                                                          // districtUpdate must not let it go while it is staged: the craft is still where the jump starts, maybe 1 700 m away
+  try { await districtGotoRun(L, j); } finally { if (dist.going === j) dist.going = -1; }
+}
+async function districtGotoRun(L, j) {
+  const d = L[j];
   if (dist.job && dist.job.fin) districtJobStep(Infinity);                 // a neighbour built, not yet staged
   if (!d.state) {
     while (d.loading) await new Promise((r) => setTimeout(r, 120));
@@ -249,7 +254,7 @@ async function districtGoto(j) {
     if (!d.state && j !== dist.cur) { d.failed = false; d.told = true; districtBuild(j); }
     else if (dist.job && dist.job.i === j) districtJobStep(Infinity);
     if (!d.state) { if (j === dist.cur) return; throw new Error('quartier ' + d.name + ' indisponible'); }
-    if (d.state.ready) { await d.state.ready; if (dist.list !== L || !d.state) return; }
+    if (d.state.ready) { await d.state.ready; if (dist.list !== L) return; if (!d.state) throw new Error('quartier ' + d.name + ' relâché pendant le saut'); }
     fx.fade = 0;                                                           // a jump: the picture comes back from black
   }
   if (j !== dist.cur) districtSwap(j, true);
@@ -295,7 +300,7 @@ function districtUpdate(dt) {
       const gd = Math.hypot(Math.max(b[0] - p.x, 0, p.x - b[2]), Math.max(b[1] - p.z, 0, p.z - b[3])) * S;
       if (gd < gap) gap = gd;
     }
-    if (d.state) { if (i !== 0 && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } continue; }
+    if (d.state) { if (i !== 0 && i !== dist.going && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } continue; }      // not the district a jump is going to: it is far from the craft until the jump puts the craft there
     if (gap > nearM) continue;
     if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } continue; }
     if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.08; break; }
