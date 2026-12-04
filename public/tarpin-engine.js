@@ -1057,6 +1057,8 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyX') circDrop();
   else if (e.code === 'KeyV' && game.state === 'play') livAgain();
   else if (e.code === 'Backspace' && game.state === 'play' && freeRoam()) circUndo();
+  else if (e.code === 'Backspace' && game.state === 'play' && relanceOk()) respawnDrone(true);      // in a race the old R: back to the last gate (61-relance.js)
+  else if (e.code === 'KeyR' && relanceOk()) relanceRun('R', e.timeStamp);      // in a race: the instant restart before gate 1
   else if (e.code === 'KeyR' && game.state === 'play') respawnDrone(true);
   else if (e.code === 'Escape' || e.code === 'KeyP') { if (game.state === 'play') openMenu('pause'); else if (game.state === 'paused') resumeGame(); }
 });
@@ -1110,6 +1112,7 @@ function touchSync() {
   set($('tb-hop'), car); set($('tb-boost'), car); set($('tb-fire'), fire); if (!fire) touchBtn.fire = false;
   if (T.classList.contains('air') === car) T.classList.toggle('air', !car);
   const f = $('tb-fire'), word = bag ? 'Lancer' : 'Tirer'; if (fire && f.textContent !== word) { f.textContent = word; f.setAttribute('aria-label', word); }
+  relanceUi();
   if (car) { const b = $('tb-boost'), empty = !(drone.gauge > 0.01); if (b.classList.contains('empty') !== empty) b.classList.toggle('empty', empty); }
 }
 window.addEventListener('pointerdown', (e) => {
@@ -1142,9 +1145,11 @@ function readInput(dt) {
       // Cross confirms, Circle goes back, Square resets to the last gate, Triangle changes the view, Options pauses
       if (game.state === 'play') {
         if (hit(2)) respawnDrone(true);
+        if (hit(8) && relanceOk()) relanceRun('pad');                  // Back / Share: the instant restart of a race (61-relance.js)
         if (hit(3)) toggleCam();
         if (hit(9)) openMenu('pause');
       } else if (game.state === 'paused') { if (hit(9) || hit(1) || hit(0)) resumeGame(); }
+      else if (game.state === 'finished' && hit(8) && relanceOk()) relanceRun('pad');
       else if (hit(0) && !$('menu').hidden && document.activeElement?.tagName !== 'SELECT') $('btn-play').click();
       padPrev = b; break;
     }
@@ -8060,7 +8065,7 @@ const GRAND_TOUR = {
   spawnFallbackY: -3.2,
   aiBestSec: 365,
   medals: {
-    quad: { or: 360, argent: 435, bronze: 540 },
+    quad: { or: 360, argent: 435, bronze: 540, fort: 334 },        // fort: the hidden Tarpin Fort (62-tarpin-fort.js), min(0.90 × the strong rival's 415.7 s, 0.93 × gold)
   },
   gates: [
     [-90.04, -2.65, 91.33, -1.831, "L'Ombrière"],
@@ -8112,7 +8117,7 @@ const CORNICHE_TOUR = {
   aiBestSec: 380,
   aiKeyV: 2,                                   // the 3 December 2026 route: AI times kept for the old one are not read
   medals: {
-    quad: { or: 365, argent: 435, bronze: 535 },
+    quad: { or: 365, argent: 435, bronze: 535, fort: 334 },        // fort: min(0.90 × 372.2 s, 0.93 × gold)
   },
   gates: [
     [370.0, 16.5, 771.0, -0.635, 'Envol du Vélodrome'],
@@ -8146,7 +8151,7 @@ const CORNICHE_TOUR = {
 /* Three sprints of about a minute (3 December 2026, after an outside review: « short tracks for the time trial »), each in one or two
    districts, designed and checked with tools/tests/k69.py (every hoop clear, every leg straight in clear air, trees included) and raced by
    the AI rivals with tools/tests/k65.py at every level without a crash. Medals from the strong rival's time (AI_STRONG_SEC of
-   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45. */
+   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45; the hidden Tarpin Fort (62-tarpin-fort.js) min(T × 0.90, gold × 0.93). */
 const SPRINT_BONNE_MERE = {
   id: 'sprint-bonne-mere',
   title: 'Sprint · Descente de la Bonne Mère',
@@ -8157,7 +8162,7 @@ const SPRINT_BONNE_MERE = {
   spawnDistrict: 0,
   spawnFallbackY: 31.3,
   aiBestSec: 66,
-  medals: { quad: { or: 64, argent: 77, bronze: 95 } },
+  medals: { quad: { or: 64, argent: 77, bronze: 95, fort: 59 } },
   gates: [
     [-143.0, 31.5, 358.0, -2.930, 'Parvis de la Bonne Mère'],
     [-175.0, 23.0, 318.0, -2.467, "Montée de l'Oratoire"],
@@ -8178,7 +8183,7 @@ const SPRINT_PANIER = {
   spawnDistrict: 0,
   spawnFallbackY: -3.4,
   aiBestSec: 64,
-  medals: { quad: { or: 61, argent: 74, bronze: 92 } },
+  medals: { quad: { or: 61, argent: 74, bronze: 92, fort: 56 } },
   gates: [
     [-200.0, 3.5, 56.0, -1.546, 'Quai du Port'],
     [-198.0, 1.5, 38.0, 0.110, 'Place Villeneuve-Bargemon'],
@@ -8201,7 +8206,7 @@ const SPRINT_AUFFES = {
   spawnDistrict: 3,
   spawnFallbackY: 0.8,
   aiBestSec: 73,
-  medals: { quad: { or: 71, argent: 85, bronze: 106 } },
+  medals: { quad: { or: 71, argent: 85, bronze: 106, fort: 65 } },
   gates: [
     [-520.0, 2.8, 364.0, -2.152, 'Vallon des Auffes'],
     [-549.0, -1.8, 368.7, -2.119, 'Port du Vallon des Auffes'],
@@ -8214,7 +8219,34 @@ const SPRINT_AUFFES = {
     [-315.0, 0.0, 108.0, 1.575, 'Passe du Vieux-Port'],
   ],
 };
-const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR, SPRINT_BONNE_MERE, SPRINT_PANIER, SPRINT_AUFFES];
+/* The calanques sprint (4 December 2026, for the Steam release), all in global-cal1: from the quay of the port of Les Goudes over the village
+   and the col to the port of Callelongue, out of its calanque and west along the cliffs of the Croisette at 5 m over the sea (the sea is at
+   y −3.6 there), to Maïre and through the Passe des Croisettes between the cape and the island. Checked with k69 (every hoop clear, every
+   leg free at radius 0.2, lowest clearance 0.6 at the start, 1.1 to 2.2 elsewhere), raced by k65 without a crash or a respawn: strong
+   73.8 / 77.3 / 81.5 s, medium 96.2 / 101.1 / 106.7, easy 127.4 / 134.0 / 141.4 (route 2.12 km). Jarre does not fit: Callelongue → Jarron
+   is another 1.3 km, past 75 s. */
+const SPRINT_CALANQUES = {
+  id: 'sprint-goudes-callelongue',
+  title: 'Sprint · Les Goudes → Callelongue → Maïre',
+  shortTitle: 'Goudes → Maïre',
+  sprint: true,
+  km: 2.1,
+  spawn: [-613, 2288],
+  spawnDistrict: 13,
+  spawnFallbackY: -3.5,
+  aiBestSec: 74,
+  medals: { quad: { or: 72, argent: 86, bronze: 107, fort: 66 } },
+  gates: [
+    [-556.0, 3.5, 2322.0, 1.039, 'Village des Goudes'],
+    [-470.0, 11.0, 2372.0, 0.768, 'Col de Callelongue'],
+    [-455.0, -1.8, 2400.0, 0.063, 'Port de Callelongue'],
+    [-468.0, -2.4, 2434.0, -1.047, 'Calanque de Callelongue'],
+    [-600.0, -2.4, 2413.0, -1.704, 'Falaises de la Croisette'],
+    [-710.0, -2.4, 2401.0, -1.866, 'Île Maïre'],
+    [-752.0, -2.3, 2379.0, -2.053, 'Passe des Croisettes'],
+  ],
+};
+const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR, SPRINT_BONNE_MERE, SPRINT_PANIER, SPRINT_AUFFES, SPRINT_CALANQUES];
 const officialCourse = { cur: GRAND_TOUR.id };
 function officialCourseById(id) {
   return OFFICIAL_COURSES.find((c) => c.id === id) || GRAND_TOUR;
@@ -11518,7 +11550,8 @@ window.__tarpin = {
       cornicheAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(CORNICHE_TOUR) : 380,
       // every official course (the two big ones and the sprints): the record on this device, the AI's best, the gold medal
       courses: OFFICIAL_COURSES.map((c) => { let best = 0; try { const r = JSON.parse(store.get(officialCourseBestKey(c.id, 'quad')) || 'null'); if (r && r.time > 0) best = r.time; } catch { /* none */ }
-        return { id: c.id, best, ai: officialAiBestSec(c), gold: c.medals.quad.or, gates: c.gates.length, km: c.km, sprint: !!c.sprint }; }),
+        const rev = typeof tfortRevealed === 'function' && tfortRevealed(c), held = rev && typeof tfortKept === 'function' ? tfortKept()[c.id] || 0 : 0;
+        return { id: c.id, best, ai: officialAiBestSec(c), gold: c.medals.quad.or, fort: rev ? c.medals.quad.fort || null : null, fortHeld: held, gates: c.gates.length, km: c.km, sprint: !!c.sprint }; }),      // fort: the hidden medal, null until gold is held (62-tarpin-fort.js)
       iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
       iaRank: rankPair ? rankPair[0] : 1,
       iaTotal: rankPair ? rankPair[1] : 1,
@@ -14090,14 +14123,14 @@ chronoSetPb(chrono.pbOn);
    which is harmless (Steam keeps an unlocked achievement). */
 const SUCC_IDS = ['brevet', 'premier-parcours', 'premier-sprint', 'corniche-ia-fort', 'grand-tour-ia-fort', 'sprints-ia-fort', 'medaille-or', 'record-battu',
   'chrono-vert', 'defi-du-jour', 'rivaux-battus', 'parcours-publie', 'circuit-perso', 'acro-backflip', 'mistral-reel', 'sous-le-viaduc', 'porte-kiosque',
-  'porte-orient', 'sommet-cma', 'livraison'];
+  'porte-orient', 'sommet-cma', 'livraison', 'tarpin-fort'];
 const SUCC_NAMES = {
   brevet: 'Brevet du Vieux-Port', 'premier-parcours': 'Tarpin loin', 'premier-sprint': 'Une minute chrono',
   'corniche-ia-fort': 'Roi de la Corniche', 'grand-tour-ia-fort': 'Plus fort que la machine', 'sprints-ia-fort': 'Sprinteur',
   'medaille-or': 'Médaille d\'or', 'record-battu': 'Encore mieux', 'chrono-vert': 'Tout au vert', 'defi-du-jour': 'Défi relevé',
   'rivaux-battus': 'Devant tout le monde', 'parcours-publie': 'Bâtisseur', 'circuit-perso': 'Fait maison', 'acro-backflip': 'Salto arrière',
   'mistral-reel': 'Contre le mistral', 'sous-le-viaduc': 'Sous les arches', 'porte-kiosque': 'Le Kiosque',
-  'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !',
+  'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !', 'tarpin-fort': 'Tarpin Fort',
 };
 const succ_ = { sent: new Set(), kept: (() => { try { return new Set(JSON.parse(store.get('tarpin-succes') || '[]')); } catch { return new Set(); } })(),
   flip: 0, flipT: 0, mistralT: 0 };
@@ -14127,7 +14160,7 @@ function succFinish(daily) {
   if (!world.city || world.cityId !== 'global' || isCar() || world.isScan) return;
   const c = activeOfficialCourse(); if (c.gates.length !== world.gates.length) return;
   succ(c.sprint ? 'premier-sprint' : 'premier-parcours');
-  if (medalFor(game.time) === 'or') succ('medaille-or');
+  if (medalFor(game.time) === 'or' || medalFor(game.time) === 'fort') succ('medaille-or');
   const beat = (k) => { try { const r = JSON.parse(store.get(officialCourseBestKey(k.id, 'quad')) || 'null'); return !!r && r.time > 0 && r.time < officialAiBestSec(k); } catch { return false; } };
   if (c.id === CORNICHE_TOUR.id && game.time < officialAiBestSec(c)) succ('corniche-ia-fort');
   if (c.id === GRAND_TOUR.id && game.time < officialAiBestSec(c)) succ('grand-tour-ia-fort');
@@ -16967,6 +17000,103 @@ function loisFrame(dt) {
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { lois, LOIS, loisFrame, loisFeuShow, loisAlt, loisY, loisCanAt, loisGround, LOIS_CAN, LOIS_KITE, LOIS_CERF, LOIS_PLONGE, LOIS_TRAIN, LOIS_BASE, LOIS_PORT, loisTrainAt, voilesSea }); });
 
+/* === 61-relance.js === */
+/* ------------------------------------------------------------------ instant restart, as in Trackmania (4 December 2026, for the Steam release)
+   In a race (an official course, a sprint, a circuit of one's own or of the community, the daily challenge), R, the pad's Back / Share button
+   (8) or the touch button « ↺ » put the craft back before gate 1 at once: no fade, no menu, no loading. Same sky, same rivals, the timer armed
+   again for the first throttle (game.running waits for the take-off, 04-game.js). What is reset is what startGame resets (resetRun: gates,
+   splits, chrono's reference and record ghost, the daily challenge's clock and ghost, the rivals; recStart: the recorder and the vehicles'
+   records), plus the camera put behind the craft at once, so that the first frame of the new run already shows the start.
+   Where it does not apply (free roam, the tutorial, a delivery, a mission, the fire exercise) R keeps its old meaning: back to the last gate,
+   or to the start. In a race the old meaning moved to Backspace (and the pad's Square, as before).
+   relance.last: { how, ms (handler), frame (key to the end of the first frame drawn after it), at } for tools/tests/k82.py. */
+const relance = { n: 0, t0: 0, how: '', last: null, slow: false };
+function relanceOk() {
+  if (game.state !== 'play' && game.state !== 'finished') return false;
+  if (freeRoam() || !world.gates.length || depart.busy || levelBusy) return false;
+  if (tuto.on || livOn() || sec.on || feug.on) return false;
+  if (game.state === 'finished' && $('menu').hidden) return false;          // another screen took the end of the run (the editor's map after « Tester »)
+  return true;
+}
+/* the start's district: built (the city or a built neighbour) or not; not built means a jump, behind the fade */
+function relanceDistrict() {
+  if (!dist.list || world.cityId !== 'global' || !world.city) return -1;
+  const sp = world.spawn.pos, q = iaHere(sp.x, sp.z);
+  return q && q !== IA_OUT && q.j >= 0 && !iaBuilt(q.j) ? q.j : -1;
+}
+function relanceRun(how = 'R', t0 = performance.now()) {
+  if (!relanceOk()) return false;
+  const far = relanceDistrict();
+  if (far >= 0) {                                                            // the start's district was dropped (a long course): fetched and built behind the fade, then the same restart
+    if (relance.slow) return true; relance.slow = true;
+    districtGoto(far).then(() => { relance.slow = false; relanceRun(how, performance.now()); }, () => { relance.slow = false; });
+    return true;
+  }
+  const h0 = performance.now();
+  if (game.state !== 'play') {                                               // from the result screen: back in the air without the menu
+    $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; if (usesMouse()) lockMouse();
+  }
+  showCraft(); resetRun(); recStart(); game.state = 'play';
+  osd.staticLvl = 0; osd.bannerT = 0; $('banner').classList.remove('on'); game.fovPunch = 0;
+  const d = drone, view = viewOf();
+  if (view !== 'fpv') camPos.set(d.pos.x + Math.sin(d.yaw) * 1.15, d.pos.y + 0.4, d.pos.z + Math.cos(d.yaw) * 1.15);      // the chase camera behind the craft at once, not sliding back from where the run ended
+  else camPos.copy(d.pos);
+  input.throttle = input.yaw = input.pitch = input.roll = 0;
+  relanceUi(); circUi();
+  relance.n++; relance.t0 = t0; relance.how = how;
+  relance.last = { how, ms: +(performance.now() - h0).toFixed(2), frame: null, at: relance.n };
+  window.dispatchEvent(new CustomEvent('tarpin:relance', { detail: { how, n: relance.n } }));
+  return true;
+}
+/* from the frame loop, after the frame is drawn: how long from the key to the first frame of the new run */
+function relanceDrawn() {
+  if (!relance.t0) return;
+  if (relance.last) relance.last.frame = +(performance.now() - relance.t0).toFixed(2);
+  relance.t0 = 0;
+}
+/* the touch button, shown in a race only */
+function relanceUi() {
+  const b = $('tb-relance'); if (!b) return;
+  const show = touchAxes.active && game.state === 'play' && relanceOk();
+  if (b.hidden === show) b.hidden = !show;
+}
+$('tb-relance')?.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); relanceRun('touch', performance.now()); });
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { relance, relanceRun, relanceOk }); });
+
+/* === 62-tarpin-fort.js === */
+/* ------------------------------------------------------------------ the hidden fourth medal « Tarpin Fort » (4 December 2026, for the Steam release)
+   Trackmania's author medal: beyond bronze, silver and gold, a time set on a very clean run. Each official course carries it as
+   medals.quad.fort (32-circuit.js): the strong AI rival's base time on that course (k65, the time T the gold is drawn from) × 0.90,
+   rounded down to the second. It stays hidden (no time on the medal bar, nothing in the shell) until gold is held on that course on this
+   device: then the result screen gives it as the next medal, the bar shows it, and getState().courses carries it. Beating it is a medal
+   of its own (medalFor gives 'fort'), kept on the device by course (`tarpin-fort`: { courseId: best time }), and the Steam achievement
+   `tarpin-fort` (51-succes.js). */
+const TFORT_KEY = 'tarpin-fort';
+const tfortOf = (c) => (c && c.medals && c.medals.quad && c.medals.quad.fort) || 0;
+function tfortKept() { try { const o = JSON.parse(store.get(TFORT_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
+/* gold held on that course on this device (its record within the gold), or the medal itself already won */
+function tfortRevealed(c) {
+  if (!c || !tfortOf(c)) return false;
+  if (tfortKept()[c.id]) return true;
+  try { const r = JSON.parse(store.get(officialCourseBestKey(c.id, 'quad')) || 'null'); return !!r && r.time > 0 && r.time <= c.medals.quad.or; } catch { return false; }
+}
+/* the course raced now, when it is an official one in its own city (as activeMedals reads it) */
+function tfortCourse() {
+  if (world.isScan || circIsOn() || !world.city || world.cityId !== 'global' || isCar()) return null;
+  return activeOfficialCourse();
+}
+/* from finishRun: a run within the medal is kept, and the achievement */
+function tfortFinish() {
+  const c = tfortCourse(), f = tfortOf(c); if (!c || !f || !(game.time <= f) || c.gates.length !== world.gates.length) return false;
+  const kept = tfortKept(), was = kept[c.id];
+  if (!was || game.time < was) { kept[c.id] = +game.time.toFixed(2); try { store.set(TFORT_KEY, JSON.stringify(kept)); } catch { /* full device */ } }
+  if (!was) toast('Médaille Tarpin Fort · ' + (c.shortTitle || c.title), 4200);
+  succ('tarpin-fort');
+  window.dispatchEvent(new CustomEvent('tarpin:tarpin-fort', { detail: { id: c.id, time: game.time, fort: f, first: !was } }));
+  return true;
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { tfortOf, tfortKept, tfortRevealed, tfortFinish, TFORT_KEY, officialCourseById, OFFICIAL_COURSES, viral }); });
+
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
    A Gaussian-splat file is loaded with Spark, then the level is derived from it:
@@ -17321,13 +17451,13 @@ const game = { state: 'menu', next: 0, time: 0, running: false, caught: 0, crash
 const fmt = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`; };
 const bestKey = () => (circIsOn() ? circRecKey(circ.cur) : world.city && world.cityId === 'global' && !world.isScan ? officialCourseBestKey(activeOfficialCourse().id, settings.craft) : `drone-bureau-record-${world.isScan ? 'scan-' + scan.name : world.city ? (world.cityId === 'marseille' ? 'marseille-italie' : 'ville-' + world.cityId) : LEVEL_BUREAU.id}-${settings.craft}`);      // one record per level, official course, and craft
 function loadBest() { try { const b = JSON.parse(store.get(bestKey()) || 'null'); return b && b.time > 0 && Array.isArray(b.splits) ? b : null; } catch { return null; } }
-const MEDAL_NAME = { or: 'Médaille d\'or', argent: 'Médaille d\'argent', bronze: 'Médaille de bronze' };
+const MEDAL_NAME = { fort: 'Médaille Tarpin Fort', or: 'Médaille d\'or', argent: 'Médaille d\'argent', bronze: 'Médaille de bronze' };      // fort: the hidden fourth one (62-tarpin-fort.js)
 function activeMedals() {
   if (world.isScan || circIsOn()) return null;
   if (world.city) return world.cityId === 'global' && !isCar() ? activeOfficialCourse().medals[settings.craft] || null : null;
   return LEVEL_BUREAU.medals[settings.craft] || null;
 }
-function medalFor(t) { const m = activeMedals(); if (!m) return null; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
+function medalFor(t) { const m = activeMedals(); if (!m) return null; return m.fort && t <= m.fort ? 'fort' : t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
 
 function resetRun() {
   Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0, lastDelta: null });
@@ -17380,7 +17510,7 @@ function openMenu(kind) {
     res.hidden = false; $('res-time').textContent = fmt(game.time); if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; } else medal.textContent = 'Parcours bouclé';
     if (game.record) { $('res-delta').textContent = d === null ? 'Premier temps sur ce parcours' : `Nouveau record · ${fmtDelta(d)}`; $('res-delta').className = 'good'; }
     else if (d !== null && best) { $('res-delta').textContent = `${fmtDelta(d)} sur votre record (${fmt(best.time)})`; $('res-delta').className = 'bad'; }
-    const next = mm && m !== 'or' ? (m === 'argent' ? ['or', mm.or] : m === 'bronze' ? ['argent', mm.argent] : ['bronze', mm.bronze]) : null;
+    const next = mm && m !== 'fort' ? (m === 'or' ? (mm.fort && tfortRevealed(tfortCourse()) ? ['fort', mm.fort] : null) : m === 'argent' ? ['or', mm.or] : m === 'bronze' ? ['argent', mm.argent] : ['bronze', mm.bronze]) : null;      // after gold, the hidden Tarpin Fort shows itself
     const parts = []; if (next) parts.push(`${MEDAL_NAME[next[0]]} à ${(game.time - next[1]).toFixed(1).replace('.', ',')} s`);
     if (!world.city || world.monde) parts.push(`attrapé ${game.caught} fois`);
     parts.push(game.crashes ? `${game.crashes} crash${game.crashes > 1 ? 's' : ''}` : 'sans un crash');
@@ -17389,7 +17519,7 @@ function openMenu(kind) {
     const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Votre meilleur temps sur ce parcours';
     if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
   } else res.hidden = true;
-  const md = $('medals'), mm = freeRoam() ? null : activeMedals(); md.hidden = !mm; if (mm) { md.innerHTML = `<span class="m-or">Or ${fmt(mm.or)}</span><span class="m-argent">Argent ${fmt(mm.argent)}</span><span class="m-bronze">Bronze ${fmt(mm.bronze)}</span>`; }
+  const md = $('medals'), mm = freeRoam() ? null : activeMedals(); md.hidden = !mm; if (mm) { md.innerHTML = `<span class="m-or">Or ${fmt(mm.or)}</span><span class="m-argent">Argent ${fmt(mm.argent)}</span><span class="m-bronze">Bronze ${fmt(mm.bronze)}</span>` + (mm.fort && tfortRevealed(tfortCourse()) ? `<span class="m-fort">Tarpin Fort ${fmt(mm.fort)}</span>` : ''); }
   circUi(); quartierUi(); proUi();
 }
 const fmtDelta = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
@@ -17399,6 +17529,7 @@ function finishRun() {
   sfx.finish(); if (game.record && best) fanfare(); recPush(); rec.on = false; openMenu('finished');
   const medal = $('res-medal').textContent; iaResult(); if (medal && $('res-medal').textContent !== medal) $('res-medal').textContent = medal + ' · ' + $('res-medal').textContent;      // the rivals' verdict after the medal, not instead of it
   succFinish(false);                                                     // achievements of the Steam edition (51-succes.js)
+  tfortFinish();                                                         // the hidden fourth medal (62-tarpin-fort.js)
 }
 /* a new record: three rising notes over the finish */
 function fanfare() { if (!audio.ctx) return; blip(523.25, 0.14, 'triangle', 0.18, 659.25, 0, 0.5); setTimeout(() => blip(783.99, 0.16, 'triangle', 0.18, 1046.5, 0, 0.55), 120); setTimeout(() => blip(1046.5, 0.32, 'triangle', 0.2, 1318.5, 0, 0.6), 250); }
@@ -17494,7 +17625,7 @@ function setDogAsleep(on) {
   $('btn-dog').setAttribute('aria-pressed', String(on)); $('btn-dog').textContent = on ? 'Chien : il dort, quoi qu\'il arrive' : 'Chien : il se réveille et vous chasse';
 }
 /* The key list in the menu follows the craft and the mode. Letters are given for AZERTY, then QWERTY. */
-const backWord = () => (freeRoam() ? 'revenir au départ' : 'revenir à la dernière porte');
+const backWord = () => (freeRoam() ? 'revenir au départ' : tuto.on ? 'revenir à la dernière porte' : 'recommencer la course (Retour arrière : la dernière porte)');      // R in a race: the instant restart (61-relance.js)
 function renderKeys() {
   const rows = isCar() ? [
     ['Flèches', 'Accélérer, freiner (puis reculer), tourner. Jusqu\'à 90 km/h en ville'], ['Z Q S D', 'Font la même chose (W A S D)'], ['Espace', 'Saut ; maintenu, il monte plus haut : de quoi passer une voiture'], ['Espace + virage', 'Dérapage. Guidon dans le virage : plus d\'angle, ça charge plus vite (bleu, jaune, rose). Trop : tête-à-queue. Relâchez : mini-turbo'], ['Frein + virage', 'À vive allure, l\'arrière décroche : dérapage au frein'], ['Espace en l\'air', 'Figure : tailwhip, 360 avec une flèche, backflip avec le frein. À finir avant de retomber'], ['A / E', 'Wheelie (Q / E) : A penché en arrière avec les gaz lève la roue avant ; on le tient aux gaz, on le rattrape au frein ou avec E. E penché en avant avec le frein lève la roue arrière. Dans la bande verte, les points doublent ; la chute les efface'], ['Maj', 'Turbo, tant que la jauge en a'], ['B', 'Sonnette'], ['C · R', 'Vue, ' + backWord()],
@@ -17506,7 +17637,7 @@ function renderKeys() {
   ] : [
     ['Z / S', 'Gaz : monter, descendre (W / S)'], ['Q / D', 'Pivoter à gauche, à droite (A / D)'], ['Flèches', 'Incliner : avancer, reculer, glisser'], ['C · M · R', 'Vue, mode, ' + backWord()],
   ];
-  const pad = (isCar() ? [['R2 · L2', 'Accélérer · freiner, reculer'], ['Stick gauche', 'Tourner'], ['Croix', 'Saut (maintenue : plus haut), dérapage (maintenue en virage), figure en l\'air'], ['Stick droit haut · bas', 'Se pencher : en arrière pour le wheelie, en avant pour la roue avant'], ['L1', 'Turbo']] : [['Stick gauche', 'Gaz (haut, bas) et rotation (gauche, droite)'], ['Stick droit', 'Tangage et roulis : avancer, reculer, glisser']]).concat([['Croix · Options', 'Décoller, reprendre · pause'], ['Carré · Triangle', 'Revenir à la dernière porte · changer de vue']], settings.combat ? [[isCar() ? 'R1' : 'R2', 'Tirer (verrouillage auto près du viseur)'], ['Croix directionnelle ↑ ↓', 'Incliner le canon']] : []);
+  const pad = (isCar() ? [['R2 · L2', 'Accélérer · freiner, reculer'], ['Stick gauche', 'Tourner'], ['Croix', 'Saut (maintenue : plus haut), dérapage (maintenue en virage), figure en l\'air'], ['Stick droit haut · bas', 'Se pencher : en arrière pour le wheelie, en avant pour la roue avant'], ['L1', 'Turbo']] : [['Stick gauche', 'Gaz (haut, bas) et rotation (gauche, droite)'], ['Stick droit', 'Tangage et roulis : avancer, reculer, glisser']]).concat([['Croix · Options', 'Décoller, reprendre · pause'], ['Carré · Triangle', 'Revenir à la dernière porte · changer de vue'], ['Share · Select', 'Recommencer la course']], settings.combat ? [[isCar() ? 'R1' : 'R2', 'Tirer (verrouillage auto près du viseur)'], ['Croix directionnelle ↑ ↓', 'Incliner le canon']] : []);
   if (world.city) rows.push(['Vent', 'Par mistral ou par orage, le vent pousse le drone, par rafales : calme à l\'abri des immeubles, fort sur les quais, les toits et les crêtes, plus fort en altitude']);
   if (world.city) rows.push(['L', 'Ambiances activées : passer à la suivante (heure dorée, plein jour, mistral, aube, orage, nuit)']);
   if (settings.craft === 'quad' && settings.mode === 'acro') rows.push(['Acro', 'Les manches règlent des vitesses de rotation, les gaz la poussée ; rien ne remet le drone à plat. Radio, rates, PID et gaz : « Pilote Pro » dans le menu']);
@@ -17758,7 +17889,7 @@ function frame(now) {
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV
-  pf('render', () => renderFrame(dt, now)); if (photo.want) photoTake(); if (clip.on) clipFrame(dt); pf('atterr', () => atterrDraw(dt)); if (rp.film) rpFilmFrame();     // the landing camera goes over the finished frame, after a photo has been taken of it
+  pf('render', () => renderFrame(dt, now)); if (photo.want) photoTake(); if (clip.on) clipFrame(dt); pf('atterr', () => atterrDraw(dt)); if (rp.film) rpFilmFrame(); relanceDrawn();     // the landing camera goes over the finished frame, after a photo has been taken of it
   if (!film) { if (IS_SOFTWARE_GL) afterDraw(frame); else requestAnimationFrame(frame); }
 }
 function ghostDrone(on) {
