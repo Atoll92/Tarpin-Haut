@@ -107,8 +107,10 @@ function districtDrop(d) {
   if (D && D !== city.data) { cityPackFree(D); d.data = null; }           // its pictures left main memory with the upload: the pack is fetched again on the way back
   // If compileAsync is still in flight on g, disposing its materials now removes their renderer.properties entry and throws
   // « Cannot read properties of undefined (reading 'isReady') » when compileAsync polls them: defer until compileAsync settles.
-  const free = () => cityGroupFree(g, [...Object.values(city.mat || {}), st.skyMat]);
-  if (comp) comp.finally(free); else free();
+  // a compileAsync that never settles (a material of its list freed by another path) must not keep the district forever: 12 s at most
+  let freed = false;
+  const free = () => { if (freed) return; freed = true; try { cityGroupFree(g, [...Object.values(city.mat || {}), st.skyMat]); } catch (e) { console.warn('districtDrop', e); } };
+  if (comp) Promise.race([comp, new Promise(r => setTimeout(r, 12000))]).then(free, free); else free();
 }
 /* the neighbour is built as if it were the city, then set aside: the city of the moment is put back as it was. It is built a slice a frame
    (buildCityGen, DIST_BUDGET ms), the city of the moment put aside around each slice: building a neighbour in one go froze the game

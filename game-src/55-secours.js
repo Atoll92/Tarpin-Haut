@@ -348,7 +348,7 @@ function secEnd() {
 function secGiveBack() { const P = sec.prev; sec.prev = null; if (!P) return null; dist.near = P.near; ia.n = P.ia; if (P.delivery) setDelivery(true); if (P.combat) setCombat(true); setPlay(P.play, true); return P; }
 function secStop(stay) {
   if (!sec.on) return; const over = sec.over; sec.on = false; sec.over = false; sec.phase = 'off'; sec.kNow = sec.kWant = 1; sec.osd = ''; secFree(); document.body.classList.remove('sec-on');
-  $('sec-hud').hidden = true; $('sec-fin').hidden = true; $('sec-quit').hidden = true; $('arrow').classList.remove('to-drop', 'to-pick');
+  $('sec-hud').hidden = true; $('sec-fin').hidden = true; $('sec-quit').hidden = true; hudArrowCls($('arrow'), 0);
   const P = secGiveBack(); secEvent('quit', { over }); secUi();
   if (stay) return;
   if (game.state !== 'menu') goHome();

@@ -830,6 +830,22 @@ function lightsOn() {
   for (const p of [...lights.windows, ...lights.bounce]) p.visible = p.intensity > 0;
   lights.gate.visible = !freeRoam(); for (const b of blasts) b.l.visible = !!settings.combat;
 }
+/* Every lit material's program holds the number of point lights: when that number changes, each program is compiled again the first time
+   its object is drawn, in one frame for all that is in view (1.3 s measured at a first take-off in FPV) and then at first sight for the rest.
+   So the number never changes in flight (in FPV the craft's own glow is put out by its intensity, not taken off the count: ghostDrone),
+   and when it changes in a menu (way of playing, combat, craft) the whole scene is compiled there, off the frame, not during the flight. */
+function lightsCount() {
+  let n = (lights.gate.visible ? 1 : 0) + (drone.quadG.visible ? 1 : 0); for (const p of lights.windows) if (p.visible) n++; for (const p of lights.bounce) if (p.visible) n++;
+  for (const b of blasts) if (b.l.visible) n++; return n;
+}
+function lightsWarm(n0) {
+  if (lightsCount() === n0 || !world.city || IS_SOFTWARE_GL || game.state === 'play' || !renderer.compileAsync) return;
+  /* Two frames later: the menu's own picture first links what it shows, as it always did; only then the rest of the scene, in the background
+     (asked for at once, the picture waited for its programs behind all the others: 75 instead of 35 at the Vieux-Port). */
+  const go = () => { if (game.state === 'play' || !world.city || city.building || !city.built) return;
+    try { const p = fxCompile(scene, null, true); if (p && p.catch) p.catch(() => { /* compiled on first sight then */ }); } catch { /* the same */ } };
+  requestAnimationFrame(() => requestAnimationFrame(go));
+}
 /* ------------------------------------------------------------------ gates: LED hoops hung from the ceiling or set on a stand */
 const GATE_LED = { next: [0xff6410, 7.5], later: [0xdfe9ff, 1.3], done: [0x44ff96, 1.2] };
 const gateFx = { beacon: null, holo: null, line: null, burst: null, burstT: 0, burstR: 1 };
@@ -1249,7 +1265,7 @@ function toggleSound() {
 
 /* ------------------------------------------------------------------ the craft: a cinewhoop drone or an electric scooter
    One object carries whichever craft is flown, so gates, dog, camera and HUD treat both alike. */
-const DRONE_R = 0.13, CAR_R = 0.05;
+const DRONE_R = 0.13, CAR_R = 0.05, DRONE_GLOW = 0.3;      // DRONE_GLOW: the strength of the orange light under the quad
 const craftR = () => (isCar() ? CAR_R : DRONE_R);
 const drone = {
   pos: new V3(), vel: new V3(), quat: new THREE.Quaternion(), yaw: 0, pitch: 0, roll: 0, pr: 0, rr: 0, yawRate: 0, omega: new V3(),
@@ -1257,7 +1273,7 @@ const drone = {
   steer: 0, slip: 0, camYaw: 0,
   group: new THREE.Group(), quadG: new THREE.Group(), carG: new THREE.Group(), props: [], surf: {}, wheels: [],
 };
-function buildQuad() {
+function buildQuad(raw) {                                            // raw: every part left a mesh of its own (the tests compare the two pictures)
   const g = drone.quadG; drone.group.add(g);
   const carbon = flat(0x14161a, 0.38, 0.45), duct = flat(0x202328, 0.5, 0.1), accent = flat(0xff7a1a, 0.42, 0.1), metal = flat(0xa3a8ae, 0.28, 1), dark = flat(0x0c0d0f, 0.3, 0.2);
   const add = (geo, mat, x, y, z, cast = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cast; g.add(m); return m; };
@@ -1284,14 +1300,20 @@ function buildQuad() {
     const shell = add(new THREE.CylinderGeometry(0.0525, 0.0495, 0.03, 36, 1, true), duct, x, 0.012, z); shell.material.side = THREE.DoubleSide;
     for (const [yy, rr] of [[0.027, 0.0525], [-0.003, 0.0495]]) add(new THREE.TorusGeometry(rr, 0.0032, 8, 36), duct, x, yy, z).rotation.x = Math.PI / 2;
     for (let k = 0; k < 3; k++) { const a = k * 2.094 + 0.5, st = add(new THREE.BoxGeometry(0.04, 0.003, 0.004), duct, x + Math.cos(a) * 0.031, -0.001, z + Math.sin(a) * 0.031, false); st.rotation.y = -a; }
-    const disc = add(new THREE.CircleGeometry(0.046, 24), drone.discMat, x, 0.021, z, false); disc.rotation.x = -Math.PI / 2;
+    const disc = add(new THREE.CircleGeometry(0.046, 24), drone.discMat, x, 0.021, z, false); disc.rotation.x = -Math.PI / 2; disc.userData.keep = true;
     const hub = new THREE.Group(); hub.position.set(x, 0.019, z); g.add(hub);
     for (let k = 0; k < 3; k++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(0.043, 0.0014, 0.011), drone.bladeMat); bl.position.set(Math.cos(k * 2.094) * 0.023, 0, Math.sin(k * 2.094) * 0.023); bl.rotation.set(0.25, -k * 2.094, 0); hub.add(bl); }
-    drone.props.push({ blade: hub, dir: sx * sz });
+    hub.traverse((o) => { o.userData.keep = true; }); drone.props.push({ blade: hub, dir: sx * sz });      // keep: the hub turns, its blades are never welded into the airframe
   }
   const led = (c, x, z, w) => add(new THREE.BoxGeometry(w, 0.003, 0.004), new THREE.MeshStandardMaterial({ color: 0, emissive: c, emissiveIntensity: 6 }), x, 0.0, z, false);
-  led(0xff2a1a, 0, 0.076, 0.04); led(0xffffff, 0, -0.07, 0.018);
-  drone.glow = new THREE.PointLight(0xff7a1a, 0.3, 1.3, 2); drone.glow.position.set(0, -0.03, 0); g.add(drone.glow);
+  led(0xff2a1a, 0, 0.076, 0.04).userData.keep = true; led(0xffffff, 0, -0.07, 0.018).userData.keep = true;
+  drone.glow = new THREE.PointLight(0xff7a1a, DRONE_GLOW, 1.3, 2); drone.glow.position.set(0, -0.03, 0); g.add(drone.glow);
+  /* The airframe is rigid: its 54 fixed parts are welded by material and shadow flag into 10 meshes (compactGroup, 13-monuments.js: same
+     triangles, same materials, same shadows), so the quad is 28 draw calls instead of 72, and as many fewer for each AI rival, a clone of it.
+     Left as they are: the four hubs with their blades (they turn; `drone.props`), the four blurred discs and the blades (transparent),
+     the two LEDs, the lens. Nothing else refers to a mesh of the quad: ghostDrone and the rivals' colours work by material, and the rivals
+     find the hubs by their place in the group (iaMesh), which a clone keeps. Done here, before anything clones the quad. */
+  if (!raw) compactGroup(g);
 }
 /* The ground craft: an electric scooter and its rider (it replaced the RC buggy). */
 function buildCar() {
@@ -1333,6 +1355,7 @@ function buildDrone() {
   drone.group.traverse((o) => { if (o.isMesh && o.material.transparent) o.userData.noAO = true; });
   scene.add(drone.group); showCraft();
 }
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { buildQuad, ghostDrone, renderFrame, lightsCount, viewOf, iaMesh }); });      // the handles of tools/tests/kp-drone.py
 function showCraft() { drone.quadG.visible = settings.craft === 'quad'; drone.carG.visible = isCar(); }
 const _up = new V3(), _fwd = new V3(), _rt = new V3(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _v = new V3(), _t = new V3(), _vb = new V3(), _ab = new V3(), _f = new V3();
 const aimDir = (out) => out.set(-Math.sin(aim.yaw) * Math.cos(aim.pitch), Math.sin(aim.pitch), -Math.cos(aim.yaw) * Math.cos(aim.pitch));
@@ -4383,11 +4406,11 @@ const _sp = { x: 0, y: 0 };
 function project(p, out) { _a.copy(p).project(camera); out.x = (_a.x * 0.5 + 0.5) * window.innerWidth; out.y = (-_a.y * 0.5 + 0.5) * window.innerHeight; return _a.z < 1; }
 function drawCombatHud(dt) {
   const on = settings.combat && game.state === 'play';
-  hud.cross.hidden = !on;
+  if (hud.cross.hidden === on) hud.cross.hidden = !on;      // written only when it changes (an attribute set again to the same value is still a write)
   if (on) {
     const p = muzzle(_cMuz).addScaledVector(cannonAim(_cAim), 6);
-    if (project(p, _sp)) hud.cross.style.transform = `translate(${_sp.x}px,${_sp.y}px)`;
-    hud.cross.classList.toggle('locked', !!cannon.lock);
+    if (project(p, _sp)) hudTf(hud.cross, `translate(${_sp.x}px,${_sp.y}px)`);
+    { const lk = !!cannon.lock; if (hud.cross._lk !== lk) { hud.cross.classList.toggle('locked', lk); hud.cross._lk = lk; } }
   }
   const t = cannon.lock;
   if (on && t && t.alive && project(t.pos, _sp)) {
@@ -4779,15 +4802,21 @@ function setStreetNames(on) {
 /* A hand-built monument is a hundred small parts; drawn one by one they cost the processor far more than they are worth.
    The parts that never move and share a material are welded into one mesh (same look, same shadows): a monument is then a handful of draw calls.
    Left alone: instanced meshes, transparent or multi-material parts, anything with children or marked userData.keep. */
-const STATIC_MONUMENTS = new Set(['reformes', 'aix', 'mobiles', 'major', 'escalier', 'tour', 'pharo', 'mucem', 'villamed', 'passerelle', 'david', 'lcwing']);
+const STATIC_MONUMENTS = new Set(['reformes', 'aix', 'mobiles', 'major', 'escalier', 'tour', 'pharo', 'mucem', 'villamed', 'passerelle', 'david', 'lcwing', 'longchamp']);
+/* Also left alone: a part mirrored by its scale (baked into the vertices its triangles would wind the other way).
+   window.__weldLog (an array the tests set before the level loads; never in play) receives what each call welded, so that a test can draw
+   the same frame with the parts apart and welded and compare the two pictures (tools/tests/kp-monuments.py). */
 function compactGroup(g) {
+  const log = window.__weldLog, t0 = log ? performance.now() : 0; let mir = 0;
   g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(g.matrixWorld).invert(), B = new Map(), m4 = new THREE.Matrix4();
-  g.traverse((o) => { if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || o.children.length || o.userData.keep || o.material.transparent || !o.visible || !o.geometry.attributes.position) return;
+  g.traverse((o) => { if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || o.children.length || o.userData.keep || o.material.transparent || !o.visible || !o.geometry.attributes.position) return; if (m4.multiplyMatrices(inv, o.matrixWorld).determinant() <= 0) { mir++; return; }
     const k = [o.material.uuid, +o.castShadow, +o.receiveShadow, +!!o.userData.noAO, o.renderOrder, Object.keys(o.geometry.attributes).sort().join()].join('|'), L = B.get(k); if (L) L.push(o); else B.set(k, [o]); });
   for (const L of B.values()) { if (L.length < 2) continue;
     const geos = L.map((o) => { const q = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); q.applyMatrix4(m4.multiplyMatrices(inv, o.matrixWorld)); return q; }), merged = mergeGeometries(geos, false); if (!merged) continue;
     const o0 = L[0], m = new THREE.Mesh(merged, o0.material); m.castShadow = o0.castShadow; m.receiveShadow = o0.receiveShadow; m.renderOrder = o0.renderOrder; if (o0.userData.noAO) m.userData.noAO = true;
-    for (const o of L) o.parent.remove(o); for (const q of geos) q.dispose(); g.add(m); }
+    if (log) log.push({ g, m, parts: L.map((o) => [o, o.parent]), geos });
+    for (const o of L) o.parent.remove(o); if (!log) for (const q of geos) q.dispose(); g.add(m); }
+  if (log) log.push({ g, ms: performance.now() - t0, mir });
 }
 function buildMonuments(D, G, groundAt, segs, spheres, S) {
   const LM = D.head.landmarks, list = LM && LM.models; if (!list) return;
@@ -4936,7 +4965,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       capsule(M, 0, 0, 0, 0, -0.3, 0.75, 9.9); capsule(M, 0, 0, 0, 0, 0, 1.4, 6.2); capsule(M, 0, 0, 0, 0, 1.4, 6.9 * k, 4.6);
       capsule(M, 0, 0, 0, 0, 6.9 * k, y0c, 2.5); capsule(M, 0, 0, 0, 0, y0c, yc, 1.1); capsule(M, 0, 0, 0, 0, yc, H, 1.45);
       const [bx0, bz0] = world(M, 0, 0);
-      g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g);
+      compactGroup(g); g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g);                  // its still parts welded (the railing, the veils and the water stay as they are)
     } else if (M.type === 'mobiles') {
       // Monument des Mobiles: a stone pedestal, the armed figure of France on top, bronze soldiers at its foot
       const k = H / 14, sm = std(0xd2c8b4), bronze = std(0x3f4f47, 0.5, 0.6);
@@ -5537,6 +5566,16 @@ function ambAudio() {
   return (amb.audio = out);
 }
 
+/* A gain of the ambiance is given a new target only when the target moved (as sonSet does for the motors, 53-son.js): the same
+   setTargetAtTime sixty times a second is sixty automation events for the audio thread and the same curve. More than 0.4 % from the
+   last target given (0.035 dB), and always when it goes to or from silence. `amb.aLast` is emptied wherever else these gains are driven. */
+function ambGain(A, k, v, t) {
+  const L = (amb.aLast || (amb.aLast = {}))[k]; if (L === v || (v !== 0 && L > 0 && Math.abs(v - L) <= 0.004 * L)) return;
+  amb.aLast[k] = v; A[k].gain.setTargetAtTime(v, t, 0.4);
+}
+
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { ambGain }); });      // for tools/tests/kp-drone.py
+
 /* ---- applying a preset */
 function ambSun(P) { const D = city.data, s = P.sun || (D ? [D.head.sun.az, D.head.sun.el] : [210, 51]), a = s[0] * DEG, e = s[1] * DEG; return new V3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)); }
 function applyAmbiance(recapture = true) {
@@ -5564,7 +5603,7 @@ function applyAmbiance(recapture = true) {
 function ambianceOff() {
   amb.on = false; renderer.toneMappingExposure = 1.2; for (const o of [amb.rain, amb.dust]) if (o) o.visible = false;
   if (fx.lens) { const u = fx.lens.uniforms; u.uHi.value.set(1.04, 1.0, 0.95); u.uLo.value.set(-0.012, 0.002, 0.026); u.uSat.value = 1; u.uCon.value = 0.14; }
-  if (amb.audio && audio.ctx) for (const g of Object.values(amb.audio)) g.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.2);
+  if (amb.audio && audio.ctx) { for (const g of Object.values(amb.audio)) g.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.2); amb.aLast = {}; }
   syncFx();
 }
 function ambLabel() { const sel = $('amb-select'); if (!sel) return;
@@ -5610,7 +5649,7 @@ function updateAmbiance(dt, now) {
   // sounds
   const A = audio.ctx ? ambAudio() : null;
   if (A) { const on = active && (game.state === 'play' || game.state === 'replay') && !settings.muted ? 1 : 0, t = audio.ctx.currentTime, s = P.sound || {}, inside = world.monde && drone.pos.y < city.off.y - 1 ? 0.25 : 1;
-    A.cicadas.gain.setTargetAtTime(on * (s.cicadas || 0) * 0.035 * inside, t, 0.4); A.wind.gain.setTargetAtTime(on * (s.wind || 0) * 0.5 * inside * ventLoud(), t, 0.4); A.rain.gain.setTargetAtTime(on * (s.rain || 0) * 0.16 * inside, t, 0.4); A.crickets.gain.setTargetAtTime(on * (s.crickets || 0) * 0.012 * inside, t, 0.4);
+    ambGain(A, 'cicadas', on * (s.cicadas || 0) * 0.035 * inside, t); ambGain(A, 'wind', on * (s.wind || 0) * 0.5 * inside * ventLoud(), t); ambGain(A, 'rain', on * (s.rain || 0) * 0.16 * inside, t); ambGain(A, 'crickets', on * (s.crickets || 0) * 0.012 * inside, t);
     if (on && s.gulls && (amb.gulls || (amb.flock && amb.flock.visible)) && (amb.gullT -= dt) <= 0) { amb.gullT = rand(5, 13) / s.gulls; const f = rand(1500, 2100), n = 2 + ((Math.random() * 3) | 0); for (let i = 0; i < n; i++) blip(f * (1 - i * 0.05), 0.28, 'sawtooth', 0.016, -f * 0.42, i * 0.3, 0.9); } }
 }
 
@@ -6427,10 +6466,16 @@ function districtsLeave() {
   dist.list = null;
 }
 function districtDrop(d) {
-  if (!d.state) return; const g = d.state.group, D = d.state.data;
-  natureDrop(g); cityGroupFree(g, [...Object.values(city.mat || {}), d.state.skyMat]); scene.remove(g);
+  if (!d.state) return; const st = d.state, g = st.group, D = st.data, comp = st.compiling;
+  natureDrop(g); scene.remove(g);
   d.state = null; d.told = false;
   if (D && D !== city.data) { cityPackFree(D); d.data = null; }           // its pictures left main memory with the upload: the pack is fetched again on the way back
+  // If compileAsync is still in flight on g, disposing its materials now removes their renderer.properties entry and throws
+  // « Cannot read properties of undefined (reading 'isReady') » when compileAsync polls them: defer until compileAsync settles.
+  // a compileAsync that never settles (a material of its list freed by another path) must not keep the district forever: 12 s at most
+  let freed = false;
+  const free = () => { if (freed) return; freed = true; try { cityGroupFree(g, [...Object.values(city.mat || {}), st.skyMat]); } catch (e) { console.warn('districtDrop', e); } };
+  if (comp) Promise.race([comp, new Promise(r => setTimeout(r, 12000))]).then(free, free); else free();
 }
 /* the neighbour is built as if it were the city, then set aside: the city of the moment is put back as it was. It is built a slice a frame
    (buildCityGen, DIST_BUDGET ms), the city of the moment put aside around each slice: building a neighbour in one go froze the game
@@ -6540,7 +6585,12 @@ function districtStage(d) {
   g.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k in m) { const v = m[k]; if (v && v.isTexture && v.image) tex.add(v); } });
   const D = st.data; for (const t of [D && D.road, D && D.paint]) if (t && t.image) tex.add(t);
   list.push(...tex);
-  st.ready = (renderer.compileAsync ? fxCompile(g, scene, true) : Promise.resolve()).catch(() => { /* compiled on first sight then */ }).then(() => new Promise((res) => {
+  let comp;
+  try { comp = renderer.compileAsync ? fxCompile(g, scene, true) : null; } catch { comp = null; }
+  comp = (comp && comp.then ? comp : Promise.resolve()).catch(() => { /* compiled on first sight then */ });
+  st.compiling = comp;
+  comp.finally(() => { if (st.compiling === comp) st.compiling = null; });
+  st.ready = comp.then(() => new Promise((res) => {
     let cur = null;
     const step = () => {
       if (d.state !== st || st.shown) { if (!st.shown) for (const j of jobs) j.abort(); return res(); }
@@ -6606,10 +6656,13 @@ function districtUpdate(dt) {
   const L = dist.list; if (!L || !world.city || world.monde || !city.col) return;
   const p = drone.pos, S = city.col.S, inside = (i, pad) => (i === dist.cur || L[i].state) && districtRects(L[i], i).some((r) => p.x > r[0] + pad && p.x < r[2] - pad && p.z > r[1] + pad && p.z < r[3] - pad);
   if (!inside(dist.cur, -0.25)) { const j = L.findIndex((d, i) => i !== dist.cur && inside(i, 0)); if (j >= 0) districtSwap(j); }
-  if ((dist.wallT = (dist.wallT || 0) - dt) <= 0 && drone.state === 'fly') {            // pressed against a neighbour not built yet: say so (the wall that closes the built area is otherwise invisible)
-    const v = drone.vel, sp = Math.hypot(v.x, v.z), ax = p.x + (sp > 0.2 ? v.x / sp : 0) * 3, az = p.z + (sp > 0.2 ? v.z / sp : 0) * 3;
-    const k = L.findIndex((d, i) => i !== dist.cur && !d.state && !d.failed && districtRects(d, i).some((r) => ax > r[0] && ax < r[2] && az > r[1] && az < r[3]));
-    if (k >= 0) { dist.wallT = 4; toast('Chargement de « ' + L[k].name + ' »… un instant'); }
+  if ((dist.wallT = (dist.wallT || 0) - dt) <= 0 && game.state === 'play' && drone.state === 'fly') {            // pressed against a neighbour currently loading/building: say so (the wall that closes the built area is otherwise invisible)
+    const v = drone.vel, sp = Math.hypot(v.x, v.z);
+    if (sp > 0.2) {
+      const ax = p.x + v.x / sp * 3, az = p.z + v.z / sp * 3;
+      const k = L.findIndex((d, i) => i !== dist.cur && !d.state && !d.failed && (d.loading || d.data || (dist.job && dist.job.i === i)) && districtRects(d, i).some((r) => ax > r[0] && ax < r[2] && az > r[1] && az < r[3]));
+      if (k >= 0) { dist.wallT = 4; toast('Chargement de « ' + L[k].name + ' »… un instant'); }
+    }
   }
   if (dist.job) { districtJobStep(DIST_BUDGET); return; }                // a neighbour being built: its next slice
   if ((dist.t -= dt) > 0) return; dist.t = 0.35;
@@ -9292,17 +9345,37 @@ function miniImage() {
   if (mini.imgFor !== id) { mini.imgFor = id; mini.img = null; const im = new Image(); im.onload = () => { if (mini.imgFor === id) mini.img = im; }; im.src = MAPS[id].src; }
   return mini.img;
 }
+/* Is the disc on the canvas already the one this frame would draw? Everything miniFrame reads is in the key. Exactly: the canvas (size,
+   pixel ratio), the photograph and its box, the start, the gates (how many, which is next, where: a sum over them), the delivery's mark and
+   its colour, the scale's label. Within a tenth of a device pixel since the last drawing (not since the last frame: it cannot add up):
+   where the craft is, its heading at the rim, the radius shown at the rim. Never the same: indoors (walls and furniture are read from the
+   level), a dog or AI rivals on the map (they move), after the canvas was hidden or resized, after a font came (the N and the label). */
+const MINI_TOL = 0.1;
+function miniSame(css, dpr, px, R, k, yaw, X, Z, outdoors, im) {
+  const E = mini.key || (mini.key = new Float64Array(20)), gates = world.gates, lv = livOn(), lvMark = lv && !!liv.zone && !!liv.order, B = im ? departBox() : null;
+  if (mini.fonts === undefined) { mini.fonts = 0; try { document.fonts.addEventListener('loadingdone', () => { mini.dirty = true; }); } catch { /* no font events: the labels were drawn with what there was */ } }
+  let h = 0; for (let i = 0; i < gates.length; i++) h += (gates[i].pos.x * 1.618 + gates[i].pos.z) * (i + 1);
+  const lab = mini.rad >= 100 ? Math.round(mini.rad / 10) * 10 : +mini.rad.toFixed(0);
+  let same = outdoors && !mini.dirty && mini.im === im && !world.monde && !(typeof ia !== 'undefined' && ia.group.visible && ia.bots.some((b) => b.mesh && b.mesh.visible)), n = 0;
+  const put = (v) => { if (E[n] !== v) { E[n] = v; same = false; } n++; };
+  put(css); put(dpr); put(px); put(world.spawn.pos.x); put(world.spawn.pos.z); put(gates.length); put(game.next); put(h); put(lv ? 1 : 0); put(lvMark ? 1 : 0);
+  put(lvMark ? liv.zoneAt.x : 0); put(lvMark ? liv.zoneAt.z : 0); put(lvMark && liv.state === 'drop' ? 1 : 0); put(lab); put(B ? B[0] : 0); put(B ? B[1] : 0); put(B ? B[2] : 0); put(B ? B[3] : 0); put(im ? im.naturalWidth : 0); put(im ? im.naturalHeight : 0);
+  const D = mini.drawn || (mini.drawn = [NaN, NaN, NaN, NaN]), t = MINI_TOL / dpr;                     // X, Z, yaw, radius as last drawn
+  if (same && Math.abs(X - D[0]) * k < t && Math.abs(Z - D[1]) * k < t && Math.abs(yaw - D[2]) * R < t && Math.abs(mini.rad - D[3]) / mini.rad * R < t) return true;
+  D[0] = X; D[1] = Z; D[2] = yaw; D[3] = mini.rad; mini.im = im; mini.dirty = false; return false;
+}
 function miniFrame(dt) {
   const cv = mini.cv || (mini.cv = $('minimap')), d = drone, on = settings.mini && hudLive() && d.state !== 'held';
-  if (cv.hidden === on) { cv.hidden = !on; mini.snap = true; } if (!on) return;
-  const css = cv.clientWidth || 160, dpr = Math.min(2, window.devicePixelRatio || 1), px = Math.round(css * dpr); if (cv.width !== px) { cv.width = cv.height = px; mini.g = cv.getContext('2d'); }
+  if (cv.hidden === on) { cv.hidden = !on; mini.snap = true; mini.dirty = true; } if (!on) return;
+  const css = cv.clientWidth || 160, dpr = Math.min(2, window.devicePixelRatio || 1), px = Math.round(css * dpr); if (cv.width !== px) { cv.width = cv.height = px; mini.g = cv.getContext('2d'); mini.dirty = true; }
   const g = mini.g || (mini.g = cv.getContext('2d')), R = css / 2, unit = ecranUnit(), outdoors = world.city && !!world.groundAt;
   const want = outdoors ? clamp(170 + ecranAlt() * unit * 2.4, 170, 900) : 7; mini.rad = mini.snap || mini.out !== outdoors ? want : damp(mini.rad, want, 2.5, dt); mini.snap = false; mini.out = outdoors;                      // metres from the centre to the rim: wider from higher up
   const k = (R - 3) / (mini.rad / unit), yaw = d.yaw, X = d.pos.x, Z = d.pos.z, c = Math.cos(yaw), s = Math.sin(yaw);
   const at = (x, z) => { const dx = (x - X) * k, dz = (z - Z) * k; return [dx * c - dz * s, dx * s + dz * c]; };             // level axes -> the disc, the craft's nose up
+  const im = outdoors ? miniImage() : null;
+  if (miniSame(css, dpr, px, R, k, yaw, X, Z, outdoors, im)) return;                     // landed, hovering, in pause: the disc on the canvas is already this one
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, css, css); g.save(); g.beginPath(); g.arc(R, R, R - 2, 0, 6.2832); g.clip(); g.fillStyle = outdoors ? '#16242f' : 'rgba(12,24,34,.72)'; g.fillRect(0, 0, css, css);
   g.translate(R, R); g.save(); g.rotate(yaw); g.scale(k, k); g.translate(-X, -Z);
-  const im = outdoors ? miniImage() : null;
   if (im) { const B = departBox(), bw = B[2] - B[0], bh = B[3] - B[1], m = (R / k) * 1.45, x0 = Math.max(B[0], X - m), z0 = Math.max(B[1], Z - m), x1 = Math.min(B[2], X + m), z1 = Math.min(B[3], Z + m);
     if (x1 > x0 && z1 > z0) { g.imageSmoothingQuality = 'high'; g.drawImage(im, (x0 - B[0]) / bw * im.naturalWidth, (z0 - B[1]) / bh * im.naturalHeight, (x1 - x0) / bw * im.naturalWidth, (z1 - z0) / bh * im.naturalHeight, x0, z0, x1 - x0, z1 - z0); } }
   else if (!outdoors) { const b = world.bounds; g.lineWidth = 2 / k; g.strokeStyle = 'rgba(243,239,228,.8)'; g.strokeRect(b.min.x, b.min.z, b.max.x - b.min.x, b.max.z - b.min.z);
@@ -9359,30 +9432,44 @@ function ecranFrame(dt) { fosdFrame(dt); miniFrame(dt); }
 const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673, hoteldieu: 24714, prefecture: 24689 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] }, 'global-cal0': { village: 'montredon' }, 'global-cal1': { village: 'goudes', semaphore: 916 } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
-  for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
+  let n0 = G.children.length; const weld = () => { colinWeld(G, n0); n0 = G.children.length; };                      // what a builder just added: its still parts welded by material
+  for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinFrac(G, S, b); weld(); } }
   if (C.tower) {                                                                                                         // the CMA CGM tower in its own district: the tallest building there, the glass bodies set round its outline
     let best = null; for (const b of Bs) { const h = (b.eave - b.base) * S; if (h > 125 && (!best || h > (best.eave - best.base) * S)) best = b; }
     if (best) { const R = best.rings[0]; let len = 0, th = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length], d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d > len) { len = d; th = Math.atan2(q[1] - p[1], q[0] - p[0]); } }
       const ca = Math.cos(th), sa = Math.sin(th); for (const p of R) { const u = p[0] * ca + p[1] * sa, v = -p[0] * sa + p[1] * ca; x0 = Math.min(x0, u); x1 = Math.max(x1, u); z0 = Math.min(z0, v); z1 = Math.max(z1, v); }
       const um = (x0 + x1) / 2, vm = (z0 + z1) / 2, hl = (x1 - x0) / 2 * S, hw = (z1 - z0) / 2 * S, g = towerModel((best.eave - best.base) * S + 1.5, 0.985);      // the model: 36 m over its two bodies (X, set along the long side, as seen from the sea), 30 m deep (Z)
       g.scale.set(Math.max(1, hl * 2.2 / 36) / S, 1 / S, Math.max(1, hw * 2.2 / 30) / S); g.position.set(um * ca - vm * sa, best.base, um * sa + vm * ca); g.rotation.y = -th; G.add(g); farTower.real = true; if (farTower.g) farTower.g.visible = false; } }
-  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); if ((D.head.landmarks.open || []).includes(C.radieuse)) colinUnite(G, S, b, segs); } }
-  if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinNDMont(G, S, b, segs); }
-  if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); }
-  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); }
-  if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); }
-  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) colinVictor(G, S, b, segs); }
-  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) colinBorely(G, S, b); }
-  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) colinCallelongue(G, S, b, i); }
-  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) colinBourse(G, S, b, segs); }
-  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); }
-  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); }
-  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); }
-  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) colinHotelDieu(G, S, b, segs); }
-  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) colinPrefecture(G, S, b, segs); }
-  if (C.village) colinVillage(G, S, Bs, C.village);
-  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) colinSemaphore(G, S, b, segs); }
-  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
+  n0 = G.children.length;
+  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); weld(); if ((D.head.landmarks.open || []).includes(C.radieuse)) colinUnite(G, S, b, segs); } } n0 = G.children.length;      // the Unité's body is not welded: the painted sides of its loggias overlap other parts at the same depth, and the pattern of that flicker would change
+  if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinNDMont(G, S, b, segs); } weld();
+  if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); } weld();
+  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); } weld();
+  if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); } weld();
+  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) colinVictor(G, S, b, segs); } weld();
+  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) colinBorely(G, S, b); } weld();
+  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) { colinCallelongue(G, S, b, i); weld(); } }
+  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) colinBourse(G, S, b, segs); } weld();
+  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); } weld();
+  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); } weld();
+  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); } weld();
+  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) colinHotelDieu(G, S, b, segs); } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
+  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) colinPrefecture(G, S, b, segs); } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
+  if (C.village) colinVillage(G, S, Bs, C.village); n0 = G.children.length;
+  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) colinSemaphore(G, S, b, segs); } n0 = G.children.length;
+  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); } weld();
+}
+/* The builders below hang a hundred small parts on the city, some straight on it, some in groups of their own (one a wall for the
+   arcades of the Vieille Charité); none of them moves afterwards. What one builder added is put under one group, set at the place of the
+   first piece so that the welded vertices stay small numbers, and the parts that share a material become one mesh (compactGroup,
+   13-monuments.js: same triangles, same materials, same shadows). Instanced, transparent and multi-material parts stay where they were. */
+function colinWeld(G, n0) {
+  const log = window.__weldLog, t0 = log ? performance.now() : 0;
+  const L = G.children.slice(n0).filter((o) => o.isGroup || (o.isMesh && !o.isInstancedMesh && !o.children.length && !Array.isArray(o.material) && !o.material.transparent && !o.userData.keep));
+  if (L.length) { const w = new THREE.Group(); w.name = 'colinWeld'; w.position.copy(L[0].position); G.add(w);
+    for (const o of L) { o.position.sub(w.position); w.add(o); }
+    compactGroup(w); }
+  if (log) log.push({ g: G, colin: performance.now() - t0 });
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
 function colinFrac(G, S, b) {
@@ -14690,7 +14777,7 @@ function secCapWatch() {
 function secPoint(arrow, d, unit) {
   if (!sec.on || sec.over || sec.phase === 'off') return false;
   const m = Math.hypot(sec.tgt.x - d.pos.x, sec.tgt.z - d.pos.z, sec.tgt.y - d.pos.y) * unit, drop = sec.phase === 'porte';
-  arrow.classList.toggle('to-drop', drop); arrow.classList.toggle('to-pick', !drop);
+  hudArrowCls(arrow, drop ? 1 : 2);
   pointAt(arrow, sec.aim, m >= 1000 ? `${(m / 1000).toFixed(1).replace('.', ',')} km` : `${m.toFixed(0)} m`, 3); return true;
 }
 
@@ -14927,7 +15014,7 @@ function secEnd() {
 function secGiveBack() { const P = sec.prev; sec.prev = null; if (!P) return null; dist.near = P.near; ia.n = P.ia; if (P.delivery) setDelivery(true); if (P.combat) setCombat(true); setPlay(P.play, true); return P; }
 function secStop(stay) {
   if (!sec.on) return; const over = sec.over; sec.on = false; sec.over = false; sec.phase = 'off'; sec.kNow = sec.kWant = 1; sec.osd = ''; secFree(); document.body.classList.remove('sec-on');
-  $('sec-hud').hidden = true; $('sec-fin').hidden = true; $('sec-quit').hidden = true; $('arrow').classList.remove('to-drop', 'to-pick');
+  $('sec-hud').hidden = true; $('sec-fin').hidden = true; $('sec-quit').hidden = true; hudArrowCls($('arrow'), 0);
   const P = secGiveBack(); secEvent('quit', { over }); secUi();
   if (stay) return;
   if (game.state !== 'menu') goHome();
@@ -17381,7 +17468,7 @@ function setCraft(c) {
     depart.home.copy(sp0.pos); depart.homeYaw = sp0.yaw; world.bed.copy(depart.home);
     if (!freeRoam()) { world.spawn.pos.copy(sp0.pos); world.spawn.yaw = sp0.yaw; }
   } else if (world.city && world.gates[0]) world.spawn.yaw = Math.atan2(-(world.gates[0].pos.x - world.spawn.pos.x), -(world.gates[0].pos.z - world.spawn.pos.z));
-  showCraft(); labelView(); labelSticks(); renderKeys();
+  const nl = lightsCount(); showCraft(); lightsWarm(nl); labelView(); labelSticks(); renderKeys();
   if (game.state !== 'play') { resetRun(); openMenu('menu'); }
 }
 function motorPower() { return settings.mode === 'acro' ? clamp((acro.r[0] + acro.r[1] + acro.r[2] + acro.r[3]) / 4, 0, 1) : clamp(drone.thrust / (G * 2.2), 0, 1); }      // acro: the motors' mean speed, as a real quad sounds
@@ -17389,7 +17476,7 @@ function setPlay(p, quiet) {
   if (p !== 'course') { circOff(); if (typeof viral !== 'undefined' && viral.daily.mode === 'race') { viral.daily.active = false; viral.daily.stress = 0; } }                                     // free roam gives the level its own course back
   settings.play = p === 'course' ? 'course' : 'libre'; store.set('drone-bureau-jeu', settings.play);
   $('play-libre').setAttribute('aria-pressed', String(freeRoam())); $('play-course').setAttribute('aria-pressed', String(!freeRoam()));
-  world.gateGroup.visible = !freeRoam() && !livOn(); syncGateGuides(game.next); lightsOn(); renderKeys();
+  const nl = lightsCount(); world.gateGroup.visible = !freeRoam() && !livOn(); syncGateGuides(game.next); lightsOn(); lightsWarm(nl); renderKeys();
   if (!quiet && game.state !== 'play') { recClear(); resetRun(); openMenu('menu'); departSync(); }
 }
 function setDelivery(on) {
@@ -17399,7 +17486,7 @@ function setDelivery(on) {
 }
 function setCombat(on) {
   settings.combat = on; store.set('drone-bureau-combat', on ? 'oui' : 'non');
-  lightsOn(); $('btn-combat').setAttribute('aria-pressed', String(on)); $('btn-combat').textContent = on ? 'Combat : activé · cibles Marseille' : 'Combat : désactivé';
+  const nl = lightsCount(); lightsOn(); lightsWarm(nl); $('btn-combat').setAttribute('aria-pressed', String(on)); $('btn-combat').textContent = on ? 'Combat : activé · cibles Marseille' : 'Combat : désactivé';
   if (game.state !== 'play') resetTargets(); renderKeys();
 }
 function setDogAsleep(on) {
@@ -17528,12 +17615,20 @@ function updatePips() {
 function pointAt(el, pos, label, near = 0) {
   _v.copy(pos).applyMatrix4(camera.matrixWorldInverse);
   const w = window.innerWidth, h = window.innerHeight, t = Math.tan(camera.fov * DEG / 2), front = _v.z < -0.02, sx = front ? _v.x / (-_v.z * t * camera.aspect) : 0, sy = front ? _v.y / (-_v.z * t) : 0, vis = front && Math.abs(sx) < 0.9 && Math.abs(sy) < 0.84;
-  if (vis && _v.length() < near) { el.hidden = true; return; }
-  el.hidden = false; el.classList.toggle('on', vis); el.lastElementChild.textContent = label;
-  if (vis) { el.style.transform = `translate(${(sx * w / 2).toFixed(0)}px,${(-sy * h / 2).toFixed(0)}px)`; el.firstElementChild.style.transform = 'rotate(3.1416rad)'; return; }
+  if (vis && _v.length() < near) { if (!el.hidden) el.hidden = true; return; }
+  if (el.hidden) el.hidden = false; if (el._on !== vis) { el.classList.toggle('on', vis); el._on = vis; } hudTx(el.lastElementChild, label);
+  if (vis) { hudTf(el, `translate(${(sx * w / 2).toFixed(0)}px,${(-sy * h / 2).toFixed(0)}px)`); hudTf(el.firstElementChild, 'rotate(3.1416rad)'); return; }
   const a = front ? Math.atan2(_v.x, _v.y) : Math.atan2(_v.x, -Math.max(_v.z, 0.35 * Math.abs(_v.x), 1e-3)), R = Math.min(w, h) * 0.34;
-  el.style.transform = `translate(${(Math.sin(a) * R).toFixed(0)}px,${(-Math.cos(a) * R).toFixed(0)}px)`; el.firstElementChild.style.transform = `rotate(${a.toFixed(2)}rad)`;
+  hudTf(el, `translate(${(Math.sin(a) * R).toFixed(0)}px,${(-Math.cos(a) * R).toFixed(0)}px)`); hudTf(el.firstElementChild, `rotate(${a.toFixed(2)}rad)`);
 }
+/* What the frame writes on the flight screen is written only when it changes: the same text or transform set again sixty times a second is
+   work for nothing (and a style to look at again). The last value is kept on the element itself (`_tf` transform, `_tx` text, `_on` the
+   pointer's class, `_cl` the delivery/rescue arrow colour, `_dp` display): each of these is written by these functions only, here, in
+   48-tuto.js through pointAt, and in 55-secours.js through hudArrowCls. `hidden` has other writers (the tutorial, this file): it is read
+   from the element, never remembered. */
+const hudTf = (el, v) => { if (el._tf !== v) { el.style.transform = v; el._tf = v; } };
+const hudTx = (el, v) => { if (el._tx !== v) { el.textContent = v; el._tx = v; } };
+const hudArrowCls = (el, cl) => { if (el._cl !== cl) { el.classList.toggle('to-drop', cl === 1); el.classList.toggle('to-pick', cl === 2); el._cl = cl; } };
 const staticCtx = $('static').getContext('2d'), staticImg = staticCtx.createImageData(160, 90);
 function flashStatic(level) { if (!reduceMotion) osd.staticLvl = level; }
 function updateHud(dt) {
@@ -17554,28 +17649,30 @@ function updateHud(dt) {
       const st = inRp ? rp.sticks.thr : (typeof pro !== 'undefined' && pro.radio && pro.thr !== null ? pro.thr * 2 - 1 : input.throttle);
       const sr = inRp ? rp.sticks.roll : input.roll;
       const sp = inRp ? rp.sticks.pitch : input.pitch;
-      $('sb-l').style.transform = `translate(${(clamp(sy, -1, 1) * R).toFixed(1)}px,${(-clamp(st, -1, 1) * R).toFixed(1)}px)`;
-      $('sb-r').style.transform = `translate(${(clamp(sr, -1, 1) * R).toFixed(1)}px,${(-clamp(sp, -1, 1) * R).toFixed(1)}px)`;
+      hudTf($('sb-l'), `translate(${(clamp(sy, -1, 1) * R).toFixed(1)}px,${(-clamp(st, -1, 1) * R).toFixed(1)}px)`);
+      hudTf($('sb-r'), `translate(${(clamp(sr, -1, 1) * R).toFixed(1)}px,${(-clamp(sp, -1, 1) * R).toFixed(1)}px)`);
       const thrMax = settings.mode === 'acro' ? G * pro.cfg.twr : G * 2.2;
-      $('sb-thr').textContent = `${Math.round(clamp(drone.thrust / thrMax, 0, 1) * 100)} %`;
+      hudTx($('sb-thr'), `${Math.round(clamp(drone.thrust / thrMax, 0, 1) * 100)} %`);
     }
   }
   if (!hudLive()) return;
   if (game.state === 'play') touchSync();
   const d = drone, fpv = (game.state === 'replay' ? rp.onboard : viewOf() === 'fpv') && d.state !== 'held', h = window.innerHeight, w = window.innerWidth;
   const car = isCar();
-  $('reticle').style.display = $('fpvmark').style.display = fpv && !car ? '' : 'none';      // the cannon's cross, and the dot and horizon of the FPV view (they shared an id, and the second sat in the corner of the screen)
+  { const dp = fpv && !car ? '' : 'none', a = $('reticle'), b = $('fpvmark'); if (a._dp !== dp) a.style.display = a._dp = dp; if (b._dp !== dp) b.style.display = b._dp = dp; }      // the cannon's cross, and the dot and horizon of the FPV view (they shared an id, and the second sat in the corner of the screen)
   if (fpv && !car) {                                            // artificial horizon, read from the camera itself
     camera.matrixWorld.extractBasis(_cr, _cu, _cf);
-    $('horizon').style.transform = `rotate(${Math.atan2(_cr.y, _cu.y).toFixed(3)}rad) translateY(${(Math.asin(clamp(-_cf.y, -1, 1)) * h / (camera.fov * DEG)).toFixed(1)}px)`;
+    hudTf($('horizon'), `rotate(${Math.atan2(_cr.y, _cu.y).toFixed(3)}rad) translateY(${(Math.asin(clamp(-_cf.y, -1, 1)) * h / (camera.fov * DEG)).toFixed(1)}px)`);
   }
   const g = world.gates[game.next], unit = world.city ? city.col.S : 1, arrow = $('arrow'), lv = livOn() && liv.zone && liv.order;
-  arrow.classList.toggle('to-drop', !!lv && liv.state === 'drop'); arrow.classList.toggle('to-pick', !!lv && liv.state === 'pick');      // names of their own: `pick` is the menu's start button, and the pointer wore its dark box and pin
-  if (secPoint(arrow, d, unit)) { /* the mission's own target (55-secours.js) */ }
-  else if (lv) pointAt(arrow, liv.zoneAt, `${(liv.zoneAt.distanceTo(d.pos) * unit).toFixed(0)} m`, 3);
-  else if (g && !livOn()) { const dist = g.pos.distanceTo(d.pos) * unit; pointAt(arrow, g.pos, dist < 100 ? `${dist.toFixed(1)} m` : `${dist.toFixed(0)} m`, world.city ? 12 : 2.5); } else arrow.hidden = true;
+  if (secPoint(arrow, d, unit)) { /* the mission's own target and arrow colour (55-secours.js) */ }
+  else {
+    hudArrowCls(arrow, !lv ? 0 : liv.state === 'drop' ? 1 : liv.state === 'pick' ? 2 : 0);      // names of their own: `pick` is the menu's start button, and the pointer wore its dark box and pin
+    if (lv) pointAt(arrow, liv.zoneAt, `${(liv.zoneAt.distanceTo(d.pos) * unit).toFixed(0)} m`, 3);
+    else if (g && !livOn()) { const dist = g.pos.distanceTo(d.pos) * unit; pointAt(arrow, g.pos, dist < 100 ? `${dist.toFixed(1)} m` : `${dist.toFixed(0)} m`, world.city ? 12 : 2.5); } else if (!arrow.hidden) arrow.hidden = true;
+  }
   const hunting = dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump';
-  if (hunting) pointAt($('dogarrow'), _t.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z), 'chien'); else $('dogarrow').hidden = true;
+  if (hunting) pointAt($('dogarrow'), _t.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z), 'chien'); else if (!$('dogarrow').hidden) $('dogarrow').hidden = true;
   if ((osd.t -= dt) > 0) return; osd.t = 0.08;
   const total = world.gates.length, lvOn = livOn();
   const dailyCd = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
@@ -17665,7 +17762,7 @@ function frame(now) {
   if (!film) { if (IS_SOFTWARE_GL) afterDraw(frame); else requestAnimationFrame(frame); }
 }
 function ghostDrone(on) {
-  if (drone.ghost === on) return; drone.ghost = on; drone.group.userData.noAO = on; drone.glow.visible = !on;
+  if (drone.ghost === on) return; drone.ghost = on; drone.group.userData.noAO = on; drone.glow.intensity = on ? 0 : DRONE_GLOW;      // put out, not hidden: a hidden light changes the count of lights, and every program with it (lightsCount, 01d-room.js)
   drone.group.traverse((o) => { if (o.isMesh) { o.material.colorWrite = !on; if (!o.material.transparent && o.material !== drone.surf.bladeMat) o.material.depthWrite = !on; } });
 }
 
