@@ -8,7 +8,7 @@
    than 250 m up) and disposed of beyond 1.3 × reach or when their district is dropped. Two InstancedMeshes a tile: the furniture (a table
    and two chairs; a table for four is the same instance again, turned a quarter) and the parasols (one mesh, its geometry swapped: open by
    day, folded at night, in the storm and in the mistral; same matrices). One material, no texture, no name, no logo. Only the parasols of
-   the tiles within 80 m cast a shadow. No collisions: the craft flies through them.
+   the tiles within 80 m cast a shadow (a market's stalls too). No collisions: the craft flies through them.
    Markets (`TERR_MARCHES`): stalls where OpenStreetMap has a marketplace, on the weekdays and hours OpenStreetMap gives (its
    `opening_hours`, read on 4 December 2026: not the city's own list), by Marseille's calendar (Europe/Paris). Shown under a morning sky
    (« aube », « jour », « mistral », no weather; « heure dorée » too for a market open till the evening), under « Météo réelle » at the real
@@ -142,7 +142,7 @@ function terrMarketMesh(m, col, off) {
       nor[k] = N[v * 3] * ca + N[v * 3 + 2] * sa; nor[k + 1] = N[v * 3 + 1]; nor[k + 2] = -N[v * 3] * sa + N[v * 3 + 2] * ca; const c = C[v * 3];
       if (c === 2) { colr[k] = tr; colr[k + 1] = tg; colr[k + 2] = tb; } else if (c >= 3) { _terC.setHex(sell[((h * 131 | 0) + (c - 3) * 3 + s) % sell.length]); colr[k] = _terC.r; colr[k + 1] = _terC.g; colr[k + 2] = _terC.b; } else { colr[k] = colr[k + 1] = colr[k + 2] = c; } } }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(colr, 3)); g.computeBoundingSphere();
-  const mesh = new THREE.Mesh(g, T.mat); mesh.position.set(m.x, off.y, m.z); mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.castShadow = true; mesh.receiveShadow = true; T.root.add(mesh); mesh.updateMatrixWorld(true); m.g = mesh; m.col = col; T.stalls += ns;
+  const mesh = new THREE.Mesh(g, T.mat); mesh.position.set(m.x, off.y, m.z); mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.castShadow = false; mesh.receiveShadow = true; T.root.add(mesh); mesh.updateMatrixWorld(true); m.g = mesh; m.col = col; T.stalls += ns;
 }
 function terrMarkets(reach, cam, night) {
   const T = terr, now = performance.now();
@@ -150,6 +150,7 @@ function terrMarkets(reach, cam, night) {
     for (const m of T.markets) { const on = terrMarketOpen(m.M); if (on === m.on) continue; m.on = on; const k = VIE_HOT.indexOf(m.hot); if (on && k < 0) VIE_HOT.push(m.hot); else if (!on && k >= 0) VIE_HOT.splice(k, 1); } }
   for (const m of T.markets) { const d = Math.hypot(m.x - cam.x, m.z - cam.z) - m.r, col = m.on && d < reach * TERR.out ? terrCol(m.i) : null;
     if (m.g && (!col || col !== m.col)) terrMarketFree(m);
+    if (m.g) { const cast = d < TERR.shadow / city.col.S; if (m.g.castShadow !== cast) m.g.castShadow = cast; }
     if (!m.g && col && d < reach && T.made0 < TERR.perFrame) { const t0 = performance.now(); terrMarketMesh(m, col, T.off); T.made0++; const ms = performance.now() - t0; if (ms > T.ms.tile) T.ms.tile = ms; } }
 }
 function terrLeave() {

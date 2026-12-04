@@ -7,6 +7,7 @@
 # PART=perf    programs compiled before the first tile, frame times and draw calls with and without (three passes, alternating) at the
 #              Vieux-Port and the cours Julien, a real-time flight Vieux-Port -> cours Julien (terrFrame mean and maximum, slowest tile),
 #              geometries after flying away
+# PART=stills  fixed cameras (CAMS=, SKIES=, NIGHT=) from 30 m and 8 m, with and without, by « jour » and « doree », one place at night; the market views on a forced Tuesday 10 h
 # PART=tuto    a still of the tutorial's landing circle (cours d'Estienne-d'Orves) with the tables round it
 # Pictures: /home/claude/test/k79-*.jpg
 import json, os, base64, io, gzip, struct, re, math, collections
@@ -65,8 +66,8 @@ SETUP = """(() => { const G = __game, V = G.drone.pos.constructor, S = G.city.co
   T.gy = (x, z) => G.world.groundAt(x, z);
   T.cam = (x, z, h, lx, lz, lh, fov) => { const d = G.drone, gy = T.gy(lx, lz), L = new V(lx, gy + lh / S, lz), P = new V(x, gy + h / S, z); G.cine.on = true; G.cine.puppet = true; G.cine.pos.copy(P); G.cine.look.copy(L); G.cine.fov = fov || 60; d.pos.copy(L); d.pos.y += 60; d.state = 'fly'; d.landed = false; d.group.visible = false; };
   T.step = (n = 6) => { for (let i = 0; i < n; i++) { T.t += 33; G.frame(T.t); } };
-  T.shot = async (n = 6) => { for (let k = 0; k < 2; k++) { G.updateFacadeLod(1); for (let w = 0; w < 40 && G.city.data.photoBusy; w++) await new Promise((r) => setTimeout(r, 100)); } T.step(n); return G.canvas.toDataURL('image/jpeg', 0.9); };
-  T.settle = async () => { let last = -1, same = 0; for (let k = 0; k < 400 && same < 6; k++) { T.step(2); await new Promise((r) => setTimeout(r, 30)); const m = G.terr.made + G.terr.freed * 1000 + (G.terr.tiles ? 1e6 : 0) + G.terr.stalls * 1e7; same = m === last && (G.terr.tiles || G.TERR.off) ? same + 1 : 0; last = m; } return G.terr.live; };
+  T.shot = async (n = 5) => { for (let k = 0; k < 1; k++) { G.updateFacadeLod(1); for (let w = 0; w < 40 && G.city.data.photoBusy; w++) await new Promise((r) => setTimeout(r, 100)); } T.step(n); return G.canvas.toDataURL('image/jpeg', 0.9); };
+  T.settle = async () => { let last = -1, same = 0; for (let k = 0; k < 300 && same < 4; k++) { T.step(1); await new Promise((r) => setTimeout(r, 25)); const m = G.terr.made + G.terr.freed * 1000 + (G.terr.tiles ? 1e6 : 0) + G.terr.stalls * 1e7; same = m === last && (G.terr.tiles || G.TERR.off) ? same + 1 : 0; last = m; } return G.terr.live; };
   T.read = () => { const R = G.terr, out = { tables: 0, inst: 0, bad: 0, worst: 0, par: 0, tiles: 0, open: R.open }; if (!R.tiles) return out;
     for (const tl of R.tiles) { if (!tl.g) continue; out.tiles++; out.tables += tl.n; for (const m of tl.g.children) { const a = m.instanceMatrix.array; if (m.userData.par) out.par += m.count; for (let i = 0; i < m.count; i++) { const x = m.position.x + a[i * 16 + 12], y = m.position.y + a[i * 16 + 13], z = m.position.z + a[i * 16 + 14], e = Math.abs(y - G.world.groundAt(x, z)) * S; out.inst++; if (e > 0.05) out.bad++; if (e > out.worst) out.worst = e; } } }
     out.worst = +out.worst.toFixed(3); return out; };
@@ -89,14 +90,20 @@ async def toggle(on):
     await page.evaluate("__game.TERR.off = %s" % ('false' if on else 'true')); return await page.evaluate("T.settle()")
 # game units (level axes of Marseille global)
 VIEWS = { 'quai-du-port': (-140, 50), 'rive-neuve': (-104, 128), 'estienne-d-orves': (-80, 140), 'cours-julien': (97, 123), 'la-plaine': (151, 91), 'panier': (-231, -49), 'castellane': (111, 326) }
+SIX = ('quai-du-port', 'cours-julien', 'la-plaine', 'estienne-d-orves')
 if os.environ.get('VIEWS'): VIEWS = {k: v for k, v in VIEWS.items() if k in os.environ['VIEWS'].split(',')}
-def nearest_terrace(x, z, tier=None):                                     # the terrace nearest a point (game units): its middle table
+def nearest_terrace(x, z, tier=None):                                     # the terrace nearest a point (game units): its first table, the wall's outward normal
     best = None
     for t in TJ['t']:
         if len(t[5]) < 8 or (tier is not None and t[3] != tier): continue
         tx, tz = (t[0] + t[5][0]) / 40, (t[1] + t[5][1]) / 40; d = math.hypot(tx - x, tz - z)
-        if best is None or d < best[0]: best = (d, tx, tz)
-    return best[1], best[2]
+        if best is None or d < best[0]: best = (d, tx, tz, math.sin(math.radians(t[2])), math.cos(math.radians(t[2])))
+    return best[1:]
+async def cam_at(tx, tz, nx, nz, h):                                      # from the open side of a terrace, h metres up, looking down at 50° at it
+    back = h / math.tan(math.radians(50)) / 4
+    await page.evaluate("T.cam(%f, %f, %f, %f, %f, 0.6, 62)" % (tx + nx * back, tz + nz * back, h, tx, tz))
+async def cam6(tx, tz, nx, nz):                                           # 6 m up, 12 m out and 6 m along the wall
+    await page.evaluate("T.cam(%f, %f, 6, %f, %f, 1, 62)" % (tx + nx * 3 - nz * 1.5, tz + nz * 3 + nx * 1.5, tx, tz))
 
 if PART in ('all', 'game'):
     await open_level('lieu=vieux-port')
@@ -106,15 +113,15 @@ if PART in ('all', 'game'):
         check('game %s: tables drawn' % name, r['tables'] > 0 and r['inst'] >= r['tables'], r['tables'])
         check('game %s: every instance on the ground (5 cm)' % name, r['bad'] == 0, 'worst %.3f m' % r['worst'])
         if STILLS:
-            cx, cz = nearest_terrace(vx, vz, 0)
-            for sky in (['jour', 'doree'] if name in ('quai-du-port', 'cours-julien', 'estienne-d-orves', 'la-plaine') else ['jour']):
+            cx, cz, nx, nz = nearest_terrace(vx, vz, 0)
+            for sky in (['jour', 'doree'] if name in ('quai-du-port', 'cours-julien') else ['jour']):
                 await page.evaluate("__game.setAmbiance('%s')" % sky)
                 for on in (False, True):
-                    await toggle(on); await cam(vx, vz, 40); await page.evaluate("T.settle()"); await save('%s-40m-%s-%s' % (name, sky, 'avec' if on else 'sans'))
-                    if sky == 'jour': await page.evaluate("T.cam(%f, %f, 6, %f, %f, 1, 62)" % (cx + 2.2, cz + 3.6, cx, cz)); await page.evaluate("T.settle()"); await save('%s-6m-%s-%s' % (name, sky, 'avec' if on else 'sans'))
+                    await toggle(on); await cam_at(cx, cz, nx, nz, 40); await page.evaluate("T.settle()"); await save('%s-40m-%s-%s' % (name, sky, 'avec' if on else 'sans'))
+                    if sky == 'jour' and name in SIX: await cam6(cx, cz, nx, nz); await page.evaluate("T.settle()"); await save('%s-6m-%s-%s' % (name, sky, 'avec' if on else 'sans'))
             if name == 'quai-du-port':
-                await page.evaluate("__game.setAmbiance('nuit')"); await cam(vx, vz, 40); await page.evaluate("T.step(40)"); await page.evaluate("T.settle()"); r = await J("T.read()"); check('game: parasols folded at night', r['open'] is False, r)
-                await save('%s-40m-nuit-avec' % name); await page.evaluate("T.cam(%f, %f, 6, %f, %f, 1, 62)" % (cx + 2.2, cz + 3.6, cx, cz)); await save('%s-6m-nuit-avec' % name)
+                await page.evaluate("__game.setAmbiance('nuit')"); await cam_at(cx, cz, nx, nz, 40); await page.evaluate("T.step(40)"); await page.evaluate("T.settle()"); r = await J("T.read()"); check('game: parasols folded at night', r['open'] is False, r)
+                await save('%s-40m-nuit-avec' % name); await cam6(cx, cz, nx, nz); await save('%s-6m-nuit-avec' % name)
                 await page.evaluate("__game.setAmbiance('mistral')"); await page.evaluate("T.step(20)"); await page.evaluate("T.settle()"); check('game: parasols folded in the mistral', (await J("T.read()"))['open'] is False)
                 await page.evaluate("__game.setAmbiance('jour')"); await page.evaluate("T.step(20)"); await page.evaluate("T.settle()"); check('game: parasols open by day', (await J("T.read()"))['open'] is True)
             await page.evaluate("__game.setAmbiance('jour')")
@@ -129,13 +136,40 @@ if PART in ('all', 'game'):
     for t in TJ['t']:
         x, z = t[0] / 40, t[1] / 40
         if not ((-300 < x < 300 and -412.5 < z < 412.5) or (300 <= x < 412.5 and -262.5 < z < -112.5) or (-412.5 < x <= -300 and -412.5 < z < 200)): cells[(round(x / 30), round(z / 30))] += len(t[5]) // 2
-    (gx, gz), nb = cells.most_common(1)[0]; ox, oz = nearest_terrace(gx * 30, gz * 30)
+    (gx, gz), nb = cells.most_common(1)[0]; ox, oz, onx, onz = nearest_terrace(gx * 30, gz * 30)
     await open_level('niveau=global&d=%.1f,%.1f' % (ox, oz)); await cam(ox, oz, 40); await page.evaluate("T.settle()"); r = await J("T.read()"); print('view outer', (ox, oz), nb, 'tables in its cell', r, await J("__game.dist.list[__game.dist.cur].id"))
     check('game outer district: tables drawn on the ground', r['tables'] > 0 and r['bad'] == 0, r)
     if STILLS:
         for on in (False, True):
-            await toggle(on); await cam(ox, oz, 40); await page.evaluate("T.settle()"); await save('exterieur-40m-jour-%s' % ('avec' if on else 'sans'))
-            await page.evaluate("T.cam(%f, %f, 6, %f, %f, 1, 62)" % (ox + 2.2, oz + 3.6, ox, oz)); await page.evaluate("T.settle()"); await save('exterieur-6m-jour-%s' % ('avec' if on else 'sans'))
+            await toggle(on); await cam_at(ox, oz, onx, onz, 40); await page.evaluate("T.settle()"); await save('exterieur-40m-jour-%s' % ('avec' if on else 'sans'))
+            await cam6(ox, oz, onx, onz); await page.evaluate("T.settle()"); await save('exterieur-6m-jour-%s' % ('avec' if on else 'sans'))
+
+# ------------------------------------------------------------------ the stills asked for the review: fixed cameras, the same with and without
+if PART == 'stills':
+    # name: target x, z (game units), the way the camera looks (degrees, 0 = towards +z south, 90 = towards +x east), market day forced or not
+    CAMS = { 'rive-neuve': (-163, 141.5, 6, 0), 'estienne-d-orves': (-125, 131, 109, 0), 'place-aux-huiles': (-137, 152, 289, 0), 'cours-julien': (104, 115, 106, 0),
+             'la-plaine-marche': (158, 88, 60, 1), 'noailles-capucins': (27.6, 36.9, 0, 1), 'place-de-lenche': (-263, 9.5, 180, 0), 'prado-castellane': (131.5, 360, 70, 1), 'quai-des-belges': (-95.8, 77.5, 270, 1) }
+    if os.environ.get('CAMS'): CAMS = {k: v for k, v in CAMS.items() if k in os.environ['CAMS'].split(',')}
+    SKIES = os.environ.get('SKIES', 'jour,doree').split(',')
+    await open_level('lieu=vieux-port')
+    async def look(c, h):
+        x, z, deg, mk = c; a = math.radians(deg); back = (h / math.tan(math.radians(50)) if h > 12 else 13) / 4
+        await page.evaluate("T.cam(%f, %f, %f, %f, %f, %f, 62)" % (x - math.sin(a) * back, z - math.cos(a) * back, h, x, z, 0.6 if h > 12 else 1.0))
+    for name, c in CAMS.items():
+        await page.evaluate("__game.terr.force = %s" % ('{ day: 2, hour: 10, reel: false }' if c[3] else 'null'))
+        await look(c, 30); await toggle(True); await page.evaluate("T.step(20)"); await page.evaluate("T.settle()")
+        for sky in SKIES:
+            await page.evaluate("__game.setAmbiance('%s')" % sky); await page.evaluate("T.step(30)")
+            for h in ((30, 8) if sky == 'jour' else (30,)):
+                for on in (False, True):
+                    await toggle(on); await look(c, h); await page.evaluate("T.step(8)"); await page.evaluate("T.settle()"); await save('%s-%dm-%s-%s' % (name, h, sky, 'avec' if on else 'sans'))
+        print('stills', name, await J("({ live: __game.terr.live, drawn: __game.terr.drawn, stalls: __game.terr.stalls, district: __game.dist.list[__game.dist.cur].id })"), flush=True)
+        if name == os.environ.get('NIGHT', 'estienne-d-orves'):
+            await page.evaluate("__game.setAmbiance('nuit')"); await page.evaluate("T.step(40)")
+            for h in (30, 8): await look(c, h); await page.evaluate("T.step(8)"); await page.evaluate("T.settle()"); await save('%s-%dm-nuit-avec' % (name, h))
+        await page.evaluate("__game.setAmbiance('jour')")
+    await page.evaluate("__game.terr.force = null")
+
 
 if PART in ('all', 'marches'):
     await open_level('lieu=vieux-port'); await cam(-83, 76, 40); await page.evaluate("T.settle()")
