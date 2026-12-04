@@ -6447,6 +6447,11 @@ function districtUpdate(dt) {
   const L = dist.list; if (!L || !world.city || world.monde || !city.col) return;
   const p = drone.pos, S = city.col.S, inside = (i, pad) => (i === dist.cur || L[i].state) && districtRects(L[i], i).some((r) => p.x > r[0] + pad && p.x < r[2] - pad && p.z > r[1] + pad && p.z < r[3] - pad);
   if (!inside(dist.cur, -0.25)) { const j = L.findIndex((d, i) => i !== dist.cur && inside(i, 0)); if (j >= 0) districtSwap(j); }
+  if ((dist.wallT = (dist.wallT || 0) - dt) <= 0 && drone.state === 'fly') {            // pressed against a neighbour not built yet: say so (the wall that closes the built area is otherwise invisible)
+    const v = drone.vel, sp = Math.hypot(v.x, v.z), ax = p.x + (sp > 0.2 ? v.x / sp : 0) * 3, az = p.z + (sp > 0.2 ? v.z / sp : 0) * 3;
+    const k = L.findIndex((d, i) => i !== dist.cur && !d.state && !d.failed && districtRects(d, i).some((r) => ax > r[0] && ax < r[2] && az > r[1] && az < r[3]));
+    if (k >= 0) { dist.wallT = 4; toast('Chargement de « ' + L[k].name + ' »… un instant'); }
+  }
   if (dist.job) { districtJobStep(DIST_BUDGET); return; }                // a neighbour being built: its next slice
   if ((dist.t -= dt) > 0) return; dist.t = 0.35;
   // Never freeze mid-race by downloading/building neighbouring districts when the entire course lies inside the active district
@@ -13920,6 +13925,7 @@ function sonRead(S, power, loud, high, rate) {
 function sonFrame(power, loud, high, rate) { if (!audio.son) return; sonApply(audio.son, sonRead(son.st, power, loud, high, rate), audio.ctx.currentTime); }
 function sonSetVol(v) { son.vol = clamp(v, 0, 1); store.set('tarpin-volume-moteur', String(son.vol)); const o = $('vol-moteur-out'); if (o) o.textContent = Math.round(son.vol * 100) + ' %'; }
 { const el = $('vol-moteur'); if (el) { el.value = String(Math.round(son.vol * 100)); $('vol-moteur-out').textContent = Math.round(son.vol * 100) + ' %'; el.addEventListener('input', (e) => sonSetVol(+e.target.value / 100)); } }
+document.addEventListener('visibilitychange', () => { if (!audio.ctx) return; if (document.hidden) audio.ctx.suspend?.().catch?.(() => {}); else audio.ctx.resume?.().catch?.(() => {}); });      // a tab in the background makes no sound
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { son, SON, sonBuild, sonApply, sonRead, sonSetVol }); });
 
 /* === 04-game.js === */
@@ -14685,6 +14691,7 @@ function frame(now) {
     if (isCar()) setMotorSound(fly ? 0.1 + 0.2 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) + 0.1 * Math.abs(input.throttle) + (drone.turbo ? 0.25 : drone.miniT > 0 ? 0.12 : 0) : 0, fly ? loud * 0.55 : 0, true);
     else setMotorSound(fly ? motorPower() : 0, fly ? loud : 0);
   }
+  else if (game.state !== 'replay') setMotorSound(0, 0);              // menu, pause, result, editor's map: the motors and the air are silent whatever opened them (sonSet skips what is already at 0)
   if (game.state === 'replay') {
     updateReplay(dt);
     const fly = drone.state === 'fly' && !rp.paused, dist = camera.position.distanceTo(drone.pos), loud = rp.onboard ? 1 : rp.pilot ? clamp(1.6 / (0.6 + dist), 0.25, 1) : clamp(1.3 / (0.4 + dist / rigScale()), 0.12, 1), rate = 0.55 + 0.45 * rp.slow * rp.speed;

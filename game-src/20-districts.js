@@ -272,6 +272,11 @@ function districtUpdate(dt) {
   const L = dist.list; if (!L || !world.city || world.monde || !city.col) return;
   const p = drone.pos, S = city.col.S, inside = (i, pad) => (i === dist.cur || L[i].state) && districtRects(L[i], i).some((r) => p.x > r[0] + pad && p.x < r[2] - pad && p.z > r[1] + pad && p.z < r[3] - pad);
   if (!inside(dist.cur, -0.25)) { const j = L.findIndex((d, i) => i !== dist.cur && inside(i, 0)); if (j >= 0) districtSwap(j); }
+  if ((dist.wallT = (dist.wallT || 0) - dt) <= 0 && drone.state === 'fly') {            // pressed against a neighbour not built yet: say so (the wall that closes the built area is otherwise invisible)
+    const v = drone.vel, sp = Math.hypot(v.x, v.z), ax = p.x + (sp > 0.2 ? v.x / sp : 0) * 3, az = p.z + (sp > 0.2 ? v.z / sp : 0) * 3;
+    const k = L.findIndex((d, i) => i !== dist.cur && !d.state && !d.failed && districtRects(d, i).some((r) => ax > r[0] && ax < r[2] && az > r[1] && az < r[3]));
+    if (k >= 0) { dist.wallT = 4; toast('Chargement de « ' + L[k].name + ' »… un instant'); }
+  }
   if (dist.job) { districtJobStep(DIST_BUDGET); return; }                // a neighbour being built: its next slice
   if ((dist.t -= dt) > 0) return; dist.t = 0.35;
   // Never freeze mid-race by downloading/building neighbouring districts when the entire course lies inside the active district

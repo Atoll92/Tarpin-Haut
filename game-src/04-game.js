@@ -760,6 +760,7 @@ function frame(now) {
     if (isCar()) setMotorSound(fly ? 0.1 + 0.2 * drone.vel.length() / (CAR.VMAX * carK() / 3.5) + 0.1 * Math.abs(input.throttle) + (drone.turbo ? 0.25 : drone.miniT > 0 ? 0.12 : 0) : 0, fly ? loud * 0.55 : 0, true);
     else setMotorSound(fly ? motorPower() : 0, fly ? loud : 0);
   }
+  else if (game.state !== 'replay') setMotorSound(0, 0);              // menu, pause, result, editor's map: the motors and the air are silent whatever opened them (sonSet skips what is already at 0)
   if (game.state === 'replay') {
     updateReplay(dt);
     const fly = drone.state === 'fly' && !rp.paused, dist = camera.position.distanceTo(drone.pos), loud = rp.onboard ? 1 : rp.pilot ? clamp(1.6 / (0.6 + dist), 0.25, 1) : clamp(1.3 / (0.4 + dist / rigScale()), 0.12, 1), rate = 0.55 + 0.45 * rp.slow * rp.speed;
