@@ -94,6 +94,22 @@ Hors démarrage, les tâches longues de la nouvelle mesure tombent toutes autour
 
 **LITE et global-cal1** (51,6 Mo de grilles de collision, 14 s pour `districtGoto`). Proposition, pas encore faite : garder `gnd`, `roof` et `ids` au pas de 3 m sous LITE, environ 11 Mo. Pour cela, chaque lecteur de ces grilles doit prendre le pas plus grossier : `groundAt`, `natureGround`, `natureCliffs`, `cityCell`, `citySurf`, `cityCollide`, `10-monde`, l'IA. Il faudrait aussi construire par tranches derrière le fondu au noir.
 
+## Les loisirs de Marseille global (60-loisirs.js, 4 décembre 2026)
+
+Parapentes, chevaux, surf, Grande Roue, feux d'artifice, Canadairs, kitesurf, cerfs-volants, plongeurs, trains de Saint-Charles, BASE jumper, goélands et avirons. Ce qui a été fait après les deux revues de l'optimiseur et l'audit d'Arthur :
+- Construction : un sujet n'est construit qu'à portée. Toutes les constructions passent par `loisRun`, 3 ms par image au total, un sujet à la fois. Rien ne se construit pendant qu'un quartier se construit (`dist.job`) ni pendant une course chronométrée. La roue, les chevaux, le surf, les Canadairs, les trains et les parapentes sont des générateurs.
+- Compilation et dessin : chaque sujet est compilé hors scène (`fxCompile`) avant d'être montré, puis découpé par une sphère qui couvre sa zone. Un sujet très loin de sa portée est libéré.
+- Feux d'artifice : seule la fenêtre des étoiles vivantes est calculée et envoyée (`addUpdateRange`).
+- Canadairs : l'écume et les embruns ne sont envoyés que quand ils bougent.
+- Allocations : aucune par image.
+- Qualité : rien sous LITE ni en « basse » ; en « moyenne », 8 parapentes et 4000 étoiles.
+
+Mesuré par `k80.py` (`PART=perf` et le reste) sur le M1 Pro, `GL=gpu`, branche `loisirs` fusionnée avec `integration` 627ec6a, machine chargée (charge 8 à 10, d'autres tests en cours) :
+- Tranches de construction, maximum par sujet en ms (nombre de tranches, total) : surf 14,3 (13, 85) ; parapentes 7,0 (34, 132) ; base 7,2 (2, 13) ; roue 6,8 (40, 153) ; chevaux 6,1 (19, 73) ; trains 5,8 (11, 45) ; feux 4,8 (3, 12) ; Canadairs 4,5 (6, 18) ; avirons 4,5 ; cerfs-volants 1,4 ; goélands 1,2. Une passe plus tôt, sur la même logique avant l'audit : feux 25,9 une fois, le reste sous 9.
+- `loisFrame` hors construction : 0,05 à 0,42 ms en moyenne par image (Escalette, hippodrome, roue de nuit avec un spectacle, plage de l'Huveaune). Son maximum, 7,5 ms, est une image qui contenait une tranche de construction.
+- Temps d'image avec et sans les loisirs : trop bruités sur cette machine chargée pour conclure (écarts de 10 à 75 ms entre deux séries au même endroit). À refaire machine calme.
+- Non vérifié : un téléphone (le module y est coupé), Windows, une machine lente (les tranches sont bornées en ms, donc elles s'allongent en nombre d'images, pas en durée).
+
 ## Ce qui reste
 
 - Envois de textures pendant un saut (300 ms à l'arrivée à Arenc, sous le fondu) : le quartier montré d'un coup.
