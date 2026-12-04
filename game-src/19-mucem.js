@@ -7,23 +7,45 @@
    brighter points where the projectors stand along the ramps, while the glazed sides show the warm light of the rooms, floor by floor,
    and the five letters of the name stand high at the end of the entrance side. */
 const mucem = { net: null, glass: null, glow: null };
-function mucemNet() {                                                       // the fishnet: a tile of 12 m, panels of 3 m by 6 m, cells of half a metre with struts of a hand's width; alpha carries the holes
-  if (mucem.net) return mucem.net;
-  const N = 1024, G = 24, c = newCanvas(N), x = c.getContext('2d'), im = x.createImageData(N, N), px = im.data, pts = [];
+function mucemNet() { if (!mucem.net) for (const _ of mucemNetGen()) { /* all at once */ } return mucem.net; }
+function* mucemNetGen() {                                                   // the fishnet: a tile of 12 m, panels of 3 m by 6 m, cells of half a metre with struts of a hand's width; alpha carries the holes
+  if (mucem.net) return;
+  const N = LITE ? 512 : 1024, invN = 1 / N, G = 24, c = newCanvas(N), x = c.getContext('2d'), im = x.createImageData(N, N), px = im.data;
+  const pxs = new Float64Array(G * G), pys = new Float64Array(G * G);
   let s = 12345; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-  for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) pts.push([(i + 0.08 + rnd() * 0.84) / G, (j + 0.08 + rnd() * 0.84) / G]);
-  const joined = (a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b); let h = (lo * 73856093) ^ (hi * 19349663); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) % 100 < 24; };      // one wall in four is left out: two cells run into one long one
-  for (let yy = 0; yy < N; yy++) for (let xx = 0; xx < N; xx++) {
-    const u = xx / N, v = yy / N, ci = Math.floor(u * G), cj = Math.floor(v * G); let d1 = 9, d2 = 9, i1 = -1, i2 = -1;
-    for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
-      const id = ((cj + dj + G) % G) * G + ((ci + di + G) % G), p = pts[id]; let dx = Math.abs(p[0] - u), dy = Math.abs(p[1] - v); if (dx > 0.5) dx = 1 - dx; if (dy > 0.5) dy = 1 - dy;
-      const d = Math.hypot(dx * 1.2, dy); if (d < d1) { d2 = d1; i2 = i1; d1 = d; i1 = id; } else if (d < d2) { d2 = d; i2 = id; }                    // cells a little taller than wide, as on the building
+  for (let j = 0, idx = 0; j < G; j++) for (let i = 0; i < G; i++, idx++) { pxs[idx] = (i + 0.08 + rnd() * 0.84) / G; pys[idx] = (j + 0.08 + rnd() * 0.84) / G; }
+  const joined = (a, b) => { const lo = a < b ? a : b, hi = a < b ? b : a; let h = (lo * 73856093) ^ (hi * 19349663); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) % 100 < 24; };      // one wall in four is left out: two cells run into one long one
+  const rows = new Int32Array(5), cols = new Int32Array(5);
+  for (let yy = 0; yy < N; yy++) {
+    const v = yy * invN, cj = (v * G) | 0, fv = (v * 2) % 1, jointV = (fv < 1 - fv ? fv : 1 - fv) * 6 < 0.045;
+    for (let q = 0; q < 5; q++) rows[q] = ((cj + q - 2 + G) % G) * G;
+    const rowK = yy * N;
+    for (let xx = 0; xx < N; xx++) {
+      const u = xx * invN, fu = (u * 4) % 1, joint = jointV || (fu < 1 - fu ? fu : 1 - fu) * 3 < 0.045;       // the edge of a panel: a straight strut all round
+      let strut = joint;
+      if (!strut) {
+        const ci = (u * G) | 0;
+        for (let q = 0; q < 5; q++) cols[q] = (ci + q - 2 + G) % G;
+        let d1 = 9, d2 = 9, i1 = -1, i2 = -1;
+        for (let dj = 0; dj < 5; dj++) {
+          const r = rows[dj];
+          for (let di = 0; di < 5; di++) {
+            const id = r + cols[di];
+            let dx = pxs[id] - u; if (dx < 0) dx = -dx; if (dx > 0.5) dx = 1 - dx;
+            let dy = pys[id] - v; if (dy < 0) dy = -dy; if (dy > 0.5) dy = 1 - dy;
+            const sx = dx * 1.2, d = sx * sx + dy * dy;                                                        // cells a little taller than wide, as on the building
+            if (d < d1) { d2 = d1; i2 = i1; d1 = d; i1 = id; } else if (d < d2) { d2 = d; i2 = id; }
+          }
+        }
+        const e = (Math.sqrt(d2) - Math.sqrt(d1)) * G;
+        strut = e < 0.24 && !joined(i1, i2);
+      }
+      const k = (rowK + xx) * 4, g = 86 + ((xx * 7 + yy * 13) % 11);
+      px[k] = g; px[k + 1] = g + 3; px[k + 2] = g + 8; px[k + 3] = strut ? 255 : 0;
     }
-    const e = (d2 - d1) * G, fu = (u * 4) % 1, fv = (v * 2) % 1, joint = Math.min(fu, 1 - fu) * 3 < 0.045 || Math.min(fv, 1 - fv) * 6 < 0.045;       // the edge of a panel: a straight strut all round
-    const k = (yy * N + xx) * 4, strut = joint || (e < 0.24 && !joined(i1, i2)), g = 86 + ((xx * 7 + yy * 13) % 11);
-    px[k] = g; px[k + 1] = g + 3; px[k + 2] = g + 8; px[k + 3] = strut ? 255 : 0;
+    if ((yy & 31) === 31) yield;
   }
-  x.putImageData(im, 0, 0); const t = toTex(c, true, true); t.anisotropy = ANISO; mucem.net = t; return t;
+  x.putImageData(im, 0, 0); const t = toTex(c, true, true); t.anisotropy = ANISO; mucem.net = t;
 }
 function mucemGlow() {                                                       // how the light falls on the net at night: a blue wash, brighter round each projector, in rows at the height of the ramps
   if (mucem.glow) return mucem.glow;

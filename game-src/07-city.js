@@ -976,7 +976,7 @@ function* buildCityGen(D, opt = {}) {
     amb.gulls = null; buildGulls(G, cs, S); }
   yield* natureBuildGen(D, Hd, G, groundAt, S, hg);                         // the calanques: garrigue, pines, trails (52-nature.js)
   yield* toitGen(D, Hd, G, Bs, ids, roof, ghost, S, n, cg, hg);              // chimney stacks and roof housings (58-toits-cheminees-lidar.js)
-  mute = false; yield; buildLandmarks(D, G, groundAt, segs, spheres, S); yield; buildMonuments(D, G, groundAt, segs, spheres, S); yield; colinExtras(D, G, S, Bs, segs); yield; buildStreetIndex(D, Hd);
+  mute = false; yield; yield* buildLandmarksGen(D, G, groundAt, segs, spheres, S); yield* buildMonumentsGen(D, G, groundAt, segs, spheres, S); yield* colinExtrasGen(D, G, S, Bs, segs); yield; buildStreetIndex(D, Hd);
   yield;
 
   // ---- the city beyond: 2 km of surface model at 8 m, in the haze

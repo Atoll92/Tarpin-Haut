@@ -10,34 +10,36 @@
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
 const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673, hoteldieu: 24714, prefecture: 24689 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] }, 'global-cal0': { village: 'montredon' }, 'global-cal1': { village: 'goudes', semaphore: 916 } };
-function colinExtras(D, G, S, Bs, segs) {
+const COLIN_K = LITE ? 0.5 : 1;                                                                                            // phones: half linear canvas resolution (1/4 VRAM, ~60 MB saved on centre)
+function colinExtras(D, G, S, Bs, segs) { for (const _ of colinExtrasGen(D, G, S, Bs, segs)) { /* all at once */ } }
+function* colinExtrasGen(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
-  let n0 = G.children.length; const weld = () => { colinWeld(G, n0); n0 = G.children.length; };                      // what a builder just added: its still parts welded by material
-  for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinFrac(G, S, b); weld(); } }
+  let n0 = G.children.length; function* weld() { if (G.children.length > n0) { yield; colinWeld(G, n0); n0 = G.children.length; } yield; }                      // what a builder just added: its still parts welded by material
+  for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinFrac(G, S, b); yield* weld(); } }
   if (C.tower) {                                                                                                         // the CMA CGM tower in its own district: the tallest building there, the glass bodies set round its outline
     let best = null; for (const b of Bs) { const h = (b.eave - b.base) * S; if (h > 125 && (!best || h > (best.eave - best.base) * S)) best = b; }
     if (best) { const R = best.rings[0]; let len = 0, th = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length], d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d > len) { len = d; th = Math.atan2(q[1] - p[1], q[0] - p[0]); } }
       const ca = Math.cos(th), sa = Math.sin(th); for (const p of R) { const u = p[0] * ca + p[1] * sa, v = -p[0] * sa + p[1] * ca; x0 = Math.min(x0, u); x1 = Math.max(x1, u); z0 = Math.min(z0, v); z1 = Math.max(z1, v); }
       const um = (x0 + x1) / 2, vm = (z0 + z1) / 2, hl = (x1 - x0) / 2 * S, hw = (z1 - z0) / 2 * S, g = towerModel((best.eave - best.base) * S + 1.5, 0.985);      // the model: 36 m over its two bodies (X, set along the long side, as seen from the sea), 30 m deep (Z)
-      g.scale.set(Math.max(1, hl * 2.2 / 36) / S, 1 / S, Math.max(1, hw * 2.2 / 30) / S); g.position.set(um * ca - vm * sa, best.base, um * sa + vm * ca); g.rotation.y = -th; G.add(g); farTower.real = true; if (farTower.g) farTower.g.visible = false; } }
+      g.scale.set(Math.max(1, hl * 2.2 / 36) / S, 1 / S, Math.max(1, hw * 2.2 / 30) / S); g.position.set(um * ca - vm * sa, best.base, um * sa + vm * ca); g.rotation.y = -th; G.add(g); farTower.real = true; if (farTower.g) farTower.g.visible = false; } yield; }
   n0 = G.children.length;
-  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); weld(); if ((D.head.landmarks.open || []).includes(C.radieuse)) colinUnite(G, S, b, segs); } } n0 = G.children.length;      // the Unité's body is not welded: the painted sides of its loggias overlap other parts at the same depth, and the pattern of that flicker would change
-  if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinNDMont(G, S, b, segs); } weld();
-  if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); } weld();
-  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); } weld();
-  if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); } weld();
-  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) colinVictor(G, S, b, segs); } weld();
-  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) colinBorely(G, S, b); } weld();
-  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) { colinCallelongue(G, S, b, i); weld(); } }
-  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) colinBourse(G, S, b, segs); } weld();
-  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); } weld();
-  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); } weld();
-  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); } weld();
-  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) colinHotelDieu(G, S, b, segs); } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
-  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) colinPrefecture(G, S, b, segs); } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
-  if (C.village) colinVillage(G, S, Bs, C.village); n0 = G.children.length;
-  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) colinSemaphore(G, S, b, segs); } n0 = G.children.length;
-  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); } weld();
+  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); yield* weld(); if ((D.head.landmarks.open || []).includes(C.radieuse)) { colinUnite(G, S, b, segs); yield; } } } n0 = G.children.length;      // the Unité's body is not welded: the painted sides of its loggias overlap other parts at the same depth, and the pattern of that flicker would change
+  if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinNDMont(G, S, b, segs); yield* weld(); } }
+  if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) { colinGare(G, S, b, sh, hh, segs); yield* weld(); } }
+  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) { colinOrient(G, S, b1, b2, segs); yield* weld(); } }
+  if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinMarseillaise(G, S, b); yield* weld(); } }
+  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) { colinVictor(G, S, b, segs); yield* weld(); } }
+  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) { colinBorely(G, S, b); yield* weld(); } }
+  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) { colinCallelongue(G, S, b, i); yield* weld(); } }
+  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) { colinBourse(G, S, b, segs); yield* weld(); } }
+  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) { colinOpera(G, S, b, segs); yield* weld(); } }
+  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) { colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); yield* weld(); } }
+  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) { colinSilo(G, S, b, segs); yield* weld(); } }
+  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) { colinHotelDieu(G, S, b, segs); yield; } } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
+  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) { colinPrefecture(G, S, b, segs); yield; } } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
+  if (C.village) { colinVillage(G, S, Bs, C.village); yield; } n0 = G.children.length;
+  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) { colinSemaphore(G, S, b, segs); yield; } } n0 = G.children.length;
+  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); yield* weld(); }
 }
 /* The builders below hang a hundred small parts on the city, some straight on it, some in groups of their own (one a wall for the
    arcades of the Vieille Charité); none of them moves afterwards. What one builder added is put under one group, set at the place of the
@@ -97,7 +99,7 @@ function colinRadieuse(G, S, b, segs) {
    front of it on a second skin cut out by its alpha, the open crown in thin white bars, a few trees. The west front, towards the sea,
    was not seen in any picture: it is given blues and whites like the east one, paler. No collisions for the crown. */
 function colinMarseillaise(G, S, b) {
-  const R = b.rings[0], n = R.length, u = 1 / S, hW = b.eave - b.base, hM = hW * S, FL = 31, fh = hM / FL, BAY = 1.35, ppm = 8;
+  const R = b.rings[0], n = R.length, u = 1 / S, hW = b.eave - b.base, hM = hW * S, FL = 31, fh = hM / FL, BAY = 1.35, ppm = 8 * COLIN_K;
   const rnd = (k) => { const v = Math.sin(k * 12.9898 + 4.1414) * 43758.5453; return v - Math.floor(v); };
   const BLUE = ['#1f58b8', '#2a6fd0', '#3f86dc', '#6aa3e6', '#93bdec', '#b9d4f1'], WHITE = ['#f4f3ee', '#ecebe5', '#fafaf7', '#e4e6e6'], RED = ['#b9472f', '#c95a3c', '#d9764f', '#e39a72', '#a63d2c'];
   const pick = (A, r) => A[Math.min(A.length - 1, Math.floor(r * A.length))];
@@ -153,7 +155,7 @@ function colinNDMont(G, S, b, segs) {
   const u = 1 / S, A = [540, 650], dx = -0.124, dz = 0.992, nx = -0.992, nz = -0.124, yaw = Math.atan2(nx, nz), y0 = b.base;
   const at = (t, o, h) => new V3((A[0] + dx * t + nx * o) * u, y0 + h * u, (A[1] + dz * t + nz * o) * u);
   const stone = new THREE.MeshStandardMaterial({ color: 0xe6dcc6, roughness: 0.9 }), grey = new THREE.MeshStandardMaterial({ color: 0xb4b2aa, roughness: 0.6, metalness: 0.15 }), dark = new THREE.MeshStandardMaterial({ color: 0x2a2622, roughness: 0.8 });
-  const paint = (wM, hM, ppm, draw) => { const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#e8dfca'; x.fillRect(0, 0, c.width, c.height);
+  const paint = (wM, hM, ppm, draw) => { ppm *= COLIN_K; const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#e8dfca'; x.fillRect(0, 0, c.width, c.height);
     for (let r = 0; r * 0.42 < hM; r++) { x.fillStyle = 'rgba(120,105,80,0.10)'; x.fillRect(0, c.height - r * 0.42 * ppm, c.width, 1); }                                  // the courses of the stone
     const R = (X, Y, W, H, col) => { x.fillStyle = col; x.fillRect(X * ppm, c.height - (Y + H) * ppm, W * ppm, H * ppm); }, O = (X, Y, r, col) => { x.fillStyle = col; x.beginPath(); x.arc(X * ppm, c.height - Y * ppm, r * ppm, 0, 6.2832); x.fill(); };
     const arch = (X, Y, W, H, col) => { R(X - W / 2, Y, W, H - W / 2, col); O(X, Y + H - W / 2, W / 2, col); };
@@ -201,7 +203,7 @@ function colinNDMont(G, S, b, segs) {
    pack. Not seen: the forecourt side of the Halle Honnorat from close by, the shed from inside. */
 function colinGare(G, S, b, shed, hon, segs) {
   const u = 1 / S, inside = [100, 590];
-  const tex = (wM, hM, ppm, draw) => { const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#ece7db'; x.fillRect(0, 0, c.width, c.height);
+  const tex = (wM, hM, ppm, draw) => { ppm *= COLIN_K; const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#ece7db'; x.fillRect(0, 0, c.width, c.height);
     const R = (X, Y, W, H, col) => { x.fillStyle = col; x.fillRect(X * ppm, c.height - (Y + H) * ppm, W * ppm, H * ppm); }, O = (X, Y, r, col) => { x.fillStyle = col; x.beginPath(); x.arc(X * ppm, c.height - Y * ppm, r * ppm, 0, 6.2832); x.fill(); };
     const joints = (Y0, Y1, step, a) => { for (let Y = Y0; Y < Y1; Y += step) R(0, Y, wM, 0.05, `rgba(110,100,84,${a})`); };
     const louvre = (X, Y, W, H) => { R(X - 0.25, Y - 0.15, W + 0.5, H + 0.4, '#f5f2ea'); R(X, Y, W, H, '#5d4332'); for (let k = 0.15; k < H; k += 0.28) R(X, Y + k, W, 0.07, '#3d2b20'); };
@@ -303,7 +305,7 @@ function colinOrient(G, S, bA, bB, segs) {
    behind it its reveal, a shade darker, its opening a little wider), the row of the crown with nothing behind, a flat roof. It collides as one box. */
 const PB_RING = [[-279.9, -657.0], [-271.9, -671.2], [-276.1, -673.8], [-268.6, -686.1], [-264.3, -683.7], [-255.6, -697.7], [-239.5, -690.5], [-259.6, -645.3]];
 function colinPorteBleue(G, S, y0, segs) {
-  const u = 1 / S, R = PB_RING.map(([x, y]) => [x * u, -y * u]), n = R.length, FL = 17, fh = 3.1, hM = FL * fh, hW = hM * u, CROWN = fh, ppm = 10;
+  const u = 1 / S, R = PB_RING.map(([x, y]) => [x * u, -y * u]), n = R.length, FL = 17, fh = 3.1, hM = FL * fh, hW = hM * u, CROWN = fh, ppm = 10 * COLIN_K;
   const rnd = (k) => { const v = Math.sin(k * 12.9898 + 7.233) * 43758.5453; return v - Math.floor(v); };
   const arch = (g, x0, y1, w, h) => { const r = w / 2; g.beginPath(); g.moveTo(x0, y1); g.lineTo(x0, y1 - h + r); g.arc(x0 + r, y1 - h + r, r, Math.PI, 0); g.lineTo(x0 + w, y1); g.closePath(); g.fill(); };      // a round-headed opening, its foot at y1
   const face = new THREE.MeshStandardMaterial({ color: 0xf4f2ec, roughness: 0.75, alphaTest: 0.5, side: THREE.DoubleSide }), reveal = new THREE.MeshStandardMaterial({ color: 0xd9d5cc, roughness: 0.85, alphaTest: 0.5, side: THREE.DoubleSide });
@@ -350,9 +352,10 @@ function colinPorteBleue(G, S, y0, segs) {
    block's walls. The towers collide. */
 function colinVictor(G, S, b, segs) {
   const u = 1 / S, th = 10 * DEG, ca = Math.cos(th), sa = Math.sin(th), R = b.rings[0], n = R.length;
-  const c = newCanvas(512, 512), x = c.getContext('2d'); x.fillStyle = '#b8a582'; x.fillRect(0, 0, 512, 512);           // pale limestone in courses of 40 cm, each block its own shade
+  let c = newCanvas(512, 512); const x = c.getContext('2d'); x.fillStyle = '#b8a582'; x.fillRect(0, 0, 512, 512);           // pale limestone in courses of 40 cm, each block its own shade
   for (let r = 0; r < 512; r += 20) for (let k = -((r / 20) % 2) * 28; k < 512; k += 56) { const v = Math.random(); x.fillStyle = `rgb(${206 + v * 18 | 0},${190 + v * 16 | 0},${156 + v * 16 | 0})`; x.fillRect(k + 1, r + 1, 55, 19); }
   for (let i = 0; i < 6000; i++) { const v = 120 + Math.random() * 80 | 0; x.fillStyle = `rgba(${v},${v - 8},${v - 24},0.25)`; x.fillRect(Math.random() * 512, Math.random() * 512, 1.5, 1.5); }
+  if (LITE) { const lo = newCanvas(256, 256); lo.getContext('2d').drawImage(c, 0, 0, 256, 256); c = lo; }
   const stoneTex = (w, h) => { const t = toTex(c, true, true); t.repeat.set(w / 10, h / 10); t.anisotropy = ANISO; return t; };
   const stone = new THREE.MeshStandardMaterial({ map: stoneTex(10, 10), roughness: 0.92 }), dark = new THREE.MeshStandardMaterial({ color: 0x1b1714, roughness: 0.9 });
   const M = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p3 = new V3(), sc = new V3();
@@ -535,11 +538,12 @@ function colinAshlar(W, H, ppm, base, jh = 0.55, jw = 1.3) {                    
   return [cv, x];
 }
 function colinSkinEdges(G, S, b, skip, draw, ppm = 10) {                           // a canvas skin on each wall of the outline that skip() leaves
-  const u = 1 / S, R = b.rings[0], n = R.length, hW = b.eave - b.base, hM = hW * S;
+  ppm *= COLIN_K;
+  const u = 1 / S, R = b.rings[0], n = R.length, hW = b.eave - b.base, hM = hW * S, maxW = LITE ? 1024 : 2048, maxH = LITE ? 512 : 1024;
   for (let i = 0; i < n; i++) {
     const a = R[i], c = R[(i + 1) % n], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz), lenM = len * S; if (lenM < 1.5 || skip(a, c)) continue;
     const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
-    const W = Math.min(2048, Math.max(8, Math.round(lenM * ppm))), H = Math.min(1024, Math.round(hM * ppm)), cv = draw(W, H, W / lenM, lenM, hM);
+    const W = Math.min(maxW, Math.max(8, Math.round(lenM * ppm))), H = Math.min(maxH, Math.round(hM * ppm)), cv = draw(W, H, W / lenM, lenM, hM);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(len, hW), new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.85 })); m.position.set((a[0] + c[0]) / 2 + nx * 0.05 * u, b.base + hW / 2, (a[1] + c[1]) / 2 + nz * 0.05 * u); m.rotation.y = Math.atan2(nx, nz); m.receiveShadow = true; G.add(m);
   }
 }
@@ -564,7 +568,7 @@ function colinBourse(G, S, b, segs) {
     return cv; };
   colinSkinEdges(G, S, b, (a, c) => { const A = F.loc(a), B = F.loc(c); return A[1] > F.hv - 3 && B[1] > F.hv - 3; }, (W, Hh, ppm, lenM) => order(W, Hh, ppm, lenM));
   // the front
-  const ppm = 14, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#e7ddc5'), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
+  const ppm = 14 * COLIN_K, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#e7ddc5'), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
   x.fillStyle = 'rgba(110,95,70,0.35)'; for (let y = Hp; y > Y(G0); y -= 0.5 * ppm) x.fillRect(0, y - 2, Wp, 2);
   for (let k = 0; k < 5; k++) colinArchWin(x, X(-C / 2 + (k + 0.5) * C / 5), C / 5 * 0.6 * ppm, Y(0.4), 7.4 * ppm, '#384046');
   for (const s of [-1, 1]) { const cx = X(s * (C / 2 + P / 2));                                   // the pavilions: a sculpted group below, an aedicule with its statue above
@@ -595,7 +599,7 @@ function colinOpera(G, S, b, segs) {
     const [cv, x] = colinAshlar(W, Hh, ppm, '#d8c8a3', 0.6, 1.4); x.fillStyle = '#e6d9bb'; x.fillRect(0, Hh - E1 * ppm, W, 0.9 * ppm);
     const n = Math.max(1, Math.round(lenM / 6)); for (let k = 0; k < n; k++) { const cx = (k + 0.5) * W / n; x.fillStyle = '#3c3f40'; x.fillRect(cx - 0.8 * ppm, Hh - 4.2 * ppm, 1.6 * ppm, 3.4 * ppm); x.fillRect(cx - 0.7 * ppm, Hh - 11 * ppm, 1.4 * ppm, 4.4 * ppm); }
     return cv; });
-  const ppm = 14, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#d9c9a4', 0.6, 1.4), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
+  const ppm = 14 * COLIN_K, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#d9c9a4', 0.6, 1.4), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
   x.fillStyle = '#cdbb94'; x.fillRect(X(-C / 2), Y(C1), C * ppm, (C1 - S0) * ppm);                // the loggia: five bays, a glazed door below, a tall window with its red frame and its balcony above
   for (let k = 0; k < 5; k++) { const cx = X(-C / 2 + (k + 0.5) * C / 5), w = C / 5 * 0.55 * ppm;
     x.fillStyle = '#2f3437'; x.fillRect(cx - w / 2, Y(S0 + 5.4), w, 5.4 * ppm); x.fillStyle = '#7d8a90'; x.fillRect(cx - w / 2, Y(S0 + 5.4), w, 3); x.fillRect(cx - 2, Y(S0 + 5.4), 4, 5.4 * ppm);
@@ -624,7 +628,7 @@ function colinCharite(G, S, b, ch, segs) {
     const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
     if (!colinInside(CR, (a[0] + c[0]) / 2 + nx * 1.5 * u, (a[1] + c[1]) / 2 + nz * 1.5 * u)) continue;
     const yaw = Math.atan2(nx, nz), g = new THREE.Group(); g.scale.setScalar(u); g.position.set((a[0] + c[0]) / 2, y0g, (a[1] + c[1]) / 2); g.rotation.y = yaw; G.add(g);
-    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), Hp = Math.min(1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.6)), bw = Wp / bays, Y = (m) => Hp - m * k;
+    const ppm = 12 * COLIN_K, Wp = Math.min(LITE ? 1024 : 2048, Math.round(lenM * ppm)), Hp = Math.min(LITE ? 512 : 1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.6)), bw = Wp / bays, Y = (m) => Hp - m * k;
     const [bc, bx] = colinAshlar(Wp, Hp, k, '#d9c8ab', 0.45, 1.1);                     // the back wall of the galleries: a door or a window in each bay, the vaults' shadow
     for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1] of [[0, L1], [L1, L2], [L2, L3]]) { bx.fillStyle = 'rgba(90,70,45,0.35)'; bx.fillRect(q * bw, Y(y1), bw, 0.9 * k);
         bx.fillStyle = '#f0e6d2'; bx.fillRect(cx - 0.75 * k, Y(y0 + (y0 ? 2.9 : 3.0)), 1.5 * k, (y0 ? 2.5 : 3.0) * k); bx.fillStyle = q % 3 === 1 && !y0 ? '#6a5a44' : '#3f4a52'; bx.fillRect(cx - 0.6 * k, Y(y0 + (y0 ? 2.8 : 2.9)), 1.2 * k, (y0 ? 2.3 : 2.9) * k); } }
@@ -635,7 +639,7 @@ function colinCharite(G, S, b, ch, segs) {
     for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1] of [[0, L1], [L1, L2], [L2, L3]]) { const w = bw * 0.72, r = w / 2, top = Y(y1 - 0.7), bot = Y(y0 + (y0 ? 1.0 : 0));
         f.beginPath(); f.moveTo(cx - r, bot); f.lineTo(cx - r, top + r); f.arc(cx, top + r, r, Math.PI, 0); f.lineTo(cx + r, bot); f.fill(); } }
     const fr = new THREE.Mesh(new THREE.PlaneGeometry(lenM, H), new THREE.MeshStandardMaterial({ map: toTex(fc, true, false), roughness: 0.88, alphaTest: 0.5, side: THREE.DoubleSide })); fr.position.set(0, H / 2, D); fr.castShadow = fr.receiveShadow = true; g.add(fr);
-    for (const y of [L1, L2, L3]) { const s = new THREE.Mesh(new THREE.BoxGeometry(lenM, 0.35, D), stone); s.position.set(0, y - 0.17, D / 2); s.castShadow = s.receiveShadow = true; g.add(s); }
+    for (const y of [L1, L2, L3]) { const s = new THREE.Mesh(new THREE.BoxGeometry(lenM, 0.35, D - 0.08), stone); s.position.set(0, y - 0.17, (D - 0.08) / 2); s.castShadow = s.receiveShadow = true; g.add(s); }
     const top = new THREE.Mesh(new THREE.BoxGeometry(lenM, H - L3 + 0.1, D + 0.3), stone); top.position.set(0, L3 + (H - L3) / 2, D / 2 + 0.15); top.castShadow = true; g.add(top);
     segs.push(['obb', (a[0] + c[0]) / 2 + nx * D / 2 * u, (a[1] + c[1]) / 2 + nz * D / 2 * u, y0g, b.eave, len / 2, D / 2 * u, Math.cos(yaw), -Math.sin(yaw)]);
   }
@@ -668,12 +672,13 @@ function colinCharite(G, S, b, ch, segs) {
    south-east corner with the hall's sign. Everything collides. */
 function colinSilo(G, S, b, segs) {
   const th = 80.7 * DEG, F = { th, cx: -1034.1 / S, cz: -1389.9 / S }, K = colinKit(G, S, F, b.base, segs);
-  const cc = newCanvas(512, 512), x = cc.getContext('2d'); x.fillStyle = '#e4ddcc'; x.fillRect(0, 0, 512, 512);              // pale concrete, its pours and stains
+  let cc = newCanvas(512, 512); const x = cc.getContext('2d'); x.fillStyle = '#e4ddcc'; x.fillRect(0, 0, 512, 512);              // pale concrete, its pours and stains
   for (let r = 0; r < 512; r += 16) { x.fillStyle = `rgba(120,110,90,${0.04 + Math.random() * 0.05})`; x.fillRect(0, r, 512, 2); }
   for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(110,100,85,${0.03 + Math.random() * 0.05})`; x.fillRect(Math.random() * 512, Math.random() * 200, 6 + Math.random() * 20, 200 + Math.random() * 300); }
+  if (LITE) { const lo = newCanvas(256, 256); lo.getContext('2d').drawImage(cc, 0, 0, 256, 256); cc = lo; }
   const conc = (w, h) => { const t = toTex(cc, true, true); t.repeat.set(w / 12, h / 12); t.anisotropy = ANISO; return new THREE.MeshStandardMaterial({ map: t, roughness: 0.9 }); };
   const winTex = (w, h, rows, cols, y0, y1, ww, wh) => {                            // a concrete front with a grid of windows between heights y0 and y1 (metres)
-    const ppm = 8, W = Math.min(1024, Math.round(w * ppm)), Hh = Math.round(h * ppm), k = W / w, cv = newCanvas(W, Hh), g = cv.getContext('2d'); g.drawImage(cc, 0, 0, W, Hh);
+    const ppm = 8 * COLIN_K, W = Math.min(LITE ? 512 : 1024, Math.round(w * ppm)), Hh = Math.round(h * ppm), k = W / w, cv = newCanvas(W, Hh), g = cv.getContext('2d'); g.drawImage(cc, 0, 0, W, Hh);
     for (let c = 0; c <= Math.round(w / 4); c++) { g.fillStyle = 'rgba(255,255,250,0.35)'; g.fillRect(c * W / Math.round(w / 4) - 3, 0, 6, Hh); }
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const cx = (c + 0.5) * W / cols, cy = Hh - (y0 + (r + 0.5) * (y1 - y0) / rows) * k; g.fillStyle = '#3b4248'; g.fillRect(cx - ww * k / 2, cy - wh * k / 2, ww * k, wh * k); g.fillStyle = 'rgba(200,215,225,0.35)'; g.fillRect(cx - ww * k / 2, cy - wh * k / 2, ww * k, 2); }
     const m = new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.88 }); return m; };
@@ -724,7 +729,7 @@ function colinHotelDieu(G, S, b, segs) {
   for (let i = 0; i < n; i++) {                                                     // the galleries round the court
     const a = R[i], c = R[(i + 1) % n], w = court(a, c); if (!w) continue; const [nx, nz, len] = w, lenM = len * S; if (lenM < 6) continue;
     const yaw = Math.atan2(nx, nz), g = new THREE.Group(); g.scale.setScalar(u); g.position.set((a[0] + c[0]) / 2, b.base, (a[1] + c[1]) / 2); g.rotation.y = yaw; G.add(g);
-    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), Hp = Math.min(1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.2)), bw = Wp / bays, Y = (m) => Hp - m * k;
+    const ppm = 12 * COLIN_K, Wp = Math.min(LITE ? 1024 : 2048, Math.round(lenM * ppm)), Hp = Math.min(LITE ? 512 : 1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.2)), bw = Wp / bays, Y = (m) => Hp - m * k;
     const tiers = [[0, L1, 0.74], [L1, L2, 0.7], [L2, L3, 0.7], [L3, L4, 0.42]];
     const [bc, bx] = colinAshlar(Wp, Hp, k, '#9d927d', 0.45, 1.1);                     // the back wall of the loggias, in their shade: a tall window in each bay, the darker shade under the vaults
     for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1, f] of tiers) { bx.fillStyle = 'rgba(80,65,45,0.4)'; bx.fillRect(q * bw, Y(y1), bw, 1.2 * k);
@@ -756,7 +761,7 @@ function colinPrefecture(G, S, b, segs) {
   const stone = new THREE.MeshStandardMaterial({ color: 0xd2c6ae, roughness: 0.85 }), copper = new THREE.MeshStandardMaterial({ color: 0x5f8f7c, roughness: 0.55, metalness: 0.35 }), dark = new THREE.MeshStandardMaterial({ color: 0x3a3631, roughness: 0.7 });
   const B0 = 1.6, G1 = 7.6, M1 = 15.4, E1 = 17.2, T1 = 22.4, C1 = 23.6;          // base, ground floor, main floor, entablature, top floor, cornice; the balustrade above, to the roof line
   const front = (lenM, centre) => {
-    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), k = Wp / lenM, Hp = Math.round(H * k), [cv, x] = colinAshlar(Wp, Hp, k, '#cfc2a8', 0.55, 1.4), Y = (m) => Hp - m * k;
+    const ppm = 12 * COLIN_K, Wp = Math.min(LITE ? 1024 : 2048, Math.round(lenM * ppm)), k = Wp / lenM, Hp = Math.round(H * k), [cv, x] = colinAshlar(Wp, Hp, k, '#cfc2a8', 0.55, 1.4), Y = (m) => Hp - m * k;
     x.fillStyle = '#a99d88'; x.fillRect(0, Y(B0), Wp, B0 * k); x.fillStyle = 'rgba(90,75,55,0.3)'; for (let y = B0; y < G1; y += 0.6) x.fillRect(0, Y(y), Wp, 2);
     x.fillStyle = '#ddd2bb'; x.fillRect(0, Y(G1 + 0.5), Wp, 0.5 * k); x.fillRect(0, Y(E1), Wp, (E1 - M1) * k); x.fillRect(0, Y(C1), Wp, (C1 - T1) * k);
     x.fillStyle = 'rgba(90,75,55,0.35)'; x.fillRect(0, Y(E1 - 0.4), Wp, 2); x.fillRect(0, Y(C1 - 0.3), Wp, 3);
@@ -774,7 +779,7 @@ function colinPrefecture(G, S, b, segs) {
     if (along) K.plane(lenM, H, 0, 0, s * (F.hv + 0.4), s > 0 ? 0 : Math.PI, m); else K.plane(lenM, H, s * (F.hu + 0.4), 0, 0, s * Math.PI / 2, m);
     if (along) K.box(lenM + 1.4, 0.6, 1.2, 0, C1 - 0.6, s * (F.hv + 0.2), stone); else K.box(1.2, 0.6, lenM + 1.4, s * (F.hu + 0.2), C1 - 0.6, 0, stone); }
   // the avant-corps of the front: a block out of the wall with its door, its balcony and its windows; then the dome and its lantern
-  const k = 14, HA = H + 3, ac = newCanvas(Math.round(CW * k), Math.round(HA * k)), x = ac.getContext('2d'), Y = (m) => ac.height - m * k, cx = ac.width / 2;
+  const k = 14 * COLIN_K, HA = H + 3, ac = newCanvas(Math.round(CW * k), Math.round(HA * k)), x = ac.getContext('2d'), Y = (m) => ac.height - m * k, cx = ac.width / 2;
   x.drawImage(colinAshlar(ac.width, ac.height, k, '#d4c7ad', 0.55, 1.4)[0], 0, 0); x.fillStyle = '#a99d88'; x.fillRect(0, Y(B0), ac.width, B0 * k);
   for (const px of [1.2, 3.0, CW - 3.0, CW - 1.2]) { x.fillStyle = '#e3d9c4'; x.fillRect(px * k - 0.35 * k, Y(T1), 0.7 * k, (T1 - B0) * k); }
   colinArchWin(x, cx, 3.0 * k, Y(B0), 5.8 * k, '#4a2f22', '#e3d9c4'); x.fillStyle = '#ddd2bb'; x.fillRect(cx - 3.2 * k, Y(G1 + 0.9), 6.4 * k, 0.6 * k);
