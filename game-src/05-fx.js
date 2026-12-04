@@ -197,3 +197,12 @@ function renderFrame(dt, now) {
   if (typeof acroLens === 'function') acroLens(u, fpv);                                          // acro: its own lens and picture (45-acro.js)
   if (fx.composer) fx.composer.render(dt); else renderer.render(scene, camera);
 }
+/* Compile the shaders of `obj` as the frame will draw them. A program's key holds the output colour space and tone mapping, which three
+   takes from the render target in use: compiled with none (the screen: sRGB, ACES), as `renderer.compile` did, every program was the wrong
+   variant when the frame draws into the composer's target (linear, no tone mapping), and each was compiled again the first time its object
+   came into view: 7 programs and 100 geometries in one frame of 113 to 1 260 ms over Borély when the camera first turned north. */
+function fxCompile(obj, target, async) {
+  const prev = renderer.getRenderTarget(); renderer.setRenderTarget(fx.composer ? fx.composer.readBuffer : null);
+  try { return async ? renderer.compileAsync(obj, camera, target) : renderer.compile(obj, camera, target); }
+  finally { renderer.setRenderTarget(prev); }
+}

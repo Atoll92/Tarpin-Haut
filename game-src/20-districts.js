@@ -214,7 +214,7 @@ function districtStage(d) {
   g.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k in m) { const v = m[k]; if (v && v.isTexture && v.image) tex.add(v); } });
   const D = st.data; for (const t of [D && D.road, D && D.paint]) if (t && t.image) tex.add(t);
   list.push(...tex);
-  st.ready = (renderer.compileAsync ? renderer.compileAsync(g, camera, scene) : Promise.resolve()).catch(() => { /* compiled on first sight then */ }).then(() => new Promise((res) => {
+  st.ready = (renderer.compileAsync ? fxCompile(g, scene, true) : Promise.resolve()).catch(() => { /* compiled on first sight then */ }).then(() => new Promise((res) => {
     let cur = null;
     const step = () => {
       if (d.state !== st || st.shown) { if (!st.shown) for (const j of jobs) j.abort(); return res(); }
@@ -232,7 +232,9 @@ function districtStage(d) {
 }
 function districtSwap(j, quiet) {
   if (dist.job && dist.job.fin && dist.job.i === j) districtJobStep(Infinity);      // built, not yet staged: staged now (show() below adds it)
-  const L = dist.list, A = L[dist.cur], B = L[j]; if (B.state && B.state.show) B.state.show(); A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
+  const L = dist.list, A = L[dist.cur], B = L[j]; if (B.state && B.state.show) B.state.show();
+  facadeHiDrop(city.data, city.photoMesh);                                   // the district left gives its full façade pages back (07-city.js): they stayed on the card until districtDrop
+  A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
   citySet(B.state); districtGhost(B.state, false); B.data = B.state.data; B.state = null; dist.cur = j; applyAmbiance(false); districtFar();
   if (!quiet) toast(B.name);
 }
