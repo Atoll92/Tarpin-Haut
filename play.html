@@ -20,7 +20,7 @@
       @font-face{font-family:"Barlow";font-style:normal;font-weight:600;font-display:swap;src:url(./landing/fonts/barlow-latin-600-normal.woff2) format("woff2")}
       @font-face{font-family:"Share Tech Mono";font-style:normal;font-weight:400;font-display:swap;src:url(./landing/fonts/share-tech-mono-latin-400-normal.woff2) format("woff2")}
     </style>
-    <link rel="stylesheet" href="./tarpin-engine.css?v=adac455818-202612042131" />
+    <link rel="stylesheet" href="./tarpin-engine.css?v=fcd51dd900-202612042230" />
     <script type="importmap">
       {
         "imports": {
@@ -30,7 +30,7 @@
       }
     </script>
     <!-- preload:begin (written by scripts/build-game.mjs: do not edit) -->
-    <link rel="modulepreload" href="./tarpin-engine.js?v=adac455818-202612042131" vite-ignore />
+    <link rel="modulepreload" href="./tarpin-engine.js?v=fcd51dd900-202612042230" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/build/three.module.min.js" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/environments/RoomEnvironment.js" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/geometries/RoundedBoxGeometry.js" vite-ignore />
@@ -102,6 +102,8 @@
       <div id="liv" hidden><div class="liv-h"><b id="liv-money">0,00 €</b><span id="liv-n"></span><span id="liv-rec"></span></div><div class="liv-o"><span id="liv-step"></span><b id="liv-name"></b><small id="liv-sub"></small></div><div class="liv-bar"><i id="liv-fill"></i></div></div>
       <div id="banner"></div>
       <div id="chrono-delta" aria-live="polite"><b></b><small></small></div>
+      <div id="spot-pop" aria-live="polite"><i>SPOT</i><b></b><small></small></div>
+      <div id="spot-hint"></div>
     </div>
 
     <div id="toast" role="status"></div>

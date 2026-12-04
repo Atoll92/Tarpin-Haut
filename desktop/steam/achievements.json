@@ -20,6 +20,8 @@
     { "id": "porte-kiosque", "fr": { "name": "Le Kiosque", "desc": "Passer la porte du Kiosque, place Félix-Baret." }, "en": { "name": "The Fries Kiosk", "desc": "Fly through the Fries Kiosk gate, place Félix-Baret." } },
     { "id": "porte-orient", "fr": { "name": "Porte de l'Orient", "desc": "Traverser l'arche du monument aux héros de l'Armée d'Orient." }, "en": { "name": "Gate of the East", "desc": "Fly through the arch of the monument to the Armée d'Orient." } },
     { "id": "sommet-cma", "fr": { "name": "Tout là-haut", "desc": "Passer la porte au sommet de la tour CMA CGM." }, "en": { "name": "Top of the tower", "desc": "Pass the gate at the top of the CMA CGM tower." } },
-    { "id": "livraison", "fr": { "name": "Livré !", "desc": "Livrer sa première commande dans Marseille." }, "en": { "name": "Delivered!", "desc": "Deliver your first order in Marseille." } }
+    { "id": "livraison", "fr": { "name": "Livré !", "desc": "Livrer sa première commande dans Marseille." }, "en": { "name": "Delivered!", "desc": "Deliver your first order in Marseille." } },
+    { "id": "spots-10", "fr": { "name": "Chasseur de spots", "desc": "Réussir 10 spots en vol libre dans Marseille." }, "en": { "name": "Spot hunter", "desc": "Fly 10 spots in free flight over Marseille." } },
+    { "id": "spots-tous", "fr": { "name": "Légende de Marseille", "desc": "Réussir tous les spots de Marseille." }, "en": { "name": "Legend of Marseille", "desc": "Fly every spot in Marseille." } }
   ]
 }

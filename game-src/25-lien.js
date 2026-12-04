@@ -13,7 +13,8 @@ const LIEUX = [                                                      // slug, na
   ['montredon', 'La Madrague de Montredon', -428, 1845], ['mont-rose', 'Le Mont Rose', -490, 1890],
   ['goudes', 'Les Goudes', -608, 2205], ['callelongue', 'Callelongue', -452, 2378],
   ['marseilleveyre', 'Sommet de Marseilleveyre', -76.25, 2075.25], ['calanque-de-marseilleveyre', 'Calanque de Marseilleveyre', -62.75, 2474.25], ['podestat', 'Calanque de Podestat', 177.75, 2421.25], ['escu', 'Calanque de l\'Escu', 295.5, 2381.5],
-  ['jarre', 'Île de Jarre', -242.25, 2764.25], ['jarron', 'Jarron', -353.5, 2722.75]];
+  ['jarre', 'Île de Jarre', -242.25, 2764.25], ['jarron', 'Jarron', -353.5, 2722.75],
+  ['porte-d-aix', 'Porte d’Aix', -83.5, -98], ['semaphore', 'Sémaphore de Callelongue', -386, 2436], ['viaduc-des-auffes', 'Viaduc du Vallon des Auffes', -552, 372]];
 MAPS.global.rues = 'levels/maps/global-rues.json';
 const TELEPHONE_GRAND = false;                                      // true once the whole city has been seen to hold on real phones: links then open it there too
 const lien = { note: '', rues: null, ruesFor: '', ruesFail: false };
