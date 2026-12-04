@@ -258,8 +258,8 @@ if 'all' in PARTS or 'perf' in PARTS:
         st = await J(STATE); on = await J(CALLS); await page.evaluate("__game.feug.grp.visible = false"); offc = await J(CALLS); await page.evaluate("__game.feug.grp.visible = true")
         print('%s (%d cells burning, %d flames, %d pieces of ground): the fire adds %d draw calls and %d triangles (all passes of a frame: %d and %d with it)' % (label, st['nb'], st['flames'], st['chunks'], on['calls'] - offc['calls'], on['tris'] - offc['tris'], on['calls'], on['tris']))
         for r in range(3):
-            a = await J(BUSY); await page.evaluate("__game.feug.grp.visible = false"); b = await J(BUSY); await page.evaluate("__game.feug.grp.visible = true")
-            print('   frame drawn and waited for (120 frames): fire shown', a, '· hidden', b)
+            a = await J(BUSY); await page.evaluate("__game.feug.grp.visible = false"); h = await J(BUSY); await page.evaluate("__game.feug.grp.visible = true")
+            print('   frame drawn and waited for (120 frames): fire shown', a, '· hidden', h)
     # inside the fire in « haute » then « basse »: 20 s of real time each, the module's worst frame (F.stats.worst) and the frame drawn and waited for (p95)
     for q, label in (('high', 'haute'), ('low', 'basse')):
         await J("(() => { __game.setQuality('%s', true); return 1; })()" % q); await page.wait_for_timeout(1500)
