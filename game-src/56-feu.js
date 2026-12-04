@@ -29,7 +29,11 @@ const FEUG = {
   CH: 64, FL_R: 190, SMOKE_P: 30, EMBERS: 220, GLOW: 90, COOL: 110,
   FLAMES: { ultra: 1500, high: 1100, medium: 600, low: 300 },      // flame cards drawn at most, by image quality (the perf review's caps)
   SMOKE: { ultra: 96, high: 64, medium: 48, low: 40 },             // smoke puffs: few and large (the fill of transparent pixels is what costs)
-  SIM_MS: 0.8, SHADOW_MS: 1, TEX_S: 0.5,                   // ms a frame for the fire, for the unfought copy; seconds between two sends of the burnt-ground picture
+  PUFF_W: { ultra: 90, high: 70, medium: 50, low: 36 },            // a puff's width at most, in units (it grew to about 100 across), and its share of the screen's height at most:
+  PUFF_SCR: { ultra: 1.4, high: 1.0, medium: 0.7, low: 0.45 },     // the perf review: transparent pixels with four noises each, on weak cards (« basse » also uses one noise instead of four)
+  LOW: { embers: 90, glow: 40, sim: 0.5, shadow: 0.6 },    // in « basse »: embers and glows drawn, ms a frame for the fire and for the unfought copy
+  SIM_MS: 0.8, SHADOW_MS: 1, TEX_S: 0.5,                   // ms a frame for the fire, for the unfought copy; seconds between two sends of the burnt-ground picture (only the rows and columns that changed)
+  BUILD_MS: 6,                                             // ms a frame for the opening (grid, the fire's first minute, the picture) behind the fade from black
   NOTE: 'Exercice de fiction : aucun service réel n\'est représenté. En vrai : un drone près d\'un feu empêche les avions de larguer. Ne volez jamais près d\'un incendie. Feu ou fumée : 18 ou 112.',
   PARC: 'Dans le jeu seulement : en vrai, les drones sont interdits dans le cœur du Parc national des Calanques.',
   SCEN: [      // vent: where the wind blows to (x east, z south); force: its strength on the ambiances' scale (the mistral is 1), fixed here so that a scenario plays the same whatever the sky does
@@ -39,39 +43,44 @@ const FEUG = {
   ],
 };
 const feug = { on: false, busy: false, over: '', pend: false, sc: null, g: null, sim: null, shadow: null, col: null, off: null, set: null, did: '', prev: null, w0: null, acc: 0, tank: 0, cd: 0, shots: 0, hits: 0, fill: 0, fillT: 0, dryT: 0, hudT: 0, visT: 0, texT: 0, vegT: 0, liveT: 0, near: 1e9, uT: 0, msgT: 0, parcT: 0, front: 0, nFlames: 0,
-  grp: null, mats: null, flames: null, glow: null, smoke: null, embers: null, ring: null, rings: null, tex: null, chunks: null, chunkIx: null, trees: null, treeSave: null, dirtyMesh: null, tileV: null, cool: null, wetL: null, texDirty: false, snd: null, onKey: null, stats: { sim: 0, vis: 0, shadow: 0, n: 0 } };
+  grp: null, mats: null, flames: null, glow: null, smoke: null, embers: null, ring: null, rings: null, tex: null, chunks: null, chunkIx: null, trees: null, treeSave: null, dirtyMesh: null, tileV: null, cool: null, wetL: null, dr: [1e9, 1e9, -1, -1], snd: null, onKey: null, build: null, keep: null, chunkCache: null, stats: { sim: 0, vis: 0, shadow: 0, n: 0 } };
 const feugDX = [1, 1, 0, -1, -1, -1, 0, 1], feugDZ = [0, 1, 1, 1, 0, -1, -1, -1], feugV = new V3(), feugV2 = new V3(), feugC = new THREE.Color();
 const feugHa = (cells, g) => cells * g.area / 10000;
 const feugFr = (v, d = 1) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
 const feugHash = (i) => { let h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
 
-/* ---- the static grid: what each cell is, how high, how much fuel, which house is near */
-function feugGrid(col, D, set) {
+/* ---- the static grid: what each cell is, how high, how much fuel, which house is near. A generator: B.until (performance.now() ms) is
+   the end of the current slice, it yields when that is past (feugBuild steps it behind the fade); B null runs it at once (feugGrid) */
+const feugLate = (B) => B && performance.now() > B.until;
+function feugGrid(col, D, set) { const it = feugGridGen(col, D, set, null); let r; while (!(r = it.next()).done); return r.value; }
+function* feugGridGen(col, D, set, B) {
   const K = FEUG.K, n = col.n, m = Math.floor(n / K), N = m * m, S = col.S, Hd = D.head, cs = col.cg * K, x0 = -col.hg, gnd = col.gnd, ids = col.ids;
   const H = new Float32Array(N), fuel = new Uint8Array(N), kind = new Uint8Array(N), pine = new Uint8Array(N), cnt = new Uint8Array(N), hid = new Uint16Array(N), seaY = (0.6 - Hd.alt0) / S;      // kind: 0 rock, 1 garrigue, 2 pines, 3 road, 4 sea, 5 house
   const houseOf = new Map(); let nh = 0;
-  for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) {
-    let s = 0, b = 0; for (let v = 0; v < K; v++) { const o = (r * K + v) * n + c * K; for (let u = 0; u < K; u++) { s += gnd[o + u]; if (!b && ids[o + u]) b = ids[o + u]; } }
-    const i = r * m + c; H[i] = s / (K * K);
-    if (b) { let h = houseOf.get(b); if (!h) houseOf.set(b, h = ++nh); hid[i] = h; kind[i] = 5; } else if (H[i] < seaY) kind[i] = 4;
-  }
+  for (let r = 0; r < m; r++) { if ((r & 3) === 3 && feugLate(B)) yield;
+    for (let c = 0; c < m; c++) {
+      let s = 0, b = 0; for (let v = 0; v < K; v++) { const o = (r * K + v) * n + c * K; for (let u = 0; u < K; u++) { s += gnd[o + u]; if (!b && ids[o + u]) b = ids[o + u]; } }
+      const i = r * m + c; H[i] = s / (K * K);
+      if (b) { let h = houseOf.get(b); if (!h) houseOf.set(b, h = ++nh); hid[i] = h; kind[i] = 5; } else if (H[i] < seaY) kind[i] = 4; } }
   const cell = (x, z) => { const c = Math.floor((x - x0) / cs), r = Math.floor((z - x0) / cs); return c < 1 || r < 1 || c >= m - 1 || r >= m - 1 ? -1 : r * m + c; };
-  if (set) { const dv = set.dv; for (let i = 0; i < set.N; i++) { const j = cell(dv.getInt16(i * 8, true) / 10 / S, dv.getInt16(i * 8 + 2, true) / 10 / S); if (j >= 0 && cnt[j] < 255) { cnt[j]++; if (dv.getUint8(i * 8 + 7) === 1) pine[j] = 1; } } }
+  if (set) { const dv = set.dv; for (let i = 0; i < set.N; i++) { if ((i & 8191) === 8191 && feugLate(B)) yield; const j = cell(dv.getInt16(i * 8, true) / 10 / S, dv.getInt16(i * 8 + 2, true) / 10 / S); if (j >= 0 && cnt[j] < 255) { cnt[j]++; if (dv.getUint8(i * 8 + 7) === 1) pine[j] = 1; } } }
   const T = D.trees || []; for (let i = 0; i + 7 < T.length; i += 8) { const j = cell(T[i] / S, -T[i + 1] / S); if (j >= 0 && T[i + 3] >= 3) pine[j] = Math.min(3, pine[j] + 1); }      // the pack's LiDAR trees: pines here
+  if (feugLate(B)) yield;
   for (const rd of Hd.roads || []) for (let k = 0; k + 1 < rd.pts.length; k++) {                                // roads: every cell whose centre is within 0.8 cell of the line
     const a = rd.pts[k], b = rd.pts[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), st = Math.max(1, Math.ceil(L / (cs * 0.5)));
     for (let t = 0; t <= st; t++) { const x = a[0] + (b[0] - a[0]) * t / st, z = a[1] + (b[1] - a[1]) * t / st, c0 = Math.floor((x - x0) / cs), r0 = Math.floor((z - x0) / cs);
       for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const c = c0 + dc, r = r0 + dr; if (c < 0 || r < 0 || c >= m || r >= m) continue; const i = r * m + c; if (kind[i] === 0 && Math.hypot(x0 + (c + 0.5) * cs - x, x0 + (r + 0.5) * cs - z) < 0.8 * cs) kind[i] = 3; } }
   }
-  let burnable = 0, land = 0;
-  for (let r = 1; r < m - 1; r++) for (let c = 1; c < m - 1; c++) { const i = r * m + c; if (kind[i] !== 4) land++; if (kind[i]) continue;
-    let nb = 0; for (let d = 0; d < 8; d++) nb += Math.min(3, cnt[i + feugDX[d] + feugDZ[d] * m]);
-    const f = clamp(0.3 * Math.min(3, cnt[i]) + 0.55 * nb / 8 + 0.4 * pine[i], 0, 1);
-    if (f >= 0.13) { fuel[i] = Math.round(40 + 215 * f); kind[i] = pine[i] ? 2 : 1; burnable++; } }
+  let burnable = 0, land = 0; if (feugLate(B)) yield;
+  for (let r = 1; r < m - 1; r++) { if ((r & 7) === 7 && feugLate(B)) yield;
+    for (let c = 1; c < m - 1; c++) { const i = r * m + c; if (kind[i] !== 4) land++; if (kind[i]) continue;
+      let nb = 0; for (let d = 0; d < 8; d++) nb += Math.min(3, cnt[i + feugDX[d] + feugDZ[d] * m]);
+      const f = clamp(0.3 * Math.min(3, cnt[i]) + 0.55 * nb / 8 + 0.4 * pine[i], 0, 1);
+      if (f >= 0.13) { fuel[i] = Math.round(40 + 215 * f); kind[i] = pine[i] ? 2 : 1; burnable++; } } }
   // houses: the nearest one within FEUG.NEAR cells of each cell, and how far (rings grown from the houses' own cells)
   const near = new Uint16Array(N), nd = new Uint8Array(N).fill(255); let front = [];
   for (let i = 0; i < N; i++) if (hid[i]) { near[i] = hid[i]; nd[i] = 0; front.push(i); }
-  for (let d = 1; d <= FEUG.NEAR && front.length; d++) { const next = []; for (const i of front) { const c = i % m, r = (i / m) | 0; if (c < 1 || r < 1 || c >= m - 1 || r >= m - 1) continue;
+  for (let d = 1; d <= FEUG.NEAR && front.length; d++) { if (feugLate(B)) yield; const next = []; for (const i of front) { const c = i % m, r = (i / m) | 0; if (c < 1 || r < 1 || c >= m - 1 || r >= m - 1) continue;
     for (let q = 0; q < 8; q++) { const j = i + feugDX[q] + feugDZ[q] * m; if (nd[j] === 255) { nd[j] = d; near[j] = near[i]; next.push(j); } } } front = next; }
   return { m, N, S, cs, x0, H, fuel, kind, pine, near, nd, nh, seaY, area: (cs * S) * (cs * S), burnable, land, cell };
 }
@@ -124,7 +133,7 @@ function feugDouse(s, x, z, R) {
   const g = s.g, m = g.m, cs = g.cs, c0 = Math.max(1, Math.floor((x - R - g.x0) / cs)), c1 = Math.min(m - 2, Math.floor((x + R - g.x0) / cs)), r0 = Math.max(1, Math.floor((z - R - g.x0) / cs)), r1 = Math.min(m - 2, Math.floor((z + R - g.x0) / cs));
   let out = 0, wet = 0; const until = Math.min(65535, s.tick + Math.round(FEUG.WET / FEUG.TICK));
   for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const dx = g.x0 + (c + 0.5) * cs - x, dz = g.x0 + (r + 0.5) * cs - z; if (dx * dx + dz * dz > R * R) continue; const j = r * m + c;
-    if (s.st[j] === 1) { s.st[j] = 3; s.doused++; out++; if (s.live) feugSeeOut(j, true); }
+    if (s.st[j] === 1) { s.st[j] = 3; s.doused++; out++; if (s.live) feugSeeOut(j, true, s.tick); }
     else if (!s.st[j] && g.fuel[j]) { s.wet[j] = until; wet++; if (s.live) feugSeeWet(j, until); } }
   return { out, wet };
 }
@@ -156,16 +165,19 @@ function feugMats() {
     vertexShader: `attribute vec4 iG; uniform float uTime; varying vec2 vUv; varying float vF; void main(){ vec4 mv = viewMatrix * modelMatrix * vec4(iG.xyz, 1.0); float fl = 0.85 + 0.15 * sin(uTime * 7.0 + iG.x * 3.1 + iG.z * 1.7); mv.xy += position.xy * iG.w * fl; vUv = position.xy * 2.0; vF = fl * smoothstep(0.4, 1.6, -mv.z / max(iG.w, 1e-3)); gl_Position = projectionMatrix * mv; }`,
     fragmentShader: 'uniform float uNight; varying vec2 vUv; varying float vF; void main(){ float a = pow(max(0.0, 1.0 - length(vUv)), 2.2) * vF; if (a < 0.004) discard; gl_FragColor = vec4(vec3(1.0, 0.4, 0.09) * (0.07 + 0.5 * uNight), a); }' });
   // smoke: a few large puffs whose whole flight is in the vertex shader (age from the time, rise, lean with the wind, growth), eaten by a noise, dark and brown near the fire, pale higher up, lit from underneath at night
-  const smoke = new THREE.ShaderMaterial({ uniforms: { uTime: U.uTime, uWind: U.uWind, uV: U.uV, uNight: U.uNight, uP: { value: FEUG.SMOKE_P } }, transparent: true, depthWrite: false,
-    vertexShader: `attribute vec3 iO; attribute vec4 iD; uniform float uTime, uP, uV; uniform vec3 uWind; varying vec2 vUv; varying vec4 vK;
+  // its size is capped per image quality (FEUG.PUFF_W in units, FEUG.PUFF_SCR as a share of the screen's height), and in « basse » it is cut by one noise, not four (uLite)
+  const smoke = new THREE.ShaderMaterial({ uniforms: { uTime: U.uTime, uWind: U.uWind, uV: U.uV, uNight: U.uNight, uP: { value: FEUG.SMOKE_P }, uMaxW: { value: FEUG.PUFF_W.high }, uScr: { value: FEUG.PUFF_SCR.high }, uLite: { value: 0 } }, transparent: true, depthWrite: false,
+    vertexShader: `attribute vec3 iO; attribute vec4 iD; uniform float uTime, uP, uV, uMaxW, uScr; uniform vec3 uWind; varying vec2 vUv; varying vec4 vK;
       void main(){ float a = fract(uTime / uP + iD.x), age = a * uP, sd = iD.y; vec3 c = (modelMatrix * vec4(iO, 1.0)).xyz;
         c.y += (26.0 * (1.0 - exp(-age / 11.0)) * (1.0 - 0.55 * uV) + age * 0.4) * (0.75 + 0.5 * sd);
         c.xz += uWind.xz * (0.5 + uV * 3.0) * age * (0.8 + 0.4 * fract(sd * 5.3)) + vec2(sin(sd * 50.0 + age * 0.21), cos(sd * 31.0 + age * 0.17)) * age * 0.09;
-        float size = (3.5 + age * 1.15) * (0.75 + 0.5 * fract(sd * 9.1)) * iD.w, rot = sd * 6.283 + age * 0.06 * (fract(sd * 3.7) - 0.5), cr = cos(rot), sr = sin(rot);
-        vec4 mv = viewMatrix * vec4(c, 1.0); vec2 q = vec2(position.x * cr - position.y * sr, position.x * sr + position.y * cr); mv.xy += q * size;
-        vUv = position.xy + 0.5; vK = vec4(a, sd, smoothstep(0.0, 0.04, a) * pow(1.0 - a, 1.2) * iD.z * (0.18 + 0.82 * smoothstep(0.3, 1.1, -mv.z / size)), q.y + 0.5); gl_Position = projectionMatrix * mv; }`,      // a puff the camera is in thins out: a haze, not a wall
-    fragmentShader: `uniform float uTime, uNight; varying vec2 vUv; varying vec4 vK; ${FEUG_NOISE}
-      void main(){ float r = length(vUv - 0.5) * 2.0, n = fb(vUv * 2.6 + vK.y * 40.0 + vec2(0.0, -uTime * 0.04)), n2 = fn(vUv * 6.5 - vK.y * 13.0 + uTime * 0.03);
+        float sw = min((3.5 + age * 1.15) * (0.75 + 0.5 * fract(sd * 9.1)) * iD.w, uMaxW), rot = sd * 6.283 + age * 0.06 * (fract(sd * 3.7) - 0.5), cr = cos(rot), sr = sin(rot);
+        vec4 mv = viewMatrix * vec4(c, 1.0); float size = min(sw, uScr * 2.0 * max(-mv.z, 0.0) / projectionMatrix[1][1]);      // never taller than uScr of the screen
+        vec2 q = vec2(position.x * cr - position.y * sr, position.x * sr + position.y * cr); mv.xy += q * size;
+        vUv = position.xy + 0.5; vK = vec4(a, sd, smoothstep(0.0, 0.04, a) * pow(1.0 - a, 1.2) * iD.z * (0.18 + 0.82 * smoothstep(0.3, 1.1, -mv.z / sw)), q.y + 0.5); gl_Position = projectionMatrix * mv; }`,      // a puff the camera is in thins out: a haze, not a wall
+    fragmentShader: `uniform float uTime, uNight, uLite; varying vec2 vUv; varying vec4 vK; ${FEUG_NOISE}
+      void main(){ float r = length(vUv - 0.5) * 2.0, n, n2; vec2 p = vUv * 2.6 + vK.y * 40.0 + vec2(0.0, -uTime * 0.04);
+        if (uLite > 0.5) { n = fn(p); n2 = 0.5; } else { n = fb(p); n2 = fn(vUv * 6.5 - vK.y * 13.0 + uTime * 0.03); }
         float dens = smoothstep(1.0, 0.2, r + (n - 0.5) * (0.9 + 0.7 * vK.x) + (n2 - 0.5) * 0.3), al = vK.z * dens * (0.96 - 0.2 * uNight); if (al < 0.004) discard;
         float young = 1.0 - smoothstep(0.05, 0.6, vK.x); vec3 col = mix(vec3(0.4, 0.385, 0.37), vec3(0.075, 0.06, 0.05), young) * (0.55 + 0.55 * vK.w + (n - 0.5) * 0.6) * (1.0 - 0.88 * uNight);
         col += vec3(1.0, 0.34, 0.06) * (1.0 - smoothstep(0.0, 0.13, vK.x)) * (1.0 - vK.w) * (0.25 + 1.3 * uNight) * dens;
@@ -188,51 +200,62 @@ function feugMats() {
   const hit = []; for (let k = 0; k < 5; k++) hit.push(new THREE.MeshBasicMaterial({ color: 0xe8f6ff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, fog: false, depthTest: false }));
   return (feug.mats = { U, flame, glow, smoke, ember, ground, shell, ring, hit });
 }
-function feugScene() {
-  const F = feug, M = feugMats(), g = F.g, grp = new THREE.Group(); grp.name = 'feu-de-garrigue'; grp.position.copy(F.off); grp.updateMatrixWorld(true); F.grp = grp;
+/* the exercise's objects, not yet in the scene (feugBuild adds the group once its programs are compiled). A generator (the walk over the city's
+   instanced trees yields). What an exercise left in F.keep (« Recommencer », another scenario at once, in the same district) is taken again:
+   the grid's geometries, the burnt-ground picture, the pieces of ground already made, the trees by cell; the materials stay in feug.mats */
+function* feugSceneGen(B, K) {
+  const F = feug, M = feugMats(), g = F.g, grp = new THREE.Group(); grp.name = 'feu-de-garrigue'; grp.position.copy(F.off); grp.updateMatrixWorld(true);
   const quad = (y0) => { const q = new THREE.InstancedBufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, y0, 0, 0.5, y0, 0, 0.5, y0 + 1, 0, -0.5, y0 + 1, 0], 3)); q.setIndex([0, 1, 2, 0, 2, 3]); return q; };
   const dyn = (arr, n) => { const a = new THREE.InstancedBufferAttribute(arr, n); a.setUsage(THREE.DynamicDrawUsage); return a; };
-  const fg = quad(0); fg.setAttribute('iPos', dyn(new Float32Array(FEUG.FLAMES.ultra * 3), 3)); fg.setAttribute('iDat', dyn(new Float32Array(FEUG.FLAMES.ultra * 2), 2)); fg.instanceCount = 0;
+  const P = K && K.parts, R = FEUG.EXT_R / g.S;
+  const fg = P ? P.fg : quad(0); if (!P) { fg.setAttribute('iPos', dyn(new Float32Array(FEUG.FLAMES.ultra * 3), 3)); fg.setAttribute('iDat', dyn(new Float32Array(FEUG.FLAMES.ultra * 2), 2)); } fg.instanceCount = 0;
   F.flames = new THREE.Mesh(fg, M.flame); F.flames.renderOrder = 8;
-  const gg = quad(-0.5); gg.setAttribute('iG', dyn(new Float32Array(FEUG.GLOW * 4), 4)); gg.instanceCount = 0;
+  const gg = P ? P.gg : quad(-0.5); if (!P) gg.setAttribute('iG', dyn(new Float32Array(FEUG.GLOW * 4), 4)); gg.instanceCount = 0;
   F.glow = new THREE.Mesh(gg, M.glow); F.glow.renderOrder = 7;
-  const sg = quad(-0.5); sg.setAttribute('iO', dyn(new Float32Array(FEUG.SMOKE.ultra * 3), 3)); sg.setAttribute('iD', dyn(new Float32Array(FEUG.SMOKE.ultra * 4), 4)); sg.instanceCount = 0;
+  const sg = P ? P.sg : quad(-0.5); if (!P) { sg.setAttribute('iO', dyn(new Float32Array(FEUG.SMOKE.ultra * 3), 3)); sg.setAttribute('iD', dyn(new Float32Array(FEUG.SMOKE.ultra * 4), 4)); } sg.instanceCount = 0;
   F.smoke = new THREE.Mesh(sg, M.smoke); F.smoke.renderOrder = 9; F.smokeCyc = new Int32Array(FEUG.SMOKE.ultra).fill(-1); F.smokeN = 0;
-  const eg = new THREE.BufferGeometry(), ep = new THREE.BufferAttribute(new Float32Array(FEUG.EMBERS * 3), 3), ed = new Float32Array(FEUG.EMBERS * 2); ep.setUsage(THREE.DynamicDrawUsage); eg.setAttribute('position', ep); eg.setAttribute('iD', new THREE.BufferAttribute(ed, 2)); eg.setDrawRange(0, FEUG.EMBERS);
-  F.embers = new THREE.Points(eg, M.ember); F.embers.renderOrder = 10; F.emberCyc = new Int32Array(FEUG.EMBERS).fill(-1);
-  const R = FEUG.EXT_R / g.S, rg = new THREE.RingGeometry(R * 0.955, R, 56); F.ring = new THREE.Mesh(rg, M.ring); F.ring.rotation.x = -Math.PI / 2; F.ring.renderOrder = 20; F.ring.visible = false;
+  let eg = P && P.eg; if (!eg) { eg = new THREE.BufferGeometry(); const ep = new THREE.BufferAttribute(new Float32Array(FEUG.EMBERS * 3), 3), ed = new Float32Array(FEUG.EMBERS * 2); ep.setUsage(THREE.DynamicDrawUsage); eg.setAttribute('position', ep); eg.setAttribute('iD', new THREE.BufferAttribute(ed, 2)); } eg.setDrawRange(0, FEUG.EMBERS);
+  F.embers = new THREE.Points(eg, M.ember); F.embers.renderOrder = 10; F.emberCyc = new Int32Array(FEUG.EMBERS).fill(-1); F.emberN = 0;
+  const rg = P ? P.rg : new THREE.RingGeometry(R * 0.955, R, 56); F.ring = new THREE.Mesh(rg, M.ring); F.ring.rotation.x = -Math.PI / 2; F.ring.renderOrder = 20; F.ring.visible = false;
   F.rings = M.hit.map((mat) => { const o = new THREE.Mesh(rg, mat); o.rotation.x = -Math.PI / 2; o.renderOrder = 3; o.visible = false; o.userData.t = 9; o.userData.noAO = true; grp.add(o); return o; });      // a ring that spreads where a capsule fell
   F.dummy = new THREE.Mesh(shellGeo, M.shell); F.dummy.scale.setScalar(1e-4); F.dummy.frustumCulled = false; grp.add(F.dummy);      // so that the capsule's program is compiled with the rest, not at the first drop
   for (const o of [F.flames, F.glow, F.smoke, F.embers, F.ring]) { o.frustumCulled = false; o.userData.noAO = true; o.matrixAutoUpdate = o === F.ring; grp.add(o); } grp.updateMatrixWorld(true);
-  F.tex = new THREE.DataTexture(new Uint8Array(g.N * 4), g.m, g.m, THREE.RGBAFormat); F.tex.magFilter = F.tex.minFilter = THREE.LinearFilter; F.tex.generateMipmaps = false; F.tex.needsUpdate = true; M.ground.uniforms.uMap.value = F.tex; M.ground.uniforms.uOrg.value.set(g.x0, g.x0, 1 / (g.m * g.cs));
-  F.chunks = new Map(); F.cool = []; F.wetL = []; F.tileV = new Map(); F.dirtyMesh = new Set(); F.treeSave = [];
-  { const Q = FEUG.CH * 2, nv = Q + 1, I = new Uint16Array(Q * Q * 6); let w = 0;      // one index for every chunk: the ground mesh's own diagonal (07-city.js)
+  if (K && K.tex && K.tex.image.width === g.m) { F.tex = K.tex; F.tex.image.data.fill(0); K.tex = null; } else F.tex = new THREE.DataTexture(new Uint8Array(g.N * 4), g.m, g.m, THREE.RGBAFormat);
+  F.tex.magFilter = F.tex.minFilter = THREE.LinearFilter; F.tex.generateMipmaps = false; F.tex.needsUpdate = true; F.dr = [1e9, 1e9, -1, -1]; M.ground.uniforms.uMap.value = F.tex; M.ground.uniforms.uOrg.value.set(g.x0, g.x0, 1 / (g.m * g.cs));
+  F.chunks = new Map(); F.chunkCache = (K && K.chunkGeo) || new Map(); F.cool = []; F.wetL = []; F.tileV = new Map(); F.dirtyMesh = new Set(); F.treeSave = [];
+  if (P && P.chunkIx) F.chunkIx = P.chunkIx;
+  else { const Q = FEUG.CH * 2, nv = Q + 1, I = new Uint16Array(Q * Q * 6); let w = 0;      // one index for every chunk: the ground mesh's own diagonal (07-city.js)
     for (let v = 0; v < Q; v++) for (let u = 0; u < Q; u++) { const a = v * nv + u; I[w++] = a; I[w++] = a + nv; I[w++] = a + 1; I[w++] = a + 1; I[w++] = a + nv; I[w++] = a + nv + 1; } F.chunkIx = new THREE.BufferAttribute(I, 1); }
+  F.grp = grp;      // from here on feugStop frees all of it
   // the pack's trees (and whatever else is instanced with a colour) by fire cell, to blacken them when their cell burns
-  F.trees = new Map();
+  if (K && K.trees) { F.trees = K.trees; return; }
+  const trees = new Map(); F.trees = trees;
   for (const t of city.tiers || []) { const o = t.o; if (!o || !o.isInstancedMesh || !o.instanceColor) continue; const a = o.instanceMatrix.array;
-    for (let i = 0; i < o.count; i++) { if (!a[i * 16] && !a[i * 16 + 5]) continue; const j = g.cell(a[i * 16 + 12], a[i * 16 + 14]); if (j < 0 || !g.fuel[j]) continue; let L = F.trees.get(j); if (!L) F.trees.set(j, L = []); L.push(o, i); } }
-  scene.add(grp);
+    for (let i = 0; i < o.count; i++) { if ((i & 2047) === 2047 && feugLate(B)) yield; if (!a[i * 16] && !a[i * 16 + 5]) continue; const j = g.cell(a[i * 16 + 12], a[i * 16 + 14]); if (j < 0 || !g.fuel[j]) continue; let L = trees.get(j); if (!L) trees.set(j, L = []); L.push(o, i); } }
 }
 /* a piece of burnt ground: FEUG.CH fire cells a side, its vertices those of the ground mesh itself (one every two cells of the ground grid, at the mean of the four
    cells round it, 07-city.js), so that it lies exactly on it: a mesh of its own steps cut through the ground's facets */
 function feugChunk(kc, kr) {
   const F = feug, g = F.g, col = F.col, n = col.n, gnd = col.gnd, M = n >> 1, Q = FEUG.CH * 2, k = kr * 64 + kc; if (kc < 0 || kr < 0 || F.chunks.has(k)) return;
-  const nv = Q + 1, P = new Float32Array(nv * nv * 3), st = col.cg * 2, lift = 0.25 / g.S; let p = 0;
-  for (let v = 0; v < nv; v++) { const gr = clamp(kr * Q - 1 + v, 0, M - 1), z = -col.hg + (gr + 0.5) * st, o = gr * 2 * n;
-    for (let u = 0; u < nv; u++) { const gc = clamp(kc * Q - 1 + u, 0, M - 1), i = o + gc * 2; P[p++] = -col.hg + (gc + 0.5) * st; P[p++] = (gnd[i] + gnd[i + 1] + gnd[i + n] + gnd[i + n + 1]) * 0.25 + lift; P[p++] = z; } }
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setIndex(F.chunkIx); geo.computeBoundingSphere();
+  let geo = F.chunkCache.get(k);      // made by an exercise before in this district: the same ground
+  if (geo) F.chunkCache.delete(k);
+  else { const nv = Q + 1, P = new Float32Array(nv * nv * 3), st = col.cg * 2, lift = 0.25 / g.S; let p = 0;
+    for (let v = 0; v < nv; v++) { const gr = clamp(kr * Q - 1 + v, 0, M - 1), z = -col.hg + (gr + 0.5) * st, o = gr * 2 * n;
+      for (let u = 0; u < nv; u++) { const gc = clamp(kc * Q - 1 + u, 0, M - 1), i = o + gc * 2; P[p++] = -col.hg + (gc + 0.5) * st; P[p++] = (gnd[i] + gnd[i + 1] + gnd[i + n] + gnd[i + n + 1]) * 0.25 + lift; P[p++] = z; } }
+    geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setIndex(F.chunkIx); geo.computeBoundingSphere(); }
   const mesh = new THREE.Mesh(geo, F.mats.ground); mesh.renderOrder = 2; mesh.matrixAutoUpdate = false; mesh.userData.noAO = true; F.grp.add(mesh); mesh.updateMatrixWorld(true); F.chunks.set(k, mesh);
 }
 function feugChunksFor(j) { const m = feug.g.m, c = j % m, r = (j / m) | 0, a = (c - 1) >> 6, b = (c + 2) >> 6, d = (r - 1) >> 6, e = (r + 2) >> 6; feugChunk(a, d); if (b !== a) feugChunk(b, d); if (e !== d) { feugChunk(a, e); if (b !== a) feugChunk(b, e); } }      // a cell's quads, and the half cell its edge fades over
 /* a cell takes fire: black ground, glowing; its trees and its cushions go dark */
 function feugSeeFire(j) {
-  const F = feug, g = F.g, d = F.tex.image.data; d[j * 4] = 255; d[j * 4 + 1] = 255; d[j * 4 + 2] = 0; d[j * 4 + 3] = 255; F.texDirty = true; feugChunksFor(j);
+  const F = feug, g = F.g, d = F.tex.image.data; d[j * 4] = 255; d[j * 4 + 1] = 255; d[j * 4 + 2] = 0; d[j * 4 + 3] = 255; feugDirty(j); feugChunksFor(j);
   const L = F.trees.get(j); if (L) for (let k = 0; k < L.length; k += 2) { const o = L[k], i = L[k + 1], a = o.instanceColor.array; F.treeSave.push(o, i, a[i * 3], a[i * 3 + 1], a[i * 3 + 2]); const v = 0.035 + 0.03 * feugHash(i); a[i * 3] = v * 1.25; a[i * 3 + 1] = v; a[i * 3 + 2] = v * 0.8; F.dirtyMesh.add(o); }
   const set = F.set; if (set) { const c = j % g.m, r = (j / g.m) | 0, x = g.x0 + (c + 0.5) * g.cs, z = g.x0 + (r + 0.5) * g.cs, t = clamp(Math.floor((z + set.hg) / set.T), 0, set.nt - 1) * set.nt + clamp(Math.floor((x + set.hg) / set.T), 0, set.nt - 1); F.tileV.set(t, (F.tileV.get(t) || 0) + 1); }
 }
-function feugSeeOut(j, doused) { const F = feug, d = F.tex.image.data; d[j * 4] = 255; d[j * 4 + 1] = doused ? 0 : 170; if (doused) d[j * 4 + 2] = 255; else F.cool.push(j, F.sim.tick); F.texDirty = true; }
-function feugSeeWet(j, until) { const F = feug, d = F.tex.image.data; d[j * 4 + 2] = 230; d[j * 4 + 3] = 255; F.wetL.push(j, until); F.texDirty = true; feugChunksFor(j); }
+function feugSeeOut(j, doused, tick) { const F = feug, d = F.tex.image.data; d[j * 4] = 255; d[j * 4 + 1] = doused ? 0 : 170; if (doused) d[j * 4 + 2] = 255; else F.cool.push(j, tick); feugDirty(j); }
+function feugSeeWet(j, until) { const F = feug, d = F.tex.image.data; d[j * 4 + 2] = 230; d[j * 4 + 3] = 255; F.wetL.push(j, until); feugDirty(j); feugChunksFor(j); }
+/* the rectangle of cells of the burnt-ground picture changed since it was last sent (F.dr: c0, r0, c1, r1) */
+function feugDirty(j) { const R = feug.dr, m = feug.g.m, c = j % m, r = (j / m) | 0; if (c < R[0]) R[0] = c; if (r < R[1]) R[1] = r; if (c > R[2]) R[2] = c; if (r > R[3]) R[3] = r; }
 /* the cushions of one tile of 52-nature.js, coloured again: black where their cell has burnt (the same order as natureTile) */
 function feugTile(set, t, grp, plain) {
   const F = feug, g = F.g, M = natureMats(), { dv, S, start, order } = set, lite = LITE ? 2 : 1; let bush = null, crown = null, ib = 0, ip = 0;
@@ -251,10 +274,10 @@ function feugVeg(plain) {
 /* which flames are drawn: the burning cells round the camera, thinned when there are too many; the nearest one's distance is kept for the sound; a glow every few cells, whatever the distance */
 function feugFlames() {
   const F = feug, s = F.sim, g = s.g, m = g.m, geo = F.flames.geometry, P = geo.attributes.iPos.array, D = geo.attributes.iDat.array, max = FEUG.FLAMES[fx.quality] || FEUG.FLAMES.high, cx = camera.position.x - F.off.x, cz = camera.position.z - F.off.z, R2 = FEUG.FL_R * FEUG.FL_R;
-  const keep = s.nb > max * 0.8 ? max * 0.8 / s.nb : 1, big = Math.min(1.9, 1 / Math.sqrt(keep)), GA = F.glow.geometry.attributes.iG, Gl = GA.array, gs = Math.max(1, Math.ceil(s.nb / FEUG.GLOW)); let n = 0, ng = 0, near = 1e9;
+  const keep = s.nb > max * 0.8 ? max * 0.8 / s.nb : 1, big = Math.min(1.9, 1 / Math.sqrt(keep)), GA = F.glow.geometry.attributes.iG, Gl = GA.array, GN = fx.quality === 'low' ? FEUG.LOW.glow : FEUG.GLOW, gs = Math.max(1, Math.ceil(s.nb / GN)); let n = 0, ng = 0, near = 1e9;
   for (let k = 0; k < s.nb; k++) { const i = s.burn[k]; if (s.st[i] !== 1) continue; const c = i % m, r = (i / m) | 0, x = g.x0 + (c + 0.5) * g.cs, z = g.x0 + (r + 0.5) * g.cs, d2 = (x - cx) * (x - cx) + (z - cz) * (z - cz); if (d2 < near) near = d2;
     const fl = (3 + 6 * g.fuel[i] / 255 + (g.pine[i] ? 7 : 0)) / g.S;
-    if (k % gs === 0 && ng < FEUG.GLOW) { Gl[ng * 4] = x; Gl[ng * 4 + 1] = g.H[i] + fl * 0.5; Gl[ng * 4 + 2] = z; Gl[ng * 4 + 3] = (5 + fl * 2.2) * Math.min(2.2, Math.sqrt(gs)); ng++; }
+    if (k % gs === 0 && ng < GN) { Gl[ng * 4] = x; Gl[ng * 4 + 1] = g.H[i] + fl * 0.5; Gl[ng * 4 + 2] = z; Gl[ng * 4 + 3] = (5 + fl * 2.2) * Math.min(2.2, Math.sqrt(gs)); ng++; }
     if (d2 > R2 || n >= max) continue;
     const h1 = feugHash(i), h2 = feugHash(i + 7919), closeBy = d2 < 2500; if (!closeBy && h1 > keep) continue;
     const left = (s.end[i] - s.tick) * FEUG.TICK, hgt = fl * (0.7 + 0.6 * h2) * clamp(left / 5, 0.4, 1) * (closeBy ? 1 : big);
@@ -265,21 +288,39 @@ function feugFlames() {
 /* smoke puffs and embers start again from a burning cell each time their cycle turns (their flight is in the shader) */
 function feugPuffs() {
   const F = feug, s = F.sim, g = s.g, m = g.m, t = F.mats.U.uTime.value;
+  { const q = FEUG.PUFF_W[fx.quality] ? fx.quality : 'high', u = F.mats.smoke.uniforms; u.uMaxW.value = FEUG.PUFF_W[q]; u.uScr.value = FEUG.PUFF_SCR[q]; u.uLite.value = q === 'low' ? 1 : 0; }      // the puffs' caps for this image quality
   { const geo = F.smoke.geometry, O = geo.attributes.iO.array, D = geo.attributes.iD.array, N = FEUG.SMOKE[fx.quality] || FEUG.SMOKE.high, act = clamp(s.nb / 120, 0.15, 1) * N, str = clamp(0.5 + s.nb / 240, 0.5, 1), wide = clamp(0.85 + s.nb / 500, 0.85, 2.1); let ch = false;
     if (N !== F.smokeN) { F.smokeN = N; geo.instanceCount = N; F.smokeCyc.fill(-1); for (let q = 0; q < N; q++) { D[q * 4] = (q + Math.random()) / N; D[q * 4 + 1] = Math.random(); D[q * 4 + 2] = 0; D[q * 4 + 3] = 1; } }      // the quality changed (or the first time): the puffs' phases are dealt again
     for (let q = 0; q < N; q++) { const cyc = Math.floor(t / FEUG.SMOKE_P + D[q * 4]); if (cyc === F.smokeCyc[q]) continue; F.smokeCyc[q] = cyc; ch = true;
       if (!s.nb || q > act) { D[q * 4 + 2] = 0; continue; } const i = s.burn[(Math.random() * s.nb) | 0]; O[q * 3] = g.x0 + (i % m + 0.5) * g.cs; O[q * 3 + 1] = g.H[i] + 0.6; O[q * 3 + 2] = g.x0 + (((i / m) | 0) + 0.5) * g.cs; D[q * 4 + 2] = str; D[q * 4 + 3] = wide; }
     if (ch) { geo.attributes.iO.needsUpdate = true; geo.attributes.iD.needsUpdate = true; } }
-  { const geo = F.embers.geometry, O = geo.attributes.position.array, D = geo.attributes.iD.array, N = FEUG.EMBERS; let ch = false;
+  { const geo = F.embers.geometry, O = geo.attributes.position.array, D = geo.attributes.iD.array, N = fx.quality === 'low' ? FEUG.LOW.embers : FEUG.EMBERS; let ch = false;
+    if (N !== F.emberN) { F.emberN = N; F.emberCyc.fill(-1); geo.setDrawRange(0, N); }      // the quality changed (or the first time): every ember dealt again
     for (let q = 0; q < N; q++) { const ph = (q + 0.5) / N, cyc = Math.floor(t / 3.6 + ph); if (cyc === F.emberCyc[q]) continue; F.emberCyc[q] = cyc; ch = true;
       if (!s.nb) { D[q * 2] = 0; D[q * 2 + 1] = 0; continue; } const i = s.burn[(Math.random() * s.nb) | 0]; O[q * 3] = g.x0 + (i % m + Math.random()) * g.cs; O[q * 3 + 1] = g.H[i] + 0.3; O[q * 3 + 2] = g.x0 + (((i / m) | 0) + Math.random()) * g.cs; D[q * 2] = ph; D[q * 2 + 1] = 0.05 + 0.95 * Math.random(); }
     if (ch) { geo.attributes.position.needsUpdate = true; geo.attributes.iD.needsUpdate = true; } }
 }
 function feugTexture() {
   const F = feug, s = F.sim, d = F.tex.image.data, C = F.cool, W = F.wetL; let w = 0;
-  for (let k = 0; k < C.length; k += 2) { const j = C[k], age = s.tick - C[k + 1]; if (age >= FEUG.COOL) { d[j * 4 + 1] = 0; continue; } d[j * 4 + 1] = Math.round(170 * (1 - age / FEUG.COOL)); C[w++] = j; C[w++] = C[k + 1]; } if (C.length) F.texDirty = true; C.length = w; w = 0;
-  for (let k = 0; k < W.length; k += 2) { const j = W[k]; if (s.tick >= W[k + 1] && s.wet[j] <= s.tick) { if (!s.st[j]) { d[j * 4 + 2] = 0; F.texDirty = true; } continue; } W[w++] = j; W[w++] = W[k + 1]; } W.length = w;
-  if (F.texDirty) { F.tex.needsUpdate = true; F.texDirty = false; }
+  for (let k = 0; k < C.length; k += 2) { const j = C[k], age = s.tick - C[k + 1]; feugDirty(j); if (age >= FEUG.COOL) { d[j * 4 + 1] = 0; continue; } d[j * 4 + 1] = Math.round(170 * (1 - age / FEUG.COOL)); C[w++] = j; C[w++] = C[k + 1]; } C.length = w; w = 0;
+  for (let k = 0; k < W.length; k += 2) { const j = W[k]; if (s.tick >= W[k + 1] && s.wet[j] <= s.tick) { if (!s.st[j]) { d[j * 4 + 2] = 0; feugDirty(j); } continue; } W[w++] = j; W[w++] = W[k + 1]; } W.length = w;
+  feugTexSend();
+}
+/* only the rectangle that changed goes to the card: a texSubImage2D from the picture's own array (UNPACK_ROW_LENGTH), plain GL as texBands
+   does (20-districts.js), so none of three's getParameter round-trips. The whole picture (534² × 4, 1.1 MB) went every half second. Until the
+   card has the picture (or while a whole send is pending), three sends it whole at its next use, with these pixels in it */
+function feugTexSend() {
+  const F = feug, t = F.tex, R = F.dr; if (R[2] < R[0]) return;
+  const c0 = R[0], r0 = R[1], w = R[2] - c0 + 1, h = R[3] - r0 + 1; R[0] = R[1] = 1e9; R[2] = R[3] = -1;
+  const p = renderer.properties.get(t), wt = p.__webglTexture;
+  if (!wt || p.__version !== t.version) { if (!t.version) t.needsUpdate = true; return; }
+  const gl = renderer.getContext(), m = t.image.width;
+  renderer.state.bindTexture(gl.TEXTURE_2D, wt);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.pixelStorei(gl.UNPACK_ROW_LENGTH, m); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+  try { gl.texSubImage2D(gl.TEXTURE_2D, 0, c0, r0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, t.image.data, (r0 * m + c0) * 4); }
+  finally { gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); renderer.state.unbindTexture(); }
+  F.texBytes = (F.texBytes || 0) + w * h * 4;
 }
 /* the fire heard: one crackle loop (a short buffer of sparse clicks) and one low roar, made the first time the fire is near, their levels moved a few times a second */
 function feugSound(k) {
@@ -412,18 +453,19 @@ function feugAlive() {
 function feugFrame(dt) {
   const F = feug; if (!F.on) return;
   if (game.state === 'menu' || !world.city || world.cityId !== 'global') { feugStop(); return; }
+  if (F.build) { feugBuildStep(); return; }
   if (!F.sim) return;
   if ((F.liveT -= dt) <= 0) { F.liveT = 0.5; if (!feugAlive()) return; }
   const s = F.sim, U = F.mats.U, w = F.w0, play = game.state === 'play' && !F.over, t0 = performance.now();      // the wind is the scenario's own (F.w0), for the pilot's fire as for the unfought copy: another sky asked in flight changes nothing to either
   if (play) {
-    const sp = F.speed || 1, lim = t0 + FEUG.SIM_MS * sp; F.acc = Math.min(F.acc + dt * sp, FEUG.TICK * 2.5 * sp);          // F.speed: the tests' fast forward
+    const sp = F.speed || 1, lim = t0 + (fx.quality === 'low' ? FEUG.LOW.sim : FEUG.SIM_MS) * sp; F.acc = Math.min(F.acc + dt * sp, FEUG.TICK * 2.5 * sp);          // F.speed: the tests' fast forward
     while (F.acc >= FEUG.TICK || s.k >= 0) { if (!feugTick(s, w.x, w.z, w.V, lim)) break; F.acc -= FEUG.TICK;
       if (s.touched >= FEUG.LOSE) { feugEnd('village'); break; } if (!s.nb) { feugEnd('eteint'); break; } if (s.tick >= F.maxT) { feugEnd('temps'); break; } if (performance.now() > lim) break; }
-    for (const j of s.ev) feugSeeFire(j); s.ev.length = 0; for (const j of s.evOut) feugSeeOut(j, false); s.evOut.length = 0;
+    for (const j of s.ev) feugSeeFire(j); s.ev.length = 0; for (const j of s.evOut) feugSeeOut(j, false, s.tick); s.evOut.length = 0;
     feugTank(dt);
     if (s.touched > F.saidT) { F.saidT = s.touched; showBanner('Le feu arrive à une maison', `${s.touched}/${FEUG.LOSE} : protège le village`, 2.6); blip(220, 0.3, 'square', 0.06); }
   }
-  const t1 = performance.now(); feugShadowStep(t1 + (F.pend ? 4 : FEUG.SHADOW_MS) * (F.speed || 1)); const t2 = performance.now();
+  const t1 = performance.now(); feugShadowStep(t1 + (F.pend ? 4 : fx.quality === 'low' ? FEUG.LOW.shadow : FEUG.SHADOW_MS) * (F.speed || 1)); const t2 = performance.now();
   if (F.pend && F.shadow.done) feugCard();
   U.uTime.value = (F.uT += dt); U.uWind.value.set(w.x, 0, w.z); U.uV.value = w.V; F.mats.ember.uniforms.uPx.value = window.innerHeight * renderer.getPixelRatio() / (2 * Math.tan(camera.fov * DEG / 2));
   if ((F.visT -= dt) <= 0) { F.visT = 0.16; feugFlames(); feugPuffs(); for (const o of F.dirtyMesh) if (o.instanceColor) o.instanceColor.needsUpdate = true; F.dirtyMesh.clear();
@@ -459,42 +501,89 @@ async function feugOpen(id, opt = {}) {
     world.spawn.yaw = Math.atan2(-(sc.feu[0][0] - world.spawn.pos.x), -(sc.feu[0][1] - world.spawn.pos.z));          // facing the fire
     startGame(); if (game.state !== 'play') { feugStop(true); return false; }
     if (amb.id !== sc.ciel || !amb.on) setAmbiance(sc.ciel);
-    fx.fade = 0;                                                             // the grid, the fire's first minute and the shaders are made under a fade from black
+    fx.fade = 0;                                                             // the grid, the fire's first minute and the shaders are made under a fade from black (feugBuildStep holds it)
     feugBegin(sc, set, opt.graine);
     return true;
-  } catch (e) { console.error(e); if (F.on) feugStop(true); return false; } finally { F.busy = false; }
+  } catch (e) { console.error(e); if (F.on) feugStop(true); return false; } finally { F.busy = false; if (!F.on) { feugKeepFree(); feugMatsFree(); } }      // kept for an exercise that did not open: freed
 }
+/* The opening (the grid, the fire's first minute twice, the picture, the programs) was one task of the frame after « Décoller ». It is now a
+   generator stepped FEUG.BUILD_MS a frame by feugFrame (feugBuildStep) while the fade from black waits for it; F.sim is set at its very end, so
+   until then nothing of the exercise runs (no fire, no capsule, no screen). The pause lets it go on; « Quitter », « Recommencer », « Accueil »,
+   another level or another exercise end it (feugStop drops it, frees what it had made). F.stats.build: { ms of work, slices, worst slice, wall ms } */
+const FEUG_WAIT = { wait: true };      // yielded while the programs compile in the background: nothing more this frame
 function feugBegin(sc, set, seed) {
-  const F = feug, t0 = performance.now(); F.sc = sc; F.col = city.col; F.off = new V3(city.off.x, city.off.y, city.off.z); F.did = city.data.head.id; F.set = set || null; F.asked = (seed >>> 0) || 0; F.seed = F.asked || sc.seed;
-  const g = F.g = feugGrid(city.col, city.data, set); F.sim = feugSim(g, F.seed, true); F.shadow = feugSim(g, F.seed, false); F.maxT = Math.round((sc.dur + (sc.avance || 0)) / FEUG.TICK);
-  F.shadow.hist = new Uint32Array(F.maxT + 1); F.shadow.histT = new Uint16Array(F.maxT + 1); F.w0 = { x: amb.uni.uWindDir.value.x, z: amb.uni.uWindDir.value.y, V: sc.force };
-  feugMats(); feugScene();
-  for (const pt of sc.feu) { const i = feugFind(g, pt[0] - F.off.x, pt[1] - F.off.z); if (i < 0) continue; for (const s of [F.sim, F.shadow]) for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const j = i + dc + dr * g.m; if (!s.st[j] && g.fuel[j]) feugIgnite(s, j); } }
-  for (const s of [F.sim, F.shadow]) { const n = Math.round((sc.avance || 0) / FEUG.TICK); for (let k = 0; k < n; k++) feugTick(s, F.w0.x, F.w0.z, F.w0.V, Infinity); s.t0 = s.tick; }      // the fire has been burning for a while when the pilot is called
-  for (let k = 0; k <= F.shadow.tick; k++) { F.shadow.hist[k] = F.shadow.burnt; F.shadow.histT[k] = F.shadow.touched; }
-  Object.assign(F, { acc: 0, tank: FEUG.TANK, cd: 0, shots: 0, hits: 0, fill: 0, uT: 0, visT: 0, texT: 0, vegT: 0, hudT: 0, liveT: 0.5, saidT: 0, near: 1e9, parcT: 12, result: null, stats: { sim: 0, vis: 0, shadow: 0, n: 0, worst: 0, build: 0 } });
-  for (const j of F.sim.ev) feugSeeFire(j); F.sim.ev.length = 0; for (const j of F.sim.evOut) feugSeeOut(j, false); F.sim.evOut.length = 0;
-  feugFlames(); feugPuffs(); feugTexture();
-  if (!IS_SOFTWARE_GL) { const hid = [F.ring, ...F.rings].filter((o) => !o.visible); for (const o of hid) o.visible = true; try { fxCompile(F.grp, scene, false); } catch { /* compiled at first sight then */ } for (const o of hid) o.visible = false; }      // every program of the exercise now, behind the fade: none is compiled in flight
-  F.onKey = feugKey; window.addEventListener('keydown', F.onKey, true);
+  const F = feug; F.sc = sc; F.col = city.col; F.off = new V3(city.off.x, city.off.y, city.off.z); F.did = city.data.head.id; F.set = set || null; F.asked = (seed >>> 0) || 0; F.seed = F.asked || sc.seed;
+  F.g = null; F.sim = null; F.shadow = null; F.w0 = { x: amb.uni.uWindDir.value.x, z: amb.uni.uWindDir.value.y, V: sc.force };
+  if (!F.onKey) { F.onKey = feugKey; window.addEventListener('keydown', F.onKey, true); }      // from the start: L or X behind the fade would spoil it too
+  const B = { until: 0 }; F.build = { gen: feugBuildGen(sc, city.data, B), B, t0: performance.now(), ms: 0, slices: 0, worst: 0 };
+  fx.fade = -0.1;
+}
+function feugBuildStep() {
+  const F = feug, b = F.build, t0 = performance.now(); fx.fade = -0.1;      // held black (the lens pass multiplies by it; renderFrame adds at most 0.09 a frame)
+  b.B.until = t0 + FEUG.BUILD_MS; let r;
+  try { do { r = b.gen.next(); } while (!r.done && r.value !== FEUG_WAIT && performance.now() < b.B.until); }
+  catch (e) { console.error(e); F.build = null; feugStop(true); feugKeepFree(); feugMatsFree(); toast('L\'exercice n\'a pas pu s\'ouvrir ici.'); return; }
+  const ms = performance.now() - t0; b.ms += ms; b.slices++; if (ms > b.worst) b.worst = ms;
+  if (r.done && F.build === b) { F.build = null; F.stats.build = { ms: +b.ms.toFixed(1), slices: b.slices, worst: +b.worst.toFixed(1), wall: Math.round(performance.now() - b.t0) }; }
+  feugQuitUi();
+}
+function* feugBuildGen(sc, D, B) {
+  const F = feug, keep = F.keep, K = keep && keep.col === F.col && keep.set === F.set ? keep : null; F.keep = null; if (keep && !K) feugKeepFree(keep);
+  const g = K ? K.g : yield* feugGridGen(F.col, D, F.set, B); F.g = g;
+  const sim = feugSim(g, F.seed, true), shadow = feugSim(g, F.seed, false), w0 = F.w0; F.maxT = Math.round((sc.dur + (sc.avance || 0)) / FEUG.TICK);
+  shadow.hist = new Uint32Array(F.maxT + 1); shadow.histT = new Uint16Array(F.maxT + 1);
+  yield* feugSceneGen(B, K && K.parts ? K : null); if (K && K.tex) K.tex.dispose(); if (K && !K.parts && K.chunkGeo) feugKeepFree({ chunkGeo: K.chunkGeo });
+  for (const pt of sc.feu) { const i = feugFind(g, pt[0] - F.off.x, pt[1] - F.off.z); if (i < 0) continue; for (const s of [sim, shadow]) for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const j = i + dc + dr * g.m; if (!s.st[j] && g.fuel[j]) feugIgnite(s, j); } }
+  const n = Math.round((sc.avance || 0) / FEUG.TICK);      // the fire has been burning for a while when the pilot is called: the same steps as before, in slices (feugTick goes on where it stopped)
+  for (const s of [sim, shadow]) { for (let k = 0; k < n; k++) { while (!feugTick(s, w0.x, w0.z, w0.V, B.until)) yield; if (feugLate(B)) yield; } s.t0 = s.tick; }
+  for (let k = 0; k <= shadow.tick; k++) { shadow.hist[k] = shadow.burnt; shadow.histT[k] = shadow.touched; }
+  Object.assign(F, { acc: 0, tank: FEUG.TANK, cd: 0, shots: 0, hits: 0, fill: 0, uT: 0, visT: 0, texT: 0, vegT: 0, hudT: 0, liveT: 0.5, saidT: 0, near: 1e9, parcT: 12, result: null, texBytes: 0, stats: { sim: 0, vis: 0, shadow: 0, n: 0, worst: 0, build: null } });
+  for (let q = 0; q < sim.ev.length; q++) { feugSeeFire(sim.ev[q]); if (feugLate(B)) yield; } sim.ev.length = 0;      // each may make a piece of ground (feugChunk)
+  for (const j of sim.evOut) feugSeeOut(j, false, sim.tick); sim.evOut.length = 0;
+  if (!IS_SOFTWARE_GL) {      // every program of the exercise now, in the background (KHR_parallel_shader_compile through compileAsync), for the frame's own target (fxCompile): none is compiled in flight
+    yield; const hid = [F.ring, ...F.rings].filter((o) => !o.visible); let done = false;
+    for (const o of hid) o.visible = true;
+    try { const pr = fxCompile(F.grp, scene, true); if (pr && pr.then) pr.then(() => { done = true; }, () => { done = true; }); else done = true; } catch { done = true; /* compiled at first sight then */ }
+    finally { for (const o of hid) o.visible = false; }
+    const tc = performance.now(); while (!done && performance.now() - tc < 4000) yield FEUG_WAIT;
+  }
+  yield;
+  F.sim = sim; F.shadow = shadow;
+  feugFlames(); feugPuffs(); feugTexture(); try { renderer.initTexture(F.tex); } catch { /* sent at its first use */ }
+  scene.add(F.grp);
   $('feug-hud').hidden = false; $('fg-nom').textContent = sc.nom; $('fg-parc').textContent = FEUG.PARC; $('fg-parc').hidden = false; feugHud(); feugMsg('F ou clic : larguer une capsule d\'eau · le cercle montre où elle tombe · rase la mer pour écoper', 8);
-  showBanner('Feu de garrigue · exercice', sc.txt, 3.6); F.stats.build = performance.now() - t0;
+  showBanner('Feu de garrigue · exercice', sc.txt, 3.6);
   window.dispatchEvent(new CustomEvent('tarpin:mission', { detail: { mission: 'feu', id: sc.id, seed: F.seed } })); feugCount('start', sc.id);
 }
-/* the exercise left: the sky, the wind, the cannon's rule and the vegetation's colours are given back, everything built is freed. again: another one follows at once */
+/* what an exercise left for the next one in the same district (feugStop(true)), freed: the given record, or feug.keep */
+function feugKeepFree(k) {
+  const F = feug; if (!k) { k = F.keep; F.keep = null; }
+  if (k) { if (k.chunkGeo) for (const geo of k.chunkGeo.values()) geo.dispose(); if (k.tex) k.tex.dispose(); const P = k.parts; if (P) for (const q of ['fg', 'gg', 'sg', 'eg', 'rg']) if (P[q]) P[q].dispose(); }
+}
+function feugMatsFree() { const F = feug; if (!F.mats) return; for (const k of ['flame', 'glow', 'smoke', 'ember', 'ground', 'shell', 'ring']) F.mats[k].dispose(); for (const m of F.mats.hit) m.dispose(); F.mats = null; }
+/* the exercise left: the sky, the wind, the cannon's rule and the vegetation's colours are given back, everything built is freed. again: another
+   one follows at once: the materials (their programs), and in the same district the grid, the geometries, the picture and the pieces of ground
+   are kept for it (F.keep) */
 function feugStop(again) {
   const F = feug; if (!F.on) return; F.on = false; document.body.classList.remove('feug-on');
-  const quit = !!F.sim && !F.over;
+  const quit = !!F.sim && !F.over, built = !F.build; F.build = null;      // an opening under way is dropped here
   for (const id of ['feug-hud', 'feug-fin', 'feug-quit']) { const el = $(id); if (el) el.hidden = true; }
   if (F.onKey) { window.removeEventListener('keydown', F.onKey, true); F.onKey = null; } feugSoundOff();
   for (let i = cannon.shells.length - 1; i >= 0; i--) if (cannon.shells[i].eau) { cgroup.remove(cannon.shells[i].m); cannon.shells.splice(i, 1); }
   if (F.treeSave) { const T = F.treeSave, seen = new Set(); for (let k = T.length - 5; k >= 0; k -= 5) { const o = T[k]; if (!o.instanceColor) continue; const a = o.instanceColor.array, i = T[k + 1]; a[i * 3] = T[k + 2]; a[i * 3 + 1] = T[k + 3]; a[i * 3 + 2] = T[k + 4]; seen.add(o); } for (const o of seen) o.instanceColor.needsUpdate = true; }
   if (F.set && F.g) { try { feugVeg(true); } catch (e) { console.warn('feu: veg', e); } }
-  if (F.grp) { scene.remove(F.grp); for (const m of F.chunks.values()) m.geometry.dispose(); for (const o of [F.flames, F.glow, F.smoke, F.embers, F.ring]) o.geometry.dispose(); F.tex.dispose(); }
-  if (F.mats) { for (const k of ['flame', 'glow', 'smoke', 'ember', 'ground', 'shell', 'ring']) F.mats[k].dispose(); for (const m of F.mats.hit) m.dispose(); F.mats = null; }
+  if (F.grp) scene.remove(F.grp);
+  if (again && F.g) {      // kept for the next one (feugBuildGen takes it if it is in the same district, frees it otherwise)
+    feugKeepFree(); const K = F.keep = { col: F.col, set: F.set, g: F.g };
+    if (F.grp) { const cg = F.chunkCache || new Map(); for (const [k, m] of F.chunks) cg.set(k, m.geometry); Object.assign(K, { tex: F.tex, chunkGeo: cg, trees: built ? F.trees : null, parts: { fg: F.flames.geometry, gg: F.glow.geometry, sg: F.smoke.geometry, eg: F.embers.geometry, rg: F.ring.geometry, chunkIx: F.chunkIx } }); }
+  } else if (!again || F.grp) {      // (again with nothing made yet: a keep not yet taken stays for the next one)
+    feugKeepFree();
+    if (F.grp) { for (const m of F.chunks.values()) m.geometry.dispose(); if (F.chunkCache) for (const geo of F.chunkCache.values()) geo.dispose(); for (const o of [F.flames, F.glow, F.smoke, F.embers, F.ring]) o.geometry.dispose(); F.tex.dispose(); }
+  }
+  if (!again) feugMatsFree();
   const P = F.prev; if (P) { settings.combat = P.combat; amb.uni.uWindDir.value.copy(P.wind); if (world.city) { if (settings.weather) { if (amb.id !== P.amb) setAmbiance(P.amb); else applyAmbiance(false); } else setAmbiance('base'); }
     if (P.delivery && game.state !== 'play') setDelivery(true); if (P.play !== settings.play && game.state !== 'play') setPlay(P.play, true); if (P.craft !== settings.craft && game.state !== 'play') setCraft(P.craft); }
-  Object.assign(F, { over: '', pend: false, sc: null, g: null, sim: null, shadow: null, col: null, set: null, prev: null, w0: null, grp: null, flames: null, glow: null, smoke: null, embers: null, ring: null, rings: null, dummy: null, tex: null, chunks: null, chunkIx: null, trees: null, treeSave: null, dirtyMesh: null, tileV: null, cool: null, wetL: null, smokeCyc: null, emberCyc: null, last: null });
+  Object.assign(F, { over: '', pend: false, sc: null, g: null, sim: null, shadow: null, col: null, set: null, prev: null, w0: null, grp: null, flames: null, glow: null, smoke: null, embers: null, ring: null, rings: null, dummy: null, tex: null, chunks: null, chunkCache: null, chunkIx: null, trees: null, treeSave: null, dirtyMesh: null, tileV: null, cool: null, wetL: null, smokeCyc: null, emberCyc: null, last: null });
   if (game.state === 'paused' || game.state === 'play') resetTargets();
   window.dispatchEvent(new CustomEvent('tarpin:mission-quit', { detail: { mission: 'feu' } })); if (quit && !again) feugCount('abandon');
 }

@@ -10,7 +10,8 @@
 #  PART=bot     a scripted pilot (carried at SPEED units/s, a grenade every 0.22 s on the head of the fire, the tank filled over the
 #               nearest sea) plays each scenario: can it be won, with how many hectares.
 #  PART=perf    per-frame cost of the simulation and of the picture (the module's own timers; frames drawn and waited for with
-#               gl.finish, with the fire shown and hidden).
+#               gl.finish, with the fire shown and hidden); the opening's slices (F.stats.build), F.stats.worst and the frame's p95
+#               inside the fire in « haute » and « basse »; « Recommencer » with what was kept.
 #  PART=bords   beyond the happy path: nothing exists before an exercise; pause; a crash; the keys L and X; « Recommencer » starts the
 #               same fire again; no replay offered; « Accueil »; three exercises one after the other (geometries, textures, programs,
 #               listeners given back); the scooter; the pilot kilometres away (the district let go); another level.
@@ -234,7 +235,8 @@ if 'all' in PARTS or 'perf' in PARTS:
     base = await J(LT); m0 = await J(MEM); print('40 s of free flight without the exercise: long tasks', base, m0)
     await J("__game.goHome()"); await page.wait_for_timeout(500); await J(LT)
     print('mission', await mission('goudes', 2500), await wait_on()); await page.wait_for_timeout(1500)
-    op = await J(LT); m1 = await J(MEM); pr1 = await J(PROGS); b = await J("__game.feug.stats.build"); print('opening the exercise: long tasks', op, '· grid, first minute of fire, picture and shaders: %.0f ms, under the fade from black' % b, m1)
+    op = await J(LT); m1 = await J(MEM); pr1 = await J(PROGS); b = await J("__game.feug.stats.build"); print('opening the exercise: long tasks', op, '· grid, first minute of fire, picture and shaders, in slices under the fade from black: F.stats.build', b, m1)
+    check('the opening is sliced (no slice over 50 ms)', b and b['worst'] < 50, str(b))
     # 60 s in real time, 30 m from the front, a capsule every 2 s
     await J(VIEW + "([8, 2, 3])"); await page.wait_for_timeout(1200); await J(LT); await page.evaluate("(() => { const F = __game.feug; F.stats = { sim: 0, vis: 0, shadow: 0, n: 0, worst: 0, build: F.stats.build }; })()")
     for k in range(60):
@@ -243,7 +245,7 @@ if 'all' in PARTS or 'perf' in PARTS:
         await page.wait_for_timeout(1000)
     fl = await J(LT); m2 = await J(MEM); st = await J(STATE); s = await J("__game.feug.stats"); n = max(1, s['n'])
     print('60 s of the exercise in real time (%d cells burning, %d flames, %d pieces of ground, %d capsules): long tasks' % (st['nb'], st['flames'], st['chunks'], st['shots']), fl, m2)
-    print('   a frame of the module: fire %.3f ms, unfought copy %.3f ms, picture upkeep %.3f ms (mean of %d frames), worst %.2f ms' % (s['sim'] / n, s['shadow'] / n, s['vis'] / n, n, s['worst']))
+    print('   a frame of the module: fire %.3f ms, unfought copy %.3f ms, picture upkeep %.3f ms (mean of %d frames), F.stats.worst %.2f ms; burnt-ground picture sent: %d KB in 60 s (the whole picture every 0.5 s was about 137 MB)' % (s['sim'] / n, s['shadow'] / n, s['vis'] / n, n, s['worst'], (await J("__game.feug.texBytes || 0")) // 1024))
     new = [x for x in await J(PROGS) if x not in pr1]; print('   programs that came during the 60 s:', new)
     check('no program of the exercise is compiled in flight', m2['prog'] == m1['prog'] or not [x for x in new if x.startswith('ShaderMaterial') or x.startswith('MeshBasic')], 'programs %d at the start of the exercise, %d after 60 s and %d capsules' % (m1['prog'], m2['prog'], st['shots']))
     check('the module stays within its frame budget', s['sim'] / n < 0.3 and (s['sim'] + s['shadow'] + s['vis']) / n < 1.5, 'fire %.3f ms a frame (budget 0.3), the whole module %.3f ms' % (s['sim'] / n, (s['sim'] + s['shadow'] + s['vis']) / n))
@@ -258,6 +260,22 @@ if 'all' in PARTS or 'perf' in PARTS:
         for r in range(3):
             a = await J(BUSY); await page.evaluate("__game.feug.grp.visible = false"); b = await J(BUSY); await page.evaluate("__game.feug.grp.visible = true")
             print('   frame drawn and waited for (120 frames): fire shown', a, '· hidden', b)
+    # inside the fire in « haute » then « basse »: 20 s of real time each, the module's worst frame (F.stats.worst) and the frame drawn and waited for (p95)
+    for q, label in (('high', 'haute'), ('low', 'basse')):
+        await J("(() => { __game.setQuality('%s', true); return 1; })()" % q); await page.wait_for_timeout(1500)
+        for k in range(3): await J(VIEW + "([0, 4, 3])"); await page.wait_for_timeout(300)
+        await page.evaluate("(() => { const F = __game.feug; F.stats = { sim: 0, vis: 0, shadow: 0, n: 0, worst: 0, build: F.stats.build }; })()"); await J(LT)
+        for k in range(20):
+            if k % 5 == 0: await J(VIEW + "([0, 4, 3])")
+            await page.wait_for_timeout(1000)
+        s = await J("__game.feug.stats"); n = max(1, s['n']); lt = await J(LT); st = await J(STATE)
+        fr = [await J(BUSY) for r in range(3)]
+        print('inside the fire in « %s » (%d cells burning, %d flames): module %.3f ms a frame, F.stats.worst %.2f ms; long tasks %s; frame drawn and waited for: p95 %s ms (mean %s, p50 %s)' % (label, st['nb'], st['flames'], (s['sim'] + s['shadow'] + s['vis']) / n, s['worst'], lt, [f['p95'] for f in fr], [f['mean'] for f in fr], [f['p50'] for f in fr]))
+    await J("(() => { __game.setQuality('high', true); return 1; })()"); await page.wait_for_timeout(800)
+    # « Recommencer »: the same fire again, its materials, grid and geometries kept (F.keep)
+    await page.keyboard.press('Escape'); await page.wait_for_timeout(600); await J(LT); await page.evaluate("document.getElementById('btn-restart').click()"); ok = await wait_on(); await page.wait_for_timeout(1500)
+    b2 = await J("__game.feug.stats.build"); print('« Recommencer »: F.stats.build', b2, '· long tasks', await J(LT), '· first opening', b)
+    check('« Recommencer » opens again in slices', ok and b2 and b2['worst'] < 50, '%s (first opening %s)' % (b2, b))
     # the end: every flame doused, the card, then the exercise left
     await J(LT)
     for k in range(40):
