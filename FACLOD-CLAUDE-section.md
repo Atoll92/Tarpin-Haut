@@ -7,4 +7,5 @@ The perf reviewer flew Prado 2 → Borély → Bonneveine → Pointe Rouge → B
   - Diagnostic run up to t+80 s. Before (load 70 to 370): 7 programs and +100 geometries at the hover's end, a long task of 10.2 s. After (load 4): 2 programs, no long task over 50 ms after the start.
   - Baseline south flight (a5f2889, load 7 → 42): textures 1 679 MB at the end, peak 2 361 MB, 7 full pages kept, a 674 ms task at t+70.9 s.
   - The south flight after the change, and `bench.sh`, were not finished when this note was written: see the final report.
+- At the merge with `integration` (44d1f90): its `|| !city.col` guard had put `_lodT = 0.75` inside a comment, so `updateFacadeLod` ran every frame. Fixed (`_lodT` restored). Its desktop-« ultra » streaming in a race and `premultiplyAlpha: 'none'` are kept, under the cap.
 - Left: the +100 geometries uploaded on first sight (no long task now); a few objects added after the startup compile still compile on first sight (2 small programs); the forced `setQuality` at the start of the test flights still compiles about 13 programs (98 to 202 ms, before the flight starts).
