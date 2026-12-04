@@ -904,6 +904,8 @@ describe('the rival’s ghost', () => {
     let last = 0;
     for (let i = 0; i < 25; i++) last = (await call(s, 'GET', '/api/ghost/next?course=' + GT.id, undefined, { 'X-Forwarded-For': '10.5.0.1' })).status;
     assert.equal(last, 429);
+  });
+});
 
 describe('dynamic Open Graph metadata for shared links', () => {
   let s: Awaited<ReturnType<typeof start>>;
