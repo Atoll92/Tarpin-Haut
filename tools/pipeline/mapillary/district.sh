@@ -10,7 +10,7 @@ P=$REPO/levels/$ID/city.pack; [ -f "$P" ] || { echo "$P is cut in parts: join it
 N0=$($PY -c "
 import sys; sys.path.insert(0, '$T'); import mly; H = mly.pack_head('$P'); print(len((H.get('photo') or {}).get('pages') or []))")
 [ -n "$SKIPFETCH" ] || sh "$T/fetch-district.sh" "$REPO" "$S" "$W/bins" "$N" "$MB"
-DELBIN=1 sh "$T/../bb9/district9.sh" "$REPO" "$W/run" "$ID" "$MODE" "$W"/bins/mly-*.bin
+DELBIN=1 DENSE=1 sh "$T/../bb9/district9.sh" "$REPO" "$W/run" "$ID" "$MODE" "$W"/bins/mly-*.bin
 N1=$($PY -c "
 import sys; sys.path.insert(0, '$T'); import mly; H = mly.pack_head('$P'); print(len((H.get('photo') or {}).get('pages') or []))")
 $PY -I "$T/credits.py" "$W/run" "$REPO/levels/$ID" "$N0" $((N1 - N0))

@@ -14,9 +14,10 @@ chunks = [c for c in D['chunks'] if not any(min(c['t1'], t1) - max(c['t0'], t0) 
 print('new chunks', len(D['chunks']), 'kept', len(chunks), 'on walls that had none; existing records', len(old), 'pages', len(PH['pages']))
 cells = {}; first = len(PH['pages'])
 for c in chunks: cells.setdefault((int(((c['x0'] + c['x1']) / 2 + 1650) // 400), int(((c['y0'] + c['y1']) / 2 + 1650) // 400)), []).append(c)
-pages = []; info = []
-for key in sorted(cells):
-    L = sorted(cells[key], key=lambda c: -c['tex'].shape[0]); cur = None; x = y = rowh = 0
+pages = []; info = []; DENSE = bool(os.environ.get('DENSE')); cur = None; x = y = rowh = 0      # DENSE=1: a page goes on into the next cell instead of starting a new one
+for key in sorted(cells):                                                                              # (a few hundred metres of wall a district, as from Mapillary: one page each cell would be mostly empty)
+    L = sorted(cells[key], key=lambda c: -c['tex'].shape[0])
+    if not DENSE: cur = None; x = y = rowh = 0
     for c in L:
         t = cv2.copyMakeBorder(c['tex'], PAD, PAD, PAD, PAD, cv2.BORDER_REPLICATE); h, w = t.shape[:2]
         if cur is None or (x + w > SIZE and y + rowh + h > SIZE) or (x + w <= SIZE and y + h > SIZE):
