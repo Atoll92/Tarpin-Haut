@@ -69,7 +69,7 @@ function departOpen() {
   if (!departOk() || depart.busy) return; const id = world.cityId, m = MAPS[id]; depart.open = true; $('startmap').hidden = false;
   const B = departBox(), V = depart.view; departFit(); V.k = depart.fit; V.x = (B[0] + B[2]) / 2; V.z = (B[1] + B[3]) / 2 + 60 / V.k;
   depart.pick = depart.at ? { ...depart.at } : null; departInfo(); ruesLoad();
-  if (depart.imgFor !== id) { depart.img = null; depart.imgFor = id; depart.imgFail = false; const im = new Image(); im.onload = () => { if (depart.imgFor === id) { depart.img = im; departDraw(); } }; im.onerror = () => { if (depart.imgFor === id) { depart.imgFail = true; departDraw(); } }; im.src = m.src; }
+  if (depart.imgFor !== id) { depart.img = null; depart.imgFor = id; depart.imgFail = false; const im = new Image(); if (ASSETS_BASE) im.crossOrigin = 'anonymous'; im.onload = () => { if (depart.imgFor === id) { depart.img = im; departDraw(); } }; im.onerror = () => { if (depart.imgFor === id) { depart.imgFail = true; departDraw(); } }; im.src = assetUrl(m.src); }
   departDraw(); $('sm-ok').focus?.();
 }
 function departClose() { depart.open = false; depart.ptr.clear(); $('startmap').hidden = true; $('btn-start').focus?.(); }
