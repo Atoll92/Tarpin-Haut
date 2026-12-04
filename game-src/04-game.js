@@ -749,7 +749,7 @@ function frame(now) {
   watchFrameRate(raw); pf('fx', () => { updateCannonFx(dt); if (world.city) animateKiosque(dt); trottFx(dt); });
   if (world.city) {
     pf('facadeLod', () => updateFacadeLod(dt)); pf('streetOsd', () => updateStreetOsd(dt)); pf('ambiance', () => updateAmbiance(dt, now));
-    pf('places', () => { updateFete(dt); updateFeu(dt); updateLongchamp(dt); updateVelodrome(dt); updateConcert(dt); updatePort(); updateTram(dt); updateBateaux(dt); updateLampes(dt); updateBus(dt); updateTrafic(dt); natureFrame(dt); });
+    pf('places', () => { updateFete(dt); updateFeu(dt); updateLongchamp(dt); updateVelodrome(dt); updateConcert(dt); updatePort(); updateTram(dt); updateBateaux(dt); updateLampes(dt); updateBus(dt); updateTrafic(dt); natureFrame(dt); feugFrame(dt); });
     pf('delivery', () => updateDeliveryHud(dt)); pf('districts', () => { districtUpdate(dt); updateTiers(dt); });
   }
   if (game.state === 'play') {

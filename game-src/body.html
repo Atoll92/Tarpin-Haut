@@ -195,6 +195,7 @@
     <button type="button" id="mode-manual" aria-pressed="false"><b>Manuel</b><span>Gaz directs</span></button>
     <button type="button" id="mode-acro" aria-pressed="false" hidden><b>Acro</b><span>Rates, sans remise à plat</span></button>
   </div>
+  <div id="missions" hidden><span>Missions (expérimental)</span><button type="button" id="mission-feu" title="Un feu de garrigue dans les calanques : le canon tire des grenades extincteur, on écope en rasant la mer">Feu de garrigue</button></div>
 
 
   <div class="actions">
@@ -315,3 +316,8 @@
 </section>
 <div id="ed-bar" hidden><span id="ed-bar-t"></span><div class="ed-bar-b"><button type="button" id="ed-b-drop" title="Poser une porte ici (X)">Porte</button><button type="button" id="ed-b-grab" title="Prendre la porte la plus proche, la poser (H)">Prendre</button><button type="button" id="ed-b-del" title="Effacer la porte la plus proche (Suppr)">Effacer</button><button type="button" id="ed-b-map" title="La carte du parcours (Y)">Carte</button><button type="button" id="ed-b-test">Tester</button></div></div>
 <button type="button" id="ed-back" hidden>Retour à l'éditeur</button>
+<!-- « Feu de garrigue » (56-feu.js): the mission's screen, the choice of a scenario, the result -->
+<div id="feug-hud" hidden><div class="fg-top"><em id="fg-nom"></em><b id="fg-ha"></b><span id="fg-sauv"></span><span id="fg-front"></span><span id="fg-mais"></span><span id="fg-t"></span></div><p id="fg-msg" hidden></p><div class="fg-tank" title="Réservoir : rase la mer pour écoper"><div class="fg-jauge"><i id="fg-jauge"></i></div><span id="fg-tank-t"></span></div></div>
+<button type="button" id="feug-quit" hidden>Quitter la mission</button>
+<section id="feug-choix" hidden role="dialog" aria-modal="true" aria-labelledby="fgc-t"><div class="fg-card"><h2 id="fgc-t">Feu de garrigue <small>mission expérimentale</small></h2><p class="fg-lede">Un feu part dans la garrigue des calanques et le vent le pousse. Le canon tire des grenades extincteur : elles éteignent les flammes et mouillent la végétation autour. Réservoir vide ? Rase la mer pour écoper. On compte l'aire brûlée, et celle que vous sauvez.</p><div id="fgc-liste"></div><p class="fg-note" id="fgc-note"></p><button type="button" class="fg-btn" id="fgc-fermer">Fermer</button></div></section>
+<section id="feug-fin" hidden role="dialog" aria-modal="true" aria-labelledby="fgf-titre"><div class="fg-card"><p class="fg-kick" id="fgf-scen"></p><h2 id="fgf-titre"></h2><p id="fgf-etoiles"></p><p id="fgf-gros"></p><canvas id="fgf-carte" width="320" height="320" aria-label="Carte de l'aire brûlée"></canvas><p class="fg-leg"><i class="k1"></i>brûlé <i class="k2"></i>sauvé (aurait brûlé sans vous) <i class="k3"></i>mer <i class="k4"></i>maisons</p><p id="fgf-detail"></p><p id="fgf-rec"></p><div class="fg-btns"><button type="button" class="fg-btn hot" id="fgf-rejouer">Rejouer</button><button type="button" class="fg-btn" id="fgf-autre">Autre scénario</button><button type="button" class="fg-btn" id="fgf-libre">Voler ici</button><button type="button" class="fg-btn" id="fgf-accueil">Accueil</button></div><p class="fg-note">Mission de fiction : aucun service de secours réel n'est représenté.</p></div></section>
