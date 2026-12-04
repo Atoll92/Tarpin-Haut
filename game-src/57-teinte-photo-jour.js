@@ -19,11 +19,11 @@ const TEINTE = {
   span: 0.10,
   gamma: 1.22,         // > 1 deepens what is darker than the pivot (0.18 of the photograph), leaves what is brighter
   sat: 1.14,
-  warm: 0.70,          // how far a warm (tile) pixel goes towards TERRA at its own luminance
-  terra: [1.78, 0.80, 0.50],      // terracotta, as multipliers of the luminance (their weighted sum is 1)
+  warm: 0.80,          // how far a warm (tile) pixel goes towards TERRA at its own luminance
+  terra: [1.90, 0.77, 0.42],      // terracotta, as multipliers of the luminance (their weighted sum is 1)
   grain: 0.55,         // canal tiles: ridges, tile-to-tile and weathering, where the photograph is warm
   asphalt: 0.80, paving: 0.48,    // the procedural layers of the streets (the paving came out near white: 227/218/206)
-  night: 0.0,          // how much of the ground's and far relief's correction is given back at night (0: kept; 1: none at night)
+  night: 0.5,          // how much of the ground's and far relief's correction is given back at night (0: kept; 1: none at night). At 0 the Vieux-Port's lower half was 18 % darker by night (60.6 → 49.6); roofs keep the whole correction
   by: {},              // a factor on the gain per district id, if one photograph needs its own (none so far)
   // the day's haze over Marseille global (teinteAmbiance): factors on the preset's density, low layer and sun scatter, and contrast added to its grade
   amb: { jour: { dens: 0.72, low: 0.35, scatter: 0.75, con: 0.08 }, mistral: { dens: 1, low: 1, scatter: 1, con: 0.03 } },
