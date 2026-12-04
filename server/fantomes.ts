@@ -60,7 +60,7 @@ export function decodeGhost(raw: unknown): number[][] | null {
 export function packGhost(d: number[]): Buffer {
   const a = new Int32Array(d.length);
   for (let i = 0; i < d.length; i++) a[i] = i < 8 ? d[i] : d[i] - d[i - 8];
-  return zlib.deflateRawSync(Buffer.from(a.buffer), { level: 9 });
+  return zlib.deflateRawSync(Buffer.from(a.buffer), { level: 6 });      // level 9 held the event loop 29-98 ms a record (perf review); 6: 3-14 ms, 3-6 % larger
 }
 export function unpackGhost(b: Buffer): number[] {
   const raw = zlib.inflateRawSync(b, { maxOutputLength: GHOST.MAX_ROWS * 32 });
@@ -121,7 +121,7 @@ export function checkGhost(course: Course, rows: number[][], T: number, proofGat
   return '';
 }
 
-interface GhostCand { player_id: string; run_id: number; time_sec: number | null; score: number; flight: string | null; data: Buffer; name: string }
+interface GhostCand { player_id: string; run_id: number; time_sec: number | null; score: number; flight: string | null; name: string }
 interface BestRow { player_id: string; id: number; time_sec: number | null; score: number }
 
 export function makeGhosts(ctx: Ctx) {
@@ -133,9 +133,10 @@ export function makeGhosts(ctx: Ctx) {
       FROM runs r JOIN players p ON p.id = r.player_id WHERE r.board = ? AND r.status = 'ok' AND p.banned = 0 AND (? = '' OR r.flight = ?)) WHERE rn = 1`;
   const ORDER_C = 'r.time_sec ASC', ORDER_D = 'r.score DESC, coalesce(r.time_sec, 1e9) ASC';
   const bestC = db.prepare(bestSql(ORDER_C) + ' ORDER BY time_sec ASC'), bestD = db.prepare(bestSql(ORDER_D) + ' ORDER BY score DESC, coalesce(time_sec, 1e9) ASC');
-  const cands = db.prepare(`SELECT g.player_id, g.run_id, g.time_sec, g.score, g.flight, g.data, p.name FROM run_ghosts g
+  const cands = db.prepare(`SELECT g.player_id, g.run_id, g.time_sec, g.score, g.flight, p.name FROM run_ghosts g
       JOIN players p ON p.id = g.player_id JOIN runs r ON r.id = g.run_id
       WHERE g.board = ? AND p.banned = 0 AND r.status = 'ok' AND (? = '' OR g.flight = ?)`);
+  const blobQ = db.prepare('SELECT data FROM run_ghosts WHERE board = ? AND player_id = ?');      // only the chosen ghost's blob is read (cands carries none)
   const putQ = db.prepare(`INSERT INTO run_ghosts (board, player_id, run_id, time_sec, score, flight, rows, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(board, player_id) DO UPDATE SET run_id = excluded.run_id, time_sec = excluded.time_sec, score = excluded.score, flight = excluded.flight,
       rows = excluded.rows, data = excluded.data, created_at = excluded.created_at`);
@@ -162,8 +163,10 @@ export function makeGhosts(ctx: Ctx) {
     return '';
   }
 
-  function out(c: GhostCand, rank: number, kind: string, myBest: unknown) {
-    return { myBest, ghost: { v: 2, d: unpackGhost(c.data) }, pilotName: c.name, pilotId: c.player_id, timeSec: c.time_sec, ...(c.score ? { score: c.score } : {}),
+  function out(board: string, c: GhostCand, rank: number, kind: string, myBest: unknown) {
+    const row = blobQ.get(board, c.player_id) as { data: Buffer } | undefined;
+    if (!row) return { myBest, ghost: null, reason: 'aucun' };
+    return { myBest, ghost: { v: 2, d: unpackGhost(row.data) }, pilotName: c.name, pilotId: c.player_id, timeSec: c.time_sec, ...(c.score ? { score: c.score } : {}),
       rank, flight: c.flight ?? undefined, kind };
   }
 
@@ -180,19 +183,19 @@ export function makeGhosts(ctx: Ctx) {
       if (!gs.length) return { ghost: null, reason: 'aucun', myBest };
       let slow = gs[0];
       for (const c of gs) if (better(board, slow, c)) slow = c;
-      return out(slow, rankOf.get(slow.player_id) ?? 0, 'debut', myBest);
+      return out(board, slow, rankOf.get(slow.player_id) ?? 0, 'debut', myBest);
     }
     const ahead = best.filter((r) => r.player_id !== pilotId && better(board, r, ref));
     if (!ahead.length) return { ghost: null, reason: 'premier', myBest };
     const just = ahead[ahead.length - 1];
     const g = gs.find((c) => c.player_id === just.player_id);
-    if (g) return out(g, rankOf.get(g.player_id) ?? 0, 'rang', myBest);
+    if (g) return out(board, g, rankOf.get(g.player_id) ?? 0, 'rang', myBest);
     // the pilot just ahead has no ghost: the nearest faster one within reach
     const reach = gs.filter((c) => better(board, c, ref) && (daily || (c.time_sec ?? 0) >= GHOST.REACH * (ref.time_sec ?? 0)));
     if (!reach.length) return { ghost: null, reason: 'aucun', myBest };
     let near = reach[0];
     for (const c of reach) if (better(board, near, c)) near = c;
-    return out(near, rankOf.get(near.player_id) ?? 0, 'proche', myBest);
+    return out(board, near, rankOf.get(near.player_id) ?? 0, 'proche', myBest);
   }
 
   function mount(api: Router, boardOf: (course: string) => string | null, flightFilter: (v: unknown) => string) {
