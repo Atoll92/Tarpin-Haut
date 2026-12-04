@@ -7,6 +7,8 @@ PARTS = os.environ.get('PART', 'roue,chevaux,surf,para,feu,canadair,kite,cerf,pl
 def check(name, cond, info=''):
     res['ok'] = res['ok'] and bool(cond); print(('PASS ' if cond else 'FAIL ') + name, info, flush=True)
 async def open_(lieu, sky):
+    try: print('BUILDS', await J("(window.__game && __game.lois && __game.lois.blog) || []"), flush=True)
+    except Exception: pass
     await page.evaluate("localStorage.clear()"); await page.goto('http://game.test/index.html?lite=0&lieu=' + lieu); await page.wait_for_timeout(3000)
     for n in range(200):
         await page.wait_for_timeout(2000)
@@ -184,4 +186,4 @@ if 'perf' in PARTS:
         info = await J("(() => { const r = __game.renderer.info; return { calls: r.render.calls, tris: r.render.triangles, geo: r.memory.geometries, tex: r.memory.textures }; })()")
         print('PERF', lieu, sky, 'frame ms with', on, on2, 'hidden', off, 'loisFrame ms', cpu, info, flush=True)
         print('BUILDS', lieu, await J('__game.lois.blog'), flush=True)
-print('LITE', await page.evaluate('__game.LITE === undefined ? "?" : __game.LITE')); print('RESULT', 'PASS' if res['ok'] else 'FAIL'); print('LOGS', [l[:300] for l in logs if 'ERR_FAILED' not in l and 'ReadPixels' not in l][:10])
+print('BUILDS', await J('__game.lois.blog'), flush=True); print('LITE', await page.evaluate('__game.LITE === undefined ? "?" : __game.LITE')); print('RESULT', 'PASS' if res['ok'] else 'FAIL'); print('LOGS', [l[:300] for l in logs if 'ERR_FAILED' not in l and 'ReadPixels' not in l][:10])
