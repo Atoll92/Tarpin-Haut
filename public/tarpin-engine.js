@@ -1963,7 +1963,7 @@ const REC_HZ = 30, RS = 30, DOG_STATES = ['rest', 'alert', 'chase', 'crouch', 'j
 const rec = { data: new Float32Array(RS * REC_HZ * 90), n: 0, t: 0, acc: 0, on: false, events: [], craft: '', world: '' };
 function recPush() {
   if ((rec.n + 1) * RS > rec.data.length) {
-    if (rec.n > REC_HZ * 600) { rec.on = false; return; }                           // ten minutes is plenty
+    if (rec.n > REC_HZ * 3600) { rec.on = false; toast('Replay plein : l’heure de vol est enregistrée, la suite ne le sera pas'); return; }      // an hour (it was ten minutes: a long free flight lost its end, and « Filmer » with it); 30 floats × 30 Hz × 3600 s = 13 MB
     const nd = new Float32Array(rec.data.length * 2); nd.set(rec.data); rec.data = nd;
   }
   const o = rec.n * RS, a = rec.data, d = drone;
@@ -2322,7 +2322,7 @@ async function rpFilm() {
   }
   rp.film = { mr, stream, recDest, cv, g, w, h, chunks, type, sound: hasAudio && !settings.muted };
   $('rp-film').textContent = '● Arrêter'; $('rp-film').classList.add('rec');
-  toast(settings.muted ? 'Enregistrement en cours (son coupé : réactivez-le pour l\'avoir dans la vidéo)' : 'Enregistrement en cours avec le son — le fichier se téléchargera à la fin (Échap pour arrêter)');
+  toast((settings.muted ? 'Enregistrement en cours (son coupé : réactivez-le pour l\'avoir dans la vidéo)' : 'Enregistrement en cours avec le son') + (DESKTOP ? ' — enregistré dans Vidéos › Tarpin Haut à la fin du replay' : ' — le fichier se téléchargera à la fin du replay') + ' (Échap pour arrêter plus tôt)');
 }
 function rpFilmStop() {
   const F = rp.film; if (!F) return; rp.film = null; rp.filmDone = F;
@@ -2339,7 +2339,7 @@ function rpFilmSave(F) {
   const a = document.createElement('a'), url = URL.createObjectURL(blob);
   a.href = url; a.download = `tarpin-haut-vol-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-  toast(`Film téléchargé (${ext.toUpperCase()}, ${(blob.size / 1e6).toFixed(1)} Mo${F.sound ? ', avec le son' : ', sans le son'})`);
+  toast(`${DESKTOP ? 'Film enregistré dans Vidéos › Tarpin Haut' : 'Film téléchargé dans vos Téléchargements'} (${ext.toUpperCase()}, ${(blob.size / 1e6).toFixed(1)} Mo${F.sound ? ', avec le son' : ', sans le son'})`);
 }
 { const sel = $('rp-camsel'); for (const [v, t] of RP_CAMS) { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); } sel.addEventListener('change', () => { rpSetCam(sel.value); sel.blur(); }); }
 $('rp-film').addEventListener('click', rpFilm);
