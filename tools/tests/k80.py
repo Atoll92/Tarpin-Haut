@@ -1,4 +1,4 @@
-# The leisure module, 54-loisirs.js (4 December 2026): stills of the paragliders, the horses, the surfers, the Grande Roue and the fireworks,
+# The leisure module, 60-loisirs.js (4 December 2026): stills of the paragliders, the horses, the surfers, the Grande Roue and the fireworks,
 # checks of their state, and the frame time with and without them.
 # PART = roue | chevaux | surf | para | feu | canadair | kite | cerf | plonge | train | base | port | perf (default: all but perf), comma-separated; SKY overrides the sky of the day shots; TAG is added to file names.
 import json, os, base64
@@ -7,7 +7,7 @@ PARTS = os.environ.get('PART', 'roue,chevaux,surf,para,feu,canadair,kite,cerf,pl
 def check(name, cond, info=''):
     res['ok'] = res['ok'] and bool(cond); print(('PASS ' if cond else 'FAIL ') + name, info, flush=True)
 async def open_(lieu, sky):
-    await page.evaluate("localStorage.clear()"); await page.goto('http://game.test/index.html?lieu=' + lieu); await page.wait_for_timeout(3000)
+    await page.evaluate("localStorage.clear()"); await page.goto('http://game.test/index.html?lite=0&lieu=' + lieu); await page.wait_for_timeout(3000)
     for n in range(200):
         await page.wait_for_timeout(2000)
         if await page.evaluate("!!(window.__game && __game.world.city && __game.city.col && __game.city.data && __game.city.data.head.landmarks) && !__game.depart.busy && document.getElementById('loading').hidden !== false"): break
@@ -183,4 +183,5 @@ if 'perf' in PARTS:
         off = await page.evaluate("T.fps()"); await page.evaluate("__game.lois.g.visible = true"); on2 = await page.evaluate("T.fps()")
         info = await J("(() => { const r = __game.renderer.info; return { calls: r.render.calls, tris: r.render.triangles, geo: r.memory.geometries, tex: r.memory.textures }; })()")
         print('PERF', lieu, sky, 'frame ms with', on, on2, 'hidden', off, 'loisFrame ms', cpu, info, flush=True)
-print('RESULT', 'PASS' if res['ok'] else 'FAIL'); print('LOGS', [l[:300] for l in logs if 'ERR_FAILED' not in l and 'ReadPixels' not in l][:10])
+        print('BUILDS', lieu, await J('__game.lois.blog'), flush=True)
+print('LITE', await page.evaluate('__game.LITE === undefined ? "?" : __game.LITE')); print('RESULT', 'PASS' if res['ok'] else 'FAIL'); print('LOGS', [l[:300] for l in logs if 'ERR_FAILED' not in l and 'ReadPixels' not in l][:10])

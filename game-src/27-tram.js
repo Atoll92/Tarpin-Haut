@@ -217,14 +217,14 @@ function updateTram(dt) {
 }
 
 /* ------------------------------------------------------------------ asked for with the pack, built behind the loading screen
-   transPrefetch: the data of the trams, lamps, buses, boats and islands of Marseille global, fetched while the city's pack comes (07-city.js
+   transPrefetch: the data of the trams, lamps, buses, boats, islands and leisure of Marseille global, fetched while the city's pack comes (07-city.js
    calls it beside traficLoad; before, each was asked for at the first frame of the menu). transPrebuild: once the city is built and
    entered, what the first frames of the menu used to build (the network and the trams, the lamps, the buses and their heights, the boats),
    a step a frame, so that the city is whole when the loading screen goes. It waits 1.5 s at most for the data, and a frame is never waited
    for longer than 60 ms (a hidden tab draws none). Whatever is not there by then is built as before, by its own update. */
 function transPrefetch(which) {
   if (which !== undefined && !/^global/.test(which)) return;
-  tramStart(); lampesStart(); if (!LITE) busStart(); boatsStart(); ilesFetch();
+  tramStart(); lampesStart(); if (!LITE) busStart(); boatsStart(); ilesFetch(); loisFetch();
 }
 async function transPrebuild() {
   if (!transOn()) return;
