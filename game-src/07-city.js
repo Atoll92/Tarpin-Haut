@@ -674,6 +674,7 @@ function* buildCityGen(D, opt = {}) {
     const mat = new THREE.MeshStandardMaterial({ map: D.ortho, normalMap: tar.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.93, metalness: 0 });
     if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint, (2.5 - Hd.alt0) / S, natureOn(Hd) ? 0 : 1);      // the calanques: the paths are not paved (52-nature.js draws them)
     if (NATURE.rock.has(Hd.id)) mat.color.setRGB(...NATURE.ground);                 // bare limestone in the June sun turned white as snow on the slopes facing it (52-nature.js)
+    teinteGround(mat, Hd);                                                  // 57-teinte-photo-jour.js
     if (AR) archDeck(AR, G, mat, uvOf, D);
     const cs4 = gs === 4 ? 2 : 4, ci = []; for (let r = 0; r + cs4 < m; r += cs4) for (let c = 0; c + cs4 < m; c += cs4) { const a = r * m + c; ci.push(a, a + cs4 * m, a + cs4, a + cs4, a + cs4 * m, a + cs4 * m + cs4); }
     yield;
@@ -819,6 +820,7 @@ function* buildCityGen(D, opt = {}) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); yield; geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(I), 1)); yield* cityNormalsGen(geo);
     yield;
     const roofMat = new THREE.MeshStandardMaterial({ map: D.ortho, roughness: 0.88, metalness: 0 }); roofTiles(roofMat, 2 * Hd.half);
+    teinteRoof(roofMat, Hd);                                                // 57-teinte-photo-jour.js
     // far districts: one flat cap per building at its eaves
     const P2 = [], U2 = [], I2 = [];
     for (let bi = 0; bi < Bs.length; bi++) { if ((bi & 255) === 255) yield; const b = Bs[bi]; if (b.r1 < 0 || ghost.has(bi)) continue; const con = b.rings[0].map((v) => new THREE.Vector2(v[0], v[1])), holes = b.rings.slice(1).map((r) => r.map((v) => new THREE.Vector2(v[0], v[1]))), base = P2.length / 3;
@@ -985,6 +987,7 @@ function* buildCityGen(D, opt = {}) {
     } else yield* cityNormalsGen(geo);
     yield;
     const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); if (NATURE.rock.has(Hd.id)) far.material.color.setRGB(...NATURE.ground); far.position.y = -0.12; G.add(far);
+    teinteFar(far.material, Hd);                                            // 57-teinte-photo-jour.js: the photograph as an albedo, not lit twice
     city.far = { mesh: far, m, cc, hg, box: wet.box }; if (fix) city.far.ix = fix; ilesAttach(D, far, S); }          // the Frioul and If beyond it (42-iles.js)
 
   yield;
