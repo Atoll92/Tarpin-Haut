@@ -11749,6 +11749,7 @@ function ilesMesh(Gd, S) {
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals(); geo.computeBoundingSphere();
   const t = new THREE.Texture(Gd.photo); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true;
   const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: t, color: 0xd6d0c6, roughness: 1, metalness: 0 })); m.receiveShadow = false; m.castShadow = false;
+  m.userData.box = box;      // metres of the frame: at() clamps to it, so a point outside reads the nearest edge cell (43-vie.js tests the box first)
   m.userData.at = (x, z) => { const c = clamp(Math.round((x - box[0]) / cs - 0.5), 0, nx - 1), r = clamp(Math.round((z - box[1]) / cs - 0.5), 0, nz - 1); return H[r * nx + c]; };
   return m;
 }
@@ -11953,7 +11954,7 @@ function voilesSea(x, z) {                                                     /
     if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
     const ex = xj - xi, ez = zj - zi, L = ex * ex + ez * ez || 1, q = clamp(((x - xi) * ex + (z - zi) * ez) / L, 0, 1); if (Math.hypot(x - xi - ex * q, z - zi - ez * q) < 250) return false; }
   if (inside) return false;
-  if (iles.grids) for (const m of iles.grids.children) { const at = m.userData.at; if (!at) continue; for (let k = 0; k < 5; k++) if (at(x + _voOff[k][0], z + _voOff[k][1]) > -1) return false; }
+  if (iles.grids) for (const m of iles.grids.children) { const at = m.userData.at, B = m.userData.box; if (!at || (B && (x < B[0] - 120 || x > B[2] + 120 || z < B[1] - 120 || z > B[3] + 120))) continue; for (let k = 0; k < 5; k++) if (at(x + _voOff[k][0], z + _voOff[k][1]) > -1) return false; }
   else if (x > -8300 && x < -3900 && z > 400 && z < 5050) return false;
   return true;
 }
@@ -12012,6 +12013,7 @@ function voilesUpdate(dt) {
   V.shown = shown; V.g.visible = shown > 0;
   if (dirty) for (const m of [V.hull, V.sail, V.wake]) m.instanceMatrix.needsUpdate = true;
 }
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { voiles, voilesSea, VOILES }); });
 
 /* === 44-meteo.js === */
 /* ------------------------------------------------------------------ the real weather of Marseille, now (2 December 2026)

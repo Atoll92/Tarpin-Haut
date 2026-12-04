@@ -132,7 +132,7 @@ function voilesSea(x, z) {                                                     /
     if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
     const ex = xj - xi, ez = zj - zi, L = ex * ex + ez * ez || 1, q = clamp(((x - xi) * ex + (z - zi) * ez) / L, 0, 1); if (Math.hypot(x - xi - ex * q, z - zi - ez * q) < 250) return false; }
   if (inside) return false;
-  if (iles.grids) for (const m of iles.grids.children) { const at = m.userData.at; if (!at) continue; for (let k = 0; k < 5; k++) if (at(x + _voOff[k][0], z + _voOff[k][1]) > -1) return false; }
+  if (iles.grids) for (const m of iles.grids.children) { const at = m.userData.at, B = m.userData.box; if (!at || (B && (x < B[0] - 120 || x > B[2] + 120 || z < B[1] - 120 || z > B[3] + 120))) continue; for (let k = 0; k < 5; k++) if (at(x + _voOff[k][0], z + _voOff[k][1]) > -1) return false; }
   else if (x > -8300 && x < -3900 && z > 400 && z < 5050) return false;
   return true;
 }
@@ -191,3 +191,4 @@ function voilesUpdate(dt) {
   V.shown = shown; V.g.visible = shown > 0;
   if (dirty) for (const m of [V.hull, V.sail, V.wake]) m.instanceMatrix.needsUpdate = true;
 }
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { voiles, voilesSea, VOILES }); });

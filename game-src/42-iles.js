@@ -46,6 +46,7 @@ function ilesMesh(Gd, S) {
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals(); geo.computeBoundingSphere();
   const t = new THREE.Texture(Gd.photo); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true;
   const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: t, color: 0xd6d0c6, roughness: 1, metalness: 0 })); m.receiveShadow = false; m.castShadow = false;
+  m.userData.box = box;      // metres of the frame: at() clamps to it, so a point outside reads the nearest edge cell (43-vie.js tests the box first)
   m.userData.at = (x, z) => { const c = clamp(Math.round((x - box[0]) / cs - 0.5), 0, nx - 1), r = clamp(Math.round((z - box[1]) / cs - 0.5), 0, nz - 1); return H[r * nx + c]; };
   return m;
 }
