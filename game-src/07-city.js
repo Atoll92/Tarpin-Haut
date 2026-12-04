@@ -80,7 +80,7 @@ async function loadCityData(which = 'marseille', activate = true) {
     trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: null, ctxOrtho: null,
     photo: part.photo ? new Float32Array(part.photo.buffer) : null, photoTex: [], road: null, paint: null, boats: part.boats ? new Float32Array(part.boats.buffer) : null, addr: part.addr ? new Int16Array(part.addr.buffer) : null,
   };
-  const facP = par ? loadFacadePhotos(DD) : null;                          // the façade pages: asked for as soon as the head names them (eight at a time, as ever)
+  const facP = par ? loadFacadePhotos(DD) : null; if (facP) facP.catch(() => {});      // marked as handled here; the await below still throws                          // the façade pages: asked for as soon as the head names them (eight at a time, as ever)
   const pics = [() => image(big && part.ortho_m ? part.ortho_m : part.ortho, big ? (LITE_SMALL ? 2048 : 4096) : 0), () => image(part.ctxortho),
     () => (part.roadmask ? mask(big && part.road_m ? part.road_m : part.roadmask, false) : null),      // carriageways (R), road paint and kerbs (G), paved public space (B), from OpenStreetMap
     () => (part.paintmask ? mask(big && part.paint_m ? part.paint_m : part.paintmask, true) : null)];   // large levels: the paint alone, twice as fine, one byte a texel
