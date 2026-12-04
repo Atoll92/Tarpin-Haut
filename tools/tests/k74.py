@@ -25,7 +25,8 @@ await page.evaluate("""(() => { const G = __game, S = G.city.col.S; G.setPlay('l
     if (G.tram.flat) G.tram.flat.forEach((c, i) => put('tram' + i, pos(G.tram.cab, i * 2)));
     if (G.bus.flat) G.bus.flat.forEach((c) => put('bus' + c.ix, pos(G.bus.mesh, c.ix)));
     G.boats.list.forEach((b, i) => { if (b.g.visible) put('boat' + i, [b.g.position.x, b.g.position.y, b.g.position.z]); });
-    const tm = G.trafic.mod; G.trafic.cars.forEach((c, i) => put('car' + i, pos(tm ? tm[i % tm.length] : G.trafic.body, i)));
+    const tm = G.trafic.mod, pk = tm && tm[0].count < G.trafic.cars.length;      /* pk: each model's mesh holds its own cars only (car i is instance floor(i / K) of model i % K) */
+    G.trafic.cars.forEach((c, i) => put('car' + i, pos(tm ? tm[i % tm.length] : G.trafic.body, pk ? (i / tm.length) | 0 : i)));
     if (G.voiles.hull) G.voiles.boats.forEach((b, i) => put('sail' + i, pos(G.voiles.hull, i)));
     return out; };
 })()""")
