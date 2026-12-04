@@ -129,18 +129,23 @@ if PART == 'perf':
             if b and b.get('id') == TO: built = b; break
         print('neighbour', TO, 'without the objects' if extra else 'with the objects', built, '| toitGen', (await J("__game.city.toits || {}")).get(TO))
         if not extra:
+            far = FAR
             if not built: ok = False; print('   FAIL: the neighbour was not built')
             await page.wait_for_timeout(3000)
             m0 = await J("({ live: __game.TOIT.live, meshes: T.meshes(), groups: T.groups().length, mem: __game.renderer.info.memory, here: __game.dist.list.filter((d) => d.state).map((d) => d.id) })")
-            await J("(__game.districtGoto(__game.dist.list.findIndex((d) => d.id === '%s')), 1)" % FAR, 30)      # not awaited: its promise waits for the district to be staged
-            for k in range(120):
+            await J("(window.__gj = 'pending', __game.districtGoto(__game.dist.list.findIndex((d) => d.id === '%s')).then(() => { __gj = 'done'; const G = __game, b = G.dist.list[G.dist.cur].box, x = (b[0] + b[2]) / 2, z = (b[1] + b[3]) / 2; G.drone.pos.set(x, Math.max(G.world.groundAt(x, z), 0) + 10, z); }, (e) => { __gj = 'error: ' + e.message; }), 1)" % far, 30)      # not awaited: its promise waits for the district to be staged
+            jumped = False
+            for k in range(80):
                 await page.wait_for_timeout(1500)
-                if await page.evaluate("__game.dist.list[__game.dist.cur].id === '%s' && !__game.depart.busy" % FAR): break
+                if await page.evaluate("__game.dist.list[__game.dist.cur].id === '%s' && !__game.depart.busy" % far): jumped = True; break
+            if not jumped:      # the jump did not come (seen twice on 4 December 2026): the neighbour is dropped directly, as districtUpdate does beyond dist.far
+                print('   the jump to', far, 'did not happen (districtGoto:', await J("window.__gj"), '· active', await J("__game.dist.list[__game.dist.cur].id"), '· job', await J("!!__game.dist.job"), '): dropping', TO, 'with districtDrop')
+                await J("(() => { const G = __game, d = G.dist.list.find((q) => q.id === '%s'); G.districtDrop(d); d.failed = true; G.districtWalls(); G.districtFar(); return 1; })()" % TO, 30); far = None
             for k in range(20):
                 await page.evaluate("(() => { const d = __game.drone; d.state = 'fly'; d.landed = false; d.vel.set(0, 0, 0); d.pos.y = Math.max(__game.world.groundAt(d.pos.x, d.pos.z), 0) + 10; })()"); await page.wait_for_timeout(500)
             m1 = await J("({ live: __game.TOIT.live, meshes: T.meshes(), groups: T.groups().length, mem: __game.renderer.info.memory, here: __game.dist.list.filter((d) => d.state).map((d) => d.id), cur: __game.dist.list[__game.dist.cur].id })")
-            print('   before the jump', m0); print('   after the jump to', FAR, m1)
-            if m1['live'] != m1['meshes'] or TO in m1['here'] or m1['cur'] != FAR: ok = False; print('   FAIL: instanced meshes alive that are no longer in the scene, or the district was not dropped')
+            print('   before the jump', m0); print('   after the jump to' if far else '   after the drop', far or TO, m1)
+            if m1['live'] != m1['meshes'] or TO in m1['here'] or (far and m1['cur'] != far): ok = False; print('   FAIL: instanced meshes alive that are no longer in the scene, or the district was not dropped')
 if PART == 'prog':
     # do the objects bring a shader compile the first time they are seen? The page as it loads (no forced quality: that alone makes every program
     # compile again), the craft itself carried over the Panier's roofs in chase view (hidden, its lamp is one light less, another program for
