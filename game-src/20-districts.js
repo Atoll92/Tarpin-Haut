@@ -115,24 +115,33 @@ function districtJobStart(i) {
   return (dist.job = J);
 }
 function districtJobCancel() {
-  const J = dist.job; if (!J) return; dist.job = null;
+  const J = dist.job; if (!J) return; dist.job = null; if (J.fin) return;      // built already: d.state holds it (districtDrop frees it)
   try { J.gen.return(); } catch { /* already over */ }
   if (J.st.group) natureDrop(J.st.group);
   if (J.st.group) cityGroupFree(J.st.group, [...Object.values(city.mat || {}), J.st.skyMat]);
 }
 function districtJobStep(budget) {
-  const J = dist.job; if (!J) return; const d = J.d, keep = cityState(), t = performance.now(); let done = false;
+  const J = dist.job; if (!J) return; const d = J.d;
+  if (J.fin) { districtJobEnd(J, budget); return; }
+  const keep = cityState(), t = performance.now(); let done = false;
   citySet(J.st);
   try { do { if (J.gen.next().done) { done = true; break; } } while (performance.now() - t < budget); }
   catch (e) { console.error(e); d.failed = true; J.st = cityState(); citySet(keep); districtJobCancel(); return; }
   const sl = performance.now() - t; J.ms += sl; J.mx = Math.max(J.mx || 0, sl); J.n = (J.n || 0) + 1;
   if (!done) { J.st = cityState(); citySet(keep); return; }
-  dist.job = null;
   city.group.position.copy(city.off); applyAmbiance(false);
   d.state = cityState(); districtGhost(d.state, true); world.bounds.max.y = Math.max(world.bounds.max.y, cityTop(d.data)); world.bounds.min.y = Math.min(world.bounds.min.y, d.state.col.gmin - 0.5);      // a neighbour with a higher hill raises the ceiling
-  citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (J.i === 0) districtAdopt(d);
-  districtStage(d);
-  dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0), slices: J.n, worst: Math.round(J.mx) };
+  citySet(keep); applyAmbiance(false); J.fin = 1; if (budget === Infinity) districtJobEnd(J, budget);      // the ambiance of the city of the moment back in the same frame
+}
+/* the end of a neighbour's build, a step a frame (each 10 to 40 ms on a large district): the walls and the far relief, then the stage.
+   A swap to it meanwhile (districtSwap) or a jump runs them at once. */
+function districtJobEnd(J, budget) {
+  const d = J.d;
+  do {
+    if (J.fin === 1) { districtWalls(); districtFar(); J.fin = 2; }
+    else { dist.job = null; if (J.i === 0) districtAdopt(d); districtStage(d);
+      dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0), slices: J.n, worst: Math.round(J.mx) }; return; }
+  } while (budget === Infinity);
 }
 function districtBuild(i) {
   if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } districtJobStep(Infinity); }
@@ -220,6 +229,7 @@ function districtStage(d) {
   }));
 }
 function districtSwap(j, quiet) {
+  if (dist.job && dist.job.fin && dist.job.i === j) districtJobStep(Infinity);      // built, not yet staged: staged now (show() below adds it)
   const L = dist.list, A = L[dist.cur], B = L[j]; if (B.state && B.state.show) B.state.show(); A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
   citySet(B.state); districtGhost(B.state, false); B.data = B.state.data; B.state = null; dist.cur = j; applyAmbiance(false); districtFar();
   if (!quiet) toast(B.name);
@@ -227,6 +237,7 @@ function districtSwap(j, quiet) {
 /* straight to a district, wherever the craft is (a start picked on the map): fetched and built if need be, then made the active one */
 async function districtGoto(j) {
   const L = dist.list; if (!L || j === dist.cur || !L[j]) return; const d = L[j];
+  if (dist.job && dist.job.fin) districtJobStep(Infinity);                 // a neighbour built, not yet staged
   if (!d.state) {
     while (d.loading) await new Promise((r) => setTimeout(r, 120));
     if (!d.data) { d.loading = true; d.failed = false; try { d.data = await loadCityData(d.id, false); } finally { d.loading = false; } }
