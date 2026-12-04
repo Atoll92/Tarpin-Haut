@@ -17,7 +17,7 @@ async function loadCityData(which = 'marseille', activate = true) {
   /* What comes beside the pack is asked for at once, and the pack's four pictures are decoded together (they were fetched and decoded one
      after the other: 1.9 s of decoding in a row for the centre). The light build keeps the queue: its pictures are resized while they are
      decoded, and how much memory several at once take on a phone was not measured. */
-  const par = !LITE, natP = par ? natureFetch(which) : null, voitP = par ? voituresLoad() : null;
+  const par = !LITE, natP = par ? natureFetch(which) : null, voitP = par ? voituresLoad() : null, toitP = toitFetch(which);      // toitP: what stands on the roofs (58-toits-cheminees-lidar.js; null under LITE)
   let gz; if (/^global/.test(which)) traficLoad();
   const el = which === 'marseille' ? document.getElementById('data-marseille') : null;
   if (el) {                                                                // a single-file build carries the home level inside the page
@@ -75,7 +75,7 @@ async function loadCityData(which = 'marseille', activate = true) {
   const mask = async (bytes, red) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...fit(2048) }));
     t.flipY = false; t.colorSpace = THREE.NoColorSpace; if (red) t.format = THREE.RedFormat; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
   head.id = which;
-  const DD = { nature: null,                                               // a calanque's vegetation and trails (52-nature.js), beside its pack
+  const DD = { nature: null, toits: null,                                               // a calanque's vegetation and trails (52-nature.js), beside its pack
     head, dsm: new Uint16Array(part.dsm.buffer), dtm: new Uint16Array(part.dtm.buffer), ids: new Uint16Array(part.ids.buffer), coords: new Int16Array(part.coords.buffer), flags: part.flags,
     trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: null, ctxOrtho: null,
     photo: part.photo ? new Float32Array(part.photo.buffer) : null, photoTex: [], road: null, paint: null, boats: part.boats ? new Float32Array(part.boats.buffer) : null, addr: part.addr ? new Int16Array(part.addr.buffer) : null,
@@ -87,7 +87,7 @@ async function loadCityData(which = 'marseille', activate = true) {
   let got;
   if (par) got = await Promise.all([natP, ...pics.map((f) => f())]);
   else { got = [await natureFetch(which)]; for (const f of pics) got.push(await f()); }
-  DD.nature = got[0]; DD.ortho = got[1]; DD.ctxOrtho = got[2]; DD.road = got[3]; DD.paint = got[4];
+  DD.toits = await toitP; DD.nature = got[0]; DD.ortho = got[1]; DD.ctxOrtho = got[2]; DD.road = got[3]; DD.paint = got[4];
   city.packs[which] = DD;
   await (facP || loadFacadePhotos(DD)); await (voitP || voituresLoad()); if (activate) city.data = DD;
   return DD;
@@ -972,6 +972,7 @@ function* buildCityGen(D, opt = {}) {
     if (!cs.length) cs.push([Hd.spawn[0], 45 / S, Hd.spawn[1], 120 / S, 8]);
     amb.gulls = null; buildGulls(G, cs, S); }
   yield* natureBuildGen(D, Hd, G, groundAt, S, hg);                         // the calanques: garrigue, pines, trails (52-nature.js)
+  yield* toitGen(D, Hd, G, Bs, ids, roof, ghost, S, n, cg, hg);              // chimney stacks and roof housings (58-toits-cheminees-lidar.js)
   mute = false; yield; buildLandmarks(D, G, groundAt, segs, spheres, S); yield; buildMonuments(D, G, groundAt, segs, spheres, S); yield; colinExtras(D, G, S, Bs, segs); yield; buildStreetIndex(D, Hd);
   yield;
 
