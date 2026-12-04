@@ -213,6 +213,16 @@ function ambAudio() {
   return (amb.audio = out);
 }
 
+/* A gain of the ambiance is given a new target only when the target moved (as sonSet does for the motors, 53-son.js): the same
+   setTargetAtTime sixty times a second is sixty automation events for the audio thread and the same curve. More than 0.4 % from the
+   last target given (0.035 dB), and always when it goes to or from silence. `amb.aLast` is emptied wherever else these gains are driven. */
+function ambGain(A, k, v, t) {
+  const L = (amb.aLast || (amb.aLast = {}))[k]; if (L === v || (v !== 0 && L > 0 && Math.abs(v - L) <= 0.004 * L)) return;
+  amb.aLast[k] = v; A[k].gain.setTargetAtTime(v, t, 0.4);
+}
+
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { ambGain }); });      // for tools/tests/kp-drone.py
+
 /* ---- applying a preset */
 function ambSun(P) { const D = city.data, s = P.sun || (D ? [D.head.sun.az, D.head.sun.el] : [210, 51]), a = s[0] * DEG, e = s[1] * DEG; return new V3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)); }
 function applyAmbiance(recapture = true) {
@@ -239,7 +249,7 @@ function applyAmbiance(recapture = true) {
 function ambianceOff() {
   amb.on = false; renderer.toneMappingExposure = 1.2; for (const o of [amb.rain, amb.dust]) if (o) o.visible = false;
   if (fx.lens) { const u = fx.lens.uniforms; u.uHi.value.set(1.04, 1.0, 0.95); u.uLo.value.set(-0.012, 0.002, 0.026); u.uSat.value = 1; u.uCon.value = 0.14; }
-  if (amb.audio && audio.ctx) for (const g of Object.values(amb.audio)) g.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.2);
+  if (amb.audio && audio.ctx) { for (const g of Object.values(amb.audio)) g.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.2); amb.aLast = {}; }
   syncFx();
 }
 function ambLabel() { const sel = $('amb-select'); if (!sel) return;
@@ -285,6 +295,6 @@ function updateAmbiance(dt, now) {
   // sounds
   const A = audio.ctx ? ambAudio() : null;
   if (A) { const on = active && (game.state === 'play' || game.state === 'replay') && !settings.muted ? 1 : 0, t = audio.ctx.currentTime, s = P.sound || {}, inside = world.monde && drone.pos.y < city.off.y - 1 ? 0.25 : 1;
-    A.cicadas.gain.setTargetAtTime(on * (s.cicadas || 0) * 0.035 * inside, t, 0.4); A.wind.gain.setTargetAtTime(on * (s.wind || 0) * 0.5 * inside * ventLoud(), t, 0.4); A.rain.gain.setTargetAtTime(on * (s.rain || 0) * 0.16 * inside, t, 0.4); A.crickets.gain.setTargetAtTime(on * (s.crickets || 0) * 0.012 * inside, t, 0.4);
+    ambGain(A, 'cicadas', on * (s.cicadas || 0) * 0.035 * inside, t); ambGain(A, 'wind', on * (s.wind || 0) * 0.5 * inside * ventLoud(), t); ambGain(A, 'rain', on * (s.rain || 0) * 0.16 * inside, t); ambGain(A, 'crickets', on * (s.crickets || 0) * 0.012 * inside, t);
     if (on && s.gulls && (amb.gulls || (amb.flock && amb.flock.visible)) && (amb.gullT -= dt) <= 0) { amb.gullT = rand(5, 13) / s.gulls; const f = rand(1500, 2100), n = 2 + ((Math.random() * 3) | 0); for (let i = 0; i < n; i++) blip(f * (1 - i * 0.05), 0.28, 'sawtooth', 0.016, -f * 0.42, i * 0.3, 0.9); } }
 }
