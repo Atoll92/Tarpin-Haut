@@ -1347,7 +1347,7 @@ function placeDrone(pos, yaw, onGround) {
 }
 function crashDrone() {
   if (drone.state !== 'fly') return;
-  drone.state = 'crash'; drone.t = 0; drone.thrust = 0; game.crashes++; livKnock(true);
+  drone.state = 'crash'; drone.t = 0; drone.thrust = 0; game.crashes++; livKnock(true); secKnock();
   drone.spin.set(rand(-12, 12), rand(-6, 6), rand(-12, 12));
   sfx.crash(); flashStatic(0.9); showBanner('Crash', 'Signal perdu', 1.4);
 }
@@ -1369,7 +1369,7 @@ function flyQuad(dt) {
   let tp, tr, vyT = 0;
   if (manual) { const lim = proAngle(); tp = -input.pitch * lim * air; tr = -input.roll * lim * air; }
   else {
-    const VMAX = 5.6, cp = Math.cos(aim.pitch), fwdIn = Math.max(0, input.pitch);
+    const VMAX = 5.6 * secK(), cp = Math.cos(aim.pitch), fwdIn = Math.max(0, input.pitch);
     // tilt = what it takes to hold the wanted speed against drag, plus a correction on the speed error
     const tiltFor = (tv, v) => clamp(Math.atan((0.3 * tv + 0.1 * tv * Math.abs(tv)) / G) + (tv - v) * 0.21, -0.72, 0.72);
     tp = -tiltFor(input.pitch * VMAX * (input.pitch > 0 ? cp : 0.7), vf) * air; tr = -tiltFor(input.roll * VMAX * 0.8, vr) * air;
@@ -1389,7 +1389,8 @@ function flyQuad(dt) {
   d.thrust = damp(d.thrust, target, 20, dt);
   const sp = d.vel.length();
   d.vel.addScaledVector(_up, d.thrust * dt); d.vel.y -= G * dt;
-  d.vel.addScaledVector(d.vel, -(0.3 + 0.1 * sp) * dt);
+  d.vel.addScaledVector(d.vel, -(0.3 + 0.1 * sp) * secDrag() * dt);      // a mission's craft is quicker (55-secours.js)
+  if (manual) secCap(d.vel, dt);                                           // and in manual it is held to the speed the assisted mode flies at
 }
 
 /* The scooter: arcade handling, built to cruise. In the streets it tops out at 90 km/h, more on a boost; indoors it is a toy at walking pace.
@@ -2365,12 +2366,17 @@ const city = { data: null, built: false, key: '', off: new V3(), group: new THRE
 city.group.visible = false; scene.add(city.group);
 const CITY_PALETTE = [0xe9dcc3, 0xdfc79d, 0xe5cbb8, 0xdcd6c8, 0xecdcab, 0xe7e3da, 0xdbb093, 0xd9c9b0, 0xe8d3bd, 0xcfd3d0];
 
+const CITY_PICS = new Set(['ortho', 'ortho_m', 'ctxortho', 'roadmask', 'road_m', 'paintmask', 'paint_m']);      // the parts of a pack that are pictures (loadCityData)
 const PACK_PARTS = new Set(['global-cal1', 'global-cal2']);                             // district packs over 12 MiB, cut in parts (tools/split-pack.py)
 async function loadCityData(which = 'marseille', activate = true) {
   city.packs = city.packs || {};
   const had = city.packs[which];                                           // a pack whose pictures went to the card and left main memory (spent) is fetched again, unless it is the city on show
-  if (had && (!had.spent || had === city.data)) return activate ? (city.data = had) : had;
+  if (had && ((!had.spent && (had.dsm || which === 'marseille')) || had === city.data)) return activate ? (city.data = had) : had;
   if (had) { cityPackFree(had); delete city.packs[which]; }
+  /* What comes beside the pack is asked for at once, and the pack's four pictures are decoded together (they were fetched and decoded one
+     after the other: 1.9 s of decoding in a row for the centre). The light build keeps the queue: its pictures are resized while they are
+     decoded, and how much memory several at once take on a phone was not measured. */
+  const par = !LITE, natP = par ? natureFetch(which) : null, voitP = par ? voituresLoad() : null;
   let gz; if (/^global/.test(which)) traficLoad();
   const el = which === 'marseille' ? document.getElementById('data-marseille') : null;
   if (el) {                                                                // a single-file build carries the home level inside the page
@@ -2417,28 +2423,32 @@ async function loadCityData(which = 'marseille', activate = true) {
     }
     if (loadUi.on) { loadSay('Construction des rues et des immeubles…'); await new Promise((ok) => setTimeout(ok, 50)); }
   }
+  if (typeof transPrefetch === 'function') transPrefetch(which);           // trams, lamps, buses, boats, islands (27-tram.js; Marseille global only, it looks at `which`): asked for once the pack is here, while it is unpacked and built. Not earlier: nineteen requests ahead of the pack's parts on a server without http2 (six connections) would hold them back
   if (/^global/.test(which)) await traficLoad();                            // the streets of the cars and walkers: parked cars keep to the car streets (31-trafic.js)
   const raw = new Uint8Array(await cityGunzip(gz));                        // in a worker (20-districts.js): on the page's thread it held a frame 130-170 ms
   const hl = new DataView(raw.buffer).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + hl)));
-  const part = {}; for (const [k, off, len] of head.index) part[k] = raw.slice(4 + hl + off, 4 + hl + off + len);
+  const part = {}; for (const [k, off, len] of head.index) part[k] = CITY_PICS.has(k) ? raw.subarray(4 + hl + off, 4 + hl + off + len) : raw.slice(4 + hl + off, 4 + hl + off + len);      // the pictures are only read (a Blob copies them): no copy of their 28 MB; the grids need buffers of their own
   const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
   const fit = (max) => (big ? { resizeWidth: max, resizeHeight: max, resizeQuality: 'medium' } : {});
   const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), { premultiplyAlpha: 'none', ...(max ? fit(max) : {}) })); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
-  head.id = which; const natD = await natureFetch(which);                  // a calanque's vegetation and trails (52-nature.js), beside its pack
-  const DD = city.packs[which] = { nature: natD,
+  const mask = async (bytes, red) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...fit(2048) }));
+    t.flipY = false; t.colorSpace = THREE.NoColorSpace; if (red) t.format = THREE.RedFormat; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
+  head.id = which;
+  const DD = { nature: null,                                               // a calanque's vegetation and trails (52-nature.js), beside its pack
     head, dsm: new Uint16Array(part.dsm.buffer), dtm: new Uint16Array(part.dtm.buffer), ids: new Uint16Array(part.ids.buffer), coords: new Int16Array(part.coords.buffer), flags: part.flags,
-    trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: await image(big && part.ortho_m ? part.ortho_m : part.ortho, big ? (LITE_SMALL ? 2048 : 4096) : 0), ctxOrtho: await image(part.ctxortho),
+    trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: null, ctxOrtho: null,
     photo: part.photo ? new Float32Array(part.photo.buffer) : null, photoTex: [], road: null, paint: null, boats: part.boats ? new Float32Array(part.boats.buffer) : null, addr: part.addr ? new Int16Array(part.addr.buffer) : null,
   };
-  if (part.roadmask) {                                                     // carriageways (R), road paint and kerbs (G), paved public space (B), from OpenStreetMap
-    const t = new THREE.Texture(await createImageBitmap(new Blob([big && part.road_m ? part.road_m : part.roadmask], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...fit(2048) }));
-    t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; DD.road = free(t);
-  }
-  if (part.paintmask) {                                                    // large levels: the paint alone, twice as fine, one byte a texel
-    const t = new THREE.Texture(await createImageBitmap(new Blob([big && part.paint_m ? part.paint_m : part.paintmask], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...fit(2048) }));
-    t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.format = THREE.RedFormat; t.anisotropy = ANISO; t.needsUpdate = true; DD.paint = free(t);
-  }
-  await loadFacadePhotos(DD); await voituresLoad(); if (activate) city.data = DD;
+  const facP = par ? loadFacadePhotos(DD) : null; if (facP) facP.catch(() => {});      // marked as handled here; the await below still throws                          // the façade pages: asked for as soon as the head names them (eight at a time, as ever)
+  const pics = [() => image(big && part.ortho_m ? part.ortho_m : part.ortho, big ? (LITE_SMALL ? 2048 : 4096) : 0), () => image(part.ctxortho),
+    () => (part.roadmask ? mask(big && part.road_m ? part.road_m : part.roadmask, false) : null),      // carriageways (R), road paint and kerbs (G), paved public space (B), from OpenStreetMap
+    () => (part.paintmask ? mask(big && part.paint_m ? part.paint_m : part.paintmask, true) : null)];   // large levels: the paint alone, twice as fine, one byte a texel
+  let got;
+  if (par) got = await Promise.all([natP, ...pics.map((f) => f())]);
+  else { got = [await natureFetch(which)]; for (const f of pics) got.push(await f()); }
+  DD.nature = got[0]; DD.ortho = got[1]; DD.ctxOrtho = got[2]; DD.road = got[3]; DD.paint = got[4];
+  city.packs[which] = DD;
+  await (facP || loadFacadePhotos(DD)); await (voitP || voituresLoad()); if (activate) city.data = DD;
   return DD;
 }
 
@@ -2700,7 +2710,7 @@ function updateFacadeLod(dt) {
         if (city.key !== key || city.data !== D) { bmp.close(); return; }
         const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true);
         return new Promise((ok) => texSendLater(t, ok)).then(() => {                // sent to the card in bands first (20-districts.js): whole, a page held its frame ~200 ms
-          if (city.key !== key || city.data !== D || facadeHiCount() >= facadeHiCap()) { t.dispose(); return; }      // the district was left meanwhile
+          if (city.key !== key || city.data !== D || facadeHiCount() >= facadeHiCap()) { try { t.image?.close?.(); } catch { /* already closed */ } t.dispose(); return; }      // the district was left meanwhile
           D.photoHi.set(i, t); const m = city.photoMesh[i]; if (m) m.material.map = m.material.emissiveMap = t; });
       }).catch((e) => console.warn('façades', P.hi[i], e.message)).finally(() => { D.photoBusy = false; });
       break;
@@ -2881,7 +2891,7 @@ function cutRects(ax, az, bx, bz, y0, y1, cuts) {
 /* A neighbour district is built a slice a frame (buildCityGen): the heavy helpers are generators too, run through with yield* there and
    at once elsewhere (cityRun). They touch nothing but their own arrays and the group they are given between two yields. */
 function cityRun(g) { for (;;) { const r = g.next(); if (r.done) return r.value; } }
-const CITY_SLICE = 60000;                                                    // triangles, cells or items between two yields of a heavy loop (a few ms)
+const CITY_SLICE = 15000;                                                    // triangles, cells or items between two yields of a heavy loop (a few ms)
 /* geo.computeVertexNormals() of three.js, on the arrays: the same sums in the same order (the same normals, to the last bit), faster, in slices */
 function* cityNormalsGen(geo) {
   const P = geo.attributes.position.array, nv = P.length / 3; let A = geo.attributes.normal;
@@ -2950,16 +2960,17 @@ function buildCityAsync(D, opt = {}, budget = 14) {
   });
 }
 function* buildCityGen(D, opt = {}) {
+  if (!D.dsm) throw new Error('pack ' + (D.head && D.head.id) + ' : ses grilles ont été libérées après sa construction, il faut le recharger');      // a pack is built once (the end of this function lets its grids go); enterCity fetches it again
   amb.night.length = 0;
   const Hd = cityHead(D.head, opt.S || D.head.S), S = Hd.S, n = Hd.n, cg = Hd.cs / S, hg = Hd.half / S, G = city.group, z0 = Hd.zmin - Hd.alt0, cuts = opt.cuts || null;
   if (city.built) disposeCity();
   buildFacadeLibrary(); const CU = Hd.cu || 100, CM = Hd.cs / 0.5, TILES = Math.max(3, Math.round(2 * Hd.half / 180)), BT = Math.max(3, Math.round(2 * Hd.half / 420)), LODD = 300 / S;      // TILES: 180 m tiles for trees and street furniture; BT: 420 m tiles for ground, walls and roofs (a draw call costs the processor more than a few thousand triangles cost the graphics card)      // footprint units to the metre; cell size against the 50 cm the roof rules were written for
   const kq = Hd.kiosque ? Hd.kiosque.i : -1, ids = D.ids.slice(), LM = Hd.landmarks || {}, om = LM.ombriere ? LM.ombriere.i : -1, ghost = new Set([...(LM.ndg ? LM.ndg.hide : []), ...(LM.hide || [])]), gone = new Set([kq, om, ...(LM.open || [])]); gone.delete(-1); let mute = false;
-  if (gone.size) for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (ids[i] && gone.has(ids[i] - 1)) ids[i] = 0; }   // the kiosk is replaced, see below
+  if (gone.size) for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; if (ids[i] && gone.has(ids[i] - 1)) ids[i] = 0; }   // the kiosk is replaced, see below
   yield;
   const gnd = new Float32Array(n * n), roof = new Float32Array(n * n).fill(-1e9);
   yield;
-  for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; gnd[i] = (z0 + D.dtm[i] / 100) / S; }
+  for (let i = 0; i < n * n; i++) { if ((i & 0xffff) === 0xffff) yield; gnd[i] = (z0 + D.dtm[i] / 100) / S; }
   yield;
   if (opt.flatten) { const F = opt.flatten, xs = F.poly.map((p) => p[0]), zs = F.poly.map((p) => p[1]);   // under the scanned office the ground steps down out of sight
     const c0 = Math.max(0, Math.floor((Math.min(...xs) + hg) / cg) - 1), c1 = Math.min(n - 1, Math.ceil((Math.max(...xs) + hg) / cg) + 1), r0 = Math.max(0, Math.floor((Math.min(...zs) + hg) / cg) - 1), r1 = Math.min(n - 1, Math.ceil((Math.max(...zs) + hg) / cg) + 1);
@@ -2978,42 +2989,42 @@ function* buildCityGen(D, opt = {}) {
     Bs.push({ eave: eave / S, base: base / S, floors, usage, rings, r0: n, r1: -1, c0: n, c1: -1 }); if ((Bs.length & 1023) === 0) yield;
   }
   yield;
-  for (let r = 0; r < n; r++) { if ((r & 255) === 255) yield; for (let c = 0; c < n; c++) { const id = ids[r * n + c]; if (!id) continue; const b = Bs[id - 1]; if (r < b.r0) b.r0 = r; if (r > b.r1) b.r1 = r; if (c < b.c0) b.c0 = c; if (c > b.c1) b.c1 = c; } }
+  for (let r = 0; r < n; r++) { if ((r & 63) === 63) yield; for (let c = 0; c < n; c++) { const id = ids[r * n + c]; if (!id) continue; const b = Bs[id - 1]; if (r < b.r0) b.r0 = r; if (r > b.r1) b.r1 = r; if (c < b.c0) b.c0 = c; if (c > b.c1) b.c1 = c; } }
   yield;
   // roof heights: the surface model inside each footprint, never far below the eave (unmapped courtyards become terraces)
-  for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (ids[i]) { const b = Bs[ids[i] - 1]; roof[i] = clamp((z0 + D.dsm[i] / 100) / S, b.eave - 1.5 / S, b.eave + 5 / S); } }
+  for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; if (ids[i]) { const b = Bs[ids[i] - 1]; roof[i] = clamp((z0 + D.dsm[i] / 100) / S, b.eave - 1.5 / S, b.eave + 5 / S); } }
   yield;
   { // distance to the edge of the footprint, in cells: a roof may only rise so fast from its eave (the photo would smear down a cliff otherwise)
     const dist = new Uint8Array(n * n).fill(255); let front = [];
-    for (let r = 0; r < n; r++) { if ((r & 255) === 255) yield; for (let c = 0; c < n; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; if (r === 0 || c === 0 || r === n - 1 || c === n - 1 || ids[i - 1] !== id || ids[i + 1] !== id || ids[i - n] !== id || ids[i + n] !== id) { dist[i] = 1; front.push(i); } } }
+    for (let r = 0; r < n; r++) { if ((r & 63) === 63) yield; for (let c = 0; c < n; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; if (r === 0 || c === 0 || r === n - 1 || c === n - 1 || ids[i - 1] !== id || ids[i + 1] !== id || ids[i - n] !== id || ids[i + n] !== id) { dist[i] = 1; front.push(i); } } }
     yield;
-    for (let d = 2, w = 0; d <= 6 && front.length; d++) { const next = []; for (const i of front) { if ((++w & 0x3ffff) === 0) yield; for (const j of [i - 1, i + 1, i - n, i + n]) if (j >= 0 && j < n * n && ids[j] === ids[i] && dist[j] === 255) { dist[j] = d; next.push(j); } } front = next; }
+    for (let d = 2, w = 0; d <= 6 && front.length; d++) { const next = []; for (const i of front) { if ((++w & 0xffff) === 0) yield; for (const j of [i - 1, i + 1, i - n, i + n]) if (j >= 0 && j < n * n && ids[j] === ids[i] && dist[j] === 255) { dist[j] = d; next.push(j); } } front = next; }
     yield;
-    for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (ids[i] && dist[i] <= 6) { const e = Bs[ids[i] - 1].eave; roof[i] = clamp(roof[i], e - dist[i] * 0.5 * CM / S, e + (dist[i] - 0.5) * 0.45 * CM / S); } }
+    for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; if (ids[i] && dist[i] <= 6) { const e = Bs[ids[i] - 1].eave; roof[i] = clamp(roof[i], e - dist[i] * 0.5 * CM / S, e + (dist[i] - 0.5) * 0.45 * CM / S); } }
     const med = roof.slice(), w9 = new Float32Array(9);                                             // chimneys and aerials come out as needles at 50 cm: a median takes them off
     yield;
     for (let r = 1; r < n - 1; r++) { for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let k = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const j = i + dr * n + dc; w9[k++] = ids[j] === id ? med[j] : med[i]; } w9.sort(); roof[i] = w9[4]; } if ((r & 15) === 15) yield; }
   }
   yield;
   { const tmp = roof.slice();                                                                     // light smoothing inside a roof: LiDAR noise would shade as bumps
-    for (let r = 1; r < n - 1; r++) { for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let s = tmp[i] * 4, w = 4; for (const j of [i - 1, i + 1, i - n, i + n]) if (ids[j] === id) { s += tmp[j]; w++; } roof[i] = s / w; } if ((r & 255) === 255) yield; } }
+    for (let r = 1; r < n - 1; r++) { for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let s = tmp[i] * 4, w = 4; for (const j of [i - 1, i + 1, i - n, i + n]) if (ids[j] === id) { s += tmp[j]; w++; } roof[i] = s / w; } if ((r & 63) === 63) yield; } }
   yield;
   { /* Clean roofs. The LiDAR at this grain gives lumps where Marseille has plain tiled slopes, so each roof is redrawn the way the town builds
        them: it rises from the outer edge of the block at the pitch the LiDAR measures for that building, up to the ridge height it measures,
        and stays flat where the building is flat. Rows of houses share one long ridge; the photo and the tile grain do the rest. */
-    const dd = new Float32Array(n * n), BIG = 1e6; for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; dd[i] = ids[i] ? BIG : 0; }
+    const dd = new Float32Array(n * n), BIG = 1e6; for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; dd[i] = ids[i] ? BIG : 0; }
     yield;
-    for (let r = 1; r < n - 1; r++) { if ((r & 255) === 255) yield; for (let c = 1; c < n - 1; c++) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i - 1] + 1, dd[i - n] + 1, dd[i - n - 1] + 1.414, dd[i - n + 1] + 1.414); } }
+    for (let r = 1; r < n - 1; r++) { if ((r & 63) === 63) yield; for (let c = 1; c < n - 1; c++) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i - 1] + 1, dd[i - n] + 1, dd[i - n - 1] + 1.414, dd[i - n + 1] + 1.414); } }
     yield;
-    for (let r = n - 2; r > 0; r--) { if ((r & 255) === 0) yield; for (let c = n - 2; c > 0; c--) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i + 1] + 1, dd[i + n] + 1, dd[i + n + 1] + 1.414, dd[i + n - 1] + 1.414); } }
+    for (let r = n - 2; r > 0; r--) { if ((r & 63) === 0) yield; for (let c = n - 2; c > 0; c--) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i + 1] + 1, dd[i + n] + 1, dd[i + n + 1] + 1.414, dd[i + n - 1] + 1.414); } }
     yield;
     const rise = Bs.map(() => []), pitch = Bs.map(() => []);
-    for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; { const id = ids[i]; if (!id || dd[i] >= BIG) continue; const b = Bs[id - 1], v = (z0 + D.dsm[i] / 100) / S - b.eave; rise[id - 1].push(v); if (dd[i] >= 2 && v > 0.25 / S) pitch[id - 1].push(v / ((dd[i] - 0.5) * cg)); } }
+    for (let i = 0; i < n * n; i++) { if ((i & 0xffff) === 0xffff) yield; { const id = ids[i]; if (!id || dd[i] >= BIG) continue; const b = Bs[id - 1], v = (z0 + D.dsm[i] / 100) / S - b.eave; rise[id - 1].push(v); if (dd[i] >= 2 && v > 0.25 / S) pitch[id - 1].push(v / ((dd[i] - 0.5) * cg)); } }
     yield;
     const pct = (a, q) => { if (!a.length) return 0; a.sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(a.length * q))]; };
-    for (let bi = 0, w = 0; bi < Bs.length; bi++) { w += 64 + rise[bi].length + pitch[bi].length; if (w > 120000) { w = 0; yield; } const b = Bs[bi]; const big = b.usage === 2, h = clamp(pct(rise[bi], big ? 0.8 : 0.7), 0, (big ? 9 : 3.6) / S), t = pitch[bi].length > 6 ? clamp(pct(pitch[bi], 0.5), 0.18, big ? 0.9 : 0.42) : 0.33; /* canal tiles do not hold on more than a gentle slope: what the LiDAR shows above that is a set-back storey, not a roof */ b.ridge = h < 0.7 / S ? 0 : h; b.pitch = t; b.flat = h < 0.7 / S ? clamp(pct(rise[bi], 0.5), 0, 1 / S) : 0; }
+    for (let bi = 0, w = 0; bi < Bs.length; bi++) { w += 64 + rise[bi].length + pitch[bi].length; if (w > 30000) { w = 0; yield; } const b = Bs[bi]; const big = b.usage === 2, h = clamp(pct(rise[bi], big ? 0.8 : 0.7), 0, (big ? 9 : 3.6) / S), t = pitch[bi].length > 6 ? clamp(pct(pitch[bi], 0.5), 0.18, big ? 0.9 : 0.42) : 0.33; /* canal tiles do not hold on more than a gentle slope: what the LiDAR shows above that is a set-back storey, not a roof */ b.ridge = h < 0.7 / S ? 0 : h; b.pitch = t; b.flat = h < 0.7 / S ? clamp(pct(rise[bi], 0.5), 0, 1 / S) : 0; }
     yield;
-    for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; { const id = ids[i]; if (!id) continue; const b = Bs[id - 1]; roof[i] = b.eave + (b.ridge ? Math.min(Math.max(0, dd[i] - 0.6) * cg * b.pitch, b.ridge) : b.flat); } }
+    for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; { const id = ids[i]; if (!id) continue; const b = Bs[id - 1]; roof[i] = b.eave + (b.ridge ? Math.min(Math.max(0, dd[i] - 0.6) * cg * b.pitch, b.ridge) : b.flat); } }
   }
   yield;
 
@@ -3363,7 +3374,7 @@ function* buildCityGen(D, opt = {}) {
     : { t: 0, ax: s[0], az: s[1], bx: s[2], bz: s[3], y0: s[4], y1: s[5], r: s[6] || 0 });
   for (const s of spheres) if (s[3] > 0) items.push({ t: 1, x: s[0], y: s[1], z: s[2], r: s[3] });
   yield;
-  const cliff = natureCliffs(Hd, gnd, n, cg, hg, CELL, items);                 // the calanques: steep ground as triangles of the collision grid (52-nature.js); null elsewhere
+  const cliff = yield* natureCliffsGen(Hd, gnd, n, cg, hg, CELL, items);                 // the calanques: steep ground as triangles of the collision grid (52-nature.js); null elsewhere
   // the items of each 4 m cell, as one list of indices and where each cell starts in it (two passes: count, then fill)
   const bOff = new Uint32Array(gw * gw + 1), span = (it, fn) => {
     let x0, x1, z0b, z1;
@@ -3379,15 +3390,19 @@ function* buildCityGen(D, opt = {}) {
   const bIdx = new Uint32Array(bOff[gw * gw]), bFill = bOff.slice(0, gw * gw); let cur = 0; const put = (c) => { bIdx[bFill[c]++] = cur; };
   for (cur = 0; cur < items.length; cur++) { span(items[cur], put); if ((cur & 16383) === 16383) yield; }
   yield;
-  let gmin = 1e9; for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (gnd[i] < gmin) gmin = gnd[i]; }
+  let gmin = 1e9; for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; if (gnd[i] < gmin) gmin = gnd[i]; }
   yield;
   const gAt = cliff ? natureGround(gnd, n, cg, hg, cliff) : groundAt;
   yield;
-  city.col = { n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, arche: AR };
+  city.col = { n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
   city.built = true; city.key = opt.key || Hd.id + ':S' + S; landmarkCollision(D, city.col, S);
   yield;
   // the working lists of this function would live as long as the ground function kept in city.col (same scope): several hundred megabytes of plain arrays. Emptied here.
   for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0;
+  /* The pack's three grids (surface, ground, building numbers: 28 MB for a district the size of the centre) were only read here: let go
+     once the city is built, its ceiling kept (cityTop). A build that was cancelled keeps them (nothing below ran). The home level keeps
+     them: the world level builds it again at another scale and reads its ground (10-monde.js). */
+  if (D.head.id !== 'marseille') { D.top = cityTop(D); D.dsm = D.dtm = D.ids = null; }
 }
 const _treeGreen = new THREE.Color(0x3d5a2c);
 const CAR_COLORS = [0xe9e9e6, 0xd8d9db, 0x1c1d20, 0x5a5e64, 0x9aa0a6, 0x7a1d1d, 0x1f3b66, 0xb9b2a2, 0x2e4a3a, 0xc4c7cc];
@@ -3457,9 +3472,10 @@ function cityCollide(p, r, onHit) {
   if (C.arche && archCollide(C.arche, p, r, onHit)) { p.add(o); return; }                  // the viaduct: its own vault, piers, floor and parapets
   const i = cityCell(p.x, p.z);
   if (i >= 0 && C.ids[i]) { const ry = C.roof[i]; if (p.y - r < ry && p.y > ry - 0.4) { p.y = ry + r; onHit(_cn.set(0, 1, 0)); } }
-  else if (i >= 0 && C.ceil) {                                            // over the scanned office: its roof and its floor, both hard from above only
-    const ry = C.ceil[i]; if (ry === ry && p.y - r < ry && p.y > ry - 0.05) { p.y = ry + r; onHit(_cn.set(0, 1, 0)); }
-    const fy = C.flr[i]; if (fy === fy && p.y - r < fy && p.y > fy - 0.3) { p.y = fy + r; onHit(_cn.set(0, 1, 0)); } }
+  else if (i >= 0 && (C.ceil || C.ceilBox)) {                             // over the scanned office: its roof and its floor, both hard from above only (whole grids, 10-monde.js); the Ombrière's canopy: its own rectangle of the grid (ceilBox, 11-landmarks.js)
+    let ry = NaN; if (C.ceil) ry = C.ceil[i]; else { const B = C.ceilBox, br = Math.floor(i / C.n) - B.r0, bc = i % C.n - B.c0; if (br >= 0 && bc >= 0 && br < B.h && bc < B.w) ry = B.a[br * B.w + bc]; }
+    if (ry === ry && p.y - r < ry && p.y > ry - 0.05) { p.y = ry + r; onHit(_cn.set(0, 1, 0)); }
+    if (C.flr) { const fy = C.flr[i]; if (fy === fy && p.y - r < fy && p.y > fy - 0.3) { p.y = fy + r; onHit(_cn.set(0, 1, 0)); } } }
   const gy = C.groundAt(p.x, p.z);
   if (p.y - r < gy) { p.y = gy + r; p.add(o); onHit(citySlope(p.x, p.z, _cn)); return; }
   p.add(o);
@@ -3478,36 +3494,73 @@ function citySun(x, y, z) {                                         // the shado
 }
 /* The city's reflection probe, drawn one cube face a frame after the call (six frames, then the PMREM in a seventh): the whole city drawn
    six times in one task froze the start (2.2 s) and the first change of sky (1.9 s). Until it is done the previous probe stays. 128 px
-   (512 in « Ultra »). */
-let cityEnvJob = null;
+   (512 in « Ultra »).
+   The faces are drawn without reflections and without the craft. That used to be `scene.environment = null` and the craft's group hidden,
+   its glow with it: both are part of a shader's key (environment map or none, number of point lights), so the six faces compiled a second
+   variant of every program on show, used for nothing else (some sixty programs: 1.3 s in one frame at the first probe, as much at the first
+   change of sky). Now the environment stays a probe-shaped texture at intensity 0 (the last probe when it has the size of the next one,
+   else a texture of zeros: cityEnvBlank) and the glow stays in the scene at intensity 0: the same programs as the frame's, the same
+   picture as before (0 × the map, 0 × the light; tools/tests/perf/ville.sh probe reads the six faces back both ways: 5 or 6 values
+   of 294 912 differ, by the last bit of a half float).
+   `done`: a promise kept by the job, resolved when the new probe is the scene's environment (or the job gave way). */
+let cityEnvJob = null, cityEnvZero = null;
+function cityEnvSize() { return fx.quality === 'ultra' ? 512 : 128; }
+function cityEnvFits(t, size) { return !!t && t.mapping === THREE.CubeUVReflectionMapping && !!t.image && t.image.height === 4 * size; }      // what a program's key keeps of an environment: its mapping and its height (PMREM of a cube of `size`: 4 × size)
+function cityEnvBlank(size) {
+  if (cityEnvZero && cityEnvZero.size === size) return cityEnvZero.rt.texture;
+  cityEnvBlankFree();
+  const cube = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType }), cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), col = renderer.getClearColor(new THREE.Color()), al = renderer.getClearAlpha();
+  renderer.setClearColor(0x000000, 1); for (let f = 0; f < 6; f++) { renderer.setRenderTarget(cube, f, 0); renderer.clear(); }
+  renderer.setRenderTarget(cur, cf, cm); renderer.setClearColor(col, al);
+  const rt = pmrem.fromCubemap(cube.texture); cube.dispose(); cityEnvZero = { size, rt };
+  return rt.texture;
+}
+function cityEnvBlankFree() { if (!cityEnvZero) return; if (scene.environment === cityEnvZero.rt.texture) return; cityEnvZero.rt.dispose(); cityEnvZero = null; }
+/* one face of the probe into `rt` (also called by the tests, with a target of their own) */
+function cityEnvFace(rt, cam, face, size, mips) {
+  if (cam.coordinateSystem !== renderer.coordinateSystem) { cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); }
+  const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible), envWas = scene.environment, envI = scene.environmentIntensity; hide.forEach((o) => { o.visible = false; });
+  const gl = drone.glow, glP = gl && gl.parent, glAt = glP ? glP.children.indexOf(gl) : -1, glI = gl ? gl.intensity : 0, glV = gl ? gl.visible && (!drone.group || drone.group.visible) : false;      // the craft's glow: counted as in the frame, lighting nothing
+  if (glP && glV) { scene.add(gl); gl.intensity = 0; }                        // (a glow switched off, the ghost craft of a replay, is not counted in the frame either: left hidden with the craft)
+  const cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled, gm = rt.texture.generateMipmaps;
+  renderer.xr.enabled = false; rt.texture.generateMipmaps = mips ? gm : false; scene.environment = cityEnvFits(envWas, size) ? envWas : cityEnvBlank(size); scene.environmentIntensity = 0;
+  try { renderer.setRenderTarget(rt, face, 0); renderer.render(scene, cam.children[face]); }
+  finally {
+    rt.texture.generateMipmaps = gm; renderer.setRenderTarget(cur, cf, cm); renderer.xr.enabled = xr; scene.environment = envWas; scene.environmentIntensity = envI; hide.forEach((o, i) => { o.visible = was[i]; });
+    if (glP && glV) { glP.add(gl); const k = glP.children.indexOf(gl); if (k !== glAt && glAt >= 0) { glP.children.splice(k, 1); glP.children.splice(glAt, 0, gl); } gl.intensity = glI; }
+  }
+}
 function captureCityEnv(at) {
-  if (cityEnvJob) { cityEnvJob.rt.dispose(); cityEnvJob = null; }
-  const rt = new THREE.WebGLCubeRenderTarget(fx.quality === 'ultra' ? 512 : 128, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
+  if (cityEnvJob) { const o = cityEnvJob; cityEnvJob = null; o.rt.dispose(); o.end(); }
+  const size = cityEnvSize(), rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
   if (at) cam.position.copy(at); else { cam.position.copy(world.spawn.pos); cam.position.y += 3; }
-  cam.updateMatrixWorld(); const J = cityEnvJob = { rt, cam, face: 0, key: city.key };
+  cam.updateMatrixWorld(); const J = cityEnvJob = { rt, cam, face: 0, key: city.key, size, t: performance.now(), end: null, done: null };
+  J.done = new Promise((ok) => { J.end = ok; });
   const step = () => {
     if (cityEnvJob !== J) return;
-    if (!city.built || !world.city || city.key !== J.key) { rt.dispose(); cityEnvJob = null; return; }
-    if (J.face < 6) {
-      if (cam.coordinateSystem !== renderer.coordinateSystem) { cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); }
-      const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible), envWas = scene.environment; hide.forEach((o) => { o.visible = false; });
-      const cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled, gm = rt.texture.generateMipmaps;
-      renderer.xr.enabled = false; rt.texture.generateMipmaps = J.face === 5 ? gm : false; scene.environment = null;
-      renderer.setRenderTarget(rt, J.face, 0); renderer.render(scene, cam.children[J.face]);
-      rt.texture.generateMipmaps = gm; renderer.setRenderTarget(cur, cf, cm); renderer.xr.enabled = xr; scene.environment = envWas; hide.forEach((o, i) => { o.visible = was[i]; });
-      J.face++; requestAnimationFrame(step); return;
-    }
+    if (!city.built || !world.city || city.key !== J.key) { rt.dispose(); cityEnvJob = null; J.end(); cityEnvBlankFree(); return; }
+    J.t = performance.now();
+    if (J.face < 6) { cityEnvFace(rt, cam, J.face, size, J.face === 5); J.face++; requestAnimationFrame(step); return; }
     rt.texture.needsPMREMUpdate = true;
     const env = pmrem.fromCubemap(rt.texture); rt.dispose(); if (city.env) city.env.dispose(); city.env = env; cityEnvJob = null;
-    scene.environment = env.texture;
+    scene.environment = env.texture; cityEnvBlankFree(); J.end();
   };
   requestAnimationFrame(step);
 }
+/* The probe under way, awaited (enterCity): resolved when it is the scene's environment, or when no face has been drawn for `stall` ms
+   (frames that stop without the page being hidden; a hidden tab is citySeen's business: the level must open all the same, the probe
+   then ends when frames come again). */
+function cityEnvWait(stall = 1500) {
+  const J = cityEnvJob; if (!J) return Promise.resolve();
+  return new Promise((ok) => { let over = false; const end = () => { if (!over) { over = true; clearInterval(iv); ok(); } };
+    const iv = setInterval(() => { if (cityEnvJob !== J || performance.now() - J.t > stall) end(); }, 100); J.done.then(end); });
+}
 /* `first`: the district of the level to open on when it is not the first one (the start asked for lies there): only its pack is fetched,
    the first district follows like any neighbour, when the craft comes near it or the level's own start or course is wanted */
-function cityTop(D) { let zmax = 0; for (let i = 0; i < D.dsm.length; i += 7) if (D.dsm[i] > zmax) zmax = D.dsm[i]; return Math.max(25, (D.head.zmin - D.head.alt0 + zmax / 100) / D.head.S + 8); }
+function cityTop(D) { if (D.top !== undefined) return D.top; let zmax = 0; for (let i = 0; i < D.dsm.length; i += 7) if (D.dsm[i] > zmax) zmax = D.dsm[i]; return Math.max(25, (D.head.zmin - D.head.alt0 + zmax / 100) / D.head.S + 8); }
 async function enterCity(which = 'marseille', first = 0) {
-  districtsLeave(); const d1 = first > 0 && DISTRICTS[which] && DISTRICTS[which][first] ? DISTRICTS[which][first] : null, D = await loadCityData(d1 ? d1.id : which);
+  districtsLeave(); const d1 = first > 0 && DISTRICTS[which] && DISTRICTS[which][first] ? DISTRICTS[which][first] : null; let D = await loadCityData(d1 ? d1.id : which);
+  if (city.key !== D.head.id + ':S' + D.head.S && !D.dsm) { if (city.built) disposeCity(); if (city.data === D) city.data = null; cityPackFree(D); D = await loadCityData(d1 ? d1.id : which); }      // to be built again, and its grids went with its first build: fetched anew
   if (world.isScan) leaveScan();
   clearWorld(); recClear(); world.group.visible = false; world.isScan = false; world.city = true; world.name = D.head.name;
   if (city.key !== D.head.id + ':S' + D.head.S) await buildCityAsync(D);
@@ -3538,8 +3591,34 @@ async function enterCity(which = 'marseille', first = 0) {
   setGates(list);
   amb.envAt = null; amb.id = rollAmbiance(); amb.played = false; applyAmbiance();                                       // the hour and the weather: sun, sky, haze, reflections
   districtsEnter(which, d1 ? first : 0); departHome();
-  // Pre-compile WebGL shader programs before takeoff so the first seconds of flight have zero shader stutter
-  if (!IS_SOFTWARE_GL) { try { fxCompile(scene, null, false); } catch { /* ignore */ } }
+  /* What follows only makes the menu's first frames lighter, and all of it waits for frames or timers, which a hidden tab does not get
+     (no frames at all, timers once a second, later once a minute): each wait ends the moment the page is hidden (citySeen), and none is
+     begun in a hidden page. What was not done is done as it always was, by each module's own update and at first sight. */
+  if (typeof transPrebuild === 'function') await citySeen(() => transPrebuild());      // trams, buses and lamps built behind the loading screen (27-tram.js, 29-lampes.js, 30-bus.js), when those modules offer it
+  if (typeof viePrebuild === 'function') await citySeen(() => viePrebuild());          // the same for the walkers and the boats (43-vie.js)
+  /* Shaders before the menu. The probe asked for by applyAmbiance above is awaited (seven frames behind the loading screen), then whatever
+     the frames drawn meanwhile did not compile is compiled in the background (compileAsync), with the environment the frames will have.
+     It used to be one synchronous compile here, with the studio's environment still in place (another height: another key): every program
+     was compiled for nothing, then again in the menu, at the probe's first face and when the probe arrived (1.5 to 2 s of long tasks).
+     Behind the loading screen the environment is at once a texture of zeros of the probe's size, so the frames drawn while the probe is
+     made compile the final programs too. Software renderer, or no compileAsync: as before. */
+  if (IS_SOFTWARE_GL || document.hidden) return;
+  if (!renderer.compileAsync) { try { fxCompile(scene, null, false); } catch { /* ignore */ } return; }
+  const envWas = scene.environment; let blank = null;
+  if (cityEnvJob && loadUi.on && !cityEnvFits(envWas, cityEnvJob.size)) scene.environment = blank = cityEnvBlank(cityEnvJob.size);
+  await citySeen(() => cityEnvWait());
+  if (blank && scene.environment === blank) { scene.environment = envWas; cityEnvBlankFree(); }      // the probe did not come (no frames: a hidden tab): the menu opens as it always did, with the environment it had, until the probe is done
+  await citySeen(() => Promise.race([fxCompile(scene, null, true), new Promise((ok) => setTimeout(ok, 4000))]));      // (a failed compile: compiled on first sight then)
+}
+/* what `make` starts, awaited while the page is seen: resolved when it ends (or fails), or at once when the page is or becomes hidden */
+function citySeen(make) {
+  if (document.hidden) return Promise.resolve();
+  return new Promise((ok) => {
+    const end = () => { document.removeEventListener('visibilitychange', on); ok(); }, on = () => { if (document.hidden) end(); };
+    document.addEventListener('visibilitychange', on);
+    let p; try { p = Promise.resolve(make()); } catch (e) { p = Promise.reject(e); }
+    p.then(end, (e) => { console.error(e); end(); });
+  });
 }
 /* which tiles of trees, cars and lamp posts are drawn, from where the camera is: checked five times a second, for the city and for every neighbour on show */
 const tierClock = { t: 0 };
@@ -3921,6 +4000,7 @@ function findLock() {
   cannon.lock = best;
 }
 function fire() {
+  if (feug.on) { feugFire(); return; }                                      // « Feu de garrigue » (56-feu.js): a water capsule instead, allowed in the Parc's core for the time of the exercise
   if (natureNoFire()) return;                                               // not in the core of the Parc national (52-nature.js)
   const p = muzzle(_cMuz).clone(), dir = cannonAim(_cAim).clone(), t = cannon.lock;
   const spd = SHELL_SPEED * (world.city ? 1.45 : 1);
@@ -4163,7 +4243,7 @@ function clearCombat() {
 }
 
 function spawnWave() {
-  if (!settings.combat) return;
+  if (!settings.combat || feug.on) return;                                  // no targets during a mission (56-feu.js)
   cannon.wave++;
   const n = Math.min(10, (world.city ? 5 : 3) + cannon.wave), around = drone.pos.clone();
   for (let tries = 0, made = 0; tries < 90 && made < n; tries++) {
@@ -4343,7 +4423,7 @@ function updateCannon(h) {
       if (ang < 1.35) s.v.copy(cur.lerp(want, turn).normalize().multiplyScalar(s.v.length()));
     }
     s.v.y -= G * h; s.prev.copy(s.p); s.p.addScaledVector(s.v, h); s.m.position.copy(s.p);
-    burst(fxSpark, s.p, 2, { speed: 0.2 * ck, life: 0.18, size: [0.022 * ck, 0.005 * ck], c0: [1.9, 1.2, 0.4], c1: [0.7, 0.15, 0], drag: 4 });
+    if (s.eau) feugTrail(s.p); else burst(fxSpark, s.p, 2, { speed: 0.2 * ck, life: 0.18, size: [0.022 * ck, 0.005 * ck], c0: [1.9, 1.2, 0.4], c1: [0.7, 0.15, 0], drag: 4 });
     let hitN = null, at = null;
     for (const t of targets.list) {
       if (!t.alive) continue;
@@ -4353,7 +4433,7 @@ function updateCannon(h) {
     if (!at) { const q = _cTmp.copy(s.p); collideSphere(q, SHELL_R, (n) => { hitN = hitN || n.clone(); }); if (hitN) at = q.clone(); }
     if (!at && feuBlocks(s.p)) at = s.p.clone();
     if (!at && s.life <= 0) at = s.p.clone();
-    if (at) { cgroup.remove(s.m); cannon.shells.splice(i, 1); explode(at, hitN, 1.15, !!hitN); }
+    if (at) { cgroup.remove(s.m); cannon.shells.splice(i, 1); if (s.eau) feugSplash(at); else explode(at, hitN, 1.15, !!hitN); }
   }
   for (const c of chunks) {
     c.life -= h; if (c.life <= 0) { c.m.visible = false; continue; } if (c.still) continue;
@@ -4618,12 +4698,18 @@ function buildLandmarks(D, G, groundAt, segs, spheres, S) {
     g.position.set(N.x / S, base, N.z / S); g.rotation.y = Math.atan2(-N.ax[1], N.ax[0]); G.add(g);
   }
 }
-/* The canopy holds what lands on it and lets through what flies under. */
+/* The canopy holds what lands on it and lets through what flies under. Its height is kept over the ring's own rectangle of the grid
+   (C.ceilBox: rows r0.., columns c0.., w × h cells, NaN outside the ring; read by cityCollide). It was two whole grids of the level, `ceil`
+   and a `flr` that stayed empty: 37 MB of NaN for the centre. The world level (10-monde.js) still sets whole `ceil` and `flr` grids, which
+   cityCollide reads first. */
 function landmarkCollision(D, C, S) {
   const O = D.head.landmarks && D.head.landmarks.ombriere; if (!O || O.y === undefined) return;
-  const P = O.ring.map(([x, z]) => [x / S, z / S]), xs = P.map((v) => v[0]), zs = P.map((v) => v[1]); C.ceil = C.ceil || new Float32Array(C.n * C.n).fill(NaN); C.flr = C.flr || new Float32Array(C.n * C.n).fill(NaN);
-  for (let r = Math.max(0, Math.floor((Math.min(...zs) + C.hg) / C.cg)); r <= Math.min(C.n - 1, Math.ceil((Math.max(...zs) + C.hg) / C.cg)); r++) for (let c = Math.max(0, Math.floor((Math.min(...xs) + C.hg) / C.cg)); c <= Math.min(C.n - 1, Math.ceil((Math.max(...xs) + C.hg) / C.cg)); c++)
-    if (inPoly(P, -C.hg + (c + 0.5) * C.cg, -C.hg + (r + 0.5) * C.cg)) C.ceil[r * C.n + c] = O.y;
+  const P = O.ring.map(([x, z]) => [x / S, z / S]), xs = P.map((v) => v[0]), zs = P.map((v) => v[1]);
+  const r0 = Math.max(0, Math.floor((Math.min(...zs) + C.hg) / C.cg)), r1 = Math.min(C.n - 1, Math.ceil((Math.max(...zs) + C.hg) / C.cg)), c0 = Math.max(0, Math.floor((Math.min(...xs) + C.hg) / C.cg)), c1 = Math.min(C.n - 1, Math.ceil((Math.max(...xs) + C.hg) / C.cg));
+  if (r1 < r0 || c1 < c0) return;
+  const w = c1 - c0 + 1, h = r1 - r0 + 1, a = new Float32Array(w * h).fill(NaN);
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (inPoly(P, -C.hg + (c + 0.5) * C.cg, -C.hg + (r + 0.5) * C.cg)) a[(r - r0) * w + c - c0] = O.y;
+  C.ceilBox = { r0, c0, w, h, a };
 }
 
 /* === 12-streets.js === */
@@ -6256,7 +6342,7 @@ const DISTRICTS = { global: [{ id: 'global', off: [0, 0], box: [-300, -412.5, 30
   { id: 'global-cal1', off: [-625, 2287.5], box: [-1025, 2025, -225, 2550], name: 'Les Goudes · Callelongue · Maïre' },
   { id: 'global-cal2', off: [50, 2287.5], box: [-225, 2025, 325, 2550], name: 'Marseilleveyre' },
   { id: 'global-ile1', off: [-225, 2737.5], box: [-425, 2550, -25, 2925], name: 'Jarre' }] };      // 3 December 2026: x −4100..−900, z 8100..10200 m; frame centre (−2500, 9150) m, half 1602 (52-nature.js draws its garrigue, pines, trails and cliffs)      // 3 December 2026: south of the Pointe Rouge to z = 8100 m, where Les Goudes (global-cal1) will begin
-const dist = { list: null, cur: 0, t: 0, near: 600, far: 1700, pending: false };             // far: beyond it a neighbour that is not the first district is let go (built again on the way back)                        // near: metres from a border at which the neighbour is fetched and built
+const dist = { list: null, cur: 0, t: 0, near: 600, far: 1700, pending: false, going: -1 };             // far: beyond it a neighbour that is not the first district is let go (built again on the way back)                        // near: metres from a border at which the neighbour is fetched and built
 const CITY_KEYS = ['data', 'built', 'key', 'group', 'col', 'sky', 'photoMesh', 'photoQuads', 'stats', 'cars', 'carGrid', 'furniture', 'kiosque', 'mirror', 'far', 'sea', 'tiers'];
 function cityState() { const s = { toSun: city.toSun.clone(), off: city.off.clone(), night: amb.night.slice(), gulls: amb.gulls, skyMat: amb.sky, street: streetView.ix }; for (const k of CITY_KEYS) s[k] = city[k]; return s; }
 function citySet(s) { for (const k of CITY_KEYS) city[k] = s[k]; city.toSun.copy(s.toSun); city.off.copy(s.off); amb.night.length = 0; amb.night.push(...s.night); amb.gulls = s.gulls; amb.sky = s.skyMat; streetView.ix = s.street; streetView.cur = -1; }
@@ -6479,16 +6565,22 @@ function districtSwap(j, quiet) {
 }
 /* straight to a district, wherever the craft is (a start picked on the map): fetched and built if need be, then made the active one */
 async function districtGoto(j) {
-  const L = dist.list; if (!L || j === dist.cur || !L[j]) return; const d = L[j];
+  const L = dist.list; if (!L || j === dist.cur || !L[j]) return;
+  dist.going = j;                                                          // districtUpdate must not let it go while it is staged: the craft is still where the jump starts, maybe 1 700 m away
+  try { await districtGotoRun(L, j); } finally { if (dist.going === j) dist.going = -1; }
+}
+async function districtGotoRun(L, j) {
+  const d = L[j];
   if (dist.job && dist.job.fin) districtJobStep(Infinity);                 // a neighbour built, not yet staged
   if (!d.state) {
     while (d.loading) await new Promise((r) => setTimeout(r, 120));
+    if (d.data && (d.data.spent || !d.data.dsm)) d.data = null;                              // a pack freed after an earlier build (its grids gone): fetched again
     if (!d.data) { d.loading = true; d.failed = false; try { d.data = await loadCityData(d.id, false); } finally { d.loading = false; } }
     if (dist.list !== L) return;                                           // the level was left meanwhile
     if (!d.state && j !== dist.cur) { d.failed = false; d.told = true; districtBuild(j); }
     else if (dist.job && dist.job.i === j) districtJobStep(Infinity);
     if (!d.state) { if (j === dist.cur) return; throw new Error('quartier ' + d.name + ' indisponible'); }
-    if (d.state.ready) { await d.state.ready; if (dist.list !== L || !d.state) return; }
+    if (d.state.ready) { await d.state.ready; if (dist.list !== L || j === dist.cur) return; if (!d.state) throw new Error('quartier ' + d.name + ' relâché pendant le saut (actif : ' + L[dist.cur].id + ', visé : ' + dist.going + ')'); }      // the craft crossed into it meanwhile (districtUpdate swapped to it): the jump is done
     fx.fade = 0;                                                           // a jump: the picture comes back from black
   }
   if (j !== dist.cur) districtSwap(j, true);
@@ -6534,8 +6626,9 @@ function districtUpdate(dt) {
       const gd = Math.hypot(Math.max(b[0] - p.x, 0, p.x - b[2]), Math.max(b[1] - p.z, 0, p.z - b[3])) * S;
       if (gd < gap) gap = gd;
     }
-    if (d.state) { if (i !== 0 && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } continue; }
+    if (d.state) { if (i !== 0 && i !== dist.going && gap > dist.far) { districtDrop(d); districtWalls(); districtFar(); } continue; }      // not the district a jump is going to: it is far from the craft until the jump puts the craft there
     if (gap > nearM) continue;
+    if (d.data && (d.data.spent || !d.data.dsm)) d.data = null;                              // the same guard: a spent pack is never built again
     if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } continue; }
     if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); dist.t = 0.08; break; }
     if (!builtOne) { districtJobStart(i); builtOne = true; dist.t = 0.5; break; }
@@ -8223,7 +8316,7 @@ function circDraft() {
 }
 function circShow() { circ.group.visible = !!circOk() && freeRoam(); }
 function circDrop() {
-  if (game.state !== 'play' || !circOk()) return;
+  if (game.state !== 'play' || !circOk() || secOn()) return;                // no gate of one's own during a mission (55-secours.js)
   if (!freeRoam()) { toast('Les portes de votre circuit se posent en mode Libre'); return; }
   const d = drone, sol = isCar(), m = circ.mine; if (d.state !== 'fly') return;
   if (m.gates.length && m.sol !== sol) { toast(m.sol ? 'Votre circuit est au sol : continuez en trottinette, ou effacez-le dans le menu' : 'Votre circuit est en l\'air : continuez en vol, ou effacez-le dans le menu'); return; }
@@ -9234,8 +9327,8 @@ function atterrWanted(dt) {
   const A = atterr, d = drone; if (!settings.atterr || !hudLive() || isCar() || d.state !== 'fly' || clip.on || pro.exp || cine.on) { A.on = false; return false; }
   const unit = ecranUnit(), out = world.city && !!world.groundAt, sc = out ? 1 : 0.045, alt = ecranAlt() * unit, vy = d.vel.y * unit, hs = Math.hypot(d.vel.x, d.vel.z) * unit; A.h = alt;
   A.down = d.landed ? A.down + dt : 0;
-  if (!A.on) { if (!d.landed && d.airT > 0.6 && ((alt < 14 * sc && vy < -0.4 * sc && hs < 7 * sc) || (alt < 4.5 * sc && hs < 3.5 * sc && vy < 0.3 * sc))) A.on = true; }
-  else if (A.down > 1.1 || alt > 20 * sc || hs > 12 * sc || (vy > 1.2 * sc && alt > 5 * sc)) A.on = false;
+  if (!A.on) { if (!d.landed && d.airT > 0.6 && (secLook() || (alt < 14 * sc && vy < -0.4 * sc && hs < 7 * sc) || (alt < 4.5 * sc && hs < 3.5 * sc && vy < 0.3 * sc))) A.on = true; }
+  else if (secLook() ? A.down > 1.1 : A.down > 1.1 || alt > 20 * sc || hs > 12 * sc || (vy > 1.2 * sc && alt > 5 * sc)) A.on = false;
   return A.on;
 }
 function atterrDraw(dt) {
@@ -13990,15 +14083,18 @@ const nature = { parc: null, parcBox: null, parcLoad: null, inCore: false, shown
 function natureOn(Hd) { return !!Hd && NATURE.ids.has(Hd.id); }
 
 /* ---- cliffs */
-function natureCliffs(Hd, gnd, n, cg, hg, CELL, items) {
+function natureCliffs(Hd, gnd, n, cg, hg, CELL, items) { const g = natureCliffsGen(Hd, gnd, n, cg, hg, CELL, items); for (;;) { const r = g.next(); if (r.done) return r.value; } }
+/* in slices for buildCityGen (yield* there): the whole grid in one go was the longest segment left in a calanque's build (36 ms for cal1) */
+function* natureCliffsGen(Hd, gnd, n, cg, hg, CELL, items) {
   if (!natureOn(Hd)) return null;
   const lim = cg * NATURE.tan, mask = new Uint8Array(n * n), X = (c) => -hg + (c + 0.5) * cg, cells = new Map(); let nq = 0;
-  for (let r = 0; r < n - 1; r++) for (let c = 0; c < n - 1; c++) {
+  for (let r = 0; r < n - 1; r++) { if ((r & 127) === 127) yield; for (let c = 0; c < n - 1; c++) {
     const i = r * n + c, a = gnd[i], b = gnd[i + 1], d = gnd[i + n], e = gnd[i + n + 1], lo = Math.min(a, b, d, e), hi = Math.max(a, b, d, e);
     if (hi - lo <= lim) continue; mask[i] = 1; nq++;
     const k = Math.floor((X(c) + hg) / CELL) + Math.floor((X(r) + hg) / CELL) * 65536; let q = cells.get(k);
     if (!q) cells.set(k, q = { t: 3, c0: c, c1: c, r0: r, r1: r, y0: lo, y1: hi });
-    else { if (c < q.c0) q.c0 = c; if (c > q.c1) q.c1 = c; if (r < q.r0) q.r0 = r; if (r > q.r1) q.r1 = r; if (lo < q.y0) q.y0 = lo; if (hi > q.y1) q.y1 = hi; } }
+    else { if (c < q.c0) q.c0 = c; if (c > q.c1) q.c1 = c; if (r < q.r0) q.r0 = r; if (r > q.r1) q.r1 = r; if (lo < q.y0) q.y0 = lo; if (hi > q.y1) q.y1 = hi; } } }
+  yield;
   for (const q of cells.values()) { q.x0 = X(q.c0); q.x1 = X(q.c1 + 1); q.z0 = X(q.r0); q.z1 = X(q.r1 + 1); items.push(q); }
   nature.lastCliffs = { quads: nq, items: cells.size };
   return mask;
@@ -14477,6 +14573,1117 @@ function vrecTrafic() {
   traficFlush();
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vrec, VREC, vrecBytes, vrecFrame, vrecWrite, tram, bus, boats, trafic, voiles }); });
+
+/* === 55-secours.js === */
+/* ------------------------------------------------------------------ Secours en calanques (experimental mission, a fiction)
+   The owner: « le sauvetage de randonneurs sur les sentiers des calanques, on les dépose ensuite à l'hôpital la Timone sur le toit ».
+   A hiker in trouble waits on a real trail of the calanques (levels/global/secours.json, made by tools/pipeline/secours/mksecours.py from the
+   packs' own ground and the trails of 52-nature.js: far from the roads, under the cliffs). An orange smoke flare (a strobe at night) and the
+   delivery's pointer lead to him. The pick-up is a hover: hold still in the column over him while the winch line goes down (the wind of
+   34-vent.js, or the cliffs' own gusts, push); he then hangs under the craft on a stretcher that swings as the craft is flown. The gauge
+   « État du randonneur » melts with time, and above all with the swing of the stretcher (the stake of the carry: SEC.SWING), with a
+   stretcher dragged on the rock and with crashes. Two ways to end:
+     relais   three hikers, each set down at the rescue post of Callelongue (the roundabout where the road ends), a loop of a minute or so;
+     hopital  one hiker flown to a hospital roof, with the « urgence » boost on the way.
+   The roofs are in one table, SEC.HOPITAUX: the first whose district is in the map is used. La Timone itself (helipads at 493, 206 units)
+   lies 190 units east of the map's edge, outside every district: until a district holds it the roof is the hôpital Saint-Joseph (building
+   1211 of global-sud), whose helipad is made up (the real one has none on that roof); the interface says both.
+   Wording (commercial review, 4 December 2026): a fiction, light cases only, nobody dies (« Les secours prennent le relais »), no real
+   service's name, logo or emblem (no red cross), the 112 and the Parc's drone rule on the result card.
+   Costs nothing unless the mission runs: no fetch, no object, no per-frame work (secFrame and secTick return at once; secK is a compare).
+   All top-level names: sec… / SEC… */
+const SEC = { BASE: [-447.25, 2382.75], AMBU: [-451.0, 2383.3, 0.22], SPAWN: [-439.75, 2383.35], DROP_R: 1.3, LINE: 1.15, H0: 1.25, H1: 4.2, HOLD: 4.2, VHOV: 0.62, K: 1.8, KURG: 2.4, V0: 5.6, ACRO_V: 9.1,
+  SWING: 32, SWING_RATE: 0.35, SWING_MAX: 14,                              // past 32° of swing the gauge loses 0.35 point a second a degree (14 at most): one full-stick launch or stop costs a few points, a craft thrown about tens
+  AHEAD: 350, SLOW: 70, STOP: 22, ROOM: 14,                                          // units: the districts on the way are asked for 1 400 m ahead; the craft slows 280 m before one that is not built, and creeps 90 m before it
+  WAY: [[-235, 2050], [-290, 1985], [-300, 1700], [-150, 1340], [40, 1060], [250, 862]],            // the corridor from the calanques to the Prado: the districts only touch through Montredon
+  /* the hospital roofs, in the order of preference: `district` is the district that must be in the map (DISTRICTS.global), `pad` the centre of the
+     helipad in units of Marseille global (its height is the roof's own, read when the district is built), `via` more corridor points after SEC.WAY,
+     `fictive` when the real building has no helipad there. La Timone: the district « Timone · Baille » does not exist yet (about x 1200..2400,
+     z 400..1300 m); give it its id here when it does, and the corridor points from the Prado to it. */
+  HOPITAUX: [
+    { id: 'timone', nom: 'hôpital de la Timone', pad: [493, 206.5], r: 2.3, district: 'global-timone', via: [], fictive: false },
+    { id: 'saint-joseph', nom: 'hôpital Saint-Joseph', pad: [320.69, 611.44], r: 2.3, district: 'global-sud', via: [], fictive: true }],
+  CAS: [['Cheville foulée', 0.045], ['Coup de chaud', 0.075], ['Randonneur épuisé', 0.06], ['Vertige sur la crête', 0.09], ['Genou bloqué', 0.05], ['Égaré, à bout de forces', 0.05]],
+  URGENT: ['Malaise après un coup de chaud', 0.1], KEY: 'tarpin-secours',
+  NOTE: 'Mission fictive : ceci est un jeu, pas une procédure de secours. En vrai : appelez le 112. Les drones sont interdits dans le cœur du Parc national.' };
+const sec = { on: false, busy: false, data: null, variant: 'relais', hosp: null, prev: null, list: [], i: 0, phase: 'off', t: 0, started: false, etat: 100, rate: 0, hold: 0, inCol: false, drop: 0, aimT: 0, gust: 0, via: false, viaI: -1, touch: false,
+  scores: [], vic: null, relay: null, pad: null, rope: null, hook: null, litter: null, mats: [], vmats: [], own: null, M: null, puffTex: null, rects: null, bob: new V3(), bobP: new V3(), line: SEC.LINE, taut: false, ang: 0, scrape: 0, lastPos: new V3(), aim: new V3(), tgt: new V3(), hudT: 0, said: '', fix: null, boot: null, over: false, knockCd: 0,
+  kWant: 1, kNow: 1, cap: 9, capT: 0, shake: 0, shakeT: 0, shakeS: 0, carry: [], path: [], way: null, osd: '' };
+const secOn = () => sec.on;
+const secCarry = () => sec.on && sec.phase === 'porte';
+/* the hospital of the long variant: the first of the table whose district is in the map */
+function secHosp() { return sec.hosp || (sec.hosp = SEC.HOPITAUX.find((h) => DISTRICTS.global.some((d) => d.id === h.district)) || SEC.HOPITAUX[SEC.HOPITAUX.length - 1]); }
+function secHospNote() { const h = secHosp(); return h.id === 'timone' ? '' : `${h.fictive ? 'hélisurface fictive ; ' : ''}la Timone est hors de la carte`; }
+/* the craft of the mission is quicker than the game's drone (02-drone.js asks): 165 km/h on a call, about 225 km/h with a hiker for the hospital.
+   One rule for the modes: assisted and mouse fly to V0 × k; manual gets the same thinner air and is held to the same speed (secCap); acro keeps
+   its own quad (45-acro.js, about 131 km/h) and the gauge melts more slowly with time instead (secPace). The factor moves smoothly (secTick):
+   a district ahead that is not built yet slows the craft (sec.cap) rather than letting it meet the wall. */
+function secK() { return sec.on ? sec.kNow : 1; }
+function secDrag() { const k = secK(); return k <= 1 ? 1 : 1 / Math.pow(k, 1.55); }
+function secCap(v, dt) { if (!sec.on || sec.kNow === 1) return; const m = SEC.V0 * sec.kNow * 1.04, h = Math.hypot(v.x, v.z); if (h > m) { const f = 1 - Math.min(1, 2.5 * dt) * (1 - m / h); v.x *= f; v.z *= f; } }
+function secPace() { return settings.mode === 'acro' ? clamp(SEC.ACRO_V / (SEC.V0 * sec.kWant), 0.4, 1) : 1; }
+function secOsd() { return sec.osd; }                                      // the flight screen's first line (updateHud)
+function secRecords() { try { return JSON.parse(store.get(SEC.KEY) || '{}') || {}; } catch { return {}; } }
+/* events on window, and for the counter (25-lien.js, once COMPTEUR is set): mission/secours/start|finish|abandon, no identifier */
+function secEvent(type, detail) {
+  try { window.dispatchEvent(new CustomEvent('tarpin:secours', { detail: { type, ...detail } })); } catch { /* no events here */ }
+  const name = type === 'start' ? 'start' : type === 'fin' ? 'finish' : type === 'quit' && !detail.over ? 'abandon' : '';
+  try { if (name && window.goatcounter && typeof window.goatcounter.count === 'function') window.goatcounter.count({ path: `mission/secours/${name}/${sec.variant}`, title: 'Secours en calanques', event: true }); } catch { /* the counter is off or blocked */ }
+}
+async function secLoad() {
+  if (sec.data) return sec.data;
+  try { const r = await fetch('levels/global/secours.json'); if (!r.ok) return null; const j = await r.json(); if (!j.sites || !j.sites.length) return null; sec.data = j; return j; } catch { return null; }
+}
+/* the ground or roof under a point in whatever district is built there (41-ia.js); null where nothing is built yet */
+function secSurf(x, z) { const s = iaSurf(x, z); return s > -1e8 ? s : null; }
+/* the districts' rectangles with their index in dist.list, made once a mission (districtRects makes arrays: not for a loop) */
+function secRects() { return sec.rects || (sec.rects = (dist.list || []).flatMap((d, i) => [d.box, ...(d.boxes || [])].map((b) => [b[0], b[1], b[2], b[3], i]))); }
+function secDistAt(x, z) { const R = secRects(); for (let i = 0; i < R.length; i++) { const r = R[i]; if (x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3]) return r[4]; } return -1; }
+function secBuilt(i) { return i === dist.cur || !!dist.list[i].state; }
+function secClear(ax, az, bx, bz, m = 0) {                                 // the straight line stays over the map (the districts' rectangles): beyond them are walls. m: room wanted on both sides of it
+  const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(len / 10)), ox = m && len ? -(bz - az) / len * m : 0, oz = m && len ? (bx - ax) / len * m : 0;
+  for (let s = 0; s <= n; s++) { const x = ax + (bx - ax) * s / n, z = az + (bz - az) * s / n; if (secDistAt(x, z) < 0 || (m && s > 0 && s < n && (secDistAt(x + ox, z + oz) < 0 || secDistAt(x - ox, z - oz) < 0))) return false; }
+  return true;
+}
+function secWay() { const h = secHosp(); return sec.variant === 'hopital' && h.via.length ? (sec.way || (sec.way = SEC.WAY.concat(h.via))) : SEC.WAY; }
+/* where the pointer leads: the target itself when a straight line reaches it, else the point of the corridor furthest along the way to it that
+   can be reached straight (the corridor runs from the calanques to the Prado: its far end is the one nearer the target) */
+function secAim() {
+  const p = drone.pos, T = sec.tgt, W = secWay(), n = W.length - 1, up = Math.hypot(T.x - W[n][0], T.z - W[n][1]) < Math.hypot(T.x - W[0][0], T.z - W[0][1]); let bi = -1;
+  const via = (m) => { for (let j = 0; j <= n; j++) { const i = up ? n - j : j, w = W[i]; if (Math.hypot(w[0] - p.x, w[1] - p.z) > 25 && secClear(p.x, p.z, w[0], w[1], m)) return i; } return -1; };
+  if (!secClear(p.x, p.z, T.x, T.z, SEC.ROOM)) {                           // in this order: a way with room on both sides, the straight line without, the point of the corridor the craft is at, a way without room
+    bi = via(SEC.ROOM);
+    if (bi < 0 && !secClear(p.x, p.z, T.x, T.z)) { for (let i = 0; i <= n && bi < 0; i++) if (Math.hypot(W[i][0] - p.x, W[i][1] - p.z) <= 25) bi = i; if (bi < 0) bi = via(0); }
+  }
+  const v = bi >= 0, bx = v ? W[bi][0] : T.x, bz = v ? W[bi][1] : T.z; sec.aim.set(bx, v ? Math.max(p.y, (secSurf(bx, bz) || 0) + 8) : T.y, bz); sec.via = v; sec.viaI = bi;
+}
+/* the districts the way crosses are fetched and built in the order the craft will meet them, SEC.AHEAD units ahead (the game's own rule,
+   dist.near = 600 m from a border, is 7 s at the urgent speed and builds whatever is near, not what is next): the first one not built is
+   built (one job at a time, a slice a frame, as any neighbour), the pack of the one after it is fetched. Not on phones (memory). */
+function secAhead() {
+  const L = dist.list; if (!L || LITE || sec.over || game.state !== 'play') return;
+  const W = secWay(), P = sec.path; P.length = 0; P.push(sec.aim.x, sec.aim.z);
+  if (sec.via) { const n = W.length - 1, up = Math.hypot(sec.tgt.x - W[n][0], sec.tgt.z - W[n][1]) < Math.hypot(sec.tgt.x - W[0][0], sec.tgt.z - W[0][1]); for (let k = sec.viaI + (up ? 1 : -1); k >= 0 && k <= n; k += up ? 1 : -1) P.push(W[k][0], W[k][1]); P.push(sec.tgt.x, sec.tgt.z); }
+  let ax = drone.pos.x, az = drone.pos.z, left = SEC.AHEAD, first = -1;
+  for (let j = 0; j < P.length && left > 0; j += 2) {
+    const bx = P[j], bz = P[j + 1], len = Math.hypot(bx - ax, bz - az), n = Math.ceil(Math.min(len, left) / 12);
+    for (let s = 1; s <= n; s++) {
+      const f = Math.min(1, s * 12 / len), i = secDistAt(ax + (bx - ax) * f, az + (bz - az) * f); if (i < 0 || i === first || secBuilt(i)) continue;
+      const d = L[i]; if (d.failed) return;
+      if (!d.data) { if (!d.loading) { d.loading = true; loadCityData(d.id, false).then((D) => { d.data = D; d.loading = false; }).catch((e) => { console.error(e); d.failed = true; d.loading = false; }); } }
+      else if (first < 0 && !dist.job) { if (!d.told) { d.told = true; toast('Quartier ' + d.name + '…'); } districtJobStart(i); }
+      if (first >= 0) return; first = i;
+    }
+    left -= len; ax = bx; az = bz;
+  }
+}
+/* how far ahead of the craft (along its speed, or towards the pointer when slow) the next district is not built: the speed factor's ceiling */
+function secCapWatch() {
+  const L = dist.list, d = drone; if (!L) { sec.cap = 9; return; }
+  let dx = d.vel.x, dz = d.vel.z, sp = Math.hypot(dx, dz); if (sp < 1.5) { dx = sec.aim.x - d.pos.x; dz = sec.aim.z - d.pos.z; sp = Math.hypot(dx, dz); } if (sp < 1e-3) { sec.cap = 9; return; }
+  dx /= sp; dz /= sp; const un = (m) => { const i = secDistAt(d.pos.x + dx * m, d.pos.z + dz * m); return i >= 0 && !secBuilt(i) && !L[i].failed; };
+  sec.cap = un(SEC.STOP) || un(SEC.STOP / 2) ? 0.3 : un(SEC.SLOW) || un(SEC.SLOW * 0.66) ? 1 : 9;
+}
+/* called from updateHud in the place of the delivery's pointer: true when the mission has drawn it */
+function secPoint(arrow, d, unit) {
+  if (!sec.on || sec.over || sec.phase === 'off') return false;
+  const m = Math.hypot(sec.tgt.x - d.pos.x, sec.tgt.z - d.pos.z, sec.tgt.y - d.pos.y) * unit, drop = sec.phase === 'porte';
+  arrow.classList.toggle('to-drop', drop); arrow.classList.toggle('to-pick', !drop);
+  pointAt(arrow, sec.aim, m >= 1000 ? `${(m / 1000).toFixed(1).replace('.', ',')} km` : `${m.toFixed(0)} m`, 3); return true;
+}
+
+/* the landing camera (39-ecran.js) is wanted over the hiker and over the place of the drop: what matters is under the craft */
+function secLook() {
+  if (!sec.on || sec.over) return false; const p = drone.pos;
+  if (sec.phase === 'vers') { const v = sec.list[sec.i]; return !!v && Math.hypot(p.x - v.x, p.z - v.z) < 3.5 && p.y - v.y < 8; }
+  return sec.phase === 'porte' && Math.hypot(p.x - sec.tgt.x, p.z - sec.tgt.z) < 5 && p.y - sec.tgt.y < 8;
+}
+
+/* ---- what is seen. Few draw calls and few programs: the solid parts of an object are one mesh with colours on its vertices, on one material
+   shared by the whole mission (sec.M); the smoke is one instanced mesh; no light is added (emissive only). What a hiker's marker owns (its
+   sign, its translucent column, ring, beam) goes to sec.vmats and is freed with him; the rest to sec.mats, freed on leaving. */
+function secKeep(m) { (sec.own || sec.mats).push(m); return m; }
+function secMat(o) { return secKeep(new THREE.MeshStandardMaterial({ roughness: 0.85, ...o })); }
+function secBasic(o) { return secKeep(new THREE.MeshBasicMaterial({ fog: false, ...o })); }
+function secMats() {
+  if (sec.M) return sec.M; const own = sec.own; sec.own = null;
+  sec.M = { std: secMat({ vertexColors: true, roughness: 0.8 }), gold: secMat({ color: 0xe8c040, metalness: 0.75, roughness: 0.32, emissive: 0x5a4300, emissiveIntensity: 0.5 }), rope: secMat({ color: 0x2e3338, roughness: 0.5 }), hook: secMat({ color: 0xffc21a, emissive: 0x6a4a00 }) };
+  sec.own = own; return sec.M;
+}
+const _secM4 = new THREE.Matrix4(), _secE = new THREE.Euler(), _secQ = new THREE.Quaternion(), _secS = new V3(), _secCol = new THREE.Color();
+/* a geometry painted one colour, turned and placed, added to the list an object is merged from */
+function secG(list, geo, col, x, y, z, ry = 0, rx = 0, rz = 0) {
+  const c = _secCol.set(col), n = geo.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+  geo.setAttribute('color', new THREE.BufferAttribute(a, 3)); if (rx || ry || rz) geo.applyMatrix4(_secM4.makeRotationFromEuler(_secE.set(rx, ry, rz))); geo.translate(x, y, z); list.push(geo); return geo;
+}
+function secB(list, w, h, d, col, x, y, z, ry, rx, rz) { return secG(list, new THREE.BoxGeometry(w, h, d), col, x, y, z, ry, rx, rz); }
+function secMesh(list, mat = secMats().std) { const g = list.length > 1 ? mergeGeometries(list, false) : list[0]; if (list.length > 1) for (const q of list) q.dispose(); const m = new THREE.Mesh(g, mat); m.castShadow = true; return m; }
+/* a blocky figure of the walkers' kind, 1.75 m: legs, chest and head into `list` (at x, y, z, turned ry); its arms too unless they are to move */
+function secFigureG(list, shirt, pants, x, y, z, ry, arms) {
+  const u = 0.25, L = []; secB(L, 0.34 * u, 0.82 * u, 0.22 * u, pants, 0, 0.41 * u, 0); secB(L, 0.42 * u, 0.6 * u, 0.24 * u, shirt, 0, 1.12 * u, 0); secB(L, 0.22 * u, 0.24 * u, 0.22 * u, 0xd9a37c, 0, 1.56 * u, 0);
+  if (arms) for (const s of [-1, 1]) secB(L, 0.11 * u, 0.62 * u, 0.11 * u, shirt, s * 0.27 * u, 1.1 * u, 0);
+  _secM4.makeRotationY(ry || 0).setPosition(x, y, z); for (const g of L) { g.applyMatrix4(_secM4); list.push(g); }
+}
+function secSign(kicker, text, col) {
+  const c = newCanvas(640, 160), x = c.getContext('2d'), hex = '#' + col.toString(16).padStart(6, '0'); x.fillStyle = 'rgba(12,24,34,0.88)'; x.beginPath(); x.roundRect(4, 4, 632, 152, 28); x.fill(); x.lineWidth = 8; x.strokeStyle = hex; x.stroke();
+  x.fillStyle = hex; x.font = '700 40px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(kicker, 320, 46);
+  x.fillStyle = '#f3efe4'; let fs = 62; x.font = `800 ${fs}px system-ui, sans-serif`; while (x.measureText(text).width > 590 && fs > 26) { fs -= 4; x.font = `800 ${fs}px system-ui, sans-serif`; } x.fillText(text, 320, 106);
+  const t = toTex(c, true, false), m = secKeep(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false, fog: false }));
+  const s = new THREE.Sprite(m); s.scale.set(2.75, 0.69, 1); s.renderOrder = 20; s.userData.noAO = true; return s;
+}
+function secBeam(col, h, r) { const g = new THREE.CylinderGeometry(r * 0.35, r, h, 20, 1, true); g.translate(0, h / 2, 0); const m = new THREE.Mesh(g, secBasic({ color: col, transparent: true, opacity: 0.17, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); m.userData.noAO = true; m.renderOrder = 8; return m; }
+function secRing(col, r, w = 0.11) { const m = new THREE.Mesh(new THREE.RingGeometry(r - w, r, 56).rotateX(-Math.PI / 2), secBasic({ color: col, transparent: true, opacity: 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); m.userData.noAO = true; m.renderOrder = 8; return m; }
+/* a ring laid on the ground it stands on (cx, cz: its centre in the world, y0: the height of its object): each vertex takes the ground's own height */
+function secDrape(ring, cx, cz, y0, lift = 0.06) { const p = ring.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const s = secSurf(cx + p.getX(i), cz + p.getZ(i)); p.setY(i, (s === null ? y0 : s) - y0 + lift); } p.needsUpdate = true; ring.geometry.computeBoundingSphere(); }
+function secPuffTex() { if (sec.puffTex) return sec.puffTex; const c = newCanvas(64), x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 2, 32, 32, 31); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.6, 'rgba(255,255,255,0.8)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return (sec.puffTex = toTex(c, true, false)); }
+/* the hiker: lying under a survival blanket, a companion standing who waves both arms, the smoke flare, the column to hover in */
+function secVictimBuild(v) {
+  secVictimFree(); const M = secMats(), g = sec.vic = new THREE.Group(), u = 0.25; sec.own = sec.vmats;
+  const wav = new THREE.Group(), wl = []; secFigureG(wl, 0xff5a1f, 0x2b3a4d, 0, 0, 0, 0, false); wav.add(secMesh(wl)); wav.position.set(0.32, 0, 0.12); g.add(wav);
+  const arms = [-1, 1].map((s) => { const a = secMesh([secB([], 0.11 * u, 0.62 * u, 0.11 * u, 0xff5a1f, 0, -0.28 * u, 0)]); a.position.set(s * 0.27 * u, 1.38 * u, 0); wav.add(a); return a; });
+  const ll = []; secB(ll, 0.22 * u, 0.22 * u, 0.22 * u, 0xd9a37c, 0, 0.13 * u, -0.98 * u); secB(ll, 0.4 * u, 0.3 * u, 0.3 * u, 0x2f6fd0, 0.5 * u, 0.15 * u, 0.3 * u);
+  const lie = new THREE.Group(), bl = new THREE.Mesh(new THREE.BoxGeometry(0.5 * u, 0.2 * u, 1.75 * u), M.gold); bl.position.y = 0.11 * u; bl.castShadow = true; lie.add(secMesh(ll), bl); g.add(lie);
+  /* the smoke: one instanced mesh of puffs turned to the camera; each puff's fade is its instance colour's red, read as alpha */
+  const N = LITE ? 6 : 12, pm = secBasic({ map: secPuffTex(), color: 0xff5200, transparent: true, depthWrite: false });
+  pm.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', '#ifdef USE_COLOR\n diffuseColor.a *= vColor.r;\n#endif'); }; pm.customProgramCacheKey = () => 'sec-puff';
+  const puffs = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), pm, N); puffs.frustumCulled = false; puffs.userData.noAO = true; puffs.renderOrder = 7; for (let i = 0; i < N; i++) { puffs.setColorAt(i, _secCol.setRGB(0, 0, 0)); puffs.setMatrixAt(i, _secM4.makeScale(0, 0, 0)); } g.add(puffs);
+  const beam = secBeam(0xff6a12, 60, 0.22); g.add(beam);
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(v.r, v.r, SEC.H1 - SEC.H0, 28, 1, true).translate(0, (SEC.H0 + SEC.H1) / 2, 0), secBasic({ color: 0xff7a1a, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide })); col.userData.noAO = true; col.renderOrder = 9; g.add(col);
+  const ring = secRing(0xff7a1a, v.r, 0.13); g.add(ring);
+  const strobe = new THREE.Sprite(secKeep(new THREE.SpriteMaterial({ map: secPuffTex(), color: 0xffffff, transparent: true, depthWrite: false, depthTest: false, fog: false, blending: THREE.AdditiveBlending }))); strobe.position.set(0.32, 0.6, 0.12); strobe.userData.noAO = true; g.add(strobe);
+  const sign = secSign('SECOURS', v.cas, 0xff7a1a); sign.position.y = 2.6; g.add(sign);
+  sec.own = null; g.userData = { wav, arms, lie, puffs, beam, col, ring, strobe, sign }; g.position.set(v.x, v.y, v.z); scene.add(g);
+  if (v.fixed) secDrape(ring, v.x, v.z, v.y);
+}
+function secVictimFree() {
+  if (sec.vic) { disposeTree(sec.vic); scene.remove(sec.vic); sec.vic = null; }
+  for (const m of sec.vmats) { if (m.map && m.map !== sec.puffTex) m.map.dispose(); m.dispose(); } sec.vmats.length = 0;
+}
+/* the rescue post at Callelongue: a white van marked SECOURS with its blue lights, two rescuers, the circle to set the stretcher in */
+function secRelayBuild() {
+  if (sec.relay) return; secMats(); const g = sec.relay = new THREE.Group(), u = 0.25, [bx, bz] = SEC.BASE, by = secSurf(bx, bz) ?? 0; g.position.set(bx, by, bz);
+  const [ax, az, yaw] = SEC.AMBU, vy = (secSurf(ax, az) ?? by) - by, S = [], van = [], W = 0xf4f4f0, D = 0x18222c;
+  secB(van, 5.4 * u, 2.1 * u, 2.1 * u, W, 0, 1.45 * u, 0); secB(van, 1.5 * u, 0.9 * u, 1.9 * u, D, 2.1 * u, 1.75 * u, 0); secB(van, 5.4 * u, 0.35 * u, 2.0 * u, D, 0, 0.3 * u, 0);
+  _secM4.makeRotationY(yaw).setPosition(ax - bx, vy, az - bz); for (const q of van) { q.applyMatrix4(_secM4); S.push(q); }
+  for (const [fx, fz, ry] of [[-0.95, 1.5, 2.4], [-1.45, 1.1, 2.0]]) secFigureG(S, 0xd8281c, D, fx, (secSurf(bx + fx, bz + fz) ?? by) - by, fz, ry, true);
+  g.add(secMesh(S));
+  const c = newCanvas(512, 128), x = c.getContext('2d'); x.fillStyle = '#f4f4f0'; x.fillRect(0, 0, 512, 128); x.fillStyle = '#d8281c'; x.fillRect(0, 84, 512, 20); x.fillStyle = '#e8d21c'; x.fillRect(0, 104, 512, 8); x.fillStyle = '#1c2a3a'; x.font = '800 58px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('SECOURS', 256, 44);
+  const sides = [new THREE.PlaneGeometry(5.4 * u, 2.1 * u).translate(0, 1.45 * u, 1.055 * u), new THREE.PlaneGeometry(5.4 * u, 2.1 * u).rotateY(Math.PI).translate(0, 1.45 * u, -1.055 * u)]; for (const q of sides) q.applyMatrix4(_secM4);
+  g.add(secMesh(sides, secMat({ map: toTex(c, true, false), roughness: 0.5 })));
+  const blue = [-0.55, 0.55].map((z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.3 * u, 0.16 * u, 0.5 * u).translate(1.9 * u, 2.6 * u, z * u).applyMatrix4(_secM4), secMat({ color: 0x1a4cff, emissive: 0x2a6cff, emissiveIntensity: 2.2 })); g.add(m); return m; });
+  const ring = secRing(0x35d07f, SEC.DROP_R); const disc = new THREE.Mesh(new THREE.CircleGeometry(SEC.DROP_R - 0.11, 44).rotateX(-Math.PI / 2), secBasic({ color: 0x35d07f, transparent: true, opacity: 0.2, depthWrite: false })); disc.position.y = 0.035; disc.userData.noAO = true; disc.renderOrder = 8;
+  secDrape(ring, bx, bz, by, 0.04);
+  const beam = secBeam(0x35d07f, 40, 0.22), sign = secSign('RELAIS SECOURS', 'Callelongue', 0x35d07f); sign.position.y = 3.3;
+  g.add(ring, disc, beam, sign); for (const z of [ring, disc, beam, sign]) z.visible = false; g.userData = { blue, zone: [ring, disc, beam, sign] }; scene.add(g);
+}
+/* the roof helipad: a deck with its yellow circle and white H (no cross: the red cross is a protected emblem), green edge lights, a windsock
+   that follows the wind of the sky */
+function secPadBuild(y) {
+  secMats(); const H = secHosp(), g = sec.pad = new THREE.Group(), R = H.r, [px, pz] = H.pad; g.position.set(px, y, pz);
+  const c = newCanvas(512), x = c.getContext('2d'); x.fillStyle = '#39424a'; x.fillRect(0, 0, 512, 512); x.strokeStyle = '#f2c81e'; x.lineWidth = 18; x.beginPath(); x.arc(256, 256, 230, 0, 7); x.stroke(); x.strokeStyle = '#f4f4f0'; x.lineWidth = 8; x.beginPath(); x.arc(256, 256, 168, 0, 7); x.stroke();
+  x.fillStyle = '#f4f4f0'; x.fillRect(176, 150, 40, 212); x.fillRect(296, 150, 40, 212); x.fillRect(176, 236, 160, 40);
+  const top = new THREE.Mesh(new THREE.CircleGeometry(R, 40).rotateX(-Math.PI / 2), secMat({ map: toTex(c, true, false), roughness: 0.8 })); top.position.y = 0.066; top.receiveShadow = true; g.add(top);
+  const S = []; secG(S, new THREE.CylinderGeometry(R, R, 0.062, 40, 1, true), 0x2b3238, 0, 0.035, 0); secB(S, 0.035, 1.3, 0.035, 0xdadada, R + 0.25, 0.65, -R * 0.2); g.add(secMesh(S));
+  const lm = secMat({ color: 0x35ff8a, emissive: 0x35ff8a, emissiveIntensity: 2.4 }), lights = new THREE.InstancedMesh(new THREE.SphereGeometry(0.045, 8, 6), lm, 12); for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; lights.setMatrixAt(i, _secM4.makeTranslation(Math.cos(a) * (R - 0.06), 0.09, Math.sin(a) * (R - 0.06))); } g.add(lights);
+  const sock = new THREE.Group(); sock.position.set(R + 0.25, 1.3, -R * 0.2);
+  const sc = newCanvas(64, 16), sx = sc.getContext('2d'); for (let i = 0; i < 5; i++) { sx.fillStyle = i % 2 ? '#f4f4f0' : '#ff5a1f'; sx.fillRect(i * 13, 0, 13, 16); }
+  sock.add(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.055, 0.8, 12, 1, true).rotateZ(Math.PI / 2).translate(0.4, 0, 0), secMat({ map: toTex(sc, true, false), side: THREE.DoubleSide }))); g.add(sock);
+  const ring = secRing(0x35d07f, R + 0.12); ring.position.y = 0.08; const beam = secBeam(0x35d07f, 50, 0.3), sign = secSign(H.fictive ? 'HÉLISURFACE FICTIVE · DÉPOSE' : 'HÉLISURFACE · DÉPOSE', H.nom.charAt(0).toUpperCase() + H.nom.slice(1), 0x35d07f); sign.position.y = 3.6;
+  g.add(ring, beam, sign); g.userData = { sock, lm, zone: [ring, beam, sign] }; scene.add(g);
+}
+/* the winch line (a thin bar stretched between two points), its hook, and the stretcher */
+function secRopeBuild() {
+  if (sec.rope) return; const M = secMats(), u = 0.25;
+  sec.rope = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 1, 5), M.rope); sec.rope.visible = false; sec.rope.frustumCulled = false; scene.add(sec.rope);
+  sec.hook = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.07, 0.05), M.hook); sec.hook.visible = false; scene.add(sec.hook);
+  const L = sec.litter = new THREE.Group(), S = [], O = 0xff5a1f;
+  secB(S, 0.62 * u, 0.1 * u, 2.1 * u, O, 0, 0, 0); secB(S, 0.66 * u, 0.2 * u, 0.06 * u, O, 0, 0.1 * u, 1.05 * u); secB(S, 0.66 * u, 0.2 * u, 0.06 * u, O, 0, 0.1 * u, -1.05 * u); secB(S, 0.22 * u, 0.22 * u, 0.22 * u, 0xd9a37c, 0, 0.17 * u, -0.85 * u);
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) secB(S, 0.008, 0.3, 0.008, 0x2e3338, sx * 0.07, 0.15, sz * 0.2, 0, -sz * 0.6, sx * 0.22);
+  const bl = new THREE.Mesh(new THREE.BoxGeometry(0.46 * u, 0.2 * u, 1.6 * u), M.gold); bl.position.set(0, 0.15 * u, 0.1 * u); bl.castShadow = true;
+  L.add(secMesh(S), bl); L.visible = false; scene.add(L);
+}
+const _secA = new V3(), _secB = new V3(), _secC = new V3(), _secUp = new V3(0, 1, 0);
+function secRopeDraw(a, b) { const R = sec.rope, len = a.distanceTo(b); R.visible = len > 0.02; if (!R.visible) return; R.position.copy(a).add(b).multiplyScalar(0.5); R.quaternion.setFromUnitVectors(_secUp, _secC.copy(a).sub(b).divideScalar(len)); R.scale.set(1, len, 1); }
+function secFree() {
+  secVictimFree(); for (const k of ['relay', 'pad', 'rope', 'hook', 'litter']) { const o = sec[k]; if (o) { disposeTree(o); scene.remove(o); sec[k] = null; } }
+  for (const m of sec.mats) { if (m.map && m.map !== sec.puffTex) m.map.dispose(); m.dispose(); } sec.mats.length = 0; sec.M = null; if (sec.puffTex) { sec.puffTex.dispose(); sec.puffTex = null; }
+}
+/* the mission's programs are compiled before the take-off (for the frame's own target: fxCompile), not in the first frames of the flight */
+async function secWarm() {
+  if (IS_SOFTWARE_GL) return; const v = { x: SEC.BASE[0], y: -50, z: SEC.BASE[1], r: 1, cas: '…', fixed: false };
+  try { secRelayBuild(); secRopeBuild(); secVictimBuild(v); for (const o of [sec.relay, sec.vic, sec.litter, sec.rope, sec.hook]) { const p = renderer.compileAsync ? fxCompile(o, scene, true) : null; if (p) await p; } } catch { /* compiled on first sight then */ }
+  secVictimFree();
+}
+
+/* ---- the run */
+function secPick() {
+  const S = sec.data.sites, [bx, bz] = SEC.BASE, from = (s) => Math.hypot(s.x / 4 - bx, s.z / 4 - bz), rnd = (a) => a[(Math.random() * a.length) | 0], out = [];
+  const mk = (s, urgent) => { const c = urgent ? SEC.URGENT : rnd(SEC.CAS); return { x: s.x / 4, z: s.z / 4, y: s.y / 4, fixed: false, n: s.n, r: [1.25, 1.05, 0.9][s.n - 1], cas: c[0], rate: c[1] * (urgent ? 1 : 0.8 + 0.2 * s.n), site: S.indexOf(s) }; };
+  if (sec.fix) return sec.fix.filter((i) => S[i]).map((i, k) => mk(S[i], sec.variant === 'hopital' && k === 0));
+  if (sec.variant === 'hopital') { const pool = S.filter((s) => s.n >= 2 && from(s) < 520); return [mk(rnd(pool.length ? pool : S), true)]; }
+  for (const [n, far] of [[1, 260], [2, 420], [3, 560]]) { const free = (s) => from(s) < far && from(s) > 60 && !out.some((o) => o.site === S.indexOf(s)); let pool = S.filter((s) => s.n === n && free(s)); if (!pool.length) pool = S.filter(free); if (pool.length) out.push(mk(rnd(pool), false)); }
+  return out;
+}
+/* every way out of a start that fails says why: a toast that stays 9 s, the same line under the menu's title until something else is said
+   there, and console.warn('secours: …') with what was found (the level, the district, the start) */
+function secFail(why, info) {
+  secFree(); secGiveBack(); const msg = 'Secours en calanques : ' + why;
+  try { scanStatus(msg); } catch { /* no status line */ }
+  try { console.warn('secours: ' + why, JSON.stringify({ level: world.cityId, district: dist.list ? dist.list[dist.cur].id : '', state: game.state, at: depart.at, busy: depart.busy, lite: LITE, ...(info || {}) })); } catch { /* nothing to print */ }
+  toast(msg, 9000); secEvent('echec', { why }); return false;
+}
+async function secStart(opt) {
+  if (sec.on) return false;
+  if (sec.busy) { console.warn('secours: a start is already under way'); return false; }
+  if (typeof tuto !== 'undefined' && tuto.on) { console.warn('secours: the tutorial is running'); toast('Secours en calanques : termine ou passe d\'abord le tutoriel.', 6000); return false; }
+  sec.busy = true; let saved, prevPlay = null;                                            // saved: the start of free roam the player had kept for Marseille global, while the level opens on Callelongue
+  try {
+    const o = typeof opt === 'string' ? { variante: opt } : opt || {}; let variant = o.variante === 'hopital' ? 'hopital' : 'relais';
+    if (LITE && variant === 'hopital') { variant = 'relais'; toast('Sur téléphone : le relais de Callelongue (l\'héliportage traverse toute la ville).', 5000); }
+    if (game.state === 'replay') stopReplay(); if (game.state === 'play' || game.state === 'paused' || game.state === 'finished') goHome();
+    if (!(await tutoLourdOk('global'))) { console.warn('secours: the whole city was refused on this phone (« Rester léger »)'); return false; }
+    prevPlay = settings.play;
+    if (world.cityId !== 'global' || !world.city || world.monde) {
+      /* the level opens straight on Callelongue (districtFirst reads the saved start of free roam): neither the 50 MB of the centre
+         nor a jump of 2 km across the map, which a phone pays for in memory and seconds */
+      saved = store.get('drone-bureau-depart-global'); if (saved === null || saved === undefined) saved = '';
+      store.set('drone-bureau-depart-global', JSON.stringify({ x: SEC.SPAWN[0], z: SEC.SPAWN[1] })); if (!freeRoam()) setPlay('libre', true);
+      for (let n = 0; levelBusy && n < 240; n++) await new Promise((r) => setTimeout(r, 250));      // a level still opening (the one played last): setLevel would do nothing
+      await setLevel('global');
+      store.set('drone-bureau-depart-global', saved); saved = undefined;
+    }
+    if (world.cityId !== 'global' || !world.city) return secFail('Marseille global n\'a pas pu s\'ouvrir.', { prevPlay });
+    if (!(await secLoad())) return secFail('les données de la mission manquent (levels/global/secours.json).');
+    for (let n = 0; (depart.busy || levelBusy) && n < 240; n++) await new Promise((r) => setTimeout(r, 250));       // a start still being applied (the level just opened): departApply would be refused
+    if (isCar()) setCraft('quad');
+    sec.prev = { play: prevPlay, delivery: settings.delivery, combat: settings.combat, near: dist.near, at: depart.at ? { x: depart.at.x, z: depart.at.z } : null, ia: ia.n };
+    if (settings.delivery) setDelivery(false); if (settings.combat) setCombat(false); setPlay('libre', true); ia.n = 0;
+    const here = () => !!dist.list && dist.list[dist.cur].id === 'global-cal1' && !!depart.at && Math.hypot(depart.at.x - SEC.SPAWN[0], depart.at.z - SEC.SPAWN[1]) < 6;
+    let went = here() ? true : await departApply({ x: SEC.SPAWN[0], z: SEC.SPAWN[1] });
+    if (world.cityId !== 'global' || !dist.list || dist.list[dist.cur].id !== 'global-cal1') {
+      const line = $('scan-status') ? $('scan-status').textContent : '';
+      return secFail(went === false && depart.busy ? 'un autre chargement était en cours. Réessaie.' : 'Callelongue n\'a pas pu se charger' + (line ? ` (${line})` : '') + '. Réessaie.', { went, line });
+    }
+    sec.variant = variant; sec.fix = Array.isArray(o.sites) ? o.sites : null; sec.rects = null; sec.way = null; sec.hosp = null;
+    await secWarm();                                                       // before sec.on: secFrame leaves a mission it finds in the menu
+    for (let n = 0; depart.busy && n < 240; n++) await new Promise((r) => setTimeout(r, 250));      // another start applied meanwhile (a place link still settling): ours again
+    if (!here()) went = await departApply({ x: SEC.SPAWN[0], z: SEC.SPAWN[1] });
+    if (depart.busy || game.state !== 'menu' || world.cityId !== 'global' || dist.list[dist.cur].id !== 'global-cal1') return secFail('le départ a changé pendant la préparation. Réessaie.', { went });
+    sec.on = true;
+    document.body.classList.add('sec-on'); secUi();
+    startGame();                                                           // → resetRun → secReset: the run itself
+    if (game.state !== 'play') { sec.on = false; document.body.classList.remove('sec-on'); return secFail('le décollage a été refusé. Réessaie.'); }
+    secEvent('start', { variant });
+    return true;
+  } catch (e) { console.error(e); sec.on = false; document.body.classList.remove('sec-on'); secFree(); return secFail('la mission n\'a pas pu démarrer (' + (e && e.message || e) + ').'); }
+  finally { if (saved !== undefined) store.set('drone-bureau-depart-global', saved); if (!sec.on && prevPlay && settings.play !== prevPlay && game.state !== 'play') setPlay(prevPlay, true); sec.busy = false; }
+}
+/* from resetRun (04-game.js): a new run of the mission (take-off, « Recommencer ») */
+function secReset() {
+  if (!sec.on) return;
+  secRelayBuild(); secRopeBuild(); sec.rope.visible = sec.hook.visible = sec.litter.visible = false;
+  Object.assign(sec, { list: secPick(), i: 0, t: 0, started: false, scores: [], over: false, scrape: 0, knockCd: 0, said: '', kWant: SEC.K, kNow: SEC.K, cap: 9, capT: 0, shake: 0, shakeT: 0, shakeS: 0 }); sec.carry.length = 0; $('sec-fin').hidden = true;
+  if (typeof nature !== 'undefined') { nature.shown = -1e9; nature.inCore = false; }       // the Parc's line again at the start of every run
+  if (!sec.list.length) { sec.phase = 'off'; return; }
+  secNext(true);
+}
+function secNext(first) {
+  const v = sec.list[sec.i], n = sec.list.length; Object.assign(sec, { phase: 'vers', etat: 100, rate: v.rate, hold: 0, drop: 0, inCol: false, aimT: 0, kWant: SEC.K });
+  secVictimBuild(v); sec.tgt.set(v.x, v.y + 0.4, v.z); secAim(); sec.lastPos.copy(drone.pos);
+  sec.osd = `Secours · randonneur <b>${sec.i + 1}</b>/${n}`;
+  const where = sec.variant === 'hopital' ? `héliportage : ${secHosp().nom}` : 'dépose : relais de Callelongue';
+  if (first) showBanner('Secours en calanques · mission fictive', `Repérer : ${v.cas.toLowerCase()} sur un sentier, fumigène orange — ${where}`, 4.2);
+  else showBanner(`Randonneur ${sec.i + 1}/${n} · ${v.cas}`, 'Repérer : fumigène orange, suis la flèche', 3);
+  blip(660, 0.12, 'square', 0.1); blip(880, 0.12, 'square', 0.1, 0, 0.16); blip(660, 0.12, 'square', 0.1, 0, 0.32);
+}
+function secPicked() {
+  const v = sec.list[sec.i], d = drone, U = sec.vic.userData, hosp = sec.variant === 'hopital', H = secHosp(); sec.phase = 'porte'; sec.hold = 0; U.lie.visible = U.col.visible = U.ring.visible = U.beam.visible = U.sign.visible = false;
+  sec.bob.set(d.pos.x, v.y + 0.08, d.pos.z); sec.bobP.copy(sec.bob); sec.line = Math.max(SEC.LINE, d.pos.y - sec.bob.y); sec.litter.visible = true; sec.hook.visible = false; sec.carry.push([rec.t, 1e9]);
+  if (hosp) { sec.tgt.set(H.pad[0], sec.pad ? sec.pad.position.y + 0.1 : 5, H.pad[1]); sec.kWant = SEC.KURG; } else sec.tgt.set(SEC.BASE[0], sec.relay.position.y + 0.1, SEC.BASE[1]); sec.aimT = 0;
+  showBanner('Randonneur hélitreuillé', hosp ? `Déposer sur le toit de l'${H.nom} : vite, mais sans secousses` : 'Déposer au relais de Callelongue, en douceur : chaque secousse lui coûte', 3.4, 'good');
+  blip(523, 0.1, 'triangle', 0.16); blip(784, 0.16, 'triangle', 0.16, 0, 0.1); secEvent('treuil', { n: sec.i + 1, etat: Math.round(sec.etat) });
+}
+function secDelivered(lost) {
+  const sc = lost ? 0 : Math.round(sec.etat), c = sec.carry[sec.carry.length - 1]; sec.scores.push(sc); sec.litter.visible = false; sec.rope.visible = false; secVictimFree(); if (c && c[1] > 1e8) c[1] = rec.t;
+  secEvent(lost ? 'perdu' : 'depose', { n: sec.i + 1, etat: sc });
+  if (!lost) { fanfare(); if (sec.i + 1 < sec.list.length) toast(`Randonneur ${sec.i + 1} à l'abri · état ${sc} %`); }
+  if (++sec.i < sec.list.length) { secNext(false); return; }
+  secEnd();
+}
+function secStars(sc) { return sc >= 85 ? 3 : sc >= 65 ? 2 : sc >= 40 ? 1 : 0; }
+function secEnd() {
+  sec.over = true; sec.phase = 'fin'; sec.kWant = 1; const n = sec.scores.length, ok = sec.scores.filter((s) => s > 0).length, sc = Math.round(sec.scores.reduce((a, b) => a + b, 0) / n), st = secStars(sc), rec0 = secRecords(), old = rec0[sec.variant];
+  const isRec = sc > 0 && (!old || sc > old.score || (sc === old.score && sec.t < old.t));         // a run where nobody was brought back is not a record
+  if (isRec) { rec0[sec.variant] = { score: sc, t: +sec.t.toFixed(1), n }; store.set(SEC.KEY, JSON.stringify(rec0)); }
+  $('sec-fin-k').textContent = sec.variant === 'hopital' ? `Mission fictive · héliportage · ${secHosp().nom}` : 'Mission fictive · relais de Callelongue';
+  $('sec-fin-stars').textContent = '★'.repeat(st) + '☆'.repeat(3 - st); $('sec-fin-t').textContent = ok ? `${ok} randonneur${ok > 1 ? 's' : ''} à l'abri · ${fmt(sec.t)}` : 'Les secours prennent le relais';
+  $('sec-fin-d').textContent = `État moyen ${sc} % · ${sec.scores.map((s, i) => `randonneur ${i + 1} : ${s ? s + ' %' : 'rejoint par l\'équipe au sol'}`).join(' · ')}${sec.shake >= 1 ? ` · secousses : −${Math.round(sec.shake)} points` : ''}${game.crashes ? ` · ${game.crashes} crash${game.crashes > 1 ? 's' : ''}` : ''}`;
+  const R = $('sec-fin-r'); R.hidden = sc <= 0 && !old; R.className = isRec ? 'rec' : ''; R.textContent = isRec ? (old ? `Record battu (avant : ${old.score} % en ${fmt(old.t)})` : 'Premier sauvetage enregistré sur cet appareil') : old ? `Record : ${old.score} % en ${fmt(old.t)}` : '';
+  $('sec-fin').hidden = false; $('sec-hud').hidden = true; $('arrow').hidden = true; unlockMouse(); secUi(); secEvent('fin', { variant: sec.variant, score: sc, t: +sec.t.toFixed(1), stars: st, record: isRec, sauves: ok });
+}
+/* give everything back: the way of playing, the options, the districts' reach, the rivals, the start chosen before */
+function secGiveBack() { const P = sec.prev; sec.prev = null; if (!P) return null; dist.near = P.near; ia.n = P.ia; if (P.delivery) setDelivery(true); if (P.combat) setCombat(true); setPlay(P.play, true); return P; }
+function secStop(stay) {
+  if (!sec.on) return; const over = sec.over; sec.on = false; sec.over = false; sec.phase = 'off'; sec.kNow = sec.kWant = 1; sec.osd = ''; secFree(); document.body.classList.remove('sec-on');
+  $('sec-hud').hidden = true; $('sec-fin').hidden = true; $('sec-quit').hidden = true; $('arrow').classList.remove('to-drop', 'to-pick');
+  const P = secGiveBack(); secEvent('quit', { over }); secUi();
+  if (stay) return;
+  if (game.state !== 'menu') goHome();
+  if (P && world.cityId === 'global') departApply(P.at);                   // the start the player had before the mission (its district comes back)
+}
+/* a crash with the hiker under the craft */
+function secKnock() { if (!secCarry() || sec.over || sec.knockCd > 0) return; sec.knockCd = 2; sec.etat = Math.max(0, sec.etat - 30); sec.shakeT = 0.8; toast('Crash : le randonneur est secoué, son état chute'); }
+
+/* ---- per physics step (tick, 04-game.js; only in play) */
+function secTick(h) {
+  if (!sec.on) return;
+  const kT = sec.over ? 1 : Math.min(sec.kWant, sec.cap); if (sec.kNow !== kT) sec.kNow = sec.kNow < kT ? Math.min(kT, sec.kNow + 0.8 * h) : Math.max(kT, sec.kNow - 0.6 * h);      // the speed factor never jumps: a jump is a jolt for the stretcher
+  if (sec.over) return;
+  const d = drone, v = sec.list[sec.i]; if (!v) return; sec.knockCd = Math.max(0, sec.knockCd - h); if (sec.shakeT > 0) sec.shakeT -= h;
+  if (!sec.started && !d.landed) sec.started = true; if (sec.started) { sec.t += h; sec.etat = Math.max(0, sec.etat - sec.rate * secPace() * h); }
+  if (d.pos.distanceToSquared(sec.lastPos) > 9) { sec.bob.set(d.pos.x, d.pos.y - sec.line, d.pos.z); sec.bobP.copy(sec.bob); sec.hold = 0; sec.drop = 0; }      // put back after a crash, or carried by a test: the stretcher comes with the craft
+  sec.lastPos.copy(d.pos);
+  if (sec.phase === 'vers') {
+    if (!v.fixed) { const s = secSurf(v.x, v.z); if (s !== null) { v.y = s; v.fixed = true; sec.vic.position.y = s; sec.tgt.y = s + 0.4; secDrape(sec.vic.userData.ring, v.x, v.z, s); } }
+    const dx = d.pos.x - v.x, dz = d.pos.z - v.z, hd = Math.hypot(dx, dz), up = d.pos.y - v.y, near = hd < 9 && d.state === 'fly';
+    if (near && !ventOn() && !d.landed) {                                  // no wind in the sky: the cliffs' own air still moves the craft (a slow swell, a burst now and then)
+      const t = (sec.gust += h), a = (0.22 + 0.2 * v.n) * (0.55 + 0.45 * Math.sin(t * 0.9) * Math.sin(t * 0.37 + 1) + 0.9 * Math.max(0, Math.sin(t * 0.5 + 2)) ** 6), th = 0.6 * Math.sin(t * 0.21) + 1.9 * Math.sin(t * 0.083 + v.x);
+      d.vel.x += Math.cos(th) * a * h; d.vel.z += Math.sin(th) * a * h;
+    }
+    sec.inCol = d.state === 'fly' && !d.landed && hd < v.r && up > SEC.H0 && up < SEC.H1; const slow = d.vel.length() < SEC.VHOV;
+    if (sec.inCol && slow) sec.hold += h / SEC.HOLD; else sec.hold = Math.max(0, sec.hold - h / SEC.HOLD * (sec.inCol ? 0.35 : 0.8));
+    if (sec.hold >= 1) secPicked();
+  } else if (sec.phase === 'porte') {
+    secBob(h);
+    const hosp = sec.variant === 'hopital', H = secHosp(), cx = hosp ? H.pad[0] : SEC.BASE[0], cz = hosp ? H.pad[1] : SEC.BASE[1], R = hosp ? H.r : SEC.DROP_R, zy = hosp ? (sec.pad && sec.pad.visible ? sec.pad.position.y : null) : sec.relay.position.y;
+    const inZone = zy !== null && Math.hypot(sec.bob.x - cx, sec.bob.z - cz) < R && Math.hypot(d.pos.x - cx, d.pos.z - cz) < R + 0.4, low = inZone && sec.bob.y - zy < 0.32, calm = d.vel.length() < 0.55;
+    const over = sec.ang / DEG - SEC.SWING;
+    if (over > 0 && !sec.touch) {                                          // the stake of the carry: a stretcher that swings past SEC.SWING hurts, the further the more (the gauge flashes and ticks)
+      const c = Math.min(SEC.SWING_MAX, over * SEC.SWING_RATE) * h; sec.etat = Math.max(0, sec.etat - c); sec.shake += c; sec.shakeT = 0.35;
+      if ((sec.shakeS -= h) <= 0) { sec.shakeS = 0.3; blip(170 + Math.min(40, over) * 3, 0.07, 'sawtooth', 0.09); }
+    } else if (sec.shakeS > 0) sec.shakeS -= h;
+    if (sec.touch && !inZone) { sec.etat = Math.max(0, sec.etat - 11 * h); sec.shakeT = 0.35; if ((sec.scrape -= h) <= 0) { sec.scrape = 2.5; toast('La civière racle le sol : remonte !'); } }
+    if (low && (calm || d.landed)) sec.drop += h / 1.4; else sec.drop = Math.max(0, sec.drop - h);
+    if (sec.drop >= 1) { secDelivered(false); return; }
+  }
+  if (sec.etat <= 0 && !sec.over) { showBanner('Les secours prennent le relais', 'L\'équipe au sol rejoint le randonneur', 3, 'bad'); secDelivered(true); }
+}
+/* the stretcher: a mass on a rope under the craft (Verlet), dragged a little by the air, stopped by the ground and the roofs */
+function secBob(h) {
+  const d = drone, B = sec.bob, P = sec.bobP, ax = d.pos.x, ay = d.pos.y - 0.05, az = d.pos.z, vx = B.x - P.x, vy = B.y - P.y, vz = B.z - P.z, k = 1 - 2.2 * h, air = 1 - 0.1 * h;      // the line is damped hard: the stretcher trails the craft's own acceleration, it does not swing back to twice that
+  P.copy(B); B.x += ((vx - d.vel.x * h) * k + d.vel.x * h) * air; B.z += ((vz - d.vel.z * h) * k + d.vel.z * h) * air; B.y += vy * (1 - 0.35 * h) - G * h * h;
+  if (sec.line > SEC.LINE) sec.line = Math.max(SEC.LINE, sec.line - 0.9 * h);                  // the winch reels in after the pick-up
+  const dx = B.x - ax, dy = B.y - ay, dz = B.z - az, L = Math.hypot(dx, dy, dz); sec.taut = L >= sec.line;
+  if (sec.taut) { const f = sec.line / L; B.set(ax + dx * f, ay + dy * f, az + dz * f); }
+  const g = secSurf(B.x, B.z); sec.touch = g !== null && B.y < g + 0.05; if (sec.touch) { B.y = g + 0.05; B.x -= (B.x - P.x) * Math.min(1, 6 * h); B.z -= (B.z - P.z) * Math.min(1, 6 * h); }
+  sec.ang = sec.taut ? Math.acos(clamp((ay - B.y) / sec.line, -1, 1)) : 0;
+}
+
+/* ---- per frame (the frame's hud step) */
+function secFrame(dt) {
+  if (!sec.on) return;
+  if (!world.city || world.cityId !== 'global' || world.monde) { secStop(true); return; }       // the level changed under the mission
+  if (game.state === 'menu') { secStop(); return; }                                         // « Accueil »: the mission is left
+  const q = $('sec-quit'), pause = game.state === 'paused', replay = game.state === 'replay', play = game.state === 'play'; if (q.hidden === pause) q.hidden = !pause;
+  const F = $('sec-fin'), fin = sec.over && play; if (F.hidden === fin) F.hidden = !fin;       // the result card gives way to the pause sheet (Échap) and to the replay, and comes back
+  const d = drone, t = performance.now() / 1000, night = amb.uni.uNight.value || 0, v = sec.list[sec.i];
+  if ((sec.aimT -= dt) <= 0 && !sec.over) { sec.aimT = 0.4; secAim(); if (sec.variant === 'hopital') secPadWatch(); secAhead(); }
+  if ((sec.capT -= dt) <= 0) { sec.capT = 0.15; if (play && !sec.over) secCapWatch(); else sec.cap = 9; }
+  if (sec.vic) { const U = sec.vic.userData, W = amb.uni.uWindDir.value, PF = U.puffs, N = PF.count, wave = Math.sin(t * 7), P = sec.vic.position, base = (sec.phase === 'vers' ? 0.95 : 0.35) * (1 - 0.5 * night);
+    U.arms[0].rotation.z = -2.5 + 0.45 * wave; U.arms[1].rotation.z = 2.5 - 0.45 * wave; U.wav.rotation.y = Math.atan2(d.pos.x - P.x, d.pos.z - P.z);
+    for (let i = 0; i < N; i++) { const k = (t * 0.16 + i / N) % 1, sz = 0.25 + 1.7 * k; _secA.set(-0.3 + W.x * k * k * 4.5 + 0.12 * Math.sin(i * 2.4 + t), 0.15 + k * 9, -0.2 + W.y * k * k * 4.5 + 0.12 * Math.cos(i * 1.7 + t)); PF.setMatrixAt(i, _secM4.compose(_secA, camera.quaternion, _secS.set(sz, sz, 1))); PF.setColorAt(i, _secCol.setRGB(base * Math.min(1, k * 8) * (1 - k), 0, 0)); }
+    PF.instanceMatrix.needsUpdate = true; PF.instanceColor.needsUpdate = true;
+    U.strobe.material.opacity = ((t * 1.6) % 1 < 0.12 ? 1 : 0) * (0.25 + 0.75 * night); U.strobe.scale.setScalar(0.5 + 2.2 * night);
+    if (sec.phase === 'vers') { const ok = sec.inCol, c = ok ? 0x35d07f : 0xff7a1a; U.col.material.color.setHex(c); U.ring.material.color.setHex(c); U.col.material.opacity = ok ? 0.05 : 0.09 + 0.03 * Math.sin(t * 3); U.beam.material.opacity = ok ? 0.05 : 0.17 + 0.2 * night; const far = Math.hypot(d.pos.x - P.x, d.pos.z - P.z); U.sign.visible = far < 70 && far > 9; } }      // in the column its wall and the beam fade: the camera is inside them, the ring on the ground turns green
+  if (sec.relay) { const U = sec.relay.userData, on = (t * 2.2) % 1 < 0.5; U.blue[0].material.emissiveIntensity = on ? 3 : 0.3; U.blue[1].material.emissiveIntensity = on ? 0.3 : 3; const show = sec.phase === 'porte' && sec.variant === 'relais'; for (const z of U.zone) z.visible = show; if (show) U.zone[3].visible = Math.hypot(d.pos.x - SEC.BASE[0], d.pos.z - SEC.BASE[1]) > 9; }
+  if (sec.pad) { const U = sec.pad.userData, H = secHosp(), W = amb.uni.uWindDir.value, w = amb.uni.uWind.value || 0.3; U.sock.rotation.y = Math.atan2(-W.y, W.x) + 0.12 * Math.sin(t * 2.3); U.sock.rotation.z = -Math.max(0.05, 0.9 - w * 1.2) + 0.06 * Math.sin(t * 5.1); U.lm.emissiveIntensity = (1.2 + 2.6 * night) * (0.7 + 0.3 * Math.sin(t * 4)); const show = sec.phase === 'porte'; for (const z of U.zone) z.visible = show; if (show) U.zone[2].visible = Math.hypot(d.pos.x - H.pad[0], d.pos.z - H.pad[1]) > 9; }
+  // the winch line going down during the hover; the rope and the stretcher during the carry. In the replay (the stretcher's swing is not
+  // recorded) it hangs straight under the replayed craft for the stretches of the flight where a hiker was carried
+  if (replay) { let on = false; for (const c of sec.carry) if (rp.t >= c[0] && rp.t < c[1]) on = true; sec.hook.visible = false; sec.litter.visible = on;
+    if (on) { _secA.set(d.pos.x, d.pos.y - 0.05, d.pos.z); sec.litter.position.set(d.pos.x, d.pos.y - 0.05 - SEC.LINE, d.pos.z); sec.litter.rotation.set(0, d.yaw, 0); _secB.copy(sec.litter.position); _secB.y += 0.28; secRopeDraw(_secA, _secB); } else sec.rope.visible = false; }
+  else if (sec.phase === 'vers' && sec.hold > 0.01 && v) { _secA.set(d.pos.x, d.pos.y - 0.05, d.pos.z); _secB.set(d.pos.x, d.pos.y - 0.05 - sec.hold * Math.max(0, d.pos.y - v.y - 0.25), d.pos.z); sec.hook.visible = true; sec.hook.position.copy(_secB); sec.litter.visible = false; secRopeDraw(_secA, _secB); }
+  else if (sec.phase === 'porte') { _secA.set(d.pos.x, d.pos.y - 0.05, d.pos.z); sec.litter.visible = true; sec.litter.position.copy(sec.bob); sec.litter.rotation.set(0, d.yaw, 0); _secB.copy(sec.bob); _secB.y += 0.28; secRopeDraw(_secA, _secB); sec.hook.visible = false; }
+  else if (sec.rope) { sec.rope.visible = false; sec.hook.visible = false; sec.litter.visible = false; }
+  // the display: who, the gauge, the winch, what to do now
+  const H = $('sec-hud'), show = (play || pause) && !sec.over; if (H.hidden === show) H.hidden = !show; if (!show || (sec.hudT -= dt) > 0 || !v) return; sec.hudT = 0.1;
+  const e = Math.round(sec.etat), hd = Math.hypot(d.pos.x - v.x, d.pos.z - v.z), up = d.pos.y - v.y, hosp = sec.variant === 'hopital', hit = sec.shakeT > 0, slowed = sec.cap < sec.kWant && sec.kNow < sec.kWant;
+  let tip = '';
+  if (slowed) tip = 'Quartier en chargement devant : le drone ralentit';
+  else if (sec.phase === 'vers') tip = hd > 9 ? 'Repérer : rejoins le fumigène orange' : !sec.inCol ? (hd >= v.r ? 'Hélitreuiller : place-toi à la verticale du randonneur' : up < SEC.H0 ? 'Trop bas : monte à 5 – 15 m' : up > SEC.H1 ? 'Trop haut : descends à 5 – 15 m' : 'Stabilise') : d.vel.length() >= SEC.VHOV ? 'Stationnaire : ne bouge plus' : 'Hélitreuillage… tiens le stationnaire';
+  else if (sec.phase === 'porte') tip = hit ? 'Secousses ! La civière se balance : adoucis les commandes' : sec.drop > 0 ? 'Dépose… ne bouge plus' : hosp ? `Déposer : la civière sur l'hélisurface du toit, ${secHosp().nom}` : 'Déposer : la civière dans le cercle vert du relais';
+  const sig = `${sec.i}|${sec.phase}|${e}|${Math.round(sec.hold * 50)}|${Math.round(sec.drop * 20)}|${tip}|${Math.floor(sec.t)}|${hit}`; if (sig === sec.said) return; sec.said = sig;
+  $('sec-who').textContent = `Randonneur ${sec.i + 1}/${sec.list.length}`; $('sec-what').textContent = `${v.cas} · ${fmt(sec.t)}`;
+  $('sec-etat').style.width = e + '%'; $('sec-etat').className = e < 35 ? 'bad' : e < 65 ? 'mid' : ''; $('sec-pct').textContent = e + ' %'; H.classList.toggle('hit', hit);
+  const tr = $('sec-treuil-row'), w = sec.phase === 'vers' ? sec.hold : sec.drop, on = w > 0.005; if (tr.hidden === on) tr.hidden = !on; if (on) { $('sec-treuil').style.width = Math.round(w * 100) + '%'; $('sec-treuil-l').textContent = sec.phase === 'vers' ? 'Treuil' : 'Dépose'; }
+  $('sec-tip').textContent = tip;
+}
+/* the helipad is set on the roof once its district is built (the height is the roof's own), and hidden when that district is let go */
+function secPadWatch() {
+  const H = secHosp(), [px, pz] = H.pad; let top = null;
+  for (let a = 0; a < 8; a++) { const s = secSurf(px + Math.cos(a * 0.785) * H.r * 0.8, pz + Math.sin(a * 0.785) * H.r * 0.8); if (s === null) { top = null; break; } top = Math.max(top ?? -1e9, s); }
+  if (top === null) { if (sec.pad) sec.pad.visible = false; return; }
+  if (!sec.pad) secPadBuild(top); sec.pad.visible = true; if (Math.abs(sec.pad.position.y - top) > 0.01) sec.pad.position.y = top; if (sec.phase === 'porte') sec.tgt.y = top + 0.1;
+}
+
+/* ---- the menu, the address, the bridge */
+function secUi() {
+  if (!$('sec-go-relais')) return; const rec0 = secRecords(), txt = (k) => (rec0[k] && rec0[k].score > 0 ? ` · record ${rec0[k].score} % en ${fmt(rec0[k].t)}` : ''), note = secHospNote();
+  $('sec-go-relais').lastElementChild.textContent = `Mission fictive · trois randonneurs à hélitreuiller sur les sentiers, déposés au relais de Callelongue${txt('relais')}`;
+  $('sec-go-hopital').lastElementChild.textContent = `Mission fictive · un randonneur à héliporter jusqu'au toit de l'${secHosp().nom}${note ? ` (${note})` : ''}${txt('hopital')}`;
+  $('sec-go-hopital').hidden = LITE;
+}
+{ const M = $('missions');
+  if (M) {
+    M.hidden = false;
+    M.insertAdjacentHTML('beforeend', '<button type="button" class="mission" id="sec-go-relais"><b>Secours en calanques · relais</b><span></span></button><button type="button" class="mission" id="sec-go-hopital"><b>Secours en calanques · héliportage</b><span></span></button>');
+    $('sec-go-relais').addEventListener('click', () => secStart('relais')); $('sec-go-hopital').addEventListener('click', () => secStart('hopital'));
+  }
+  $('sec-quit').addEventListener('click', () => secStop()); $('sec-fin-quit').addEventListener('click', () => secStop());
+  $('sec-fin-again').addEventListener('click', () => { $('sec-fin').hidden = true; startGame(); });
+  $('sec-fin-note').textContent = SEC.NOTE;
+  if (window.__tarpin) { window.__tarpin.missions = window.__tarpin.missions || {}; window.__tarpin.missions.secours = (opt) => secStart(opt); window.__tarpin.missions.secoursQuitter = () => secStop(); }
+  /* ?mission=secours (&variante=hopital): Marseille global opens on Callelongue, then the mission starts by itself */
+  let q = null; try { q = new URLSearchParams(location.search); } catch { /* no address */ }
+  if (q && q.get('mission') === 'secours') {
+    sec.boot = q.get('variante') === 'hopital' ? 'hopital' : 'relais'; let dep;
+    if (!LITE || TELEPHONE_GRAND) { store.set('drone-bureau-niveau', 'global'); store.set('drone-bureau-niveau-essai', ''); dep = store.get('drone-bureau-depart-global') || ''; store.set('drone-bureau-depart-global', JSON.stringify({ x: SEC.SPAWN[0], z: SEC.SPAWN[1] })); }
+    try { q.delete('mission'); q.delete('variante'); const s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch { /* the address stays */ }
+    let n = 0; const iv = setInterval(() => {
+      const ready = game.state === 'menu' && !levelRestore.busy && !levelBusy && !depart.busy && $('loading').hidden !== false && (LITE || (world.city && world.cityId === 'global' && city.col));
+      if (!ready && ++n < 240) return; clearInterval(iv);
+      if (dep !== undefined) store.set('drone-bureau-depart-global', dep);       // the start saved before the link is the player's again
+      secStart(sec.boot);
+    }, 500);
+  }
+}
+queueMicrotask(() => { secUi(); if (window.__game) Object.assign(window.__game, { sec, SEC, secStart, secStop, secSurf, secAim, secClear, secK, secHosp, secAhead, secDistAt, secBuilt }); });
+
+/* === 56-feu.js === */
+/* ------------------------------------------------------------------ « Feu de garrigue » : an experimental mission (4 December 2026)
+   The owner: « des missions pompiers où on tire des grenades extincteur (cannon actuel) sur un feu qui se propage, avec calcul de l'aire
+   consommée ». A wildfire in a nature district of the calanques (52-nature.js), fought from the drone with the cannon, which drops water
+   capsules for the time of the exercise; the tank is refilled by skimming the sea. In the interface it is an « exercice », the weapon is
+   « larguer une capsule d'eau », the large figure is what was saved (the commercial review, given the real fires round Marseille): no
+   real fire's place or date, no real service, no house shown burning, nothing burnt left once the exercise is over.
+   - The fire is a cellular automaton on a grid of FEUG.K ground cells a side (6 m): fuel from what is really there (the garrigue cushions of
+     nature.bin, the pack's LiDAR trees as pines; bare rock, roads, sea and houses do not burn), spread from a burning cell to its eight
+     neighbours with a probability that follows the scenario's wind (direction and strength fixed by the scenario), the slope (uphill
+     faster) and the fuel, and embers that jump ahead in a strong wind. Only the burning cells are visited, FEUG.TICK seconds of fire a
+     step, inside a time budget; everything random comes from a seeded generator, so a scenario plays the same every time.
+   - A second copy of the same fire with nobody fighting it (the « shadow ») runs ahead in the background, a millisecond a frame: what it
+     burns by the end of the scenario is what the pilot is measured against (« 12,4 ha sauvés sur 15,0 »).
+   - Areas are REAL hectares: a cell is (cg × K × S)² square metres of the real ground (36 m²), whatever the 1:4 scale of the city.
+   - Looks: flames as one instanced mesh of noise-cut cards on the burning cells round the camera, soft discs of light round them, a few
+     large smoke puffs whose flight is computed in the shader (leaning with the wind), embers, the burnt ground as pieces of mesh laid on
+     the ground mesh's own vertices with one small data texture (burnt, heat, wet), cushions and trees of burnt cells tinted black. No
+     light is added (it would recompile every program), no pack texture is touched.
+   Costs nothing unless an exercise is on: feugFrame returns at once, nothing is built, fetched or listened to before feugOpen.
+   Top-level names start with feug / FEUG (« feu » and « FEU » alone are the bonfire of La Plaine, 16-fete.js). */
+const FEUG = {
+  K: 4, TICK: 0.25,                                        // fine ground cells a fire cell; seconds of fire a step
+  R0: 0.02, C1: 2.4, C2: 2.4, SLOPE: 1.5,                  // spread: rate a second to a neighbour without wind on flat ground; wind (in the mistral: head ×11, flank ×1, back ×0.09); slope (30° uphill ×2.4)
+  BURN: [13, 22], PINE: 16,                                // seconds a cell burns: base, more with fuel, more under pines
+  SPOT: 0.0008, SPOT_V: 0.55, SPOT_D: [4, 16],             // embers: chance a second for a dense burning cell, from which wind, how far (cells)
+  WET: 45, EXT_R: 15,                                      // a water capsule: seconds a wetted cell resists, radius in real metres
+  TANK: 12, CD: 0.22, FILL: 2.4, SKIM: 9, KICK: 7,         // capsules a tank, seconds between two, seconds to fill, metres above the sea to scoop, forward speed given to a capsule
+  LOSE: 3, NEAR: 8,                                        // houses the fire comes up against that end the exercise; cells within which a house is threatened
+  CH: 64, FL_R: 190, SMOKE_P: 30, EMBERS: 220, GLOW: 90, COOL: 110,
+  FLAMES: { ultra: 1500, high: 1100, medium: 600, low: 300 },      // flame cards drawn at most, by image quality (the perf review's caps)
+  SMOKE: { ultra: 96, high: 64, medium: 48, low: 40 },             // smoke puffs: few and large (the fill of transparent pixels is what costs)
+  PUFF_W: { ultra: 90, high: 70, medium: 50, low: 36 },            // a puff's width at most, in units (it grew to about 100 across), and its share of the screen's height at most:
+  PUFF_SCR: { ultra: 1.4, high: 1.0, medium: 0.7, low: 0.45 },     // the perf review: transparent pixels with four noises each, on weak cards (« basse » also uses one noise instead of four)
+  LOW: { embers: 90, glow: 40, sim: 0.5, shadow: 0.6 },    // in « basse »: embers and glows drawn, ms a frame for the fire and for the unfought copy
+  SIM_MS: 0.8, SHADOW_MS: 1, TEX_S: 0.5,                   // ms a frame for the fire, for the unfought copy; seconds between two sends of the burnt-ground picture (only the rows and columns that changed)
+  BUILD_MS: 6,                                             // ms a frame for the opening (grid, the fire's first minute, the picture) behind the fade from black
+  NOTE: 'Exercice de fiction : aucun service réel n\'est représenté. En vrai : un drone près d\'un feu empêche les avions de larguer. Ne volez jamais près d\'un incendie. Feu ou fumée : 18 ou 112.',
+  PARC: 'Dans le jeu seulement : en vrai, les drones sont interdits dans le cœur du Parc national des Calanques.',
+  SCEN: [      // vent: where the wind blows to (x east, z south); force: its strength on the ambiances' scale (the mistral is 1), fixed here so that a scenario plays the same whatever the sky does
+    { id: 'goudes', nom: 'Exercice mistral', lieu: 'au-dessus des Goudes', txt: 'Le mistral pousse le feu vers le village : coupe-lui la route.', ciel: 'mistral', vent: [0.25, 0.97], force: 1, feu: [[-574, 2162]], depart: [-599, 2189], dur: 420, avance: 45, seed: 13008 },
+    { id: 'callelongue', nom: 'Exercice du soir', lieu: 'vallon de Callelongue', txt: 'Heure dorée, petit vent de terre : le feu descend vers les cabanons.', ciel: 'doree', vent: [-0.6, 0.8], force: 0.3, feu: [[-366, 2306]], depart: [-409, 2289], dur: 480, avance: 60, seed: 13009 },
+    { id: 'nuit', nom: 'Exercice de nuit', lieu: 'pentes de Marseilleveyre', txt: 'Deux départs dans la nuit, presque sans vent : le feu monte les pentes.', ciel: 'nuit', vent: [0.2, -0.98], force: 0.2, feu: [[-340, 2385], [-300, 2440]], depart: [-385, 2428], dur: 480, avance: 60, seed: 13010 },
+  ],
+};
+const feug = { on: false, busy: false, over: '', pend: false, sc: null, g: null, sim: null, shadow: null, col: null, off: null, set: null, did: '', prev: null, w0: null, acc: 0, tank: 0, cd: 0, shots: 0, hits: 0, fill: 0, fillT: 0, dryT: 0, hudT: 0, visT: 0, texT: 0, vegT: 0, liveT: 0, near: 1e9, uT: 0, msgT: 0, parcT: 0, front: 0, nFlames: 0,
+  grp: null, mats: null, flames: null, glow: null, smoke: null, embers: null, ring: null, rings: null, tex: null, chunks: null, chunkIx: null, trees: null, treeSave: null, dirtyMesh: null, tileV: null, cool: null, wetL: null, dr: [1e9, 1e9, -1, -1], snd: null, onKey: null, build: null, keep: null, chunkCache: null, stats: { sim: 0, vis: 0, shadow: 0, n: 0 } };
+const feugDX = [1, 1, 0, -1, -1, -1, 0, 1], feugDZ = [0, 1, 1, 1, 0, -1, -1, -1], feugV = new V3(), feugV2 = new V3(), feugC = new THREE.Color();
+const feugHa = (cells, g) => cells * g.area / 10000;
+const feugFr = (v, d = 1) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const feugHash = (i) => { let h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+
+/* ---- the static grid: what each cell is, how high, how much fuel, which house is near. A generator: B.until (performance.now() ms) is
+   the end of the current slice, it yields when that is past (feugBuild steps it behind the fade); B null runs it at once (feugGrid) */
+const feugLate = (B) => B && performance.now() > B.until;
+function feugGrid(col, D, set) { const it = feugGridGen(col, D, set, null); let r; while (!(r = it.next()).done); return r.value; }
+function* feugGridGen(col, D, set, B) {
+  const K = FEUG.K, n = col.n, m = Math.floor(n / K), N = m * m, S = col.S, Hd = D.head, cs = col.cg * K, x0 = -col.hg, gnd = col.gnd, ids = col.ids;
+  const H = new Float32Array(N), fuel = new Uint8Array(N), kind = new Uint8Array(N), pine = new Uint8Array(N), cnt = new Uint8Array(N), hid = new Uint16Array(N), seaY = (0.6 - Hd.alt0) / S;      // kind: 0 rock, 1 garrigue, 2 pines, 3 road, 4 sea, 5 house
+  const houseOf = new Map(); let nh = 0;
+  for (let r = 0; r < m; r++) { if ((r & 3) === 3 && feugLate(B)) yield;
+    for (let c = 0; c < m; c++) {
+      let s = 0, b = 0; for (let v = 0; v < K; v++) { const o = (r * K + v) * n + c * K; for (let u = 0; u < K; u++) { s += gnd[o + u]; if (!b && ids[o + u]) b = ids[o + u]; } }
+      const i = r * m + c; H[i] = s / (K * K);
+      if (b) { let h = houseOf.get(b); if (!h) houseOf.set(b, h = ++nh); hid[i] = h; kind[i] = 5; } else if (H[i] < seaY) kind[i] = 4; } }
+  const cell = (x, z) => { const c = Math.floor((x - x0) / cs), r = Math.floor((z - x0) / cs); return c < 1 || r < 1 || c >= m - 1 || r >= m - 1 ? -1 : r * m + c; };
+  if (set) { const dv = set.dv; for (let i = 0; i < set.N; i++) { if ((i & 8191) === 8191 && feugLate(B)) yield; const j = cell(dv.getInt16(i * 8, true) / 10 / S, dv.getInt16(i * 8 + 2, true) / 10 / S); if (j >= 0 && cnt[j] < 255) { cnt[j]++; if (dv.getUint8(i * 8 + 7) === 1) pine[j] = 1; } } }
+  const T = D.trees || []; for (let i = 0; i + 7 < T.length; i += 8) { const j = cell(T[i] / S, -T[i + 1] / S); if (j >= 0 && T[i + 3] >= 3) pine[j] = Math.min(3, pine[j] + 1); }      // the pack's LiDAR trees: pines here
+  if (feugLate(B)) yield;
+  for (const rd of Hd.roads || []) for (let k = 0; k + 1 < rd.pts.length; k++) {                                // roads: every cell whose centre is within 0.8 cell of the line
+    const a = rd.pts[k], b = rd.pts[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), st = Math.max(1, Math.ceil(L / (cs * 0.5)));
+    for (let t = 0; t <= st; t++) { const x = a[0] + (b[0] - a[0]) * t / st, z = a[1] + (b[1] - a[1]) * t / st, c0 = Math.floor((x - x0) / cs), r0 = Math.floor((z - x0) / cs);
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const c = c0 + dc, r = r0 + dr; if (c < 0 || r < 0 || c >= m || r >= m) continue; const i = r * m + c; if (kind[i] === 0 && Math.hypot(x0 + (c + 0.5) * cs - x, x0 + (r + 0.5) * cs - z) < 0.8 * cs) kind[i] = 3; } }
+  }
+  let burnable = 0, land = 0; if (feugLate(B)) yield;
+  for (let r = 1; r < m - 1; r++) { if ((r & 7) === 7 && feugLate(B)) yield;
+    for (let c = 1; c < m - 1; c++) { const i = r * m + c; if (kind[i] !== 4) land++; if (kind[i]) continue;
+      let nb = 0; for (let d = 0; d < 8; d++) nb += Math.min(3, cnt[i + feugDX[d] + feugDZ[d] * m]);
+      const f = clamp(0.3 * Math.min(3, cnt[i]) + 0.55 * nb / 8 + 0.4 * pine[i], 0, 1);
+      if (f >= 0.13) { fuel[i] = Math.round(40 + 215 * f); kind[i] = pine[i] ? 2 : 1; burnable++; } } }
+  // houses: the nearest one within FEUG.NEAR cells of each cell, and how far (rings grown from the houses' own cells)
+  const near = new Uint16Array(N), nd = new Uint8Array(N).fill(255); let front = [];
+  for (let i = 0; i < N; i++) if (hid[i]) { near[i] = hid[i]; nd[i] = 0; front.push(i); }
+  for (let d = 1; d <= FEUG.NEAR && front.length; d++) { if (feugLate(B)) yield; const next = []; for (const i of front) { const c = i % m, r = (i / m) | 0; if (c < 1 || r < 1 || c >= m - 1 || r >= m - 1) continue;
+    for (let q = 0; q < 8; q++) { const j = i + feugDX[q] + feugDZ[q] * m; if (nd[j] === 255) { nd[j] = d; near[j] = near[i]; next.push(j); } } } front = next; }
+  return { m, N, S, cs, x0, H, fuel, kind, pine, near, nd, nh, seaY, area: (cs * S) * (cs * S), burnable, land, cell };
+}
+/* the nearest cell with a good deal of fuel round a point (local units), for an ignition */
+function feugFind(g, x, z) {
+  const c0 = Math.floor((x - g.x0) / g.cs), r0 = Math.floor((z - g.x0) / g.cs); let best = -1, bd = 1e9;
+  for (let dr = -30; dr <= 30; dr++) for (let dc = -30; dc <= 30; dc++) { const c = c0 + dc, r = r0 + dr; if (c < 2 || r < 2 || c >= g.m - 2 || r >= g.m - 2) continue; const i = r * g.m + c; if (g.fuel[i] < 110) continue;
+    let k = 0; for (let q = 0; q < 8; q++) if (g.fuel[i + feugDX[q] + feugDZ[q] * g.m]) k++; if (k < 6) continue;                 // in the middle of vegetation, not on a lone bush
+    const d = dr * dr + dc * dc; if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+
+/* ---- one fire: the pilot's (live: its events feed the picture) or the shadow's */
+function feugSim(g, seed, live) {
+  return { g, live, st: new Uint8Array(g.N), end: new Uint16Array(g.N), wet: new Uint16Array(g.N), burn: new Int32Array(2048), nb: 0, tick: 0, burnt: 0, doused: 0, k: -1, n0: 0, s: (seed >>> 0) || 1, wf: new Float64Array(8), wx: 0, wz: 1, V: 0,
+    hs: new Uint8Array(g.nh + 1), touched: 0, threat: 0, spots: 0, ev: live ? [] : null, evOut: live ? [] : null, hist: null, histT: null, done: false };          // st: 0 unburnt, 1 burning, 2 burnt out, 3 put out
+}
+function feugRnd(s) { let t = (s.s = (s.s + 0x6d2b79f5) | 0); t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+function feugIgnite(s, j) {
+  const g = s.g, f = g.fuel[j] / 255; s.st[j] = 1;
+  s.end[j] = Math.min(65535, s.tick + Math.max(4, Math.round((FEUG.BURN[0] + FEUG.BURN[1] * f + (g.pine[j] ? FEUG.PINE : 0)) * (0.8 + 0.4 * feugRnd(s)) / FEUG.TICK)));
+  if (s.nb === s.burn.length) { const b = new Int32Array(s.nb * 2); b.set(s.burn); s.burn = b; }
+  s.burn[s.nb++] = j; s.burnt++;
+  const h = g.near[j]; if (h) { const lvl = g.nd[j] <= 1 ? 2 : 1; if (s.hs[h] < lvl) { if (!s.hs[h]) s.threat++; if (lvl === 2) s.touched++; s.hs[h] = lvl; } }
+  if (s.ev) s.ev.push(j);
+}
+/* one step of FEUG.TICK seconds, in pieces: returns false when the time is up before the end (the next call goes on) */
+function feugTick(s, wx, wz, V, until) {
+  const g = s.g, m = g.m, st = s.st, fuel = g.fuel, H = g.H, B = s.burn;
+  if (s.k < 0) { s.tick++; s.k = 0; s.n0 = s.nb; s.wx = wx; s.wz = wz; s.V = V;
+    for (let d = 0; d < 8; d++) { const L = d & 1 ? Math.SQRT1_2 : 1, cos = (feugDX[d] * wx + feugDZ[d] * wz) * L; s.wf[d] = FEUG.R0 * FEUG.TICK * L * Math.exp(V * (FEUG.C1 + FEUG.C2 * (cos - 1))); } }
+  const tick = s.tick, wf = s.wf, spot = s.V > FEUG.SPOT_V ? FEUG.SPOT * FEUG.TICK * (s.V - 0.35) : 0, ics = 1 / g.cs;
+  for (; s.k < s.n0; s.k++) {
+    if ((s.k & 31) === 31 && performance.now() > until) return false;
+    const i = B[s.k]; if (st[i] !== 1) continue;
+    if (tick >= s.end[i]) { st[i] = 2; if (s.evOut) s.evOut.push(i); continue; }
+    const hi = H[i];
+    for (let d = 0; d < 8; d++) { const j = i + feugDX[d] + feugDZ[d] * m; if (st[j] || !fuel[j] || s.wet[j] > tick) continue;
+      const tan = clamp((H[j] - hi) * ics * (d & 1 ? Math.SQRT1_2 : 1), -1, 1), p = wf[d] * (0.3 + 0.7 * fuel[j] / 255) * Math.exp(FEUG.SLOPE * tan);
+      if (feugRnd(s) < p) feugIgnite(s, j); }
+    if (spot && fuel[i] > 150 && feugRnd(s) < spot) {                     // an ember carried downwind
+      const dd = FEUG.SPOT_D[0] + feugRnd(s) * (FEUG.SPOT_D[1] - FEUG.SPOT_D[0]) * s.V, lat = (feugRnd(s) - 0.5) * 0.4 * dd, c = Math.round(i % m + s.wx * dd - s.wz * lat), r = Math.round(((i / m) | 0) + s.wz * dd + s.wx * lat);
+      if (c > 1 && r > 1 && c < m - 2 && r < m - 2) { const j = r * m + c; if (!st[j] && fuel[j] > 90 && s.wet[j] <= tick && feugRnd(s) < 0.55) { feugIgnite(s, j); s.spots++; } } }
+  }
+  let w = 0; for (let k = 0; k < s.nb; k++) { const i = B[k]; if (st[i] === 1) B[w++] = i; } s.nb = w; s.k = -1;
+  return true;
+}
+/* a grenade: burning cells within R (units, local axes) are put out, unburnt ones are wet for a while */
+function feugDouse(s, x, z, R) {
+  const g = s.g, m = g.m, cs = g.cs, c0 = Math.max(1, Math.floor((x - R - g.x0) / cs)), c1 = Math.min(m - 2, Math.floor((x + R - g.x0) / cs)), r0 = Math.max(1, Math.floor((z - R - g.x0) / cs)), r1 = Math.min(m - 2, Math.floor((z + R - g.x0) / cs));
+  let out = 0, wet = 0; const until = Math.min(65535, s.tick + Math.round(FEUG.WET / FEUG.TICK));
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const dx = g.x0 + (c + 0.5) * cs - x, dz = g.x0 + (r + 0.5) * cs - z; if (dx * dx + dz * dz > R * R) continue; const j = r * m + c;
+    if (s.st[j] === 1) { s.st[j] = 3; s.doused++; out++; if (s.live) feugSeeOut(j, true, s.tick); }
+    else if (!s.st[j] && g.fuel[j]) { s.wet[j] = until; wet++; if (s.live) feugSeeWet(j, until); } }
+  return { out, wet };
+}
+function feugFront(s) { const g = s.g, m = g.m; let n = 0; for (let k = 0; k < s.nb; k++) { const i = s.burn[k]; if (s.st[i] !== 1) continue; for (let d = 0; d < 8; d++) { const j = i + feugDX[d] + feugDZ[d] * m; if (!s.st[j] && g.fuel[j]) { n++; break; } } } return n * g.cs * g.S; }      // metres of burning edge next to something left to burn
+
+/* ---- the picture */
+const FEUG_NOISE = 'float fh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); } float fn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(fh(i), fh(i + vec2(1.0, 0.0)), f.x), mix(fh(i + vec2(0.0, 1.0)), fh(i + vec2(1.0, 1.0)), f.x), f.y); } float fb(vec2 p){ return fn(p) * 0.55 + fn(p * 2.13 + 7.1) * 0.3 + fn(p * 4.31 - 3.7) * 0.15; }';
+function feugMats() {
+  if (feug.mats) return feug.mats;
+  const U = { uTime: { value: 0 }, uWind: { value: new V3(0, 0, 1) }, uV: { value: 0 }, uNight: amb.uni.uNight };
+  // flames: cards that face the camera round the vertical (and lie back towards it when seen from above), cut out by a noise that climbs; half additive, so a line of them adds up to a glowing wall
+  const flame = new THREE.ShaderMaterial({ uniforms: { uTime: U.uTime, uWind: U.uWind, uV: U.uV, uNight: U.uNight, uGain: { value: 1.0 } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    vertexShader: `attribute vec3 iPos; attribute vec2 iDat; uniform float uTime, uV; uniform vec3 uWind; varying vec2 vUv; varying vec2 vK;
+      void main(){ vec3 c = (modelMatrix * vec4(iPos, 1.0)).xyz, tc = cameraPosition - c; float d = length(tc); vec3 vd = tc / max(d, 1e-4), rt = normalize(vec3(vd.z, 0.0, -vd.x) + vec3(1e-5, 0.0, 0.0));
+        vec3 cu = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]), up = normalize(mix(vec3(0.0, 1.0, 0.0), cu, 0.85 * smoothstep(0.55, 0.95, abs(vd.y))));
+        float h = min(iDat.x * (1.0 + 0.7 * smoothstep(50.0, 220.0, d)), d * 0.5), y = position.y, sway = sin(uTime * 2.7 + iDat.y * 40.0) * 0.06;      // a little taller far away (or the front is a hairline), never more than half the distance on screen
+        vec3 p = c + rt * position.x * h * 1.2 + up * y * h; p.xz += (uWind.xz * (0.1 + 0.34 * uV) + sway) * h * y * y;
+        vUv = vec2(position.x + 0.5, y); vK = vec2(iDat.y, smoothstep(0.3, 1.3, d / max(h, 1e-3))); gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,      // vK.y: a flame the camera flies through fades instead of filling the screen
+    fragmentShader: `uniform float uTime, uGain, uNight; varying vec2 vUv; varying vec2 vK; ${FEUG_NOISE}
+      void main(){ float s = vK.x, t = uTime * (1.25 + fract(s * 7.0) * 0.5); vec2 p = vec2(vUv.x - 0.5, vUv.y);
+        float n1 = fb(vec2(p.x * 3.0 + s * 31.0, p.y * 2.2 - t * 1.7)), n2 = fn(vec2(p.x * 8.0 - s * 17.0, p.y * 5.0 - t * 3.3)), n3 = fn(vec2(p.x * 5.5 + s * 9.0 + (n1 - 0.5) * 1.2, t * 0.9 + s * 3.0));
+        float x = p.x + (n1 - 0.5) * 0.5 * p.y + (n2 - 0.5) * 0.12, w = 0.43 * pow(1.0 - p.y * 0.9, 0.6) + 0.03, body = 1.0 - abs(x) / w, top = 0.35 + 0.65 * n3;      // top: how high the tongue at this x licks
+        float f = body * 1.2 - p.y * (0.2 + 1.1 * n1) - smoothstep(top * 0.45, top, p.y) * 1.3 + (n2 - 0.5) * 0.7 * p.y, a = smoothstep(0.0, 0.5, f) * smoothstep(0.0, 0.05, p.y) * vK.y; if (a < 0.012) discard;
+        vec3 col = mix(vec3(0.62, 0.05, 0.01), vec3(1.0, 0.3, 0.02), smoothstep(0.05, 0.5, f)); col = mix(col, vec3(1.0, 0.62, 0.12), smoothstep(0.45, 0.95, f)); col = mix(col, vec3(1.0, 0.88, 0.5), smoothstep(0.95, 1.4, f) * (1.0 - p.y));
+        col *= 0.72 + 0.56 * n2;      // darker and brighter licks inside the flame
+        gl_FragColor = vec4(col * uGain * (1.0 + 1.2 * uNight) * a, a * 0.78); }` });
+  // the light of the fire in the air round it: soft additive discs, faint by day, a halo at night
+  const glow = new THREE.ShaderMaterial({ uniforms: { uNight: U.uNight, uTime: U.uTime }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `attribute vec4 iG; uniform float uTime; varying vec2 vUv; varying float vF; void main(){ vec4 mv = viewMatrix * modelMatrix * vec4(iG.xyz, 1.0); float fl = 0.85 + 0.15 * sin(uTime * 7.0 + iG.x * 3.1 + iG.z * 1.7); mv.xy += position.xy * iG.w * fl; vUv = position.xy * 2.0; vF = fl * smoothstep(0.4, 1.6, -mv.z / max(iG.w, 1e-3)); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: 'uniform float uNight; varying vec2 vUv; varying float vF; void main(){ float a = pow(max(0.0, 1.0 - length(vUv)), 2.2) * vF; if (a < 0.004) discard; gl_FragColor = vec4(vec3(1.0, 0.4, 0.09) * (0.07 + 0.5 * uNight), a); }' });
+  // smoke: a few large puffs whose whole flight is in the vertex shader (age from the time, rise, lean with the wind, growth), eaten by a noise, dark and brown near the fire, pale higher up, lit from underneath at night
+  // its size is capped per image quality (FEUG.PUFF_W in units, FEUG.PUFF_SCR as a share of the screen's height), and in « basse » it is cut by one noise, not four (uLite)
+  const smoke = new THREE.ShaderMaterial({ uniforms: { uTime: U.uTime, uWind: U.uWind, uV: U.uV, uNight: U.uNight, uP: { value: FEUG.SMOKE_P }, uMaxW: { value: FEUG.PUFF_W.high }, uScr: { value: FEUG.PUFF_SCR.high }, uLite: { value: 0 } }, transparent: true, depthWrite: false,
+    vertexShader: `attribute vec3 iO; attribute vec4 iD; uniform float uTime, uP, uV, uMaxW, uScr; uniform vec3 uWind; varying vec2 vUv; varying vec4 vK;
+      void main(){ float a = fract(uTime / uP + iD.x), age = a * uP, sd = iD.y; vec3 c = (modelMatrix * vec4(iO, 1.0)).xyz;
+        c.y += (26.0 * (1.0 - exp(-age / 11.0)) * (1.0 - 0.55 * uV) + age * 0.4) * (0.75 + 0.5 * sd);
+        c.xz += uWind.xz * (0.5 + uV * 3.0) * age * (0.8 + 0.4 * fract(sd * 5.3)) + vec2(sin(sd * 50.0 + age * 0.21), cos(sd * 31.0 + age * 0.17)) * age * 0.09;
+        float sw = min((3.5 + age * 1.15) * (0.75 + 0.5 * fract(sd * 9.1)) * iD.w, uMaxW), rot = sd * 6.283 + age * 0.06 * (fract(sd * 3.7) - 0.5), cr = cos(rot), sr = sin(rot);
+        vec4 mv = viewMatrix * vec4(c, 1.0); float size = min(sw, uScr * 2.0 * max(-mv.z, 0.0) / projectionMatrix[1][1]);      // never taller than uScr of the screen
+        vec2 q = vec2(position.x * cr - position.y * sr, position.x * sr + position.y * cr); mv.xy += q * size;
+        vUv = position.xy + 0.5; vK = vec4(a, sd, smoothstep(0.0, 0.04, a) * pow(1.0 - a, 1.2) * iD.z * (0.18 + 0.82 * smoothstep(0.3, 1.1, -mv.z / sw)), q.y + 0.5); gl_Position = projectionMatrix * mv; }`,      // a puff the camera is in thins out: a haze, not a wall
+    fragmentShader: `uniform float uTime, uNight, uLite; varying vec2 vUv; varying vec4 vK; ${FEUG_NOISE}
+      void main(){ float r = length(vUv - 0.5) * 2.0, n, n2; vec2 p = vUv * 2.6 + vK.y * 40.0 + vec2(0.0, -uTime * 0.04);
+        if (uLite > 0.5) { n = fn(p); n2 = 0.5; } else { n = fb(p); n2 = fn(vUv * 6.5 - vK.y * 13.0 + uTime * 0.03); }
+        float dens = smoothstep(1.0, 0.2, r + (n - 0.5) * (0.9 + 0.7 * vK.x) + (n2 - 0.5) * 0.3), al = vK.z * dens * (0.96 - 0.2 * uNight); if (al < 0.004) discard;
+        float young = 1.0 - smoothstep(0.05, 0.6, vK.x); vec3 col = mix(vec3(0.4, 0.385, 0.37), vec3(0.075, 0.06, 0.05), young) * (0.55 + 0.55 * vK.w + (n - 0.5) * 0.6) * (1.0 - 0.88 * uNight);
+        col += vec3(1.0, 0.34, 0.06) * (1.0 - smoothstep(0.0, 0.13, vK.x)) * (1.0 - vK.w) * (0.25 + 1.3 * uNight) * dens;
+        gl_FragColor = vec4(col, al); }` });
+  const ember = new THREE.ShaderMaterial({ uniforms: { uTime: U.uTime, uWind: U.uWind, uV: U.uV, uNight: U.uNight, uPx: { value: 600 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `attribute vec2 iD; uniform float uTime, uV, uPx; uniform vec3 uWind; varying float vA;
+      void main(){ float a = fract(uTime / 3.6 + iD.x), age = a * 3.6; vec3 c = (modelMatrix * vec4(position, 1.0)).xyz; c.y += (0.5 + iD.y * 2.4) * age; c.xz += uWind.xz * (0.4 + uV * 3.0) * age * (0.5 + iD.y) + vec2(sin(iD.y * 70.0 + age * 3.0), cos(iD.y * 43.0 + age * 2.3)) * 0.35 * a;
+        vec4 mv = viewMatrix * vec4(c, 1.0); vA = (1.0 - a) * smoothstep(0.0, 0.08, a) * step(0.001, iD.x + iD.y); gl_PointSize = clamp(uPx * (0.05 + 0.07 * iD.y) / max(0.3, -mv.z), 1.0, 9.0); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float uNight; varying float vA; void main(){ vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; if (r > 1.0) discard; gl_FragColor = vec4(vec3(1.0, 0.5, 0.12) * 2.6 * (0.4 + uNight), vA * (1.0 - r)); }` });
+  // the burnt ground: laid on the ground mesh's own vertices; char and ash, embers that glow under the flames and for a while after, a darker wet tint where water fell
+  const ground = new THREE.ShaderMaterial({ uniforms: { uMap: { value: null }, uTime: U.uTime, uNight: U.uNight, uOrg: { value: new THREE.Vector3(0, 0, 1) } }, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    vertexShader: 'uniform vec3 uOrg; varying vec2 vUv; varying vec2 vW; void main(){ vUv = (position.xz - uOrg.xy) * uOrg.z; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: `uniform sampler2D uMap; uniform float uTime, uNight; varying vec2 vUv; varying vec2 vW; ${FEUG_NOISE}
+      void main(){ vec4 t = texture2D(uMap, vUv); float n = fn(vW * 1.1) * 0.6 + fn(vW * 3.7) * 0.4, b = smoothstep(0.28, 0.6, t.r + (n - 0.5) * 0.5), wet = t.b * (1.0 - b) * 0.42, al = max(b * 0.94, wet); if (al < 0.01) discard;
+        vec3 col = mix(vec3(0.02, 0.018, 0.016), vec3(0.085, 0.08, 0.075), fn(vW * 0.45 + 9.0) * n); col = mix(col, vec3(0.17, 0.165, 0.16), smoothstep(0.72, 0.95, fn(vW * 2.3 + 3.0)) * 0.55); col = mix(vec3(0.05, 0.075, 0.11), col, b / max(b + wet, 0.001));
+        vec2 r = vec2(vW.x * 0.8 + vW.y * 0.6, vW.y * 0.8 - vW.x * 0.6); float e = fb(r * 1.7 + vec2(uTime * 0.11, -uTime * 0.07)) * fb(r * 3.1 - vec2(uTime * 0.09, uTime * 0.05)) * 1.6; col += vec3(1.0, 0.3, 0.04) * t.g * t.g * b * (0.08 + e * e * 5.0) * (0.4 + 0.9 * uNight);
+        gl_FragColor = vec4(col, al); }` });
+  const shell = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, emissive: 0x2f7fd0, emissiveIntensity: 0.9, roughness: 0.25 });      // a water capsule
+  const ring = new THREE.MeshBasicMaterial({ color: 0x9fe1ff, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  const hit = []; for (let k = 0; k < 5; k++) hit.push(new THREE.MeshBasicMaterial({ color: 0xe8f6ff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, fog: false, depthTest: false }));
+  return (feug.mats = { U, flame, glow, smoke, ember, ground, shell, ring, hit });
+}
+/* the exercise's objects, not yet in the scene (feugBuild adds the group once its programs are compiled). A generator (the walk over the city's
+   instanced trees yields). What an exercise left in F.keep (« Recommencer », another scenario at once, in the same district) is taken again:
+   the grid's geometries, the burnt-ground picture, the pieces of ground already made, the trees by cell; the materials stay in feug.mats */
+function* feugSceneGen(B, K) {
+  const F = feug, M = feugMats(), g = F.g, grp = new THREE.Group(); grp.name = 'feu-de-garrigue'; grp.position.copy(F.off); grp.updateMatrixWorld(true);
+  const quad = (y0) => { const q = new THREE.InstancedBufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, y0, 0, 0.5, y0, 0, 0.5, y0 + 1, 0, -0.5, y0 + 1, 0], 3)); q.setIndex([0, 1, 2, 0, 2, 3]); return q; };
+  const dyn = (arr, n) => { const a = new THREE.InstancedBufferAttribute(arr, n); a.setUsage(THREE.DynamicDrawUsage); return a; };
+  const P = K && K.parts, R = FEUG.EXT_R / g.S;
+  const fg = P ? P.fg : quad(0); if (!P) { fg.setAttribute('iPos', dyn(new Float32Array(FEUG.FLAMES.ultra * 3), 3)); fg.setAttribute('iDat', dyn(new Float32Array(FEUG.FLAMES.ultra * 2), 2)); } fg.instanceCount = 0;
+  F.flames = new THREE.Mesh(fg, M.flame); F.flames.renderOrder = 8;
+  const gg = P ? P.gg : quad(-0.5); if (!P) gg.setAttribute('iG', dyn(new Float32Array(FEUG.GLOW * 4), 4)); gg.instanceCount = 0;
+  F.glow = new THREE.Mesh(gg, M.glow); F.glow.renderOrder = 7;
+  const sg = P ? P.sg : quad(-0.5); if (!P) { sg.setAttribute('iO', dyn(new Float32Array(FEUG.SMOKE.ultra * 3), 3)); sg.setAttribute('iD', dyn(new Float32Array(FEUG.SMOKE.ultra * 4), 4)); } sg.instanceCount = 0;
+  F.smoke = new THREE.Mesh(sg, M.smoke); F.smoke.renderOrder = 9; F.smokeCyc = new Int32Array(FEUG.SMOKE.ultra).fill(-1); F.smokeN = 0;
+  let eg = P && P.eg; if (!eg) { eg = new THREE.BufferGeometry(); const ep = new THREE.BufferAttribute(new Float32Array(FEUG.EMBERS * 3), 3), ed = new Float32Array(FEUG.EMBERS * 2); ep.setUsage(THREE.DynamicDrawUsage); eg.setAttribute('position', ep); eg.setAttribute('iD', new THREE.BufferAttribute(ed, 2)); } eg.setDrawRange(0, FEUG.EMBERS);
+  F.embers = new THREE.Points(eg, M.ember); F.embers.renderOrder = 10; F.emberCyc = new Int32Array(FEUG.EMBERS).fill(-1); F.emberN = 0;
+  const rg = P ? P.rg : new THREE.RingGeometry(R * 0.955, R, 56); F.ring = new THREE.Mesh(rg, M.ring); F.ring.rotation.x = -Math.PI / 2; F.ring.renderOrder = 20; F.ring.visible = false;
+  F.rings = M.hit.map((mat) => { const o = new THREE.Mesh(rg, mat); o.rotation.x = -Math.PI / 2; o.renderOrder = 3; o.visible = false; o.userData.t = 9; o.userData.noAO = true; grp.add(o); return o; });      // a ring that spreads where a capsule fell
+  F.dummy = new THREE.Mesh(shellGeo, M.shell); F.dummy.scale.setScalar(1e-4); F.dummy.frustumCulled = false; grp.add(F.dummy);      // so that the capsule's program is compiled with the rest, not at the first drop
+  for (const o of [F.flames, F.glow, F.smoke, F.embers, F.ring]) { o.frustumCulled = false; o.userData.noAO = true; o.matrixAutoUpdate = o === F.ring; grp.add(o); } grp.updateMatrixWorld(true);
+  if (K && K.tex && K.tex.image.width === g.m) { F.tex = K.tex; F.tex.image.data.fill(0); K.tex = null; } else F.tex = new THREE.DataTexture(new Uint8Array(g.N * 4), g.m, g.m, THREE.RGBAFormat);
+  F.tex.magFilter = F.tex.minFilter = THREE.LinearFilter; F.tex.generateMipmaps = false; F.tex.needsUpdate = true; F.dr = [1e9, 1e9, -1, -1]; M.ground.uniforms.uMap.value = F.tex; M.ground.uniforms.uOrg.value.set(g.x0, g.x0, 1 / (g.m * g.cs));
+  F.chunks = new Map(); F.chunkCache = (K && K.chunkGeo) || new Map(); F.cool = []; F.wetL = []; F.tileV = new Map(); F.dirtyMesh = new Set(); F.treeSave = [];
+  if (P && P.chunkIx) F.chunkIx = P.chunkIx;
+  else { const Q = FEUG.CH * 2, nv = Q + 1, I = new Uint16Array(Q * Q * 6); let w = 0;      // one index for every chunk: the ground mesh's own diagonal (07-city.js)
+    for (let v = 0; v < Q; v++) for (let u = 0; u < Q; u++) { const a = v * nv + u; I[w++] = a; I[w++] = a + nv; I[w++] = a + 1; I[w++] = a + 1; I[w++] = a + nv; I[w++] = a + nv + 1; } F.chunkIx = new THREE.BufferAttribute(I, 1); }
+  F.grp = grp;      // from here on feugStop frees all of it
+  // the pack's trees (and whatever else is instanced with a colour) by fire cell, to blacken them when their cell burns
+  if (K && K.trees) { F.trees = K.trees; return; }
+  const trees = new Map(); F.trees = trees;
+  for (const t of city.tiers || []) { const o = t.o; if (!o || !o.isInstancedMesh || !o.instanceColor) continue; const a = o.instanceMatrix.array;
+    for (let i = 0; i < o.count; i++) { if ((i & 2047) === 2047 && feugLate(B)) yield; if (!a[i * 16] && !a[i * 16 + 5]) continue; const j = g.cell(a[i * 16 + 12], a[i * 16 + 14]); if (j < 0 || !g.fuel[j]) continue; let L = trees.get(j); if (!L) trees.set(j, L = []); L.push(o, i); } }
+}
+/* a piece of burnt ground: FEUG.CH fire cells a side, its vertices those of the ground mesh itself (one every two cells of the ground grid, at the mean of the four
+   cells round it, 07-city.js), so that it lies exactly on it: a mesh of its own steps cut through the ground's facets */
+function feugChunk(kc, kr) {
+  const F = feug, g = F.g, col = F.col, n = col.n, gnd = col.gnd, M = n >> 1, Q = FEUG.CH * 2, k = kr * 64 + kc; if (kc < 0 || kr < 0 || F.chunks.has(k)) return;
+  let geo = F.chunkCache.get(k);      // made by an exercise before in this district: the same ground
+  if (geo) F.chunkCache.delete(k);
+  else { const nv = Q + 1, P = new Float32Array(nv * nv * 3), st = col.cg * 2, lift = 0.25 / g.S; let p = 0;
+    for (let v = 0; v < nv; v++) { const gr = clamp(kr * Q - 1 + v, 0, M - 1), z = -col.hg + (gr + 0.5) * st, o = gr * 2 * n;
+      for (let u = 0; u < nv; u++) { const gc = clamp(kc * Q - 1 + u, 0, M - 1), i = o + gc * 2; P[p++] = -col.hg + (gc + 0.5) * st; P[p++] = (gnd[i] + gnd[i + 1] + gnd[i + n] + gnd[i + n + 1]) * 0.25 + lift; P[p++] = z; } }
+    geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setIndex(F.chunkIx); geo.computeBoundingSphere(); }
+  const mesh = new THREE.Mesh(geo, F.mats.ground); mesh.renderOrder = 2; mesh.matrixAutoUpdate = false; mesh.userData.noAO = true; F.grp.add(mesh); mesh.updateMatrixWorld(true); F.chunks.set(k, mesh);
+}
+function feugChunksFor(j) { const m = feug.g.m, c = j % m, r = (j / m) | 0, a = (c - 1) >> 6, b = (c + 2) >> 6, d = (r - 1) >> 6, e = (r + 2) >> 6; feugChunk(a, d); if (b !== a) feugChunk(b, d); if (e !== d) { feugChunk(a, e); if (b !== a) feugChunk(b, e); } }      // a cell's quads, and the half cell its edge fades over
+/* a cell takes fire: black ground, glowing; its trees and its cushions go dark */
+function feugSeeFire(j) {
+  const F = feug, g = F.g, d = F.tex.image.data; d[j * 4] = 255; d[j * 4 + 1] = 255; d[j * 4 + 2] = 0; d[j * 4 + 3] = 255; feugDirty(j); feugChunksFor(j);
+  const L = F.trees.get(j); if (L) for (let k = 0; k < L.length; k += 2) { const o = L[k], i = L[k + 1], a = o.instanceColor.array; F.treeSave.push(o, i, a[i * 3], a[i * 3 + 1], a[i * 3 + 2]); const v = 0.035 + 0.03 * feugHash(i); a[i * 3] = v * 1.25; a[i * 3 + 1] = v; a[i * 3 + 2] = v * 0.8; F.dirtyMesh.add(o); }
+  const set = F.set; if (set) { const c = j % g.m, r = (j / g.m) | 0, x = g.x0 + (c + 0.5) * g.cs, z = g.x0 + (r + 0.5) * g.cs, t = clamp(Math.floor((z + set.hg) / set.T), 0, set.nt - 1) * set.nt + clamp(Math.floor((x + set.hg) / set.T), 0, set.nt - 1); F.tileV.set(t, (F.tileV.get(t) || 0) + 1); }
+}
+function feugSeeOut(j, doused, tick) { const F = feug, d = F.tex.image.data; d[j * 4] = 255; d[j * 4 + 1] = doused ? 0 : 170; if (doused) d[j * 4 + 2] = 255; else F.cool.push(j, tick); feugDirty(j); }
+function feugSeeWet(j, until) { const F = feug, d = F.tex.image.data; d[j * 4 + 2] = 230; d[j * 4 + 3] = 255; F.wetL.push(j, until); feugDirty(j); feugChunksFor(j); }
+/* the rectangle of cells of the burnt-ground picture changed since it was last sent (F.dr: c0, r0, c1, r1) */
+function feugDirty(j) { const R = feug.dr, m = feug.g.m, c = j % m, r = (j / m) | 0; if (c < R[0]) R[0] = c; if (r < R[1]) R[1] = r; if (c > R[2]) R[2] = c; if (r > R[3]) R[3] = r; }
+/* the cushions of one tile of 52-nature.js, coloured again: black where their cell has burnt (the same order as natureTile) */
+function feugTile(set, t, grp, plain) {
+  const F = feug, g = F.g, M = natureMats(), { dv, S, start, order } = set, lite = LITE ? 2 : 1; let bush = null, crown = null, ib = 0, ip = 0;
+  for (const ch of grp.children) { if (ch.geometry === M.bush) bush = ch; else if (ch.geometry === M.crown) crown = ch; }
+  for (let k = start[t]; k < start[t + 1]; k++) { const i = order[k], kind = dv.getUint8(i * 8 + 7), sh = dv.getUint8(i * 8 + 6) / 255; let mesh, idx;
+    if (kind === 1) { mesh = crown; idx = ip++; feugC.setRGB(0.26 + sh * 0.12, 0.33 + sh * 0.12, 0.22 + sh * 0.08); } else { if (lite > 1 && (i & 1)) continue; mesh = bush; idx = ib++; feugC.setRGB(0.07 + sh * 0.08, 0.09 + sh * 0.08, 0.06 + sh * 0.05); }
+    if (!mesh) continue;
+    if (!plain && g) { const j = g.cell(dv.getInt16(i * 8, true) / 10 / S, dv.getInt16(i * 8 + 2, true) / 10 / S); if (j >= 0 && F.sim.st[j]) { const v = 0.012 + 0.012 * feugHash(i); feugC.setRGB(v * 1.2, v, v * 0.85); } }
+    mesh.setColorAt(idx, feugC); }
+  for (const o of [bush, crown]) if (o && o.instanceColor) o.instanceColor.needsUpdate = true;
+}
+function feugVeg(plain) {
+  const F = feug, set = F.set; if (!set || !set.live) return; let done = 0;
+  for (const [t, grp] of set.live) { const v = plain ? 0 : F.tileV.get(t) || 0; if ((grp.userData.feugV || 0) === v) continue; feugTile(set, t, grp, plain); grp.userData.feugV = v; if (!plain && ++done >= 2) break; }      // a tile made again by natureFrame comes green with no mark: it is taken here too
+}
+/* which flames are drawn: the burning cells round the camera, thinned when there are too many; the nearest one's distance is kept for the sound; a glow every few cells, whatever the distance */
+function feugFlames() {
+  const F = feug, s = F.sim, g = s.g, m = g.m, geo = F.flames.geometry, P = geo.attributes.iPos.array, D = geo.attributes.iDat.array, max = FEUG.FLAMES[fx.quality] || FEUG.FLAMES.high, cx = camera.position.x - F.off.x, cz = camera.position.z - F.off.z, R2 = FEUG.FL_R * FEUG.FL_R;
+  const keep = s.nb > max * 0.8 ? max * 0.8 / s.nb : 1, big = Math.min(1.9, 1 / Math.sqrt(keep)), GA = F.glow.geometry.attributes.iG, Gl = GA.array, GN = fx.quality === 'low' ? FEUG.LOW.glow : FEUG.GLOW, gs = Math.max(1, Math.ceil(s.nb / GN)); let n = 0, ng = 0, near = 1e9;
+  for (let k = 0; k < s.nb; k++) { const i = s.burn[k]; if (s.st[i] !== 1) continue; const c = i % m, r = (i / m) | 0, x = g.x0 + (c + 0.5) * g.cs, z = g.x0 + (r + 0.5) * g.cs, d2 = (x - cx) * (x - cx) + (z - cz) * (z - cz); if (d2 < near) near = d2;
+    const fl = (3 + 6 * g.fuel[i] / 255 + (g.pine[i] ? 7 : 0)) / g.S;
+    if (k % gs === 0 && ng < GN) { Gl[ng * 4] = x; Gl[ng * 4 + 1] = g.H[i] + fl * 0.5; Gl[ng * 4 + 2] = z; Gl[ng * 4 + 3] = (5 + fl * 2.2) * Math.min(2.2, Math.sqrt(gs)); ng++; }
+    if (d2 > R2 || n >= max) continue;
+    const h1 = feugHash(i), h2 = feugHash(i + 7919), closeBy = d2 < 2500; if (!closeBy && h1 > keep) continue;
+    const left = (s.end[i] - s.tick) * FEUG.TICK, hgt = fl * (0.7 + 0.6 * h2) * clamp(left / 5, 0.4, 1) * (closeBy ? 1 : big);
+    P[n * 3] = x + (h1 - 0.5) * g.cs * 0.8; P[n * 3 + 1] = g.H[i] - 0.06; P[n * 3 + 2] = z + (h2 - 0.5) * g.cs * 0.8; D[n * 2] = hgt; D[n * 2 + 1] = h1; n++;
+    if (closeBy && n < max) { P[n * 3] = x - (h2 - 0.5) * g.cs * 0.9; P[n * 3 + 1] = g.H[i] - 0.06; P[n * 3 + 2] = z + (h1 - 0.5) * g.cs * 0.9; D[n * 2] = hgt * 0.72; D[n * 2 + 1] = h2; n++; } }
+  geo.instanceCount = n; geo.attributes.iPos.needsUpdate = true; geo.attributes.iDat.needsUpdate = true; F.glow.geometry.instanceCount = ng; GA.needsUpdate = true; F.near = Math.sqrt(near); F.nFlames = n;
+}
+/* smoke puffs and embers start again from a burning cell each time their cycle turns (their flight is in the shader) */
+function feugPuffs() {
+  const F = feug, s = F.sim, g = s.g, m = g.m, t = F.mats.U.uTime.value;
+  { const q = FEUG.PUFF_W[fx.quality] ? fx.quality : 'high', u = F.mats.smoke.uniforms; u.uMaxW.value = FEUG.PUFF_W[q]; u.uScr.value = FEUG.PUFF_SCR[q]; u.uLite.value = q === 'low' ? 1 : 0; }      // the puffs' caps for this image quality
+  { const geo = F.smoke.geometry, O = geo.attributes.iO.array, D = geo.attributes.iD.array, N = FEUG.SMOKE[fx.quality] || FEUG.SMOKE.high, act = clamp(s.nb / 120, 0.15, 1) * N, str = clamp(0.5 + s.nb / 240, 0.5, 1), wide = clamp(0.85 + s.nb / 500, 0.85, 2.1); let ch = false;
+    if (N !== F.smokeN) { F.smokeN = N; geo.instanceCount = N; F.smokeCyc.fill(-1); for (let q = 0; q < N; q++) { D[q * 4] = (q + Math.random()) / N; D[q * 4 + 1] = Math.random(); D[q * 4 + 2] = 0; D[q * 4 + 3] = 1; } }      // the quality changed (or the first time): the puffs' phases are dealt again
+    for (let q = 0; q < N; q++) { const cyc = Math.floor(t / FEUG.SMOKE_P + D[q * 4]); if (cyc === F.smokeCyc[q]) continue; F.smokeCyc[q] = cyc; ch = true;
+      if (!s.nb || q > act) { D[q * 4 + 2] = 0; continue; } const i = s.burn[(Math.random() * s.nb) | 0]; O[q * 3] = g.x0 + (i % m + 0.5) * g.cs; O[q * 3 + 1] = g.H[i] + 0.6; O[q * 3 + 2] = g.x0 + (((i / m) | 0) + 0.5) * g.cs; D[q * 4 + 2] = str; D[q * 4 + 3] = wide; }
+    if (ch) { geo.attributes.iO.needsUpdate = true; geo.attributes.iD.needsUpdate = true; } }
+  { const geo = F.embers.geometry, O = geo.attributes.position.array, D = geo.attributes.iD.array, N = fx.quality === 'low' ? FEUG.LOW.embers : FEUG.EMBERS; let ch = false;
+    if (N !== F.emberN) { F.emberN = N; F.emberCyc.fill(-1); geo.setDrawRange(0, N); }      // the quality changed (or the first time): every ember dealt again
+    for (let q = 0; q < N; q++) { const ph = (q + 0.5) / N, cyc = Math.floor(t / 3.6 + ph); if (cyc === F.emberCyc[q]) continue; F.emberCyc[q] = cyc; ch = true;
+      if (!s.nb) { D[q * 2] = 0; D[q * 2 + 1] = 0; continue; } const i = s.burn[(Math.random() * s.nb) | 0]; O[q * 3] = g.x0 + (i % m + Math.random()) * g.cs; O[q * 3 + 1] = g.H[i] + 0.3; O[q * 3 + 2] = g.x0 + (((i / m) | 0) + Math.random()) * g.cs; D[q * 2] = ph; D[q * 2 + 1] = 0.05 + 0.95 * Math.random(); }
+    if (ch) { geo.attributes.position.needsUpdate = true; geo.attributes.iD.needsUpdate = true; } }
+}
+function feugTexture() {
+  const F = feug, s = F.sim, d = F.tex.image.data, C = F.cool, W = F.wetL; let w = 0;
+  for (let k = 0; k < C.length; k += 2) { const j = C[k], age = s.tick - C[k + 1]; feugDirty(j); if (age >= FEUG.COOL) { d[j * 4 + 1] = 0; continue; } d[j * 4 + 1] = Math.round(170 * (1 - age / FEUG.COOL)); C[w++] = j; C[w++] = C[k + 1]; } C.length = w; w = 0;
+  for (let k = 0; k < W.length; k += 2) { const j = W[k]; if (s.tick >= W[k + 1] && s.wet[j] <= s.tick) { if (!s.st[j]) { d[j * 4 + 2] = 0; feugDirty(j); } continue; } W[w++] = j; W[w++] = W[k + 1]; } W.length = w;
+  feugTexSend();
+}
+/* only the rectangle that changed goes to the card: a texSubImage2D from the picture's own array (UNPACK_ROW_LENGTH), plain GL as texBands
+   does (20-districts.js), so none of three's getParameter round-trips. The whole picture (534² × 4, 1.1 MB) went every half second. Until the
+   card has the picture (or while a whole send is pending), three sends it whole at its next use, with these pixels in it */
+function feugTexSend() {
+  const F = feug, t = F.tex, R = F.dr; if (R[2] < R[0]) return;
+  const c0 = R[0], r0 = R[1], w = R[2] - c0 + 1, h = R[3] - r0 + 1; R[0] = R[1] = 1e9; R[2] = R[3] = -1;
+  const p = renderer.properties.get(t), wt = p.__webglTexture;
+  if (!wt || p.__version !== t.version) { if (!t.version) t.needsUpdate = true; return; }
+  const gl = renderer.getContext(), m = t.image.width;
+  renderer.state.bindTexture(gl.TEXTURE_2D, wt);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.pixelStorei(gl.UNPACK_ROW_LENGTH, m); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+  try { gl.texSubImage2D(gl.TEXTURE_2D, 0, c0, r0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, t.image.data, (r0 * m + c0) * 4); }
+  finally { gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); renderer.state.unbindTexture(); }
+  F.texBytes = (F.texBytes || 0) + w * h * 4;
+}
+/* the fire heard: one crackle loop (a short buffer of sparse clicks) and one low roar, made the first time the fire is near, their levels moved a few times a second */
+function feugSound(k) {
+  const a = audio, F = feug; if (!a.ctx || !a.noiseBuf) return; let S = F.snd;
+  if (!S) { if (k <= 0) return; const ctx = a.ctx, sr = ctx.sampleRate, buf = ctx.createBuffer(1, Math.floor(sr * 2.6), sr), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length;) { i += Math.floor(sr * (0.004 + Math.random() * Math.random() * 0.1)); const n = Math.floor(sr * (0.002 + Math.random() * 0.012)), amp = 0.2 + Math.random() * 0.8; for (let q = 0; q < n && i + q < d.length; q++) d[i + q] = (Math.random() * 2 - 1) * amp * (1 - q / n) * (1 - q / n); i += n; }
+    const mk = (b, type, f) => { const src = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), gn = ctx.createGain(); src.buffer = b; src.loop = true; fl.type = type; fl.frequency.value = f; gn.gain.value = 0; src.connect(fl); fl.connect(gn); gn.connect(a.master); src.start(); return { src, fl, gn }; };
+    S = F.snd = { c: mk(buf, 'highpass', 900), r: mk(a.noiseBuf, 'lowpass', 240) }; }
+  const t = a.ctx.currentTime; S.c.gn.gain.setTargetAtTime(0.2 * k, t, 0.15); S.r.gn.gain.setTargetAtTime(0.12 * k, t, 0.3);
+}
+function feugSoundOff() { const S = feug.snd; if (!S) return; feug.snd = null; for (const q of [S.c, S.r]) { try { q.src.stop(); } catch { /* not started */ } q.src.disconnect(); q.fl.disconnect(); q.gn.disconnect(); } }
+
+/* ---- the water capsules: fire() (09-cannon.js) hands over while an exercise is on */
+function feugLaunch(out) { camera.getWorldDirection(out); out.y = 0; if (out.lengthSq() < 1e-6) out.set(0, 0, -1); out.normalize().multiplyScalar(FEUG.KICK); out.y = (cannon.tilt - 0.12) * 14 - 1.2; return out.add(drone.vel); }
+function feugFire() {
+  const F = feug; if (F.over || F.cd > 0 || !F.sim || game.state !== 'play') return;
+  if (F.tank < 1) { if (performance.now() - F.dryT > 1600) { F.dryT = performance.now(); feugMsg('Réservoir vide : rase la mer pour écoper', 2.6); blip(170, 0.1, 'square', 0.05); } return; }
+  F.tank -= 1; F.cd = FEUG.CD; F.shots++;
+  const p = muzzle(_cMuz).clone(), m = new THREE.Mesh(shellGeo, F.mats.shell); m.scale.setScalar(3.4); m.position.copy(p); m.userData.noAO = true; cgroup.add(m);
+  cannon.shells.push({ m, p, prev: p.clone(), v: feugLaunch(new V3()), life: 8, target: null, eau: 1 });
+  thud(0.14, 0.1, 800, 'bandpass'); blip(260, 0.12, 'sine', 0.06, -130);
+}
+/* a capsule in flight leaves a thread of mist (called for each of its steps by updateCannon) */
+const FEUG_MIST = { speed: 0.25, life: 0.6, size: [0.2, 0.8], c0: [0.82, 0.93, 1.0], c1: [0.92, 0.96, 1.0], drag: 3, alpha: 0.5, jitter: 0.04 };
+function feugTrail(p) { burst(fxSmoke, p, 1, FEUG_MIST); }
+/* a capsule bursts at `at` (world): a column of steam, drops, a ring that spreads on the ground, and the cells under it */
+const FEUG_STEAM = { speed: 3.6, life: 2.3, size: [0.8, 3.8], c0: [0.95, 0.97, 1.0], c1: [0.82, 0.85, 0.9], drag: 2.2, up: 2.2, alpha: 0.8, jitter: 1.3 }, FEUG_DROPS = { speed: 6, life: 0.55, size: [0.08, 0.02], c0: [0.6, 0.85, 1.5], c1: [0.3, 0.5, 1.0], drag: 1.4, grav: G * 0.6, up: 3 };
+function feugSplash(at) {
+  const F = feug;
+  burst(fxSmoke, at, 40, FEUG_STEAM); burst(fxSpark, at, 44, FEUG_DROPS);
+  if (!F.on || !F.sim || F.over) return null;
+  const o = F.rings[(F.ringK = ((F.ringK || 0) + 1) % F.rings.length)]; o.position.set(at.x - F.off.x, Math.max(world.groundAt(at.x, at.z), F.g.seaY + F.off.y) - F.off.y + 0.3 / F.g.S, at.z - F.off.z); o.userData.t = 0; o.visible = true;
+  const r = feugDouse(F.sim, at.x - F.off.x, at.z - F.off.z, FEUG.EXT_R / F.g.S); F.hits += r.out; F.last = r;
+  const k = clamp(5 / (1 + at.distanceTo(drone.pos) * 0.25), 0.15, 1); thud(0.3 * k, 0.5, 2600, 'highpass'); if (r.out) thud(0.22 * k, 0.9, 5200, 'bandpass');
+  return r;
+}
+function feugRings(dt) { for (const o of feug.rings) { if (!o.visible) continue; const k = (o.userData.t += dt) / 0.75; if (k >= 1) { o.visible = false; continue; } const e = 1 - (1 - k) * (1 - k); o.scale.setScalar(0.2 + 0.85 * e); o.material.opacity = 0.85 * (1 - k); } }
+/* where a capsule dropped now would fall: a ring on the ground */
+function feugAim() {
+  const F = feug, ring = F.ring, show = game.state === 'play' && !F.over && !drone.landed; ring.visible = show; if (!show) return;
+  const p = feugV.copy(drone.pos), v = feugLaunch(feugV2), h = 0.06; let gy = 0;
+  for (let k = 0; k < 130; k++) { v.y -= G * h; p.addScaledVector(v, h); gy = world.groundAt(p.x, p.z); if (p.y <= gy) break; }
+  ring.position.set(p.x - F.off.x, Math.max(gy, F.g.seaY + F.off.y) - F.off.y + 0.25, p.z - F.off.z); F.mats.ring.color.setHex(F.tank >= 1 ? 0x9fe1ff : 0xff5a4a); F.mats.ring.opacity = F.tank >= 1 ? 0.85 : 0.45;
+}
+/* the tank: filled by skimming the sea, moving */
+const FEUG_SPRAY = { speed: 2.2, life: 0.7, size: [0.25, 1.0], c0: [0.9, 0.95, 1], drag: 2.5, up: 1.6, alpha: 0.5, jitter: 0.3 };
+function feugTank(dt) {
+  const F = feug, d = drone, g = F.g; F.cd = Math.max(0, F.cd - dt); if (F.tank >= FEUG.TANK) { F.fill = 0; return; }
+  const j = g.cell(d.pos.x - F.off.x, d.pos.z - F.off.z), sea = j >= 0 ? g.kind[j] === 4 : world.groundAt(d.pos.x, d.pos.z) < g.seaY + F.off.y, agl = (d.pos.y - F.off.y - g.seaY) * g.S;
+  if (!sea || agl > FEUG.SKIM || d.landed) { F.fill = 0; return; }
+  if (Math.hypot(d.vel.x, d.vel.z) < 1.2) { F.fill = 0; feugMsg('Avance au ras de l\'eau pour écoper', 1.2); return; }
+  const was = F.tank; F.tank = Math.min(FEUG.TANK, F.tank + FEUG.TANK / FEUG.FILL * dt); F.fill = 1;
+  if ((F.fillT -= dt) <= 0) { F.fillT = 0.07; feugV.set(d.pos.x, g.seaY + F.off.y + 0.1, d.pos.z); burst(fxSmoke, feugV, 5, FEUG_SPRAY); thud(0.07, 0.16, 1800 + Math.random() * 1500, 'bandpass'); }
+  if (was < FEUG.TANK && F.tank >= FEUG.TANK) { feugMsg('Réservoir plein', 1.6); blip(660, 0.1, 'sine', 0.07); blip(990, 0.14, 'sine', 0.07, 0, 0.09); }
+}
+
+/* ---- the screen */
+function feugMsg(t, dur = 2.5) { const el = $('fg-msg'); if (!el) return; el.textContent = t; el.hidden = false; feug.msgT = dur; }
+function feugTime(s) { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+function feugDur(s) { s = Math.max(0, Math.round(s)); return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0'); }
+function feugSaved() { const F = feug, sh = F.shadow, t = F.sim.tick; if (!sh || !sh.hist || (!sh.done && sh.tick < t)) return null; return Math.max(0, sh.hist[Math.min(t, sh.hist.length - 1)] - F.sim.burnt); }      // cells the fire would have burnt by now with nobody fighting it, less what it did burn
+function feugHud() {
+  const F = feug, s = F.sim, g = F.g; F.front = feugFront(s);
+  const sv = feugSaved(); $('fg-sauv').textContent = sv === null ? '… ha sauvés' : feugFr(feugHa(sv, g), 1) + ' ha sauvés';      // what is saved is the large figure, what burnt the small one
+  $('fg-ha').textContent = feugFr(feugHa(s.burnt, g), 2) + ' ha parcourus';
+  $('fg-front').textContent = 'front ' + Math.round(F.front) + ' m';
+  const el = $('fg-mais'); el.textContent = g.nh ? `maisons menacées : ${s.threat} · feu au contact : ${s.touched}/${FEUG.LOSE}` : ''; el.classList.toggle('hot', s.touched > 0);
+  $('fg-t').textContent = feugTime((F.maxT - s.tick) * FEUG.TICK);
+  const jg = $('fg-jauge'); jg.style.width = (F.tank / FEUG.TANK * 100).toFixed(0) + '%'; jg.parentNode.classList.toggle('vide', F.tank < 1); jg.parentNode.classList.toggle('plein', F.fill > 0);
+  $('fg-tank-t').textContent = F.fill ? 'écopage…' : F.tank < 1 ? 'vide · rase la mer' : Math.floor(F.tank) + ' capsule' + (F.tank >= 2 ? 's' : '') + ' d\'eau';
+}
+/* the area as a small map: what the fire went over (black), what it would have gone over without the pilot (orange), on the fuel, the rock, the sea and the houses */
+function feugCarte(cv, full) {
+  const F = feug, g = F.g, s = F.sim, sh = F.shadow, m = g.m; let c0 = m, c1 = 0, r0 = m, r1 = 0;
+  if (full) { c0 = r0 = 0; c1 = r1 = m - 1; } else { for (let i = 0; i < g.N; i++) if (s.st[i] || (sh && sh.st[i])) { const c = i % m, r = (i / m) | 0; if (c < c0) c0 = c; if (c > c1) c1 = c; if (r < r0) r0 = r; if (r > r1) r1 = r; }
+    const side = Math.max(c1 - c0, r1 - r0, 30) + 24, mc = (c0 + c1) >> 1, mr = (r0 + r1) >> 1; c0 = clamp(mc - (side >> 1), 0, m - 1); r0 = clamp(mr - (side >> 1), 0, m - 1); c1 = Math.min(m - 1, c0 + side); r1 = Math.min(m - 1, r0 + side); }
+  const w = c1 - c0 + 1, h = r1 - r0 + 1, tmp = newCanvas(w, h), x = tmp.getContext('2d'), im = x.createImageData(w, h), d = im.data;
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const i = r * m + c, o = ((r - r0) * w + c - c0) * 4, k = g.kind[i], f = g.fuel[i] / 255; let R, G2, B;
+    if (k === 4) { R = 38; G2 = 80; B = 108; } else if (k === 5) { R = 250; G2 = 244; B = 230; } else if (k === 3) { R = 128; G2 = 122; B = 112; } else if (!g.fuel[i]) { R = 186; G2 = 180; B = 168; } else { R = 150 - 80 * f; G2 = 158 - 45 * f; B = 110 - 60 * f; if (g.pine[i]) { R -= 20; G2 -= 8; B -= 14; } }
+    if (s.st[i] === 1) { R = 255; G2 = 120; B = 20; } else if (s.st[i]) { R = 22; G2 = 19; B = 17; } else if (sh && sh.st[i]) { R = R * 0.3 + 232 * 0.7; G2 = G2 * 0.3 + 128 * 0.7; B = B * 0.3 + 52 * 0.7; }
+    else if (s.wet[i] > s.tick) { R *= 0.6; G2 *= 0.75; B = B * 0.6 + 90; }
+    d[o] = R; d[o + 1] = G2; d[o + 2] = B; d[o + 3] = 255; }
+  x.putImageData(im, 0, 0); const X = cv.getContext('2d'); X.imageSmoothingEnabled = w > cv.width; X.drawImage(tmp, 0, 0, cv.width, cv.height);
+  return { c0, r0, w, h, metres: w * g.cs * g.S };
+}
+function feugRecord(id) { try { return JSON.parse(store.get('tarpin-feu-' + id) || 'null'); } catch { return null; } }
+function feugRecTxt(r) { return `Record : ${feugFr(r.saved || 0, 1)} ha sauvés ${'★'.repeat(r.stars || 0)}`; }
+function feugCount(what, detail) {      // measured without any identifier, once COMPTEUR is set (25-lien.js)
+  try { if (window.goatcounter && typeof window.goatcounter.count === 'function') window.goatcounter.count({ path: 'mission/feu/' + what + (detail ? '/' + detail : ''), title: 'Feu de garrigue', event: true }); } catch { /* the counter is off or blocked */ }
+}
+/* the end: out (won), the fire at the houses (the exercise stops there), or the scenario's time is up. The fire stops at once; the card comes when the unfought copy has
+   run to its own end, a few milliseconds a frame (finishing it in one go was a task of up to 130 ms) */
+function feugEnd(how) { const F = feug; if (F.over) return; F.over = how; F.pend = true; F.ring.visible = false; feugSound(0); }
+function feugCard() {
+  const F = feug, how = F.over, s = F.sim, sh = F.shadow, g = F.g, sc = F.sc; F.pend = false;
+  const ha = feugHa(s.burnt, g), ref = sh.hist ? sh.hist[sh.hist.length - 1] : s.burnt, haRef = feugHa(ref, g), saved = Math.max(0, haRef - ha), frac = haRef > 0 ? saved / haRef : 0, housesRef = sh.histT ? sh.histT[sh.histT.length - 1] : 0;
+  const stars = how === 'village' ? 0 : frac >= 0.9 ? 3 : frac >= 0.7 ? 2 : frac >= 0.4 ? 1 : 0, sec = (s.tick - (s.t0 || 0)) * FEUG.TICK, pl = (n) => (n > 1 ? 's' : '');
+  const res = { id: sc.id, how, ha: +ha.toFixed(3), haRef: +haRef.toFixed(3), saved: +saved.toFixed(3), stars, sec, shots: F.shots, hits: F.hits, touched: s.touched, threat: s.threat, housesRef, housesSaved: Math.max(0, housesRef - s.touched), front: Math.round(F.front), cells: s.burnt, seed: F.seed, shadowDone: sh.done };
+  F.result = res; const old = feugRecord(sc.id); let rec = false;
+  if (how !== 'village' && (!old || stars > old.stars || (stars === old.stars && ha < old.ha))) { rec = true; store.set('tarpin-feu-' + sc.id, JSON.stringify({ ha: res.ha, saved: res.saved, stars, sec, date: new Date().toISOString().slice(0, 10) })); }
+  $('fgf-titre').textContent = how === 'eteint' ? `Feu fixé en ${feugDur(sec)}` : how === 'village' ? 'Le feu arrive aux maisons' : 'Fin de l\'exercice : le feu court encore';
+  $('fgf-scen').textContent = `${sc.nom} · ${sc.lieu}`;
+  $('fgf-gros').textContent = `${feugFr(saved, 1)} ha sauvés sur ${feugFr(haRef, 1)}`;
+  $('fgf-etoiles').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+  $('fgf-detail').textContent = `${how === 'village' ? 'Les renforts prennent le relais. ' : ''}${feugFr(ha, 1)} ha parcourus par le feu. Sans intervention, il en aurait parcouru ${feugFr(haRef, 1)} en ${feugTime(sc.dur)}${g.nh ? ` et serait arrivé au contact de ${housesRef} maison${pl(housesRef)} (${s.touched} ici)` : ''}. ${F.shots} largage${pl(F.shots)}, ${F.hits} foyer${pl(F.hits)} éteint${pl(F.hits)}, ${feugDur(sec)} de vol.`;
+  $('fgf-rec').textContent = rec ? 'Nouveau record sur cet appareil' : old ? feugRecTxt(old) : '';
+  $('fgf-note').textContent = FEUG.NOTE;
+  try { feugCarte($('fgf-carte')); } catch (e) { console.warn('feu: carte', e); }
+  if (how === 'eteint') { try { fanfare(); } catch { /* no sound */ } } else blip(140, 0.5, 'sawtooth', 0.08, -60);
+  window.dispatchEvent(new CustomEvent('tarpin:mission-fin', { detail: { mission: 'feu', ...res } })); feugCount('finish', how);
+  if (game.state === 'play') openMenu('pause'); $('feug-fin').hidden = false; $('feug-hud').hidden = true; feugQuitUi();
+}
+function feugQuitUi() { const b = $('feug-quit'); if (b) b.hidden = !(feug.on && game.state === 'paused' && $('feug-fin').hidden); }
+
+/* ---- running */
+function feugShadowStep(until) {
+  const F = feug, sh = F.shadow, w = F.w0; if (!sh || sh.done) return;
+  while (!sh.done && performance.now() < until) { if (!feugTick(sh, w.x, w.z, w.V, until)) break; sh.hist[sh.tick] = sh.burnt; sh.histT[sh.tick] = sh.touched;
+    if (sh.tick >= sh.hist.length - 1 || !sh.nb) { for (let k = sh.tick + 1; k < sh.hist.length; k++) { sh.hist[k] = sh.burnt; sh.histT[k] = sh.touched; } sh.done = true; } }
+}
+/* now and then: is the exercise still possible? Its district let go (the pilot is kilometres away), or the scooter taken from the pause: it ends. The wind stays the scenario's. */
+function feugAlive() {
+  const F = feug, L = dist.list, d = L && L.find((q) => q.id === F.did);
+  if (!d || !(L[dist.cur] === d || d.state)) { feugStop(); toast('Exercice interrompu : trop loin du feu.'); return false; }
+  if (isCar()) { feugStop(); toast('L\'exercice se fait en drone : il est interrompu.'); return false; }
+  const W = amb.uni.uWindDir.value; if (W.x !== F.w0.x || W.y !== F.w0.z) W.set(F.w0.x, F.w0.z);
+  return true;
+}
+/* each frame, from frame() (04-game.js): nothing unless an exercise is on */
+function feugFrame(dt) {
+  const F = feug; if (!F.on) return;
+  if (game.state === 'menu' || !world.city || world.cityId !== 'global') { feugStop(); return; }
+  if (F.build) { feugBuildStep(); return; }
+  if (!F.sim) return;
+  if ((F.liveT -= dt) <= 0) { F.liveT = 0.5; if (!feugAlive()) return; }
+  const s = F.sim, U = F.mats.U, w = F.w0, play = game.state === 'play' && !F.over, t0 = performance.now();      // the wind is the scenario's own (F.w0), for the pilot's fire as for the unfought copy: another sky asked in flight changes nothing to either
+  if (play) {
+    const sp = F.speed || 1, lim = t0 + (fx.quality === 'low' ? FEUG.LOW.sim : FEUG.SIM_MS) * sp; F.acc = Math.min(F.acc + dt * sp, FEUG.TICK * 2.5 * sp);          // F.speed: the tests' fast forward
+    while (F.acc >= FEUG.TICK || s.k >= 0) { if (!feugTick(s, w.x, w.z, w.V, lim)) break; F.acc -= FEUG.TICK;
+      if (s.touched >= FEUG.LOSE) { feugEnd('village'); break; } if (!s.nb) { feugEnd('eteint'); break; } if (s.tick >= F.maxT) { feugEnd('temps'); break; } if (performance.now() > lim) break; }
+    for (const j of s.ev) feugSeeFire(j); s.ev.length = 0; for (const j of s.evOut) feugSeeOut(j, false, s.tick); s.evOut.length = 0;
+    feugTank(dt);
+    if (s.touched > F.saidT) { F.saidT = s.touched; showBanner('Le feu arrive à une maison', `${s.touched}/${FEUG.LOSE} : protège le village`, 2.6); blip(220, 0.3, 'square', 0.06); }
+  }
+  const t1 = performance.now(); feugShadowStep(t1 + (F.pend ? 4 : fx.quality === 'low' ? FEUG.LOW.shadow : FEUG.SHADOW_MS) * (F.speed || 1)); const t2 = performance.now();
+  if (F.pend && F.shadow.done) feugCard();
+  U.uTime.value = (F.uT += dt); U.uWind.value.set(w.x, 0, w.z); U.uV.value = w.V; F.mats.ember.uniforms.uPx.value = window.innerHeight * renderer.getPixelRatio() / (2 * Math.tan(camera.fov * DEG / 2));
+  if ((F.visT -= dt) <= 0) { F.visT = 0.16; feugFlames(); feugPuffs(); for (const o of F.dirtyMesh) if (o.instanceColor) o.instanceColor.needsUpdate = true; F.dirtyMesh.clear();
+    feugSound(play && F.near < 60 ? Math.pow(1 - F.near / 60, 1.5) * clamp(s.nb / 60, 0.25, 1) : 0); }
+  if ((F.texT -= dt) <= 0) { F.texT = FEUG.TEX_S; feugTexture(); }
+  if ((F.vegT -= dt) <= 0) { F.vegT = 0.25; feugVeg(false); }
+  feugAim(); feugRings(dt);
+  if ((F.hudT -= dt) <= 0) { F.hudT = 0.2; if (!F.over) { $('feug-hud').hidden = !(game.state === 'play'); feugHud(); } feugQuitUi(); if (F.parcT > 0 && (F.parcT -= 0.2) <= 0) $('fg-parc').hidden = true; }
+  if (F.msgT > 0 && (F.msgT -= dt) <= 0) $('fg-msg').hidden = true;
+  const t3 = performance.now(), St = F.stats; St.sim += t1 - t0; St.shadow += t2 - t1; St.vis += t3 - t2; St.n++; if (t3 - t0 > (St.worst || 0)) St.worst = t3 - t0;
+}
+/* keys that would spoil an exercise, taken before the game sees them (the listener exists only while one is on): another sky (L), a gate dropped (X), the editor (Y), a delivery service (K) */
+function feugKey(e) { if (!feug.on || game.state !== 'play' || e.metaKey || e.ctrlKey || e.altKey) return; if (e.code === 'KeyL' || e.code === 'KeyX' || e.code === 'KeyY' || e.code === 'KeyK') { e.stopImmediatePropagation(); e.preventDefault(); if (!e.repeat && e.code === 'KeyL') toast('Le ciel de l\'exercice est fixé.'); } }
+/* open a scenario: Marseille global at its start, its sky and wind, the cannon dropping water */
+async function feugOpen(id, opt = {}) {
+  const F = feug, sc = FEUG.SCEN.find((q) => q.id === id) || FEUG.SCEN[0];
+  if (LITE) { toast('Les exercices sont pour l\'ordinateur, pour l\'instant.'); return false; }
+  if (F.busy) return false; F.busy = true;
+  try {
+    if (F.on) feugStop(true); $('feug-choix').hidden = true; $('feug-fin').hidden = true;
+    if (game.state === 'replay') stopReplay();
+    if (game.state === 'play' || game.state === 'paused' || game.state === 'finished') goHome();
+    if (typeof tuto !== 'undefined' && tuto.on) return false;
+    if (world.cityId !== 'global' || !world.city || world.monde) await setLevel('global');
+    if (world.cityId !== 'global' || !world.city) { toast('L\'exercice a besoin de « Marseille global ».'); return false; }
+    const prev = { amb: amb.id, wind: amb.uni.uWindDir.value.clone(), combat: settings.combat, craft: settings.craft, play: settings.play, delivery: settings.delivery };
+    if (circIsOn()) circOff(); if (settings.delivery) setDelivery(false); if (isCar()) setCraft('quad'); setPlay('libre', true);
+    await departApply({ x: sc.depart[0], z: sc.depart[1] });
+    const Hd = city.data && city.data.head, set = Hd && nature.sets.find((q) => q.d === Hd.id);
+    if (!Hd || !natureOn(Hd) || !city.col || LITE) { toast('L\'exercice n\'a pas pu s\'ouvrir ici.'); return false; }
+    F.prev = prev; F.on = true; F.over = ''; F.pend = false; F.sim = null; settings.combat = true; document.body.classList.add('feug-on');
+    amb.uni.uWindDir.value.set(sc.vent[0], sc.vent[1]).normalize(); if (settings.weather) amb.once = sc.ciel;
+    world.spawn.yaw = Math.atan2(-(sc.feu[0][0] - world.spawn.pos.x), -(sc.feu[0][1] - world.spawn.pos.z));          // facing the fire
+    startGame(); if (game.state !== 'play') { feugStop(true); return false; }
+    if (amb.id !== sc.ciel || !amb.on) setAmbiance(sc.ciel);
+    fx.fade = 0;                                                             // the grid, the fire's first minute and the shaders are made under a fade from black (feugBuildStep holds it)
+    feugBegin(sc, set, opt.graine);
+    return true;
+  } catch (e) { console.error(e); if (F.on) feugStop(true); return false; } finally { F.busy = false; if (!F.on) { feugKeepFree(); feugMatsFree(); } }      // kept for an exercise that did not open: freed
+}
+/* The opening (the grid, the fire's first minute twice, the picture, the programs) was one task of the frame after « Décoller ». It is now a
+   generator stepped FEUG.BUILD_MS a frame by feugFrame (feugBuildStep) while the fade from black waits for it; F.sim is set at its very end, so
+   until then nothing of the exercise runs (no fire, no capsule, no screen). The pause lets it go on; « Quitter », « Recommencer », « Accueil »,
+   another level or another exercise end it (feugStop drops it, frees what it had made). F.stats.build: { ms of work, slices, worst slice, wall ms } */
+const FEUG_WAIT = { wait: true };      // yielded while the programs compile in the background: nothing more this frame
+function feugBegin(sc, set, seed) {
+  const F = feug; F.sc = sc; F.col = city.col; F.off = new V3(city.off.x, city.off.y, city.off.z); F.did = city.data.head.id; F.set = set || null; F.asked = (seed >>> 0) || 0; F.seed = F.asked || sc.seed;
+  F.g = null; F.sim = null; F.shadow = null; F.w0 = { x: amb.uni.uWindDir.value.x, z: amb.uni.uWindDir.value.y, V: sc.force };
+  if (!F.onKey) { F.onKey = feugKey; window.addEventListener('keydown', F.onKey, true); }      // from the start: L or X behind the fade would spoil it too
+  const B = { until: 0 }; F.build = { gen: feugBuildGen(sc, city.data, B), B, t0: performance.now(), ms: 0, slices: 0, worst: 0 };
+  fx.fade = -0.1;
+}
+function feugBuildStep() {
+  const F = feug, b = F.build, t0 = performance.now(); fx.fade = -0.1;      // held black (the lens pass multiplies by it; renderFrame adds at most 0.09 a frame)
+  b.B.until = t0 + FEUG.BUILD_MS; let r;
+  try { do { r = b.gen.next(); } while (!r.done && r.value !== FEUG_WAIT && performance.now() < b.B.until); }
+  catch (e) { console.error(e); F.build = null; feugStop(true); feugKeepFree(); feugMatsFree(); toast('L\'exercice n\'a pas pu s\'ouvrir ici.'); return; }
+  const ms = performance.now() - t0; b.ms += ms; b.slices++; if (ms > b.worst) b.worst = ms;
+  if (r.done && F.build === b) { F.build = null; F.stats.build = { ms: +b.ms.toFixed(1), slices: b.slices, worst: +b.worst.toFixed(1), wall: Math.round(performance.now() - b.t0) }; }
+  feugQuitUi();
+}
+function* feugBuildGen(sc, D, B) {
+  const F = feug, keep = F.keep, K = keep && keep.col === F.col && keep.set === F.set ? keep : null; F.keep = null; if (keep && !K) feugKeepFree(keep);
+  const g = K ? K.g : yield* feugGridGen(F.col, D, F.set, B); F.g = g;
+  const sim = feugSim(g, F.seed, true), shadow = feugSim(g, F.seed, false), w0 = F.w0; F.maxT = Math.round((sc.dur + (sc.avance || 0)) / FEUG.TICK);
+  shadow.hist = new Uint32Array(F.maxT + 1); shadow.histT = new Uint16Array(F.maxT + 1);
+  yield* feugSceneGen(B, K && K.parts ? K : null); if (K && K.tex) K.tex.dispose(); if (K && !K.parts && K.chunkGeo) feugKeepFree({ chunkGeo: K.chunkGeo });
+  for (const pt of sc.feu) { const i = feugFind(g, pt[0] - F.off.x, pt[1] - F.off.z); if (i < 0) continue; for (const s of [sim, shadow]) for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const j = i + dc + dr * g.m; if (!s.st[j] && g.fuel[j]) feugIgnite(s, j); } }
+  const n = Math.round((sc.avance || 0) / FEUG.TICK);      // the fire has been burning for a while when the pilot is called: the same steps as before, in slices (feugTick goes on where it stopped)
+  for (const s of [sim, shadow]) { for (let k = 0; k < n; k++) { while (!feugTick(s, w0.x, w0.z, w0.V, B.until)) yield; if (feugLate(B)) yield; } s.t0 = s.tick; }
+  for (let k = 0; k <= shadow.tick; k++) { shadow.hist[k] = shadow.burnt; shadow.histT[k] = shadow.touched; }
+  Object.assign(F, { acc: 0, tank: FEUG.TANK, cd: 0, shots: 0, hits: 0, fill: 0, uT: 0, visT: 0, texT: 0, vegT: 0, hudT: 0, liveT: 0.5, saidT: 0, near: 1e9, parcT: 12, result: null, texBytes: 0, stats: { sim: 0, vis: 0, shadow: 0, n: 0, worst: 0, build: null } });
+  for (let q = 0; q < sim.ev.length; q++) { feugSeeFire(sim.ev[q]); if (feugLate(B)) yield; } sim.ev.length = 0;      // each may make a piece of ground (feugChunk)
+  for (const j of sim.evOut) feugSeeOut(j, false, sim.tick); sim.evOut.length = 0;
+  if (!IS_SOFTWARE_GL) {      // every program of the exercise now, in the background (KHR_parallel_shader_compile through compileAsync), for the frame's own target (fxCompile): none is compiled in flight
+    yield; const hid = [F.ring, ...F.rings].filter((o) => !o.visible); let done = false;
+    for (const o of hid) o.visible = true;
+    try { const pr = fxCompile(F.grp, scene, true); if (pr && pr.then) pr.then(() => { done = true; }, () => { done = true; }); else done = true; } catch { done = true; /* compiled at first sight then */ }
+    finally { for (const o of hid) o.visible = false; }
+    const tc = performance.now(); while (!done && performance.now() - tc < 4000) yield FEUG_WAIT;
+  }
+  yield;
+  F.sim = sim; F.shadow = shadow;
+  feugFlames(); feugPuffs(); feugTexture(); try { renderer.initTexture(F.tex); } catch { /* sent at its first use */ }
+  scene.add(F.grp);
+  $('feug-hud').hidden = false; $('fg-nom').textContent = sc.nom; $('fg-parc').textContent = FEUG.PARC; $('fg-parc').hidden = false; feugHud(); feugMsg('F ou clic : larguer une capsule d\'eau · le cercle montre où elle tombe · rase la mer pour écoper', 8);
+  showBanner('Feu de garrigue · exercice', sc.txt, 3.6);
+  window.dispatchEvent(new CustomEvent('tarpin:mission', { detail: { mission: 'feu', id: sc.id, seed: F.seed } })); feugCount('start', sc.id);
+}
+/* what an exercise left for the next one in the same district (feugStop(true)), freed: the given record, or feug.keep */
+function feugKeepFree(k) {
+  const F = feug; if (!k) { k = F.keep; F.keep = null; }
+  if (k) { if (k.chunkGeo) for (const geo of k.chunkGeo.values()) geo.dispose(); if (k.tex) k.tex.dispose(); const P = k.parts; if (P) for (const q of ['fg', 'gg', 'sg', 'eg', 'rg']) if (P[q]) P[q].dispose(); }
+}
+function feugMatsFree() { const F = feug; if (!F.mats) return; for (const k of ['flame', 'glow', 'smoke', 'ember', 'ground', 'shell', 'ring']) F.mats[k].dispose(); for (const m of F.mats.hit) m.dispose(); F.mats = null; }
+/* the exercise left: the sky, the wind, the cannon's rule and the vegetation's colours are given back, everything built is freed. again: another
+   one follows at once: the materials (their programs), and in the same district the grid, the geometries, the picture and the pieces of ground
+   are kept for it (F.keep) */
+function feugStop(again) {
+  const F = feug; if (!F.on) return; F.on = false; document.body.classList.remove('feug-on');
+  const quit = !!F.sim && !F.over, built = !F.build; F.build = null;      // an opening under way is dropped here
+  for (const id of ['feug-hud', 'feug-fin', 'feug-quit']) { const el = $(id); if (el) el.hidden = true; }
+  if (F.onKey) { window.removeEventListener('keydown', F.onKey, true); F.onKey = null; } feugSoundOff();
+  for (let i = cannon.shells.length - 1; i >= 0; i--) if (cannon.shells[i].eau) { cgroup.remove(cannon.shells[i].m); cannon.shells.splice(i, 1); }
+  if (F.treeSave) { const T = F.treeSave, seen = new Set(); for (let k = T.length - 5; k >= 0; k -= 5) { const o = T[k]; if (!o.instanceColor) continue; const a = o.instanceColor.array, i = T[k + 1]; a[i * 3] = T[k + 2]; a[i * 3 + 1] = T[k + 3]; a[i * 3 + 2] = T[k + 4]; seen.add(o); } for (const o of seen) o.instanceColor.needsUpdate = true; }
+  if (F.set && F.g) { try { feugVeg(true); } catch (e) { console.warn('feu: veg', e); } }
+  if (F.grp) scene.remove(F.grp);
+  if (again && F.g) {      // kept for the next one (feugBuildGen takes it if it is in the same district, frees it otherwise)
+    feugKeepFree(); const K = F.keep = { col: F.col, set: F.set, g: F.g };
+    if (F.grp) { const cg = F.chunkCache || new Map(); for (const [k, m] of F.chunks) cg.set(k, m.geometry); Object.assign(K, { tex: F.tex, chunkGeo: cg, trees: built ? F.trees : null, parts: { fg: F.flames.geometry, gg: F.glow.geometry, sg: F.smoke.geometry, eg: F.embers.geometry, rg: F.ring.geometry, chunkIx: F.chunkIx } }); }
+  } else if (!again || F.grp) {      // (again with nothing made yet: a keep not yet taken stays for the next one)
+    feugKeepFree();
+    if (F.grp) { for (const m of F.chunks.values()) m.geometry.dispose(); if (F.chunkCache) for (const geo of F.chunkCache.values()) geo.dispose(); for (const o of [F.flames, F.glow, F.smoke, F.embers, F.ring]) o.geometry.dispose(); F.tex.dispose(); }
+  }
+  if (!again) feugMatsFree();
+  const P = F.prev; if (P) { settings.combat = P.combat; amb.uni.uWindDir.value.copy(P.wind); if (world.city) { if (settings.weather) { if (amb.id !== P.amb) setAmbiance(P.amb); else applyAmbiance(false); } else setAmbiance('base'); }
+    if (P.delivery && game.state !== 'play') setDelivery(true); if (P.play !== settings.play && game.state !== 'play') setPlay(P.play, true); if (P.craft !== settings.craft && game.state !== 'play') setCraft(P.craft); }
+  Object.assign(F, { over: '', pend: false, sc: null, g: null, sim: null, shadow: null, col: null, set: null, prev: null, w0: null, grp: null, flames: null, glow: null, smoke: null, embers: null, ring: null, rings: null, dummy: null, tex: null, chunks: null, chunkCache: null, chunkIx: null, trees: null, treeSave: null, dirtyMesh: null, tileV: null, cool: null, wetL: null, smokeCyc: null, emberCyc: null, last: null });
+  if (game.state === 'paused' || game.state === 'play') resetTargets();
+  window.dispatchEvent(new CustomEvent('tarpin:mission-quit', { detail: { mission: 'feu' } })); if (quit && !again) feugCount('abandon');
+}
+
+/* ---- the menu: « Missions (expérimental) », the choice of a scenario, the result's buttons */
+function feugChoix() {
+  const box = $('fgc-liste'); box.textContent = '';
+  for (const sc of FEUG.SCEN) { const b = document.createElement('button'), r = feugRecord(sc.id); b.type = 'button'; b.className = 'fgc-b'; b.dataset.id = sc.id;
+    const t = document.createElement('b'), d = document.createElement('span'), e = document.createElement('em'); t.textContent = `${sc.nom} · ${sc.lieu}`; d.textContent = `${sc.txt} ${AMBIANCES[sc.ciel].name}, ${feugTime(sc.dur)}.`; e.textContent = r ? feugRecTxt(r) : 'Pas encore joué';
+    b.append(t, d, e); b.addEventListener('click', () => feugOpen(sc.id)); box.append(b); }
+  $('fgc-note').textContent = FEUG.NOTE + ' ' + FEUG.PARC; $('feug-choix').hidden = false;
+}
+{
+  const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
+  const box = $('missions'); if (box && !LITE) box.hidden = false; if ($('mission-feu')) $('mission-feu').hidden = LITE;      // one « Missions » block with the rescue (55-secours.js): the fire is refused on a phone
+  on('mission-feu', feugChoix); on('fgc-fermer', () => { $('feug-choix').hidden = true; });
+  on('fgf-rejouer', () => { const id = feug.sc && feug.sc.id; if (id) feugOpen(id, { graine: feug.asked }); });
+  on('fgf-autre', () => { feugStop(); goHome(); feugChoix(); });
+  on('fgf-libre', () => { feugStop(); if (game.state === 'paused') resumeGame(); });
+  on('fgf-accueil', () => { feugStop(); goHome(); });
+  on('feug-quit', () => { feugStop(); toast('Exercice quitté : ciel, vent et canon rendus'); });
+  // « Recommencer » in the pause starts the same fire again (this listener comes before the game's own, 04-game.js is the last module)
+  const again = $('btn-restart'); if (again) again.addEventListener('click', (e) => { if (!feug.on || !feug.sc) return; e.stopImmediatePropagation(); feugOpen(feug.sc.id, { graine: feug.asked }); });
+  if (!window.__tarpin) window.__tarpin = {};
+  window.__tarpin.missions = window.__tarpin.missions || {};
+  window.__tarpin.missions.feu = (id, opt) => (id ? feugOpen(id, opt) : (feugChoix(), Promise.resolve(true)));
+  window.__tarpin.missions.feuScenarios = () => FEUG.SCEN.map((s) => ({ id: s.id, nom: s.nom, lieu: s.lieu, txt: s.txt, ciel: s.ciel, dur: s.dur, record: feugRecord(s.id) }));
+  // ?mission=feu[&scenario=goudes|callelongue|nuit][&graine=N]: Marseille global opens at the scenario's start, then the exercise
+  let q = null; try { q = new URLSearchParams(location.search); } catch { /* no address */ }
+  if (q && q.get('mission') === 'feu' && !LITE) {
+    const sc = FEUG.SCEN.find((s) => s.id === q.get('scenario')) || FEUG.SCEN[0], graine = parseInt(q.get('graine') || '', 10) || 0;
+    store.set('drone-bureau-niveau', 'global'); store.set('drone-bureau-niveau-essai', ''); store.set('drone-bureau-depart-global', JSON.stringify({ x: sc.depart[0], z: sc.depart[1] }));
+    try { for (const k of ['mission', 'scenario', 'graine']) q.delete(k); const s = q.toString(); history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch { /* the address stays */ }
+    let tries = 0; const iv = setInterval(() => { if (++tries > 600) { clearInterval(iv); return; }
+      if (!world.city || world.cityId !== 'global' || !city.col || depart.busy || game.state !== 'menu' || $('loading').hidden === false) return;
+      clearInterval(iv); feugOpen(sc.id, { graine }); }, 500);
+  }
+  queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { feug, FEUG, feugOpen, feugStop, feugGrid, feugSim, feugTick, feugIgnite, feugDouse, feugSplash, feugFire, feugFrame, feugCarte, feugEnd, feugCard, feugFront, feugFind, feugHa, feugShadowStep, feugLaunch, crashDrone, goHome }); });
+}
 
 /* === 57-teinte-photo-jour.js === */
 /* ---- The aerial photograph re-lit by day (4 December 2026; the owner: « rendre la ville plus réaliste encore »).
@@ -15112,6 +16319,7 @@ async function restoreLevel() {
 let levelBusy = false;
 async function setLevel(id) {
   if (levelBusy || game.state === 'play') return;
+  if (feug.on) feugStop();                                   // an exercise of 56-feu.js does not outlive its level
   if (id === 'monde') {
     if (world.monde) return;
     levelBusy = true; scanStatus('Chargement du Carton dans Marseille…');
@@ -15152,7 +16360,7 @@ function resetRun() {
     D.won = false; D.finished = false; D.lastTickStep = -1; D.lastWarnMark = 999; D.recFrames = []; D.recTimer = 0;
   }
   placeDrone(world.spawn.pos, world.spawn.yaw, true); game.prev.copy(drone.pos);
-  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset();
+  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset(); secReset();
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
@@ -15417,7 +16625,7 @@ function showBanner(text, sub, dur, tone = '') {
   if (sub) { const s = document.createElement('small'); s.textContent = sub; s.className = tone; el.appendChild(s); }
   el.classList.add('on'); osd.bannerT = dur; osd.banner = { text, sub: sub || '', tone: tone || '' };
 }
-function toast(text) { const el = $('toast'); el.textContent = text; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 3200); }
+function toast(text, ms = 3200) { const el = $('toast'); el.textContent = text; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms); }      // ms: longer for a message that must be read (a mission that could not start)
 function updatePips() {
   const el = $('pips'), n = world.gates.length;
   if (el.childElementCount !== n) { el.textContent = ''; for (let i = 0; i < n; i++) el.appendChild(document.createElement('i')); }
@@ -15473,7 +16681,8 @@ function updateHud(dt) {
   }
   const g = world.gates[game.next], unit = world.city ? city.col.S : 1, arrow = $('arrow'), lv = livOn() && liv.zone && liv.order;
   arrow.classList.toggle('to-drop', !!lv && liv.state === 'drop'); arrow.classList.toggle('to-pick', !!lv && liv.state === 'pick');      // names of their own: `pick` is the menu's start button, and the pointer wore its dark box and pin
-  if (lv) pointAt(arrow, liv.zoneAt, `${(liv.zoneAt.distanceTo(d.pos) * unit).toFixed(0)} m`, 3);
+  if (secPoint(arrow, d, unit)) { /* the mission's own target (55-secours.js) */ }
+  else if (lv) pointAt(arrow, liv.zoneAt, `${(liv.zoneAt.distanceTo(d.pos) * unit).toFixed(0)} m`, 3);
   else if (g && !livOn()) { const dist = g.pos.distanceTo(d.pos) * unit; pointAt(arrow, g.pos, dist < 100 ? `${dist.toFixed(1)} m` : `${dist.toFixed(0)} m`, world.city ? 12 : 2.5); } else arrow.hidden = true;
   const hunting = dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump';
   if (hunting) pointAt($('dogarrow'), _t.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z), 'chien'); else $('dogarrow').hidden = true;
@@ -15484,7 +16693,7 @@ function updateHud(dt) {
   timeEl.textContent = lvOn ? mmss(liv.clock) : dailyCd ? fmt(viral.daily.timeLeft) : total ? fmt(game.time) : '';
   timeEl.style.color = dailyCd && viral.daily.timeLeft <= 15 ? '#ff3b3b' : dailyCd && viral.daily.timeLeft <= 35 ? '#ffb020' : '';
   $('pips').style.visibility = lvOn ? 'hidden' : '';
-  $('osd-gates').innerHTML = lvOn ? `Service · <b>${liv.n}</b> livré${liv.n > 1 ? 's' : ''}` : total ? `Porte <b>${Math.min(game.next + 1, total)}</b>/${total}` : car ? 'Balade libre' : 'Vol libre';
+  $('osd-gates').innerHTML = secOn() ? secOsd() : lvOn ? `Service · <b>${liv.n}</b> livré${liv.n > 1 ? 's' : ''}` : total ? `Porte <b>${Math.min(game.next + 1, total)}</b>/${total}` : car ? 'Balade libre' : 'Vol libre';
   $('osd-mode').textContent = car ? 'Trottinette' : MODE_LABEL[settings.mode];
   $('osd-alt').textContent = car ? (d.drift ? 'Dérapage' : d.turbo ? 'Turbo' : '') : (world.city ? `Alt ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * city.col.S).toFixed(0)} m` : `Alt ${Math.max(0, d.pos.y - craftR()).toFixed(1)} m`);
   $('osd-spd').textContent = car ? `${Math.round(Math.abs(d.vF || 0) * (world.city ? city.col.S : 1) * 3.6)} km/h` : `Vit ${d.vel.length().toFixed(1)} m/s`;
@@ -15500,7 +16709,7 @@ function tick(h) {
   updateDrone(h); checkGate(); updateCannon(h); if (game.state !== 'play') return;
   if (drone.state === 'crash' && drone.t > 0.6 && crashSkip()) respawnDrone();          // a key, a stick or a finger after the crash: off again, without waiting the whole 1.7 s
   iaTick(h);
-  if (!world.city || world.monde) updateDog(h); recTick(h); updateDelivery(h);
+  if (!world.city || world.monde) updateDog(h); recTick(h); updateDelivery(h); secTick(h);
   if (!game.running && !drone.landed && world.gates.length) game.running = true;
   if (drone.state === 'fly' && (game.safeT -= h) <= 0 && (isCar() ? drone.grounded : true) && !pointBlocked(drone.pos.x, drone.pos.y, drone.pos.z)) { game.safeT = 1.5; game.safe.copy(drone.pos); game.safeYaw = drone.yaw; game.hasSafe = true; }
   if (game.running) game.time += h;
@@ -15535,7 +16744,7 @@ function frame(now) {
   watchFrameRate(raw); pf('fx', () => { updateCannonFx(dt); if (world.city) animateKiosque(dt); trottFx(dt); });
   if (world.city) {
     pf('facadeLod', () => updateFacadeLod(dt)); pf('streetOsd', () => updateStreetOsd(dt)); pf('ambiance', () => updateAmbiance(dt, now));
-    pf('places', () => { updateFete(dt); updateFeu(dt); updateLongchamp(dt); updateVelodrome(dt); updateConcert(dt); updatePort(); vrecFrame(dt); updateTram(dt); updateBateaux(dt); updateLampes(dt); updateBus(dt); updateTrafic(dt); natureFrame(dt); });
+    pf('places', () => { updateFete(dt); updateFeu(dt); updateLongchamp(dt); updateVelodrome(dt); updateConcert(dt); updatePort(); vrecFrame(dt); updateTram(dt); updateBateaux(dt); updateLampes(dt); updateBus(dt); updateTrafic(dt); natureFrame(dt); feugFrame(dt); });
     pf('terrasses', () => terrFrame(dt));
     pf('delivery', () => updateDeliveryHud(dt)); pf('districts', () => { districtUpdate(dt); updateTiers(dt); });
   }
@@ -15558,7 +16767,7 @@ function frame(now) {
   pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
-  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); });
+  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); secFrame(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV

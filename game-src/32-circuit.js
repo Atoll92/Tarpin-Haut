@@ -330,7 +330,7 @@ function circDraft() {
 }
 function circShow() { circ.group.visible = !!circOk() && freeRoam(); }
 function circDrop() {
-  if (game.state !== 'play' || !circOk()) return;
+  if (game.state !== 'play' || !circOk() || secOn()) return;                // no gate of one's own during a mission (55-secours.js)
   if (!freeRoam()) { toast('Les portes de votre circuit se posent en mode Libre'); return; }
   const d = drone, sol = isCar(), m = circ.mine; if (d.state !== 'fly') return;
   if (m.gates.length && m.sol !== sol) { toast(m.sol ? 'Votre circuit est au sol : continuez en trottinette, ou effacez-le dans le menu' : 'Votre circuit est en l\'air : continuez en vol, ou effacez-le dans le menu'); return; }
