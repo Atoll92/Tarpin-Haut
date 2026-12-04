@@ -21,5 +21,6 @@ PPM=24; if [ "$MODE" = add ]; then PPM=$($PY -c "
 import gzip, json, struct; r = gzip.decompress(open('$P', 'rb').read()); h = json.loads(r[4:4 + struct.unpack_from('<I', r, 0)[0]]); print(h['photo']['ppm'])"); fi      # added pages keep the district's own pixels a metre
 GEO_CFG=$W/in15v/meta.json PACK=$P STAGE=$W/out/stage1.npz PANO_IN=$W/pano $PY -I -u $T/pano_tools/project.py $W/reg/reg_final.json $W/out/chunks.pkl $PPM > $W/out/project.log 2>&1; grep -E "^chunks|dropped" $W/out/project.log
 $PY -I $T/bb9/cull9.py $W/out/chunks.pkl $W/out/chunks_c.pkl $W/out/cull.jpg
-if [ "$MODE" = new ]; then $PY -I $T/bb9/atlas9.py $W/out/chunks_c.pkl $REPO/levels/$ID $P | tail -2; else $PY -I $T/bb9/atlas_add9.py $W/out/chunks_c.pkl $REPO/levels/$ID $P | tail -2; fi
+if [ -n "$NOATLAS" ]; then echo "NOATLAS: chunks left in $W/out/chunks_c.pkl"      # batches of a district merged later (mapillary/merge-chunks.py), one atlas for all
+elif [ "$MODE" = new ]; then $PY -I $T/bb9/atlas9.py $W/out/chunks_c.pkl $REPO/levels/$ID $P | tail -2; else $PY -I $T/bb9/atlas_add9.py $W/out/chunks_c.pkl $REPO/levels/$ID $P | tail -2; fi
 echo FINISHED

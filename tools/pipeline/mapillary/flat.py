@@ -21,9 +21,17 @@ S = json.load(open(src)); BOX = mly.district_box(repo, S['level']); USERS = set(
 SINCE = int(os.environ.get('SINCE', 0)); MINQ = float(os.environ.get('MINQ', 0))
 items = [i for i in S['items'] if not i.get('is_pano') and (USERS is None or (i.get('creator') or {}).get('username') in USERS)]
 items.sort(key=lambda i: ((i.get('sequence') or ''), i['captured_at'])); pick, cells = [], set()
+NEAR = None
+if os.environ.get('WORK'):                                             # WORK=<work dir of frame9.py>: only photographs with a building within 30 m (a village among hills)
+    from scipy import ndimage as ndi
+    gm = json.load(open(os.path.join(os.environ['WORK'], 'in15', 'meta.json'))); ids = np.load(os.path.join(os.environ['WORK'], 'out', 'stage1.npz'))['ids']
+    NEAR = (ndi.distance_transform_edt(ids == 0) * gm['cs'] < 30, gm)
 for i in items:
     x, y = mly.l93(*(i.get('computed_geometry') or i['geometry'])['coordinates'])
     if not (BOX[0] <= x <= BOX[2] and BOX[1] <= y <= BOX[3]): continue
+    if NEAR is not None:
+        g = NEAR[1]; r = int((g['half'] - (y - g['center'][1])) / g['cs']); c = int((x - g['center'][0] + g['half']) / g['cs'])
+        if not (0 <= r < g['n'] and 0 <= c < g['n']) or not NEAR[0][r, c]: continue
     if datetime.datetime.fromtimestamp(i['captured_at'] / 1000, datetime.timezone.utc).year < SINCE: continue
     c = (int(x // SP), int(y // SP), int(((i.get('computed_compass_angle') or 0) % 360) // 45))      # one a cell and a direction of eight
     if c in cells: continue
