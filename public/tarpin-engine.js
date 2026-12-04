@@ -27,6 +27,28 @@ const pickOf = (arr) => arr[(Math.random() * arr.length) | 0];
 const DESKTOP = (() => { try { return !!window.tarpinDesktop || new URLSearchParams(location.search).get('desktop') === '1'; } catch { return false; } })();
 /* what a link given away points at: the page itself on the web; the public site from the desktop build (its own address, app://, opens nothing elsewhere) */
 const SHARE_BASE = (() => { try { return location.protocol === 'app:' || location.protocol === 'file:' ? 'https://atoll92.github.io/Tarpin-Haut/play.html' : location.href; } catch { return 'https://atoll92.github.io/Tarpin-Haut/play.html'; } })();
+/* Optional CDN origin for heavy static packs (levels/, data/) — e.g. Cloudflare R2 (deploy/LISEZ-MOI.md § 12).
+   Empty by default (same-origin Hetzner); always empty in offline Electron/file builds. */
+const ASSETS_BASE = (() => {
+  try {
+    if (location.protocol === 'app:' || location.protocol === 'file:' || window.tarpinDesktop) return '';
+    const raw = String(window.__TARPIN_ASSETS_BASE || '').trim().replace(/\/+$/, '');
+    return /^https?:\/\/[^/\s]+(\/[^\s?#]*)?$/i.test(raw) ? raw : '';
+  } catch { return ''; }
+})();
+function assetUrl(p) {
+  if (!ASSETS_BASE || typeof p !== 'string') return p;
+  const clean = p.replace(/^\.\//, '');
+  return /^(levels|data)\//.test(clean) ? `${ASSETS_BASE}/${clean}` : p;
+}
+if (ASSETS_BASE) {
+  const _origFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    if (typeof input === 'string') { const u = assetUrl(input); if (u !== input) return _origFetch(u, init); }
+    return _origFetch(input, init);
+  };
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { ASSETS_BASE, assetUrl }); });
 const LITE = (() => { try { const q = new URLSearchParams(location.search).get('lite'); if (q === '1') return true; if (q === '0') return false; } catch { /* no address */ }
   if (DESKTOP) return false;
   const ua = navigator.userAgent || ''; return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua)) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4); })();
@@ -1100,23 +1122,36 @@ function bindTouchBtn(el, key) {
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 bindTouchBtn($('tb-hop'), 'hop'); bindTouchBtn($('tb-boost'), 'boost'); bindTouchBtn($('tb-fire'), 'fire');
+/* Tap-only touch actions for keyboard shortcuts otherwise unreachable on a phone (R reset, L next sky, B scooter bell). */
+function bindTouchTap(el, fn) {
+  if (!el) return;
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add('on'); try { navigator.vibrate?.(8); } catch { /* no haptics */ } if (game.state === 'play') fn(); setTimeout(() => el.classList.remove('on'), 140); });
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+bindTouchTap($('tb-reset'), () => { if (typeof relanceOk === 'function' && relanceOk()) relanceRun('touch', performance.now()); else respawnDrone(true); });      // one ↺: the instant restart in a race (67-relance.js), the start or the last gate elsewhere
+bindTouchTap($('tb-sky'), () => { if (!world.city) return; if (typeof feug !== 'undefined' && feug.on) toast("Le ciel de l'exercice est fixé."); else nextAmbiance(true); });
+bindTouchTap($('tb-bell'), () => { if (isCar()) sfx.bell(); });
 /* A finger still down when the menu or the replay hides the controls never sends its release there: let go of everything. */
 function touchRelease() {
   touchAxes.lx = touchAxes.ly = touchAxes.rx = touchAxes.ry = 0; touchBtn.hop = touchBtn.boost = touchBtn.fire = false;
-  for (const el of $('touch').children) { el.classList.remove('on'); const k = el.querySelector('i'); if (k) k.style.transform = ''; }
+  for (const el of $('touch').querySelectorAll('.on')) el.classList.remove('on');
+  for (const el of $('touch').children) { const k = el.querySelector('i'); if (k) k.style.transform = ''; }
 }
 /* Which buttons the craft has: jump and turbo on the scooter, the throw when there is a bag on board or a cannon. */
 function touchSync() {
   if (!touchAxes.active || $('touch').hidden) return;
-  const car = isCar(), bag = livOn() && liv.state === 'drop' && !liv.shot, fire = bag || settings.combat, T = $('touch'), set = (el, show) => { if (el.hidden === show) el.hidden = !show; };
+  const car = isCar(), bag = livOn() && liv.state === 'drop' && !liv.shot, fire = bag || settings.combat, T = $('touch'), set = (el, show) => { if (el && el.hidden === show) el.hidden = !show; };
   set($('tb-hop'), car); set($('tb-boost'), car); set($('tb-fire'), fire); if (!fire) touchBtn.fire = false;
+  set($('tb-sky'), !!world.city && !(typeof feug !== 'undefined' && feug.on));
+  set($('tb-bell'), car);
+  const rs = $('tb-reset'), rsTxt = typeof relanceOk === 'function' && relanceOk() ? '↺ Recommencer' : freeRoam() ? '↺ Départ' : '↺ Porte'; if (rs && rs.textContent !== rsTxt) rs.textContent = rsTxt;
   if (T.classList.contains('air') === car) T.classList.toggle('air', !car);
   const f = $('tb-fire'), word = bag ? 'Lancer' : 'Tirer'; if (fire && f.textContent !== word) { f.textContent = word; f.setAttribute('aria-label', word); }
   relanceUi();
   if (car) { const b = $('tb-boost'), empty = !(drone.gauge > 0.01); if (b.classList.contains('empty') !== empty) b.classList.toggle('empty', empty); }
 }
 window.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'touch' && !touchAxes.active) { touchAxes.active = true; if (game.state === 'play') $('touch').hidden = false; labelSticks(); }
+  if (e.pointerType === 'touch' && !touchAxes.active) { touchAxes.active = true; document.body.classList.add('touch-on'); if (game.state === 'play') $('touch').hidden = false; labelSticks(); }
 }, true);
 
 const dz = (v) => (Math.abs(v) < 0.1 ? 0 : (v - Math.sign(v) * 0.1) / 0.9);
@@ -1553,6 +1588,7 @@ function updateDrone(dt) {
   const nSub = car ? clamp(Math.ceil(Math.hypot(d.vel.x, d.vel.z) * dt / 0.025), 1, 6) : 1, wasDown = d.grounded;
   d.grounded = false;
   for (let i = 0; i < nSub; i++) { d.pos.addScaledVector(d.vel, dt / nSub); collideSphere(d.pos, craftR(), onHit); }
+  canopStep(dt);                                                                     // the crowns of the calanques: brushed, not hit (65-canopee.js)
   if (car && d.state === 'fly' && world.groundAt) {                                  // it follows the ground over a gentle crest, and takes off from a sharp one
     const gy = groundUnder(d.pos), rate = (gy - (d.gy0 ?? gy)) / dt;
     if (!d.grounded && wasDown && !d.launch && d.pos.y - CAR_R - gy < 0.08 && (d.gr0 || 0) - rate < 2.5 * G * dt + 0.02) { d.pos.y = gy + CAR_R; d.vel.y = Math.min(d.vel.y, rate); d.grounded = true; }
@@ -3235,6 +3271,7 @@ function* buildCityGen(D, opt = {}) {
 
   // ---- trees: where the LiDAR saw canopy, sized and tinted from the data
   const T = D.trees, nt = T.length / 8, spheres = [];
+  const canOn = canopOn(Hd), cans = []; let canSets = null;      // the calanques: soft crowns, solid trunks (65-canopee.js)
   // What a tile of trees or street furniture shows depends on how far it is: city.tiers lists each tiled object with the band of distances (metres)
   // in which it is drawn. A tree 600 m away is a 20-triangle crown, not 250 triangles of leaves, core and limbs; a parked car a kilometre off is not drawn at all.
   city.tiers = []; const tw2 = 2 * hg / TILES, tileAt = (x, z) => clamp(Math.floor((z + hg) / tw2), 0, TILES - 1) * TILES + clamp(Math.floor((x + hg) / tw2), 0, TILES - 1);
@@ -3283,8 +3320,10 @@ function* buildCityGen(D, opt = {}) {
         const a = rnd() * 6.28, len = ry * 1.1; dir.set(Math.cos(a) * 0.55, 1, Math.sin(a) * 0.55).normalize(); qq.setFromUnitVectors(up, dir);
         trunks.setMatrixAt(si * 3 + 1 + b, m4.compose(pp.set(x, cy - ry * 0.75, z).addScaledVector(dir, len / 2), qq, sc.set(tr * 0.55, len, tr * 0.55)));
       }
-      spheres.push([x, cy, z, Math.min(rad, ry) * 0.9]); segs.push([x, z, x, z, gy, cy, 0.3 / S]);
+      if (canOn) { cans.push(x, cy, z, rad * CANOP.GROW, ry * CANOP.GROW, tileOf[i], si); segs.push([x, z, x, z, gy, Math.max(gy + 0.05, cy - ry * CANOP.TRUNK), 0.3 / S]); }
+      else { spheres.push([x, cy, z, Math.min(rad, ry) * 0.9]); segs.push([x, z, x, z, gy, cy, 0.3 / S]); }
     }
+    canSets = sets;
     sets.forEach((st, k) => { if (!st) return; const { crowns, cores, trunks } = st; crowns.castShadow = cores.castShadow = trunks.castShadow = true; crowns.receiveShadow = cores.receiveShadow = true; for (const m of [crowns, cores, trunks]) { m.computeBoundingSphere(); m.computeBoundingBox(); } G.add(crowns, cores, trunks);
       tier(trunks, k, 0, 240); tier(crowns, k, 0, 480); tier(cores, k, 0, 480); });
     fars.forEach((far, k) => { if (!far) return; far.receiveShadow = true; far.computeBoundingSphere(); far.computeBoundingBox(); G.add(far);      // drawn from 200 m of its tile on: nearer trees keep it inside their leaves, like a second core, so nothing shows when a small tile changes hands
@@ -3362,7 +3401,7 @@ function* buildCityGen(D, opt = {}) {
     amb.gulls = null; buildGulls(G, cs, S); }
   yield* natureBuildGen(D, Hd, G, groundAt, S, hg);                         // the calanques: garrigue, pines, trails (52-nature.js)
   yield* toitGen(D, Hd, G, Bs, ids, roof, ghost, S, n, cg, hg);              // chimney stacks and roof housings (58-toits-cheminees-lidar.js)
-  mute = false; yield; buildLandmarks(D, G, groundAt, segs, spheres, S); yield; buildMonuments(D, G, groundAt, segs, spheres, S); yield; colinExtras(D, G, S, Bs, segs); yield; buildStreetIndex(D, Hd);
+  mute = false; yield; yield* buildLandmarksGen(D, G, groundAt, segs, spheres, S); yield* buildMonumentsGen(D, G, groundAt, segs, spheres, S); yield* colinExtrasGen(D, G, S, Bs, segs); yield; buildStreetIndex(D, Hd);
   yield;
 
   // ---- the city beyond: 2 km of surface model at 8 m, in the haze
@@ -3425,11 +3464,11 @@ function* buildCityGen(D, opt = {}) {
   yield;
   const gAt = cliff ? natureGround(gnd, n, cg, hg, cliff) : groundAt;
   yield;
-  city.col = { n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
+  city.col = { can: canOn ? canopIndex(cans, hg, S, canSets) : null, n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
   city.built = true; city.key = opt.key || Hd.id + ':S' + S; landmarkCollision(D, city.col, S);
   yield;
   // the working lists of this function would live as long as the ground function kept in city.col (same scope): several hundred megabytes of plain arrays. Emptied here.
-  for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0;
+  for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0; cans.length = 0; canSets = null;
   /* The pack's three grids (surface, ground, building numbers: 28 MB for a district the size of the centre) were only read here: let go
      once the city is built, its ceiling kept (cityTop). A build that was cancelled keeps them (nothing below ran). The home level keeps
      them: the world level builds it again at another scale and reads its ground (10-monde.js). */
@@ -4667,7 +4706,8 @@ function mondeSkinClear() { if (city.mondeSkin) { scene.remove(city.mondeSkin); 
    What a footprint pushed up to its eaves cannot say: the boats of the Vieux-Port (one per berth the aerial photo shows taken,
    along the pontoons of OpenStreetMap), the mirror canopy of the quai des Belges, and Notre-Dame de la Garde on its hill.
    Sizes are real metres divided by the level's scale S; positions come from the pack. */
-function buildLandmarks(D, G, groundAt, segs, spheres, S) {
+function buildLandmarks(D, G, groundAt, segs, spheres, S) { for (const _ of buildLandmarksGen(D, G, groundAt, segs, spheres, S)) { /* all at once */ } }
+function* buildLandmarksGen(D, G, groundAt, segs, spheres, S) {
   const L = D.head.landmarks; if (!L) return;
   const std = (color, rough = 0.8, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new V3(), p = new V3(), eu = new THREE.Euler(), c3 = new THREE.Color();
@@ -4696,6 +4736,7 @@ function buildLandmarks(D, G, groundAt, segs, spheres, S) {
       spheres.push([x, y + 0.1 * len, z, 0.2 * len]);
     }
     for (const m of [hulls, decks, cabins, masts, booms, glass]) { m.castShadow = true; m.receiveShadow = true; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; G.add(m); }
+    yield;
   }
   // ---- the Ombrière: a mirror on eight slender posts, open underneath
   city.mirror = null;
@@ -4709,6 +4750,7 @@ function buildLandmarks(D, G, groundAt, segs, spheres, S) {
     // the underside is a real mirror, as on the quay: the scene is drawn once more from below the plane, only when the canopy is near and seen from under
     const mirror = new Reflector(new THREE.ShapeGeometry(new THREE.Shape(O.ring.map(([x, z]) => new THREE.Vector2(x / S, z / S)))), { textureWidth: 1024, textureHeight: 1024, color: 0xc4ccd2, multisample: 0, clipBias: 0.003 });
     mirror.rotation.x = Math.PI / 2; mirror.position.y = ty - 0.3 / S - 0.004; mirror.userData.noAO = true; G.add(mirror); city.mirror = { mesh: mirror, x: cx, z: cz, y: mirror.position.y };
+    yield;
   }
   // ---- Notre-Dame de la Garde: striped tower, gilded statue, nave, dome and apse, on the terrace the LiDAR gives
   if (L.ndg) {
@@ -4825,7 +4867,8 @@ function compactGroup(g) {
     for (const o of L) o.parent.remove(o); if (!log) for (const q of geos) q.dispose(); g.add(m); }
   if (log) log.push({ g, ms: performance.now() - t0, mir });
 }
-function buildMonuments(D, G, groundAt, segs, spheres, S) {
+function buildMonuments(D, G, groundAt, segs, spheres, S) { for (const _ of buildMonumentsGen(D, G, groundAt, segs, spheres, S)) { /* all at once */ } }
+function* buildMonumentsGen(D, G, groundAt, segs, spheres, S) {
   const LM = D.head.landmarks, list = LM && LM.models; if (!list) return;
   const std = (color, rough = 0.85, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const mk = (g, geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; g.add(m); return m; };
@@ -4834,7 +4877,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
   const prism = (g, w, h, len, x, y, z, mat, alongX = true) => {                                                               // a gable roof: ridge along X (or Z)
     const sh = new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(w / 2, 0), new THREE.Vector2(0, h)]), geo = new THREE.ExtrudeGeometry(sh, { depth: len, bevelEnabled: false }); geo.translate(0, 0, -len / 2);
     if (alongX) geo.rotateY(Math.PI / 2); return mk(g, geo, mat, x, y, z); };
-  const place = (g, M, sink = 0) => { if (STATIC_MONUMENTS.has(M.type)) compactGroup(g); g.scale.setScalar(1 / S); g.position.set(M.x / S, M.base / S - sink / S, M.z / S); g.rotation.y = Math.atan2(-M.ax[1], M.ax[0]); G.add(g); };
+  function* place(g, M, sink = 0) { if (STATIC_MONUMENTS.has(M.type)) { yield; compactGroup(g); } g.scale.setScalar(1 / S); g.position.set(M.x / S, M.base / S - sink / S, M.z / S); g.rotation.y = Math.atan2(-M.ax[1], M.ax[0]); G.add(g); yield; }
   const world = (M, lx, lz) => { const c = M.ax[0], s = M.ax[1]; return [(M.x + lx * c - lz * s) / S, (M.z + lx * s + lz * c) / S]; };          // model metres -> level axes (the frame turned so that +X is ax)
   const capsule = (M, x0, z0, x1, z1, y0, y1, r) => { const a = world(M, x0, z0), b = world(M, x1, z1); segs.push([a[0], a[1], b[0], b[1], (M.base + y0) / S, (M.base + y1) / S, r / S]); };
   const obb = (M, cx, cz, w, d, y0, y1) => { const p = world(M, cx, cz); segs.push(['obb', p[0], p[1], (M.base + y0) / S, (M.base + y1) / S, w * 0.5 / S, d * 0.5 / S, M.ax[0], M.ax[1]]); };
@@ -4866,16 +4909,16 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
 
   for (const M of list) {
     const g = new THREE.Group(), H = M.top - M.base; if (!M.ax) M.ax = [1, 0];
-    if (M.type === 'lcwing') { buildLongchampWing(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, prism, S }); place(g, M); continue; }
-    if (M.type === 'velodrome') { buildVelodrome(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
-    if (M.type === 'david') { buildDavid(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
-    if (M.type === 'tour') { buildTour(M, g, { std, mk, box, cyl, wall, faces, S }); place(g, M); continue; }
-    if (M.type === 'pharo') { buildPharo(M, g, { std, mk, box, cyl, wall, faces, prism, capsule, obb, S }); place(g, M); continue; }
-    if (M.type === 'mucem') { buildMucem(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
+    if (M.type === 'lcwing') { buildLongchampWing(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, prism, S }); yield* place(g, M); continue; }
+    if (M.type === 'velodrome') { buildVelodrome(M, g, { std, mk, box, cyl, capsule, obb, S }); yield* place(g, M); continue; }
+    if (M.type === 'david') { buildDavid(M, g, { std, mk, box, cyl, capsule, obb, S }); yield* place(g, M); continue; }
+    if (M.type === 'tour') { buildTour(M, g, { std, mk, box, cyl, wall, faces, S }); yield* place(g, M); continue; }
+    if (M.type === 'pharo') { buildPharo(M, g, { std, mk, box, cyl, wall, faces, prism, capsule, obb, S }); yield* place(g, M); continue; }
+    if (M.type === 'mucem') { yield* mucemNetGen(); buildMucem(M, g, { std, mk, box, cyl, capsule, obb, S }); yield* place(g, M); continue; }
     if (M.type === 'villamed') { if (!M.turned) { M.ax = [-M.ax[0], -M.ax[1]]; M.turned = true; }      // the footprint was measured with the overhang landward: it points out to sea
-      buildVillaMed(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
-    if (M.type === 'passerelle') { buildPasserelle(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
-    if (M.type === 'longchamp') { buildLongchamp(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, S }); place(g, M); continue; }
+      buildVillaMed(M, g, { std, mk, box, cyl, capsule, obb, S }); yield* place(g, M); continue; }
+    if (M.type === 'passerelle') { buildPasserelle(M, g, { std, mk, box, cyl, capsule, obb, S }); yield* place(g, M); continue; }
+    if (M.type === 'longchamp') { buildLongchamp(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, S }); yield* place(g, M); continue; }
     if (M.type === 'reformes') {
       // Saint-Vincent-de-Paul: neo-Gothic, two stone spires over the top of the Canebière
       const L = M.len, k = H / 69, stone = '#d6ccb8', sm = std(0xd6ccb8), slate = std(0x59626b, 0.6, 0.15), fx = L / 2, tw = 8.6, tz = 10.2, th = 37 * k, bh = 9.5 * k;
@@ -4895,6 +4938,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       }
       const cw = 2 * tz - tw, ch = 30 * k, front = wall(cw, ch, stone, [[cw / 2 - 2.6, 0.3, 5.2, 10.5 * k, 'door'], [cw / 2 - 3.4, 15.5 * k, 6.8, 6.8, 'rose'], ...[-4, -2.4, -0.8, 0.8, 2.4, 4].map((dx) => [cw / 2 + dx - 0.5, 12 * k, 1, 2.6 * k, 'lancet'])]);
       box(g, 3, ch, cw, fx - 2.6, -2, 0, faces(sm, front, sm)); prism(g, cw, 6.5 * k, 3, fx - 2.6, ch - 2, 0, sm);
+      yield;
       const nl = L - tw - 9, nx = fx - tw - nl / 2, nh = 25 * k, bay = 6.2, nb = Math.max(3, Math.floor(nl / bay));
       const clere = wall(nl, nh, stone, Array.from({ length: nb }, (_, i) => [(i + 0.5) * nl / nb - 1.1, 14 * k, 2.2, 8.5 * k, 'lancet'])), aisle = wall(nl, 12 * k, stone, Array.from({ length: nb }, (_, i) => [(i + 0.5) * nl / nb - 1, 3, 2, 6.5 * k, 'lancet']));
       box(g, nl, nh, 12.4, nx, -2, 0, [sm, sm, sm, sm, clere, clere]); prism(g, 13.2, 7.5 * k, nl + 0.6, nx, nh - 2, 0, slate);
@@ -4908,7 +4952,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       const ap = mk(g, new THREE.CylinderGeometry(6.2, 6.2, nh, 12, 1, true, Math.PI, Math.PI), apse, ax0, nh / 2 - 2, 0); ap.material.side = THREE.DoubleSide;
       mk(g, new THREE.ConeGeometry(6.6, 7 * k, 12, 1, true, Math.PI, Math.PI), slate, ax0, nh - 2 + 3.5 * k, 0).material.side = THREE.DoubleSide;
       const amb = mk(g, new THREE.CylinderGeometry(13.5, 13.5, 12 * k, 14, 1, false, Math.PI, Math.PI), sm, ax0, 6 * k - 2, 0); amb.material = [sm, slate, sm];
-      place(g, M);
+      yield* place(g, M);
     } else if (M.type === 'aix') {
       // Porte d'Aix: a single arch between two piers, columns on both faces, an attic on top; the passage is open
       const Wa = Math.min(M.len, 18.2), Dp = 8.6, body = H * 0.8, ow = 6.4, oy = body * 0.5, stone = '#d9cdb2', sm = std(0xd9cdb2);
@@ -4923,7 +4967,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       }
       for (const sx of [-1, 1]) obb(M, sx * (ow / 2 + pw / 2), 0, pw, Dp, -1.5, body + 0.7);
       obb(M, 0, 0, Wa, Dp, oy + ow / 2, body + 0.7); obb(M, 0, 0, Wa - 1.4, Dp - 1, body + 0.7, H);
-      place(g, { ...M, ax: M.ax });
+      yield* place(g, { ...M, ax: M.ax });
     } else if (M.type === 'cantini') {
       // Fontaine Cantini (1911), place Castellane, after Street View (October 2025, looked at): a low round basin inside an iron railing; in it an
       // octagonal plinth, a massif carrying four sculpted groups (a reclining colossal figure against the stone, a child beside it) over four
@@ -4972,14 +5016,14 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       capsule(M, 0, 0, 0, 0, -0.3, 0.75, 9.9); capsule(M, 0, 0, 0, 0, 0, 1.4, 6.2); capsule(M, 0, 0, 0, 0, 1.4, 6.9 * k, 4.6);
       capsule(M, 0, 0, 0, 0, 6.9 * k, y0c, 2.5); capsule(M, 0, 0, 0, 0, y0c, yc, 1.1); capsule(M, 0, 0, 0, 0, yc, H, 1.45);
       const [bx0, bz0] = world(M, 0, 0);
-      compactGroup(g); g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g);                  // its still parts welded (the railing, the veils and the water stay as they are)
+      yield; compactGroup(g); g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g); yield;                  // its still parts welded (the railing, the veils and the water stay as they are)
     } else if (M.type === 'mobiles') {
       // Monument des Mobiles: a stone pedestal, the armed figure of France on top, bronze soldiers at its foot
       const k = H / 14, sm = std(0xd2c8b4), bronze = std(0x3f4f47, 0.5, 0.6);
       box(g, 7, 1.2, 7, 0, -0.6, 0, sm); box(g, 4.4, 6.2 * k, 4.4, 0, 0.6, 0, wall(4.4, 6.2 * k, '#d2c8b4', [[0.7, 1.2, 3, 3.6 * k, 'panel']])); box(g, 5, 0.6, 5, 0, 0.6 + 6.2 * k, 0, sm);
       cyl(g, 0.9, 0.5, 4.6 * k, 0, 1.2 + 6.2 * k, 0, bronze, 8); mk(g, new THREE.SphereGeometry(0.5, 8, 6), bronze, 0, 1.2 + 11.2 * k, 0); const fl = box(g, 0.14, 3.4 * k, 0.14, 0.7, 1.2 + 9 * k, 0, bronze); fl.rotation.z = -0.25;
       for (const [dx, dz] of [[2.9, 0], [-2.9, 0], [0, 2.9], [0, -2.9]]) { cyl(g, 0.55, 0.4, 2.4, dx, 0.6, dz, bronze, 6); mk(g, new THREE.SphereGeometry(0.36, 6, 5), bronze, dx, 3.3, dz); }
-      obb(M, 0, 0, 7, 7, -0.6, 0.6); obb(M, 0, 0, 4.4, 4.4, 0.6, 1.2 + 6.2 * k); capsule(M, 0, 0, 0, 0, 1.2 + 6.2 * k, H, 0.85); place(g, M);
+      obb(M, 0, 0, 7, 7, -0.6, 0.6); obb(M, 0, 0, 4.4, 4.4, 0.6, 1.2 + 6.2 * k); capsule(M, 0, 0, 0, 0, 1.2 + 6.2 * k, H, 0.85); yield* place(g, M);
     } else if (M.type === 'major') {
       // Cathédrale de la Major: bands of white and green stone, two towers on the front, a tall dome over the crossing and smaller ones around.
       // After a photograph by Matthieu Colin (the cathedral seen from the MUCEM): the bands are narrow (some 65 cm each) and the dark ones much darker than
@@ -5005,19 +5049,22 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
         obb(M, fx - 5, sz * 14.5, 9, 9, -2, 44 * k - 1.2); capsule(M, fx - 5, sz * 14.5, fx - 5, sz * 14.5, 44 * k - 1.2, 47.5 * k - 1.2, 4.1);
         const [twx, twz] = world(M, fx - 5, sz * 14.5); spheres.push([twx, (M.base + 47.5 * k - 1.2) / S, twz, 4.0 / S]); }
       // nave and aisles
+      yield;
       const nl = L * 0.42, nx = fx - 12 - nl / 2, nave = striped(nl, 30 * k, Array.from({ length: 6 }, (_, i) => [(i + 0.5) * nl / 6 - 1.6, 19 * k, 3.2, 7.5 * k, 'arch'])), ais = striped(nl, 17 * k, Array.from({ length: 6 }, (_, i) => [(i + 0.5) * nl / 6 - 1.4, 5, 2.8, 8 * k, 'arch']));
       box(g, nl, 30 * k, 17, nx, -2, 0, [sm, sm, sm, sm, nave, nave]); prism(g, 17.8, 5.5 * k, nl, nx, 30 * k - 2, 0, lead); box(g, nl, 17 * k, 40, nx, -2, 0, [sm, sm, lead, sm, ais, ais]);
       // transept, crossing dome, the domes of the arms
+      yield;
       const tx = nx - nl / 2 - 11, tr = striped(22, 32 * k, [[6.5, 6, 9, 20 * k, 'arch']]), trs = striped(50, 32 * k); box(g, 22, 32 * k, 50, tx, -2, 0, [trs, trs, sm, sm, tr, tr]);
       dome(9.5, tx, 32 * k - 2, 0, 17 * k, 8, true); for (const sz of [-1, 1]) dome(5.6, tx, 32 * k - 2, sz * 17.5, 4 * k, 8);
       { const dBase = 32 * k - 2, dTop = dBase + 17 * k, [dxw, dzw] = world(M, tx, 0);
         capsule(M, tx, 0, tx, 0, dBase, dTop, 9.5); spheres.push([dxw, (M.base + dTop) / S, dzw, 9.3 / S]); capsule(M, tx, 0, tx, 0, dTop + 9.0, H, 1.7); }
       // choir, its dome, the apse and its chapels
+      yield;
       const cl = L * 0.2, cx = tx - 11 - cl / 2, ch = striped(cl, 28 * k, [[cl / 2 - 6, 17 * k, 3, 7 * k, 'arch'], [cl / 2 + 3, 17 * k, 3, 7 * k, 'arch']]); box(g, cl, 28 * k, 18, cx, -2, 0, [sm, sm, sm, sm, ch, ch]); box(g, cl, 15 * k, 40, cx, -2, 0, [sm, sm, lead, sm, striped(cl, 15 * k), striped(cl, 15 * k)]); dome(6.2, cx, 28 * k - 2, 0, 5 * k, 8);
       const ax0 = cx - cl / 2, apm = striped(63, 26 * k); mk(g, new THREE.CylinderGeometry(9, 9, 26 * k, 16, 1, false, Math.PI, Math.PI), apm, ax0, 13 * k - 2, 0); mk(g, new THREE.SphereGeometry(9, 16, 8, Math.PI * 1.5, Math.PI, 0, 1.5708), domeM, ax0, 26 * k - 2, 0);
       mk(g, new THREE.CylinderGeometry(20, 20, 13 * k, 20, 1, false, Math.PI, Math.PI), [striped(63, 13 * k), lead, sm], ax0, 6.5 * k - 2, 0);
       for (const a of [-1.1, -0.55, 0, 0.55, 1.1]) dome(4.2, ax0 - Math.cos(a) * 17, 13 * k - 2, Math.sin(a) * 17, 2 * k, 8);
-      place(g, M);
+      yield* place(g, M);
     } else if (M.type === 'escalier') {
       // the great staircase of Saint-Charles: treads laid across the outline, each strip at the height the terrain has there
       const ring = M.ring.map(([x, z]) => [x / S, z / S]), ux = M.ax[0], uz = M.ax[1], vx = -uz, vz = ux, tread = 0.62 / S, strip = 3.2 / S, cx = M.x / S, cz = M.z / S, half = M.len / 2 / S, wide = M.wid / 2 / S, M4 = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion().setFromAxisAngle(new V3(0, 1, 0), Math.atan2(-uz, ux)), p = new V3(), sc = new V3();
@@ -5027,7 +5074,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
         M4.push(m4.compose(p.set(x, up - 0.3 / S, z), q, sc.set(tread * 1.02, 0.66 / S, strip * 1.01)).clone());
       }
       if (M4.length) { const steps = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), std(0xddd6c6, 0.9), M4.length); M4.forEach((m, i) => steps.setMatrixAt(i, m)); steps.castShadow = steps.receiveShadow = true; steps.computeBoundingSphere(); G.add(steps); }
-      continue;
+      yield; continue;
     }
   }
 }
@@ -5736,7 +5783,7 @@ function musicStream(M, F, pos, d, on, playing) {
   const A = audio.ctx; let S = F.mus; if (!A) return -1;
   const want = on && playing && d < M.R * 1.05;
   if (!S) { if (!want) return -1;
-    const el = new Audio(); el.loop = true; el.preload = 'auto'; el.src = M.url;
+    const el = new Audio(); el.loop = true; el.preload = 'auto'; if (ASSETS_BASE) el.crossOrigin = 'anonymous'; el.src = assetUrl(M.url);
     const lp = A.createBiquadFilter(), pan = A.createStereoPanner ? A.createStereoPanner() : null, gain = A.createGain(); lp.type = 'lowpass'; lp.Q.value = 0.4; gain.gain.value = 0;
     A.createMediaElementSource(el).connect(lp); lp.connect(pan || gain); if (pan) pan.connect(gain); gain.connect(audio.master || A.destination);
     S = F.mus = { el, lp, pan, gain, busy: false, failed: false, want: false }; el.addEventListener('error', () => { S.failed = true; });
@@ -6224,23 +6271,45 @@ function updateDeliveryHud(dt) {
    brighter points where the projectors stand along the ramps, while the glazed sides show the warm light of the rooms, floor by floor,
    and the five letters of the name stand high at the end of the entrance side. */
 const mucem = { net: null, glass: null, glow: null };
-function mucemNet() {                                                       // the fishnet: a tile of 12 m, panels of 3 m by 6 m, cells of half a metre with struts of a hand's width; alpha carries the holes
-  if (mucem.net) return mucem.net;
-  const N = 1024, G = 24, c = newCanvas(N), x = c.getContext('2d'), im = x.createImageData(N, N), px = im.data, pts = [];
+function mucemNet() { if (!mucem.net) for (const _ of mucemNetGen()) { /* all at once */ } return mucem.net; }
+function* mucemNetGen() {                                                   // the fishnet: a tile of 12 m, panels of 3 m by 6 m, cells of half a metre with struts of a hand's width; alpha carries the holes
+  if (mucem.net) return;
+  const N = LITE ? 512 : 1024, invN = 1 / N, G = 24, c = newCanvas(N), x = c.getContext('2d'), im = x.createImageData(N, N), px = im.data;
+  const pxs = new Float64Array(G * G), pys = new Float64Array(G * G);
   let s = 12345; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-  for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) pts.push([(i + 0.08 + rnd() * 0.84) / G, (j + 0.08 + rnd() * 0.84) / G]);
-  const joined = (a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b); let h = (lo * 73856093) ^ (hi * 19349663); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) % 100 < 24; };      // one wall in four is left out: two cells run into one long one
-  for (let yy = 0; yy < N; yy++) for (let xx = 0; xx < N; xx++) {
-    const u = xx / N, v = yy / N, ci = Math.floor(u * G), cj = Math.floor(v * G); let d1 = 9, d2 = 9, i1 = -1, i2 = -1;
-    for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
-      const id = ((cj + dj + G) % G) * G + ((ci + di + G) % G), p = pts[id]; let dx = Math.abs(p[0] - u), dy = Math.abs(p[1] - v); if (dx > 0.5) dx = 1 - dx; if (dy > 0.5) dy = 1 - dy;
-      const d = Math.hypot(dx * 1.2, dy); if (d < d1) { d2 = d1; i2 = i1; d1 = d; i1 = id; } else if (d < d2) { d2 = d; i2 = id; }                    // cells a little taller than wide, as on the building
+  for (let j = 0, idx = 0; j < G; j++) for (let i = 0; i < G; i++, idx++) { pxs[idx] = (i + 0.08 + rnd() * 0.84) / G; pys[idx] = (j + 0.08 + rnd() * 0.84) / G; }
+  const joined = (a, b) => { const lo = a < b ? a : b, hi = a < b ? b : a; let h = (lo * 73856093) ^ (hi * 19349663); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) % 100 < 24; };      // one wall in four is left out: two cells run into one long one
+  const rows = new Int32Array(5), cols = new Int32Array(5);
+  for (let yy = 0; yy < N; yy++) {
+    const v = yy * invN, cj = (v * G) | 0, fv = (v * 2) % 1, jointV = (fv < 1 - fv ? fv : 1 - fv) * 6 < 0.045;
+    for (let q = 0; q < 5; q++) rows[q] = ((cj + q - 2 + G) % G) * G;
+    const rowK = yy * N;
+    for (let xx = 0; xx < N; xx++) {
+      const u = xx * invN, fu = (u * 4) % 1, joint = jointV || (fu < 1 - fu ? fu : 1 - fu) * 3 < 0.045;       // the edge of a panel: a straight strut all round
+      let strut = joint;
+      if (!strut) {
+        const ci = (u * G) | 0;
+        for (let q = 0; q < 5; q++) cols[q] = (ci + q - 2 + G) % G;
+        let d1 = 9, d2 = 9, i1 = -1, i2 = -1;
+        for (let dj = 0; dj < 5; dj++) {
+          const r = rows[dj];
+          for (let di = 0; di < 5; di++) {
+            const id = r + cols[di];
+            let dx = pxs[id] - u; if (dx < 0) dx = -dx; if (dx > 0.5) dx = 1 - dx;
+            let dy = pys[id] - v; if (dy < 0) dy = -dy; if (dy > 0.5) dy = 1 - dy;
+            const sx = dx * 1.2, d = sx * sx + dy * dy;                                                        // cells a little taller than wide, as on the building
+            if (d < d1) { d2 = d1; i2 = i1; d1 = d; i1 = id; } else if (d < d2) { d2 = d; i2 = id; }
+          }
+        }
+        const e = (Math.sqrt(d2) - Math.sqrt(d1)) * G;
+        strut = e < 0.24 && !joined(i1, i2);
+      }
+      const k = (rowK + xx) * 4, g = 86 + ((xx * 7 + yy * 13) % 11);
+      px[k] = g; px[k + 1] = g + 3; px[k + 2] = g + 8; px[k + 3] = strut ? 255 : 0;
     }
-    const e = (d2 - d1) * G, fu = (u * 4) % 1, fv = (v * 2) % 1, joint = Math.min(fu, 1 - fu) * 3 < 0.045 || Math.min(fv, 1 - fv) * 6 < 0.045;       // the edge of a panel: a straight strut all round
-    const k = (yy * N + xx) * 4, strut = joint || (e < 0.24 && !joined(i1, i2)), g = 86 + ((xx * 7 + yy * 13) % 11);
-    px[k] = g; px[k + 1] = g + 3; px[k + 2] = g + 8; px[k + 3] = strut ? 255 : 0;
+    if ((yy & 31) === 31) yield;
   }
-  x.putImageData(im, 0, 0); const t = toTex(c, true, true); t.anisotropy = ANISO; mucem.net = t; return t;
+  x.putImageData(im, 0, 0); const t = toTex(c, true, true); t.anisotropy = ANISO; mucem.net = t;
 }
 function mucemGlow() {                                                       // how the light falls on the net at night: a blue wash, brighter round each projector, in rows at the height of the ramps
   if (mucem.glow) return mucem.glow;
@@ -6890,7 +6959,7 @@ function departOpen() {
   if (!departOk() || depart.busy) return; const id = world.cityId, m = MAPS[id]; depart.open = true; $('startmap').hidden = false;
   const B = departBox(), V = depart.view; departFit(); V.k = depart.fit; V.x = (B[0] + B[2]) / 2; V.z = (B[1] + B[3]) / 2 + 60 / V.k;
   depart.pick = depart.at ? { ...depart.at } : null; departInfo(); ruesLoad();
-  if (depart.imgFor !== id) { depart.img = null; depart.imgFor = id; depart.imgFail = false; const im = new Image(); im.onload = () => { if (depart.imgFor === id) { depart.img = im; departDraw(); } }; im.onerror = () => { if (depart.imgFor === id) { depart.imgFail = true; departDraw(); } }; im.src = m.src; }
+  if (depart.imgFor !== id) { depart.img = null; depart.imgFor = id; depart.imgFail = false; const im = new Image(); if (ASSETS_BASE) im.crossOrigin = 'anonymous'; im.onload = () => { if (depart.imgFor === id) { depart.img = im; departDraw(); } }; im.onerror = () => { if (depart.imgFor === id) { depart.imgFail = true; departDraw(); } }; im.src = assetUrl(m.src); }
   departDraw(); $('sm-ok').focus?.();
 }
 function departClose() { depart.open = false; depart.ptr.clear(); $('startmap').hidden = true; $('btn-start').focus?.(); }
@@ -7040,14 +7109,16 @@ const LIEUX = [                                                      // slug, na
   ['montredon', 'La Madrague de Montredon', -428, 1845], ['mont-rose', 'Le Mont Rose', -490, 1890],
   ['goudes', 'Les Goudes', -608, 2205], ['callelongue', 'Callelongue', -452, 2378],
   ['marseilleveyre', 'Sommet de Marseilleveyre', -76.25, 2075.25], ['calanque-de-marseilleveyre', 'Calanque de Marseilleveyre', -62.75, 2474.25], ['podestat', 'Calanque de Podestat', 177.75, 2421.25], ['escu', 'Calanque de l\'Escu', 295.5, 2381.5],
-  ['jarre', 'Île de Jarre', -242.25, 2764.25], ['jarron', 'Jarron', -353.5, 2722.75]];
+  ['jarre', 'Île de Jarre', -242.25, 2764.25], ['jarron', 'Jarron', -353.5, 2722.75],
+  ['porte-d-aix', 'Porte d’Aix', -83.5, -98], ['semaphore', 'Sémaphore de Callelongue', -386, 2436], ['viaduc-des-auffes', 'Viaduc du Vallon des Auffes', -552, 372]];
 MAPS.global.rues = 'levels/maps/global-rues.json';
 const TELEPHONE_GRAND = false;                                      // true once the whole city has been seen to hold on real phones: links then open it there too
-const lien = { note: '', rues: null, ruesFor: '', ruesFail: false };
+const lien = { note: '', pending: null, rues: null, ruesFor: '', ruesFail: false };
 const plain = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 /* The address of the page says where to start: applied once, before the level played last is opened, then taken out of the address
-   so that a reload does not bring the player back there. A phone gets the small level: the whole city is too heavy to promise. */
+   so that a reload does not bring the player back there. On a phone, an explicit link to a place or circuit in Marseille global opens
+   the light rue d'Italie first and offers to load the requested spot in LITE via tutoLourdOk (unless the player already accepted it). */
 function lienBoot() {
   let q; try { q = new URLSearchParams(location.search); } catch { return; }
   const lieu = LIEUX.find((l) => l[0] === (q.get('lieu') || '').toLowerCase()), d = (q.get('d') || '').split(',').map(Number), ciel = q.get('ciel'); let cc = circDec(q.get('circuit') || '');
@@ -7057,11 +7128,21 @@ function lienBoot() {
   if (!niv && !ciel) {
     return;
   }
-  if (q.get('nouveau') === '1' && store.get('drone-bureau-niveau')) { strip(); return; }      // « for a first visit only »: a player who already has a level keeps it
+  const isNouveau = q.get('nouveau') === '1';
+  if (isNouveau && store.get('drone-bureau-niveau')) { strip(); return; }      // « for a first visit only »: a player who already has a level keeps it
   if (niv) {
-    if (LITE && !TELEPHONE_GRAND && (niv === 'bb' || niv === 'global') && q.get('grand') !== '1') { lien.note = cc ? "Ce circuit se court dans tout Marseille, trop lourd pour un téléphone : ouvrez son lien sur un ordinateur." : "Sur téléphone, on commence par le quartier de la rue d'Italie. Toute la ville est dans « Niveau » : elle est lourde, mieux vaut un ordinateur."; cc = null; niv = 'marseille'; pt = null; }
+    const t = parseFloat(q.get('t'));
+    const ex = cc ? { nom: q.get('nom') || '', id: q.get('c') || '', auteur: q.get('par') || '', pn: q.get('pn') ? q.get('pn').split('|') : null, pr: q.get('pr') ? q.get('pr').split('_').map(Number) : null, dep: q.get('dep') ? q.get('dep').split(',').map(Number) : null } : null;
+    const heavyOk = store.get('tarpin-telephone-lourd') === 'oui';
+    if (LITE && !TELEPHONE_GRAND && (niv === 'bb' || niv === 'global') && q.get('grand') !== '1' && !heavyOk) {
+      if (!isNouveau) {
+        lien.pending = { niv, pt, cc, ex, t: t > 0 && t < 36000 ? +t.toFixed(2) : 0, label: lieu ? lieu[1] : ex && ex.nom ? ex.nom : cc ? 'ce circuit' : '', ciel: ciel && AMB_ORDER.includes(ciel) ? ciel : '' };
+      } else {
+        lien.note = "Sur téléphone, on commence par le quartier de la rue d'Italie. Toute la ville est dans « Niveau ».";
+      }
+      cc = null; niv = 'marseille'; pt = null;
+    }
     if (cc && CIRC.LEVELS.includes(niv)) {                              // a circuit sent by someone: kept for this level, and raced as soon as it opens
-      const t = parseFloat(q.get('t')); const ex = { nom: q.get('nom') || '', id: q.get('c') || '', auteur: q.get('par') || '', pn: q.get('pn') ? q.get('pn').split('|') : null, pr: q.get('pr') ? q.get('pr').split('_').map(Number) : null, dep: q.get('dep') ? q.get('dep').split(',').map(Number) : null };      // what the editor adds: name, labels, sizes, start, community id
       store.set('drone-bureau-circuit-recu-' + niv, JSON.stringify({ c: circEnc(cc), t: t > 0 && t < 36000 ? +t.toFixed(2) : 0, ...circExtraOf(circExtra(cc, ex)) })); store.set('drone-bureau-circuit-ouvrir', niv); pt = null;
     }
     store.set('drone-bureau-niveau', niv); store.set('drone-bureau-niveau-essai', '');
@@ -7069,6 +7150,24 @@ function lienBoot() {
   }
   if (ciel && AMB_ORDER.includes(ciel)) amb.once = ciel;
   strip();
+}
+/* On a phone, when a shared link pointed into Marseille global / BB and the player has not yet accepted the heavy level,
+   offer to load the exact requested place or circuit (only its target district is fetched first via districtFirst). */
+async function lienOfferPending() {
+  const p = lien.pending; if (!p) return; lien.pending = null;
+  if (typeof tutoLourdOk !== 'function') return;
+  const ok = await tutoLourdOk(p.niv, p.label);
+  if (!ok) return;
+  if (p.cc && CIRC.LEVELS.includes(p.niv)) {
+    store.set('drone-bureau-circuit-recu-' + p.niv, JSON.stringify({ c: circEnc(p.cc), t: p.t, ...circExtraOf(circExtra(p.cc, p.ex)) }));
+    store.set('drone-bureau-circuit-ouvrir', p.niv);
+  } else if (p.pt && MAPS[p.niv]) {
+    store.set('drone-bureau-depart-' + p.niv, JSON.stringify({ x: +p.pt.x.toFixed(2), z: +p.pt.z.toFixed(2) }));
+    setPlay('libre', true);
+  }
+  if (p.ciel) amb.once = p.ciel;
+  store.set('drone-bureau-niveau', p.niv); store.set('drone-bureau-niveau-essai', '');
+  await setLevel(p.niv);
 }
 /* the address that opens the game where the craft is (in flight or paused), or at the chosen start (in the menu) */
 function lienHere() {
@@ -8392,7 +8491,24 @@ function circSync() {
   const m = circDec(store.get(circStoreKey('')) || '', 1); if (m) circ.mine = m; if (typeof editEnrich === 'function') editEnrich();      // its names, sizes and start, kept by the editor (49-editeur.js)
   try { const r = JSON.parse(store.get(circStoreKey('recu-')) || 'null'), c = r && circDec(r.c); if (c) { c.t = r.t > 0 ? +r.t : 0; circ.recu = circExtra(c, r); } } catch { /* nothing kept */ }
   circDraft();
-  if (circ.recu && open === world.cityId) circRun(circ.recu, true); else circUi();
+  if (circ.recu && open === world.cityId) { circRun(circ.recu, true); circShowChallenge(circ.recu); } else circUi();
+}
+/* Pre-flight challenge card when arriving via a friend's shared link (?circuit= or ?parcours=):
+   shows the author, course name and time to beat, with a one-click « Relever le défi » launch button. */
+function circShowChallenge(c) {
+  const el = $('defi-ami'); if (!el || !c) return;
+  const gates = Array.isArray(c.gates) ? c.gates.length : Number(c.portes) || 0;
+  const sec = c.bestSec > 0 ? +c.bestSec : c.t > 0 ? +c.t : c.authorSec > 0 ? +c.authorSec : 0;
+  const auteur = c.auteur || '';
+  const nom = c.nom || (gates ? `Circuit · ${gates} portes` : 'Circuit partagé');
+  const kind = c.sol ? 'Trottinette' : 'Drone';
+  $('da-k').textContent = auteur ? `Défi de ${auteur}` : 'Défi partagé';
+  $('da-t').textContent = nom;
+  $('da-time').textContent = sec > 0 ? `Temps à battre : ${fmt(sec)}` : 'Premier temps à poser';
+  $('da-sub').textContent = `${kind} · ${gates} portes · Marseille${c.bestPilot ? ` · record : ${c.bestPilot}` : ''}`;
+  el.hidden = false;
+  $('da-go').onclick = () => { el.hidden = true; if (game.state !== 'play') startGame(); };
+  $('da-menu').onclick = () => { el.hidden = true; };
 }
 /* the gates being laid, as plain hoops in free roam: the first one orange, as the next gate of a course is */
 function circDraft() {
@@ -9376,7 +9492,7 @@ function fosdFrame(dt) {
 /* ---- the mini-map */
 function miniImage() {
   const id = world.cityId; if (!departOk()) return null; if (depart.img && depart.imgFor === id) return depart.img;
-  if (mini.imgFor !== id) { mini.imgFor = id; mini.img = null; const im = new Image(); im.onload = () => { if (mini.imgFor === id) mini.img = im; }; im.src = MAPS[id].src; }
+  if (mini.imgFor !== id) { mini.imgFor = id; mini.img = null; const im = new Image(); if (ASSETS_BASE) im.crossOrigin = 'anonymous'; im.onload = () => { if (mini.imgFor === id) mini.img = im; }; im.src = assetUrl(MAPS[id].src); }
   return mini.img;
 }
 /* Is the disc on the canvas already the one this frame would draw? Everything miniFrame reads is in the key. Exactly: the canvas (size,
@@ -9464,34 +9580,36 @@ function ecranFrame(dt) { fosdFrame(dt); miniFrame(dt); }
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
 const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673, hoteldieu: 24714, prefecture: 24689 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] }, 'global-cal0': { village: 'montredon' }, 'global-cal1': { village: 'goudes', semaphore: 916 } };
-function colinExtras(D, G, S, Bs, segs) {
+const COLIN_K = LITE ? 0.5 : 1;                                                                                            // phones: half linear canvas resolution (1/4 VRAM, ~60 MB saved on centre)
+function colinExtras(D, G, S, Bs, segs) { for (const _ of colinExtrasGen(D, G, S, Bs, segs)) { /* all at once */ } }
+function* colinExtrasGen(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
-  let n0 = G.children.length; const weld = () => { colinWeld(G, n0); n0 = G.children.length; };                      // what a builder just added: its still parts welded by material
-  for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinFrac(G, S, b); weld(); } }
+  let n0 = G.children.length; function* weld() { if (G.children.length > n0) { yield; colinWeld(G, n0); n0 = G.children.length; } yield; }                      // what a builder just added: its still parts welded by material
+  for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinFrac(G, S, b); yield* weld(); } }
   if (C.tower) {                                                                                                         // the CMA CGM tower in its own district: the tallest building there, the glass bodies set round its outline
     let best = null; for (const b of Bs) { const h = (b.eave - b.base) * S; if (h > 125 && (!best || h > (best.eave - best.base) * S)) best = b; }
     if (best) { const R = best.rings[0]; let len = 0, th = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length], d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d > len) { len = d; th = Math.atan2(q[1] - p[1], q[0] - p[0]); } }
       const ca = Math.cos(th), sa = Math.sin(th); for (const p of R) { const u = p[0] * ca + p[1] * sa, v = -p[0] * sa + p[1] * ca; x0 = Math.min(x0, u); x1 = Math.max(x1, u); z0 = Math.min(z0, v); z1 = Math.max(z1, v); }
       const um = (x0 + x1) / 2, vm = (z0 + z1) / 2, hl = (x1 - x0) / 2 * S, hw = (z1 - z0) / 2 * S, g = towerModel((best.eave - best.base) * S + 1.5, 0.985);      // the model: 36 m over its two bodies (X, set along the long side, as seen from the sea), 30 m deep (Z)
-      g.scale.set(Math.max(1, hl * 2.2 / 36) / S, 1 / S, Math.max(1, hw * 2.2 / 30) / S); g.position.set(um * ca - vm * sa, best.base, um * sa + vm * ca); g.rotation.y = -th; G.add(g); farTower.real = true; if (farTower.g) farTower.g.visible = false; } }
+      g.scale.set(Math.max(1, hl * 2.2 / 36) / S, 1 / S, Math.max(1, hw * 2.2 / 30) / S); g.position.set(um * ca - vm * sa, best.base, um * sa + vm * ca); g.rotation.y = -th; G.add(g); farTower.real = true; if (farTower.g) farTower.g.visible = false; } yield; }
   n0 = G.children.length;
-  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); weld(); if ((D.head.landmarks.open || []).includes(C.radieuse)) colinUnite(G, S, b, segs); } } n0 = G.children.length;      // the Unité's body is not welded: the painted sides of its loggias overlap other parts at the same depth, and the pattern of that flicker would change
-  if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinNDMont(G, S, b, segs); } weld();
-  if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); } weld();
-  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); } weld();
-  if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); } weld();
-  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) colinVictor(G, S, b, segs); } weld();
-  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) colinBorely(G, S, b); } weld();
-  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) { colinCallelongue(G, S, b, i); weld(); } }
-  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) colinBourse(G, S, b, segs); } weld();
-  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); } weld();
-  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); } weld();
-  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); } weld();
-  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) colinHotelDieu(G, S, b, segs); } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
-  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) colinPrefecture(G, S, b, segs); } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
-  if (C.village) colinVillage(G, S, Bs, C.village); n0 = G.children.length;
-  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) colinSemaphore(G, S, b, segs); } n0 = G.children.length;
-  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); } weld();
+  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); yield* weld(); if ((D.head.landmarks.open || []).includes(C.radieuse)) { colinUnite(G, S, b, segs); yield; } } } n0 = G.children.length;      // the Unité's body is not welded: the painted sides of its loggias overlap other parts at the same depth, and the pattern of that flicker would change
+  if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinNDMont(G, S, b, segs); yield* weld(); } }
+  if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) { colinGare(G, S, b, sh, hh, segs); yield* weld(); } }
+  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) { colinOrient(G, S, b1, b2, segs); yield* weld(); } }
+  if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinMarseillaise(G, S, b); yield* weld(); } }
+  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) { colinVictor(G, S, b, segs); yield* weld(); } }
+  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) { colinBorely(G, S, b); yield* weld(); } }
+  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) { colinCallelongue(G, S, b, i); yield* weld(); } }
+  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) { colinBourse(G, S, b, segs); yield* weld(); } }
+  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) { colinOpera(G, S, b, segs); yield* weld(); } }
+  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) { colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); yield* weld(); } }
+  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) { colinSilo(G, S, b, segs); yield* weld(); } }
+  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) { colinHotelDieu(G, S, b, segs); yield; } } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
+  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) { colinPrefecture(G, S, b, segs); yield; } } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
+  if (C.village) { colinVillage(G, S, Bs, C.village); yield; } n0 = G.children.length;
+  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) { colinSemaphore(G, S, b, segs); yield; } } n0 = G.children.length;
+  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); yield* weld(); }
 }
 /* The builders below hang a hundred small parts on the city, some straight on it, some in groups of their own (one a wall for the
    arcades of the Vieille Charité); none of them moves afterwards. What one builder added is put under one group, set at the place of the
@@ -9551,7 +9669,7 @@ function colinRadieuse(G, S, b, segs) {
    front of it on a second skin cut out by its alpha, the open crown in thin white bars, a few trees. The west front, towards the sea,
    was not seen in any picture: it is given blues and whites like the east one, paler. No collisions for the crown. */
 function colinMarseillaise(G, S, b) {
-  const R = b.rings[0], n = R.length, u = 1 / S, hW = b.eave - b.base, hM = hW * S, FL = 31, fh = hM / FL, BAY = 1.35, ppm = 8;
+  const R = b.rings[0], n = R.length, u = 1 / S, hW = b.eave - b.base, hM = hW * S, FL = 31, fh = hM / FL, BAY = 1.35, ppm = 8 * COLIN_K;
   const rnd = (k) => { const v = Math.sin(k * 12.9898 + 4.1414) * 43758.5453; return v - Math.floor(v); };
   const BLUE = ['#1f58b8', '#2a6fd0', '#3f86dc', '#6aa3e6', '#93bdec', '#b9d4f1'], WHITE = ['#f4f3ee', '#ecebe5', '#fafaf7', '#e4e6e6'], RED = ['#b9472f', '#c95a3c', '#d9764f', '#e39a72', '#a63d2c'];
   const pick = (A, r) => A[Math.min(A.length - 1, Math.floor(r * A.length))];
@@ -9607,7 +9725,7 @@ function colinNDMont(G, S, b, segs) {
   const u = 1 / S, A = [540, 650], dx = -0.124, dz = 0.992, nx = -0.992, nz = -0.124, yaw = Math.atan2(nx, nz), y0 = b.base;
   const at = (t, o, h) => new V3((A[0] + dx * t + nx * o) * u, y0 + h * u, (A[1] + dz * t + nz * o) * u);
   const stone = new THREE.MeshStandardMaterial({ color: 0xe6dcc6, roughness: 0.9 }), grey = new THREE.MeshStandardMaterial({ color: 0xb4b2aa, roughness: 0.6, metalness: 0.15 }), dark = new THREE.MeshStandardMaterial({ color: 0x2a2622, roughness: 0.8 });
-  const paint = (wM, hM, ppm, draw) => { const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#e8dfca'; x.fillRect(0, 0, c.width, c.height);
+  const paint = (wM, hM, ppm, draw) => { ppm *= COLIN_K; const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#e8dfca'; x.fillRect(0, 0, c.width, c.height);
     for (let r = 0; r * 0.42 < hM; r++) { x.fillStyle = 'rgba(120,105,80,0.10)'; x.fillRect(0, c.height - r * 0.42 * ppm, c.width, 1); }                                  // the courses of the stone
     const R = (X, Y, W, H, col) => { x.fillStyle = col; x.fillRect(X * ppm, c.height - (Y + H) * ppm, W * ppm, H * ppm); }, O = (X, Y, r, col) => { x.fillStyle = col; x.beginPath(); x.arc(X * ppm, c.height - Y * ppm, r * ppm, 0, 6.2832); x.fill(); };
     const arch = (X, Y, W, H, col) => { R(X - W / 2, Y, W, H - W / 2, col); O(X, Y + H - W / 2, W / 2, col); };
@@ -9655,7 +9773,7 @@ function colinNDMont(G, S, b, segs) {
    pack. Not seen: the forecourt side of the Halle Honnorat from close by, the shed from inside. */
 function colinGare(G, S, b, shed, hon, segs) {
   const u = 1 / S, inside = [100, 590];
-  const tex = (wM, hM, ppm, draw) => { const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#ece7db'; x.fillRect(0, 0, c.width, c.height);
+  const tex = (wM, hM, ppm, draw) => { ppm *= COLIN_K; const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#ece7db'; x.fillRect(0, 0, c.width, c.height);
     const R = (X, Y, W, H, col) => { x.fillStyle = col; x.fillRect(X * ppm, c.height - (Y + H) * ppm, W * ppm, H * ppm); }, O = (X, Y, r, col) => { x.fillStyle = col; x.beginPath(); x.arc(X * ppm, c.height - Y * ppm, r * ppm, 0, 6.2832); x.fill(); };
     const joints = (Y0, Y1, step, a) => { for (let Y = Y0; Y < Y1; Y += step) R(0, Y, wM, 0.05, `rgba(110,100,84,${a})`); };
     const louvre = (X, Y, W, H) => { R(X - 0.25, Y - 0.15, W + 0.5, H + 0.4, '#f5f2ea'); R(X, Y, W, H, '#5d4332'); for (let k = 0.15; k < H; k += 0.28) R(X, Y + k, W, 0.07, '#3d2b20'); };
@@ -9757,7 +9875,7 @@ function colinOrient(G, S, bA, bB, segs) {
    behind it its reveal, a shade darker, its opening a little wider), the row of the crown with nothing behind, a flat roof. It collides as one box. */
 const PB_RING = [[-279.9, -657.0], [-271.9, -671.2], [-276.1, -673.8], [-268.6, -686.1], [-264.3, -683.7], [-255.6, -697.7], [-239.5, -690.5], [-259.6, -645.3]];
 function colinPorteBleue(G, S, y0, segs) {
-  const u = 1 / S, R = PB_RING.map(([x, y]) => [x * u, -y * u]), n = R.length, FL = 17, fh = 3.1, hM = FL * fh, hW = hM * u, CROWN = fh, ppm = 10;
+  const u = 1 / S, R = PB_RING.map(([x, y]) => [x * u, -y * u]), n = R.length, FL = 17, fh = 3.1, hM = FL * fh, hW = hM * u, CROWN = fh, ppm = 10 * COLIN_K;
   const rnd = (k) => { const v = Math.sin(k * 12.9898 + 7.233) * 43758.5453; return v - Math.floor(v); };
   const arch = (g, x0, y1, w, h) => { const r = w / 2; g.beginPath(); g.moveTo(x0, y1); g.lineTo(x0, y1 - h + r); g.arc(x0 + r, y1 - h + r, r, Math.PI, 0); g.lineTo(x0 + w, y1); g.closePath(); g.fill(); };      // a round-headed opening, its foot at y1
   const face = new THREE.MeshStandardMaterial({ color: 0xf4f2ec, roughness: 0.75, alphaTest: 0.5, side: THREE.DoubleSide }), reveal = new THREE.MeshStandardMaterial({ color: 0xd9d5cc, roughness: 0.85, alphaTest: 0.5, side: THREE.DoubleSide });
@@ -9804,9 +9922,10 @@ function colinPorteBleue(G, S, y0, segs) {
    block's walls. The towers collide. */
 function colinVictor(G, S, b, segs) {
   const u = 1 / S, th = 10 * DEG, ca = Math.cos(th), sa = Math.sin(th), R = b.rings[0], n = R.length;
-  const c = newCanvas(512, 512), x = c.getContext('2d'); x.fillStyle = '#b8a582'; x.fillRect(0, 0, 512, 512);           // pale limestone in courses of 40 cm, each block its own shade
+  let c = newCanvas(512, 512); const x = c.getContext('2d'); x.fillStyle = '#b8a582'; x.fillRect(0, 0, 512, 512);           // pale limestone in courses of 40 cm, each block its own shade
   for (let r = 0; r < 512; r += 20) for (let k = -((r / 20) % 2) * 28; k < 512; k += 56) { const v = Math.random(); x.fillStyle = `rgb(${206 + v * 18 | 0},${190 + v * 16 | 0},${156 + v * 16 | 0})`; x.fillRect(k + 1, r + 1, 55, 19); }
   for (let i = 0; i < 6000; i++) { const v = 120 + Math.random() * 80 | 0; x.fillStyle = `rgba(${v},${v - 8},${v - 24},0.25)`; x.fillRect(Math.random() * 512, Math.random() * 512, 1.5, 1.5); }
+  if (LITE) { const lo = newCanvas(256, 256); lo.getContext('2d').drawImage(c, 0, 0, 256, 256); c = lo; }
   const stoneTex = (w, h) => { const t = toTex(c, true, true); t.repeat.set(w / 10, h / 10); t.anisotropy = ANISO; return t; };
   const stone = new THREE.MeshStandardMaterial({ map: stoneTex(10, 10), roughness: 0.92 }), dark = new THREE.MeshStandardMaterial({ color: 0x1b1714, roughness: 0.9 });
   const M = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p3 = new V3(), sc = new V3();
@@ -9989,11 +10108,12 @@ function colinAshlar(W, H, ppm, base, jh = 0.55, jw = 1.3) {                    
   return [cv, x];
 }
 function colinSkinEdges(G, S, b, skip, draw, ppm = 10) {                           // a canvas skin on each wall of the outline that skip() leaves
-  const u = 1 / S, R = b.rings[0], n = R.length, hW = b.eave - b.base, hM = hW * S;
+  ppm *= COLIN_K;
+  const u = 1 / S, R = b.rings[0], n = R.length, hW = b.eave - b.base, hM = hW * S, maxW = LITE ? 1024 : 2048, maxH = LITE ? 512 : 1024;
   for (let i = 0; i < n; i++) {
     const a = R[i], c = R[(i + 1) % n], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz), lenM = len * S; if (lenM < 1.5 || skip(a, c)) continue;
     const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
-    const W = Math.min(2048, Math.max(8, Math.round(lenM * ppm))), H = Math.min(1024, Math.round(hM * ppm)), cv = draw(W, H, W / lenM, lenM, hM);
+    const W = Math.min(maxW, Math.max(8, Math.round(lenM * ppm))), H = Math.min(maxH, Math.round(hM * ppm)), cv = draw(W, H, W / lenM, lenM, hM);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(len, hW), new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.85 })); m.position.set((a[0] + c[0]) / 2 + nx * 0.05 * u, b.base + hW / 2, (a[1] + c[1]) / 2 + nz * 0.05 * u); m.rotation.y = Math.atan2(nx, nz); m.receiveShadow = true; G.add(m);
   }
 }
@@ -10018,7 +10138,7 @@ function colinBourse(G, S, b, segs) {
     return cv; };
   colinSkinEdges(G, S, b, (a, c) => { const A = F.loc(a), B = F.loc(c); return A[1] > F.hv - 3 && B[1] > F.hv - 3; }, (W, Hh, ppm, lenM) => order(W, Hh, ppm, lenM));
   // the front
-  const ppm = 14, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#e7ddc5'), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
+  const ppm = 14 * COLIN_K, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#e7ddc5'), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
   x.fillStyle = 'rgba(110,95,70,0.35)'; for (let y = Hp; y > Y(G0); y -= 0.5 * ppm) x.fillRect(0, y - 2, Wp, 2);
   for (let k = 0; k < 5; k++) colinArchWin(x, X(-C / 2 + (k + 0.5) * C / 5), C / 5 * 0.6 * ppm, Y(0.4), 7.4 * ppm, '#384046');
   for (const s of [-1, 1]) { const cx = X(s * (C / 2 + P / 2));                                   // the pavilions: a sculpted group below, an aedicule with its statue above
@@ -10049,7 +10169,7 @@ function colinOpera(G, S, b, segs) {
     const [cv, x] = colinAshlar(W, Hh, ppm, '#d8c8a3', 0.6, 1.4); x.fillStyle = '#e6d9bb'; x.fillRect(0, Hh - E1 * ppm, W, 0.9 * ppm);
     const n = Math.max(1, Math.round(lenM / 6)); for (let k = 0; k < n; k++) { const cx = (k + 0.5) * W / n; x.fillStyle = '#3c3f40'; x.fillRect(cx - 0.8 * ppm, Hh - 4.2 * ppm, 1.6 * ppm, 3.4 * ppm); x.fillRect(cx - 0.7 * ppm, Hh - 11 * ppm, 1.4 * ppm, 4.4 * ppm); }
     return cv; });
-  const ppm = 14, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#d9c9a4', 0.6, 1.4), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
+  const ppm = 14 * COLIN_K, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#d9c9a4', 0.6, 1.4), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
   x.fillStyle = '#cdbb94'; x.fillRect(X(-C / 2), Y(C1), C * ppm, (C1 - S0) * ppm);                // the loggia: five bays, a glazed door below, a tall window with its red frame and its balcony above
   for (let k = 0; k < 5; k++) { const cx = X(-C / 2 + (k + 0.5) * C / 5), w = C / 5 * 0.55 * ppm;
     x.fillStyle = '#2f3437'; x.fillRect(cx - w / 2, Y(S0 + 5.4), w, 5.4 * ppm); x.fillStyle = '#7d8a90'; x.fillRect(cx - w / 2, Y(S0 + 5.4), w, 3); x.fillRect(cx - 2, Y(S0 + 5.4), 4, 5.4 * ppm);
@@ -10078,7 +10198,7 @@ function colinCharite(G, S, b, ch, segs) {
     const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
     if (!colinInside(CR, (a[0] + c[0]) / 2 + nx * 1.5 * u, (a[1] + c[1]) / 2 + nz * 1.5 * u)) continue;
     const yaw = Math.atan2(nx, nz), g = new THREE.Group(); g.scale.setScalar(u); g.position.set((a[0] + c[0]) / 2, y0g, (a[1] + c[1]) / 2); g.rotation.y = yaw; G.add(g);
-    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), Hp = Math.min(1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.6)), bw = Wp / bays, Y = (m) => Hp - m * k;
+    const ppm = 12 * COLIN_K, Wp = Math.min(LITE ? 1024 : 2048, Math.round(lenM * ppm)), Hp = Math.min(LITE ? 512 : 1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.6)), bw = Wp / bays, Y = (m) => Hp - m * k;
     const [bc, bx] = colinAshlar(Wp, Hp, k, '#d9c8ab', 0.45, 1.1);                     // the back wall of the galleries: a door or a window in each bay, the vaults' shadow
     for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1] of [[0, L1], [L1, L2], [L2, L3]]) { bx.fillStyle = 'rgba(90,70,45,0.35)'; bx.fillRect(q * bw, Y(y1), bw, 0.9 * k);
         bx.fillStyle = '#f0e6d2'; bx.fillRect(cx - 0.75 * k, Y(y0 + (y0 ? 2.9 : 3.0)), 1.5 * k, (y0 ? 2.5 : 3.0) * k); bx.fillStyle = q % 3 === 1 && !y0 ? '#6a5a44' : '#3f4a52'; bx.fillRect(cx - 0.6 * k, Y(y0 + (y0 ? 2.8 : 2.9)), 1.2 * k, (y0 ? 2.3 : 2.9) * k); } }
@@ -10089,7 +10209,7 @@ function colinCharite(G, S, b, ch, segs) {
     for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1] of [[0, L1], [L1, L2], [L2, L3]]) { const w = bw * 0.72, r = w / 2, top = Y(y1 - 0.7), bot = Y(y0 + (y0 ? 1.0 : 0));
         f.beginPath(); f.moveTo(cx - r, bot); f.lineTo(cx - r, top + r); f.arc(cx, top + r, r, Math.PI, 0); f.lineTo(cx + r, bot); f.fill(); } }
     const fr = new THREE.Mesh(new THREE.PlaneGeometry(lenM, H), new THREE.MeshStandardMaterial({ map: toTex(fc, true, false), roughness: 0.88, alphaTest: 0.5, side: THREE.DoubleSide })); fr.position.set(0, H / 2, D); fr.castShadow = fr.receiveShadow = true; g.add(fr);
-    for (const y of [L1, L2, L3]) { const s = new THREE.Mesh(new THREE.BoxGeometry(lenM, 0.35, D), stone); s.position.set(0, y - 0.17, D / 2); s.castShadow = s.receiveShadow = true; g.add(s); }
+    for (const y of [L1, L2, L3]) { const s = new THREE.Mesh(new THREE.BoxGeometry(lenM, 0.35, D - 0.08), stone); s.position.set(0, y - 0.17, (D - 0.08) / 2); s.castShadow = s.receiveShadow = true; g.add(s); }
     const top = new THREE.Mesh(new THREE.BoxGeometry(lenM, H - L3 + 0.1, D + 0.3), stone); top.position.set(0, L3 + (H - L3) / 2, D / 2 + 0.15); top.castShadow = true; g.add(top);
     segs.push(['obb', (a[0] + c[0]) / 2 + nx * D / 2 * u, (a[1] + c[1]) / 2 + nz * D / 2 * u, y0g, b.eave, len / 2, D / 2 * u, Math.cos(yaw), -Math.sin(yaw)]);
   }
@@ -10122,12 +10242,13 @@ function colinCharite(G, S, b, ch, segs) {
    south-east corner with the hall's sign. Everything collides. */
 function colinSilo(G, S, b, segs) {
   const th = 80.7 * DEG, F = { th, cx: -1034.1 / S, cz: -1389.9 / S }, K = colinKit(G, S, F, b.base, segs);
-  const cc = newCanvas(512, 512), x = cc.getContext('2d'); x.fillStyle = '#e4ddcc'; x.fillRect(0, 0, 512, 512);              // pale concrete, its pours and stains
+  let cc = newCanvas(512, 512); const x = cc.getContext('2d'); x.fillStyle = '#e4ddcc'; x.fillRect(0, 0, 512, 512);              // pale concrete, its pours and stains
   for (let r = 0; r < 512; r += 16) { x.fillStyle = `rgba(120,110,90,${0.04 + Math.random() * 0.05})`; x.fillRect(0, r, 512, 2); }
   for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(110,100,85,${0.03 + Math.random() * 0.05})`; x.fillRect(Math.random() * 512, Math.random() * 200, 6 + Math.random() * 20, 200 + Math.random() * 300); }
+  if (LITE) { const lo = newCanvas(256, 256); lo.getContext('2d').drawImage(cc, 0, 0, 256, 256); cc = lo; }
   const conc = (w, h) => { const t = toTex(cc, true, true); t.repeat.set(w / 12, h / 12); t.anisotropy = ANISO; return new THREE.MeshStandardMaterial({ map: t, roughness: 0.9 }); };
   const winTex = (w, h, rows, cols, y0, y1, ww, wh) => {                            // a concrete front with a grid of windows between heights y0 and y1 (metres)
-    const ppm = 8, W = Math.min(1024, Math.round(w * ppm)), Hh = Math.round(h * ppm), k = W / w, cv = newCanvas(W, Hh), g = cv.getContext('2d'); g.drawImage(cc, 0, 0, W, Hh);
+    const ppm = 8 * COLIN_K, W = Math.min(LITE ? 512 : 1024, Math.round(w * ppm)), Hh = Math.round(h * ppm), k = W / w, cv = newCanvas(W, Hh), g = cv.getContext('2d'); g.drawImage(cc, 0, 0, W, Hh);
     for (let c = 0; c <= Math.round(w / 4); c++) { g.fillStyle = 'rgba(255,255,250,0.35)'; g.fillRect(c * W / Math.round(w / 4) - 3, 0, 6, Hh); }
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const cx = (c + 0.5) * W / cols, cy = Hh - (y0 + (r + 0.5) * (y1 - y0) / rows) * k; g.fillStyle = '#3b4248'; g.fillRect(cx - ww * k / 2, cy - wh * k / 2, ww * k, wh * k); g.fillStyle = 'rgba(200,215,225,0.35)'; g.fillRect(cx - ww * k / 2, cy - wh * k / 2, ww * k, 2); }
     const m = new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.88 }); return m; };
@@ -10178,7 +10299,7 @@ function colinHotelDieu(G, S, b, segs) {
   for (let i = 0; i < n; i++) {                                                     // the galleries round the court
     const a = R[i], c = R[(i + 1) % n], w = court(a, c); if (!w) continue; const [nx, nz, len] = w, lenM = len * S; if (lenM < 6) continue;
     const yaw = Math.atan2(nx, nz), g = new THREE.Group(); g.scale.setScalar(u); g.position.set((a[0] + c[0]) / 2, b.base, (a[1] + c[1]) / 2); g.rotation.y = yaw; G.add(g);
-    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), Hp = Math.min(1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.2)), bw = Wp / bays, Y = (m) => Hp - m * k;
+    const ppm = 12 * COLIN_K, Wp = Math.min(LITE ? 1024 : 2048, Math.round(lenM * ppm)), Hp = Math.min(LITE ? 512 : 1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.2)), bw = Wp / bays, Y = (m) => Hp - m * k;
     const tiers = [[0, L1, 0.74], [L1, L2, 0.7], [L2, L3, 0.7], [L3, L4, 0.42]];
     const [bc, bx] = colinAshlar(Wp, Hp, k, '#9d927d', 0.45, 1.1);                     // the back wall of the loggias, in their shade: a tall window in each bay, the darker shade under the vaults
     for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1, f] of tiers) { bx.fillStyle = 'rgba(80,65,45,0.4)'; bx.fillRect(q * bw, Y(y1), bw, 1.2 * k);
@@ -10210,7 +10331,7 @@ function colinPrefecture(G, S, b, segs) {
   const stone = new THREE.MeshStandardMaterial({ color: 0xd2c6ae, roughness: 0.85 }), copper = new THREE.MeshStandardMaterial({ color: 0x5f8f7c, roughness: 0.55, metalness: 0.35 }), dark = new THREE.MeshStandardMaterial({ color: 0x3a3631, roughness: 0.7 });
   const B0 = 1.6, G1 = 7.6, M1 = 15.4, E1 = 17.2, T1 = 22.4, C1 = 23.6;          // base, ground floor, main floor, entablature, top floor, cornice; the balustrade above, to the roof line
   const front = (lenM, centre) => {
-    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), k = Wp / lenM, Hp = Math.round(H * k), [cv, x] = colinAshlar(Wp, Hp, k, '#cfc2a8', 0.55, 1.4), Y = (m) => Hp - m * k;
+    const ppm = 12 * COLIN_K, Wp = Math.min(LITE ? 1024 : 2048, Math.round(lenM * ppm)), k = Wp / lenM, Hp = Math.round(H * k), [cv, x] = colinAshlar(Wp, Hp, k, '#cfc2a8', 0.55, 1.4), Y = (m) => Hp - m * k;
     x.fillStyle = '#a99d88'; x.fillRect(0, Y(B0), Wp, B0 * k); x.fillStyle = 'rgba(90,75,55,0.3)'; for (let y = B0; y < G1; y += 0.6) x.fillRect(0, Y(y), Wp, 2);
     x.fillStyle = '#ddd2bb'; x.fillRect(0, Y(G1 + 0.5), Wp, 0.5 * k); x.fillRect(0, Y(E1), Wp, (E1 - M1) * k); x.fillRect(0, Y(C1), Wp, (C1 - T1) * k);
     x.fillStyle = 'rgba(90,75,55,0.35)'; x.fillRect(0, Y(E1 - 0.4), Wp, 2); x.fillRect(0, Y(C1 - 0.3), Wp, 3);
@@ -10228,7 +10349,7 @@ function colinPrefecture(G, S, b, segs) {
     if (along) K.plane(lenM, H, 0, 0, s * (F.hv + 0.4), s > 0 ? 0 : Math.PI, m); else K.plane(lenM, H, s * (F.hu + 0.4), 0, 0, s * Math.PI / 2, m);
     if (along) K.box(lenM + 1.4, 0.6, 1.2, 0, C1 - 0.6, s * (F.hv + 0.2), stone); else K.box(1.2, 0.6, lenM + 1.4, s * (F.hu + 0.2), C1 - 0.6, 0, stone); }
   // the avant-corps of the front: a block out of the wall with its door, its balcony and its windows; then the dome and its lantern
-  const k = 14, HA = H + 3, ac = newCanvas(Math.round(CW * k), Math.round(HA * k)), x = ac.getContext('2d'), Y = (m) => ac.height - m * k, cx = ac.width / 2;
+  const k = 14 * COLIN_K, HA = H + 3, ac = newCanvas(Math.round(CW * k), Math.round(HA * k)), x = ac.getContext('2d'), Y = (m) => ac.height - m * k, cx = ac.width / 2;
   x.drawImage(colinAshlar(ac.width, ac.height, k, '#d4c7ad', 0.55, 1.4)[0], 0, 0); x.fillStyle = '#a99d88'; x.fillRect(0, Y(B0), ac.width, B0 * k);
   for (const px of [1.2, 3.0, CW - 3.0, CW - 1.2]) { x.fillStyle = '#e3d9c4'; x.fillRect(px * k - 0.35 * k, Y(T1), 0.7 * k, (T1 - B0) * k); }
   colinArchWin(x, cx, 3.0 * k, Y(B0), 5.8 * k, '#4a2f22', '#e3d9c4'); x.fillStyle = '#ddd2bb'; x.fillRect(cx - 3.2 * k, Y(G1 + 0.9), 6.4 * k, 0.6 * k);
@@ -11995,14 +12116,26 @@ function commRestoreSync(d) {
 {
   const commSlug = new URLSearchParams(location.search).get('parcours');
   if (commSlug && /^[a-z0-9]{6,16}$/.test(commSlug) && commBase()) {
-    let tries = 0;
+    let tries = 0, switching = false;
     const tick = async () => {
       if (++tries > 360) return;
-      if (!world.city || !circOk() || game.state === 'play' || (typeof depart !== 'undefined' && depart.busy) || (typeof dist !== 'undefined' && dist.pending)) { setTimeout(tick, 500); return; }
+      if (!world.city || !circOk() || game.state === 'play' || levelBusy || (typeof depart !== 'undefined' && depart.busy) || (typeof dist !== 'undefined' && dist.pending)) { setTimeout(tick, 500); return; }
       const r = await commGet(commSlug);
       if (!r.ok) { toast(r.message || 'Circuit introuvable'); return; }
-      if (r.data.niveau && r.data.niveau !== world.cityId) { if (tries < 360) setTimeout(tick, 500); return; }
-      if (commRace(r.data)) toast(`Circuit « ${r.data.nom} » de ${r.data.auteur}`);
+      if (r.data.niveau && r.data.niveau !== world.cityId) {
+        if (!switching && ['marseille', 'bb', 'global'].includes(r.data.niveau)) {
+          switching = true;
+          if (typeof tutoLourdOk === 'function' && !(await tutoLourdOk(r.data.niveau, r.data.nom || 'ce circuit'))) return;
+          if (r.data.gates && r.data.gates.length && MAPS[r.data.niveau]) {
+            const g0 = r.data.gates[0];
+            store.set('drone-bureau-depart-' + r.data.niveau, JSON.stringify({ x: +g0[0].toFixed(2), z: +g0[2].toFixed(2) }));
+          }
+          await setLevel(r.data.niveau);
+          setTimeout(tick, 400);
+        } else if (tries < 360) setTimeout(tick, 500);
+        return;
+      }
+      if (commRace(r.data)) { toast(`Circuit « ${r.data.nom} » de ${r.data.auteur}`); if (typeof circShowChallenge === 'function') circShowChallenge(r.data); }
     };
     setTimeout(tick, 1000);
   }
@@ -13343,10 +13476,10 @@ function tutoLoading() {
 }
 
 /* ---- a phone before the whole of Marseille: warn, do not block, and remember a « yes » */
-function tutoLourdOk(level) {
+function tutoLourdOk(level, why) {
   if (!tutoSmall() || (level !== 'global' && level !== 'bb') || (world.city && world.cityId === level) || store.get(TUTO_HEAVY) === 'oui') return Promise.resolve(true);
   return new Promise((resolve) => {
-    const L = tutoEl('tuto-lourd'); tutoEl('tl-t').textContent = TT.heavy.t; tutoEl('tl-p').textContent = TT.heavy.p(level === 'bb' ? 40 : 50);
+    const L = tutoEl('tuto-lourd'); tutoEl('tl-t').textContent = why ? `${TT.heavy.t} · ${why}` : TT.heavy.t; tutoEl('tl-p').textContent = TT.heavy.p(level === 'bb' ? 40 : 50);
     tutoEl('tl-yes').textContent = TT.heavy.yes; tutoEl('tl-no').textContent = TT.heavy.no; L.hidden = false;
     const done = (ok) => { L.hidden = true; tutoEl('tl-yes').onclick = tutoEl('tl-no').onclick = null; if (ok) store.set(TUTO_HEAVY, 'oui'); else toast(TT.heavy.stay); tutoEvent('lourd', { step: ok ? 'oui' : 'non' }); resolve(ok); };
     tutoEl('tl-yes').onclick = () => done(true); tutoEl('tl-no').onclick = () => done(false);
@@ -13539,8 +13672,8 @@ function editImg() {
   if (edit.imgFor === id && (edit.img || edit.imgFail)) return Promise.resolve(edit.img);
   return new Promise((res) => {
     edit.imgWait.push(res); if (edit.imgFor === id) return; edit.imgFor = id; edit.img = null; edit.imgFail = false;
-    const im = new Image(); const done = (ok) => { if (edit.imgFor !== id) return; edit.img = ok ? im : null; edit.imgFail = !ok; const w = edit.imgWait.splice(0); for (const f of w) f(edit.img); editMapDraw(); };
-    im.onload = () => done(true); im.onerror = () => done(false); im.src = m.src;
+    const im = new Image(); if (ASSETS_BASE) im.crossOrigin = 'anonymous'; const done = (ok) => { if (edit.imgFor !== id) return; edit.img = ok ? im : null; edit.imgFail = !ok; const w = edit.imgWait.splice(0); for (const f of w) f(edit.img); editMapDraw(); };
+    im.onload = () => done(true); im.onerror = () => done(false); im.src = assetUrl(m.src);
   });
 }
 function editFitView(pad = 0.18) {
@@ -14127,14 +14260,14 @@ chronoSetPb(chrono.pbOn);
    which is harmless (Steam keeps an unlocked achievement). */
 const SUCC_IDS = ['brevet', 'premier-parcours', 'premier-sprint', 'corniche-ia-fort', 'grand-tour-ia-fort', 'sprints-ia-fort', 'medaille-or', 'record-battu',
   'chrono-vert', 'defi-du-jour', 'rivaux-battus', 'parcours-publie', 'circuit-perso', 'acro-backflip', 'mistral-reel', 'sous-le-viaduc', 'porte-kiosque',
-  'porte-orient', 'sommet-cma', 'livraison', 'tarpin-fort'];
+  'porte-orient', 'sommet-cma', 'livraison', 'tarpin-fort', 'spots-10', 'spots-tous'];
 const SUCC_NAMES = {
   brevet: 'Brevet du Vieux-Port', 'premier-parcours': 'Tarpin loin', 'premier-sprint': 'Une minute chrono',
   'corniche-ia-fort': 'Roi de la Corniche', 'grand-tour-ia-fort': 'Plus fort que la machine', 'sprints-ia-fort': 'Sprinteur',
   'medaille-or': 'Médaille d\'or', 'record-battu': 'Encore mieux', 'chrono-vert': 'Tout au vert', 'defi-du-jour': 'Défi relevé',
   'rivaux-battus': 'Devant tout le monde', 'parcours-publie': 'Bâtisseur', 'circuit-perso': 'Fait maison', 'acro-backflip': 'Salto arrière',
   'mistral-reel': 'Contre le mistral', 'sous-le-viaduc': 'Sous les arches', 'porte-kiosque': 'Le Kiosque',
-  'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !', 'tarpin-fort': 'Tarpin Fort',
+  'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !', 'tarpin-fort': 'Tarpin Fort', 'spots-10': 'Chasseur de spots', 'spots-tous': 'Légende de Marseille',
 };
 const succ_ = { sent: new Set(), kept: (() => { try { return new Set(JSON.parse(store.get('tarpin-succes') || '[]')); } catch { return new Set(); } })(),
   flip: 0, flipT: 0, mistralT: 0 };
@@ -14454,7 +14587,7 @@ const SON = {
   K: 1.0,                                                 // the motors' overall level (at « Volume moteur » 1)
 };
 const son = { vol: (() => { const v = parseFloat(store.get('tarpin-volume-moteur')); return v >= 0 && v <= 1 ? v : 0.5; })(),
-  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
+  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, brush: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
 
 function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, LITE): one low-pass, no compressor of its own
   const g = (v = 0) => { const n = ctx.createGain(); n.gain.value = v; return n; };
@@ -14475,10 +14608,13 @@ function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, L
   const whBp = bq('bandpass', 900, 5), whLp = bq('lowpass', 1900, 0.5), whistle = g(0); n1.connect(whBp); whBp.connect(whLp); whLp.connect(whistle); whistle.connect(dest);
   const rumLp = bq('lowpass', 140, 0.7), gust = g(1), rumble = g(0); src(1.4).connect(rumLp); rumLp.connect(gust); gust.connect(rumble); rumble.connect(dest);
   for (const [f, a] of [[0.53, 0.28], [1.7, 0.16]]) { const l = ctx.createOscillator(); l.frequency.value = f; const lg = g(a); l.connect(lg); lg.connect(gust.gain); l.start(); }
+  // the needles of a crown brushed (65-canopee.js): dry noise through a band round 2 kHz, cut above 5 kHz; its level flickers by frame (crackle).
+  // Built the first time a crown is brushed (a noise source is never silent for the audio thread: it would cost in every level)
+  const mkRs = () => { const rsHp = bq('highpass', 700, 0.6), rsBp = bq('bandpass', 2000, 0.9), rsLp = bq('lowpass', 5200, 0.5), rustle = g(0); src(2.1).connect(rsHp); rsHp.connect(rsBp); rsBp.connect(rsLp); rsLp.connect(rustle); rustle.connect(dest); return { rustle, rsBp }; };
   // the rivals: a voice each, filtered by distance and panned; built the first time a rival is heard (never for a flight without rivals)
   const mkRiv = () => [0, 1, 2].map(() => { const o = ctx.createOscillator(); o.setPeriodicWave(W.motor); o.frequency.value = 150; const lp = bq('lowpass', 800, 0.6), lv = g(0);
     const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null; o.connect(lp); lp.connect(lv); if (pan) { lv.connect(pan); pan.connect(comp); } else lv.connect(comp); o.start(); return { o, lp, lv, pan }; });
-  return { W, osc, mg, lp1, lp2, lvl, send, wash, washBp, rush, rushBp, whistle, whBp, rumble, rumLp, riv: null, mkRiv, wave: 'motor', t0: -1, pSlow: 0, pPrev: 0, dyn: 0, last: new Float32Array(64).fill(NaN) };
+  return { W, osc, mg, lp1, lp2, lvl, send, wash, washBp, rush, rushBp, whistle, whBp, rumble, rumLp, rs: null, mkRs, riv: null, mkRiv, wave: 'motor', t0: -1, pSlow: 0, pPrev: 0, dyn: 0, last: new Float32Array(64).fill(NaN) };
 }
 /* an AudioParam moved only when its value changed by more than a hair (each call is an automation event for the audio thread) */
 function sonSet(G, k, param, v, t, tau) { const L = G.last[k]; if (L === L && Math.abs(v - L) <= 0.004 * Math.abs(L) + 1e-5) return; G.last[k] = v; param.setTargetAtTime(v, t, tau); }
@@ -14510,6 +14646,10 @@ function sonApply(G, S, t) {
   sonSet(G, 14, G.rush.gain, airK * 0.13 * s * s * (1 + 0.55 * prox), t, 0.1); sonSet(G, 15, G.rushBp.frequency, 280 + 820 * Math.min(1, s) + 260 * prox * Math.min(1, s), t, 0.1);
   sonSet(G, 16, G.rumble.gain, airK * 0.22 * Math.pow(s, 1.5) * (1 + 0.9 * gx + 0.35 * prox), t, 0.12); sonSet(G, 17, G.rumLp.frequency, 90 + 120 * Math.min(1, s), t, 0.2);
   sonSet(G, 18, G.whistle.gain, airK * 0.11 * x * x, t, 0.1); sonSet(G, 19, G.whBp.frequency, 620 + 760 * x, t, 0.1);
+  // a crown brushed: level by frame with a random flicker (dry crackle), brighter with the speed
+  const br = on && S.brush > 0 ? S.brush : 0;
+  if (br > 0 && !G.rs) G.rs = G.mkRs();
+  if (G.rs && (br > 0 || G.last[40] > 0)) { sonSet(G, 40, G.rs.rustle.gain, br > 0 ? 0.16 * br * (0.45 + 1.1 * Math.random()) : 0, t, br > 0 ? 0.012 : 0.08); sonSet(G, 41, G.rs.rsBp.frequency, 1500 + 1500 * Math.min(1, s), t, 0.05); }
   // the rivals
   if (!G.riv) { if (!on || !(S.riv[0].on || S.riv[1].on || S.riv[2].on)) return; G.riv = G.mkRiv(); }
   for (let i = 0; i < 3; i++) {
@@ -14539,6 +14679,7 @@ function sonRead(S, power, loud, high, rate) {
     if (world.city && typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) prox = 1;
   }
   S.prox = prox;
+  S.brush = typeof canop !== 'undefined' ? canop.snd : 0;
   if (ac) for (let i = 0; i < 4; i++) S.m[i] = acro.r[i];
   else { const MOT = ACRO.MOT, k = 0.012; for (let i = 0; i < 4; i++) S.m[i] = power * clamp(1 + k * (MOT[i][0] * d.rr - MOT[i][1] * d.pr) + 0.004 * MOT[i][2] * d.yawRate, 0.9, 1.1); }
   // the rivals, against the camera: distance, pan, Doppler (active in both play and replay)
@@ -17398,7 +17539,13 @@ function mntFrame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - (mnt.last || now)) / 1000)); mnt.last = now;
   const gp = mntPad();
   if (!gp) { if (mnt.own) { mnt.own = 0; mnt.grace = 3; } mnt.hud = false; mntCursorOff(); return; }
-  const scope = mntScopeNow(), own = scope ? (scope === 'hud' ? 1 : 2) : 0, b = gp.buttons.map((x, i) => mntBtn(gp, i));
+  const b = gp.buttons.map((x, i) => mntBtn(gp, i));
+  // perf review: in flight the pad flies the craft and nothing is on top; the scope (querySelectorAll + computed styles) is looked at again
+  // every 200 ms, at once when the game's state changes or a button goes down
+  let scope;
+  if (!mnt.own && !mnt.hud && game.state === mnt.stLast && now - (mnt.scT || 0) < 200 && !b.some((v, i) => v && !mnt.prev[i])) scope = null;
+  else { scope = mntScopeNow(); mnt.scT = now; mnt.stLast = game.state; }
+  const own = scope ? (scope === 'hud' ? 1 : 2) : 0;
   if (own !== mnt.own) {                                             // the pad changes hands: what is held now belongs to the other side
     if (own && !mnt.own) { mnt.prev = b; mnt.axOk = false; } else if (!own) mnt.grace = 3;
     mnt.own = own; if (!own) { mntCursorOff(); mntRing(null); }
@@ -17421,7 +17568,9 @@ function mntFrame(now) {
     if (scope === 'hud' || scope.id !== 'loading') { const it = mntItems(scope), m = scope !== 'hud' && mnt.mem.get(scope); if (mnt.on) { mntFocus(m && it.includes(m) ? m : mntFirst(scope, it)); woke = any; } }
   }
   if (scope !== 'hud' && scope.id === 'loading') { mnt.prev = b; return; }
-  const items = mntItems(scope); let cur = mntCurrent(scope, items);
+  // the controls are gathered again on a press, a move, a new scope or every 250 ms (not every frame: computed styles of every control)
+  const fresh = any || !mnt.itC || mnt.itC.scope !== scope || now - mnt.itC.t > 250;
+  const items = fresh ? (mnt.itC = { scope, t: now, items: mntItems(scope) }).items : mnt.itC.items; let cur = mntCurrent(scope, items);
   if (mnt.on && !cur && items.length) { cur = mntFirst(scope, items); mntFocus(cur); woke = any; }      // the press that shows the ring does nothing else
   if (mnt.hud && !items.length) { mntHud(false); mnt.prev = b; return; }
   if (mnt.cur) {                                                     // a map's cursor
@@ -17778,6 +17927,831 @@ function tfortFinish() {
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { tfortOf, tfortKept, tfortRevealed, tfortFinish, TFORT_KEY, officialCourseById, OFFICIAL_COURSES, viral }); });
 
+/* === 64-spots.js === */
+/* ------------------------------------------------------------------ « Spots »: legendary passages of free flight (4 December 2026)
+   For players who do not race: passages spread over Marseille global that light up once flown, as the gaps of Tony Hawk or Forza. Each is a
+   shape tested against the craft's path, never a plain hoop, and each was checked in the packs (tools/tests/k88.py: the line flown, near
+   misses refused, nothing through a wall or a model without collisions). Coordinates are level axes of « Marseille global », game units
+   (1 unit = 4 m), y as the world's (the sea at about -3.4).
+   Kinds:
+     portal  a rectangle crossed (centre c, facing yaw as the gates do, half width w across, half height h); `v` minimum speed (m/s)
+     seq     portals crossed in order within `t` seconds; `agl` the highest the craft may be over the ground between them, `ymax` an altitude
+     orbit   a whole turn round (c[0], c[1]) between radii rmin and r, altitudes y0..y1, within `t` seconds
+     zone    `L` units flown on end inside a circle (c, r) between y0 and y1, at `v` m/s or more
+     dive    from `top` or higher (inside the circle c, r0) down to `end` or lower inside the circle (c, r), at least `drop` units in `t` s;
+             `box` instead of a circle; `wet`: over the sea at the end
+     arch    under the viaduct of the Vallon des Auffes from one face to the other (36-arche.js); `n` different arches within `t` seconds
+   Only the drone counts (every mode, acro included): the scooter cannot leave the ground, and spots are its business no more than gates.
+   Only in free flight over Marseille global: never in a race, a circuit, the tutorial or a replay. Kept on the device (`tarpin-spots`:
+   { id: time it was first flown }), told to the page as 'tarpin:spot' ({ id, name, district, n, total }), listed for the « Carnet de vol »
+   by window.__tarpin.spots. Cost: the spots are sorted into 64-unit cells once; a frame looks up the craft's cell (one Map read) and runs
+   the few spots whose reach covers it, usually none. */
+const SPOT_CELL = 64;
+const SPOTS = [
+  { id: 'ombriere', d: 'Centre', fr: 'Sous l’Ombrière', en: 'Under the Ombrière', hint: 'Le miroir du Vieux-Port, par en dessous', hintEn: 'The Old Port’s mirror, from below',
+    k: 'zone', c: [-90.04, 91.34], r: 3, y0: -3.3, y1: -2.05, L: 4, v: 6 },
+  { id: 'vieux-port', d: 'Centre', fr: 'Le Vieux-Port au ras de l’eau', en: 'The Old Port, wave-top high', hint: 'Des Belges à la passe, jamais plus haut que les bateaux', hintEn: 'From the quay to the harbour mouth, never above the boats',
+    k: 'seq', t: 60, ymax: -1.6, p: [{ c: [-110, -2.3, 96], yaw: 1.378, w: 4, h: 0.7 }, { c: [-200, -2.3, 85], yaw: 1.62, w: 9, h: 0.7 }, { c: [-315, -2.3, 108], yaw: 1.575, w: 4, h: 0.7 }] },
+  { id: 'passerelle', d: 'Centre', fr: 'Sous la passerelle du fort Saint-Jean', en: 'Under the Fort Saint-Jean footbridge', hint: 'Entre le J4 et le fort, sous le pont de béton', hintEn: 'Between the J4 and the fort, under the concrete bridge',
+    k: 'portal', c: [-349.6, -1.3, 54.4], yaw: 2.193, w: 3.5, h: 1.5 },
+  { id: 'villa', d: 'Centre', fr: 'Sous le porte-à-faux de la Villa', en: 'Under the Villa’s cantilever', hint: 'La Villa Méditerranée avance sur l’eau : passez dessous', hintEn: 'The Villa Méditerranée hangs over the water: go under it',
+    k: 'portal', c: [-339.9, -1.8, 26.56], yaw: 2.155, w: 2.8, h: 1.0 },
+  { id: 'porte-aix', d: 'Centre', fr: 'Sous l’arc de la Porte d’Aix', en: 'Through the Porte d’Aix', hint: 'L’arc de triomphe a une arche ouverte', hintEn: 'The triumphal arch is open',
+    k: 'portal', c: [-83.5, 3.85, -109.1], yaw: 0.427, w: 0.6, h: 1.05 },
+  { id: 'reformes', d: 'Centre', fr: 'Entre les flèches des Réformés', en: 'Between the Réformés spires', hint: 'Deux clochers, un passage', hintEn: 'Two spires, one gap',
+    k: 'portal', c: [138.9, 13.0, -33.21], yaw: 1.413, w: 1.1, h: 0.6 },
+  { id: 'bonne-mere', d: 'Centre', fr: 'Le tour de la Bonne Mère', en: 'Round the Bonne Mère', hint: 'Un tour serré du clocher de la basilique', hintEn: 'A tight turn round the basilica’s bell tower',
+    k: 'orbit', c: [-144.2, 387], rmin: 1.6, r: 5, y0: 43, y1: 52, t: 12 },
+  { id: 'cantini', d: 'Centre', fr: 'Le manège de Castellane', en: 'The Castellane roundabout', hint: 'Un tour de la fontaine, sous la statue', hintEn: 'A lap of the fountain, below the statue',
+    k: 'orbit', c: [112.5, 328.1], rmin: 1.2, r: 3.5, y0: 2.4, y1: 7.5, t: 8 },
+  { id: 'cma-tour', d: 'Arenc', fr: 'Le tour de la tour CMA CGM', en: 'Round the CMA CGM tower', hint: 'Un tour complet de la plus haute tour de Marseille', hintEn: 'A full lap of Marseille’s tallest tower',
+    k: 'orbit', c: [-277.5, -472], rmin: 7, r: 18, y0: 8, y1: 60, t: 20 },
+  { id: 'cma-saut', d: 'Arenc', fr: 'Le saut de la tour', en: 'The tower jump', hint: 'Du sommet de la tour CMA CGM jusqu’au sol, d’une traite', hintEn: 'From the top of the CMA CGM tower to the ground, in one go',
+    k: 'dive', c: [-277.5, -472], r0: 12, r: 32, top: 32, end: -1.4, drop: 30, t: 6 },
+  { id: 'roi-rene', d: 'Centre', fr: 'Le tour du Roi René', en: 'Round King René’s tower', hint: 'La tour carrée du fort Saint-Jean, de près', hintEn: 'Fort Saint-Jean’s square tower, up close',
+    k: 'orbit', c: [-353.6, 71.7], rmin: 2.2, r: 4.6, y0: 1.5, y1: 8.4, t: 8 },
+  { id: 'escalier', d: 'Centre', fr: 'La descente de Saint-Charles', en: 'Down the Saint-Charles steps', hint: 'Le grand escalier de la gare, à ras des marches', hintEn: 'The station’s grand staircase, skimming the steps',
+    k: 'seq', t: 6, agl: 2.2, p: [{ c: [33.3, 9.6, -116.6], yaw: 0.117, w: 3, h: 3 }, { c: [34.8, 5.6, -104.1], yaw: 0.117, w: 3, h: 3 }] },
+  { id: 'cma-toit', d: 'Arenc', fr: 'Le toit de la tour CMA CGM', en: 'The CMA CGM rooftop', hint: 'Raser le sommet de la tour, à 147 m', hintEn: 'Skim the top of the tower, 147 m up',
+    k: 'zone', c: [-277.5, -472], r: 6, y0: 32.6, y1: 34.2, L: 6, v: 6 },
+  { id: 'auffes', d: 'Corniche', fr: 'Sous le viaduc des Auffes', en: 'Under the Auffes viaduct', hint: 'Le pont de la Corniche a des arches', hintEn: 'The Corniche bridge has arches',
+    k: 'arch', n: 1, t: 30 },
+  { id: 'auffes-3', d: 'Corniche', fr: 'Le slalom des trois arches', en: 'The three-arch slalom', hint: 'Les trois arches du viaduc, en moins de 20 s', hintEn: 'All three arches of the viaduct, in under 20 s',
+    k: 'arch', n: 3, t: 20 },
+  { id: 'orient', d: 'Corniche', fr: 'Sous l’arche de l’Armée d’Orient', en: 'Through the Armée d’Orient arch', hint: 'Le monument de la Corniche a une porte ronde', hintEn: 'The Corniche monument has a round door',
+    k: 'portal', c: [-564.3, 1.05, 345.41], yaw: 1.443, w: 0.42, h: 0.7 },
+  { id: 'semaphore', d: 'Calanques', fr: 'Le tour du sémaphore', en: 'Round the semaphore', hint: 'Le mât de Callelongue, au plus près', hintEn: 'The Callelongue mast, as close as you dare',
+    k: 'orbit', c: [-392.7, 2432.6], rmin: 0.8, r: 3.2, y0: 25, y1: 30, t: 9 },
+  { id: 'veyre', d: 'Calanques', fr: 'Le plongeon de Marseilleveyre', en: 'The Marseilleveyre plunge', hint: 'Des hauteurs du massif jusqu’à la mer, en piqué', hintEn: 'From the massif’s heights down to the sea, nose first',
+    k: 'dive', box: [-225, 2025, 325, 2550], top: 22, end: -2.4, drop: 22, t: 5, wet: true },
+  { id: 'jarron', d: 'Calanques', fr: 'Le détroit de Jarron', en: 'The Jarron strait', hint: 'Entre Jarre et Jarron, au ras de l’eau', hintEn: 'Between Jarre and Jarron, on the water',
+    k: 'portal', c: [-326, -3.0, 2740], yaw: 0, w: 1.6, h: 0.45 },
+];
+const spot = { on: false, grid: new Map(), prev: new V3(), have: false, st: [], done: {}, hinted: new Set(), pop: 0, frameMs: 0,
+  arch: { side: 0, under: -1, underT: 9, hits: [] } };
+try { spot.done = JSON.parse(store.get('tarpin-spots') || '{}') || {}; } catch { spot.done = {}; }
+const spotLang = typeof tutoLang !== 'undefined' ? tutoLang : 'fr';
+const spotName = (s) => (spotLang === 'en' ? s.en : s.fr);
+const spotCount = () => SPOTS.filter((s) => spot.done[s.id]).length;
+const spotKey = (cx, cz) => (cx + 2048) * 4096 + (cz + 2048);
+/* each spot's reach (a circle round what it tests) sorted into the cells it covers, once */
+(function spotIndex() {
+  SPOTS.forEach((s, i) => {
+    let x0, z0, x1, z1;
+    if (s.k === 'portal' || s.k === 'seq') { const P = s.k === 'portal' ? [s] : s.p; x0 = Math.min(...P.map((p) => p.c[0] - p.w)); x1 = Math.max(...P.map((p) => p.c[0] + p.w)); z0 = Math.min(...P.map((p) => p.c[2] - p.w)); z1 = Math.max(...P.map((p) => p.c[2] + p.w)); }
+    else if (s.k === 'arch') { x0 = -600; x1 = -520; z0 = 320; z1 = 400; }
+    else if (s.box) [x0, z0, x1, z1] = s.box;
+    else { x0 = s.c[0] - s.r; x1 = s.c[0] + s.r; z0 = s.c[1] - s.r; z1 = s.c[1] + s.r; }
+    const m = 12; s.bx = [x0 - m, z0 - m, x1 + m, z1 + m]; s.mx = (x0 + x1) / 2; s.mz = (z0 + z1) / 2;
+    for (let cx = Math.floor(s.bx[0] / SPOT_CELL); cx <= Math.floor(s.bx[2] / SPOT_CELL); cx++) for (let cz = Math.floor(s.bx[1] / SPOT_CELL); cz <= Math.floor(s.bx[3] / SPOT_CELL); cz++) {
+      const k = spotKey(cx, cz); let L = spot.grid.get(k); if (!L) spot.grid.set(k, (L = [])); L.push(i); }
+    spot.st[i] = { i: 0, t: 0, acc: 0, a: 0, top: -1e9, in: false };
+  });
+})();
+const spotOn = () => game.state === 'play' && !!world.city && world.cityId === 'global' && drone.state === 'fly' && !drone.landed && !isCar() && freeRoam()
+  && !(typeof tuto !== 'undefined' && tuto.on) && !(typeof circIsOn === 'function' && circIsOn());
+/* a portal crossed between a and b (x, y, z of each), or not */
+function spotCross(p, ax, ay, az, bx, by, bz) {
+  const nx = Math.sin(p.yaw), nz = Math.cos(p.yaw), s0 = (ax - p.c[0]) * nx + (az - p.c[2]) * nz, s1 = (bx - p.c[0]) * nx + (bz - p.c[2]) * nz;
+  if (s0 * s1 > 0 || s0 === s1) return false;
+  const t = s0 / (s0 - s1), x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t, u = (x - p.c[0]) * nz - (z - p.c[2]) * nx;
+  return Math.abs(u) <= p.w && Math.abs(y - p.c[1]) <= p.h;
+}
+function spotStep(s, st, dt, a, b, vms) {
+  if (s.k === 'portal') return (!s.v || vms >= s.v) && spotCross(s, a.x, a.y, a.z, b.x, b.y, b.z);
+  if (s.k === 'seq') {
+    if (st.i > 0) { st.t += dt; const low = s.ymax !== undefined ? b.y <= s.ymax : b.y - world.groundAt(b.x, b.z) <= s.agl; if (!low || st.t > s.t) st.i = 0; }
+    if (spotCross(s.p[st.i], a.x, a.y, a.z, b.x, b.y, b.z)) { if (st.i === 0) st.t = 0; if (++st.i >= s.p.length) { st.i = 0; return true; } }
+    else if (st.i > 0 && spotCross(s.p[0], a.x, a.y, a.z, b.x, b.y, b.z)) { st.i = 1; st.t = 0; }
+    return false;
+  }
+  if (s.k === 'orbit') {
+    const dx = b.x - s.c[0], dz = b.z - s.c[1], r = Math.hypot(dx, dz), inside = r >= s.rmin && r <= s.r && b.y >= s.y0 && b.y <= s.y1, an = Math.atan2(dz, dx);
+    if (!inside) { st.in = false; st.acc = 0; return false; }
+    if (!st.in) { st.in = true; st.acc = 0; st.t = 0; st.a = an; return false; }
+    let da = an - st.a; if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI; st.a = an; st.acc += da; st.t += dt;
+    if (st.t > s.t) { st.acc = 0; st.t = 0; }                                                     // too slow: the turn starts again from here
+    if (Math.abs(st.acc) >= 2 * Math.PI) { st.in = false; st.acc = 0; return true; }
+    return false;
+  }
+  if (s.k === 'zone') {
+    const inside = Math.hypot(b.x - s.c[0], b.z - s.c[1]) <= s.r && b.y >= s.y0 && b.y <= s.y1 && vms >= s.v;
+    if (!inside) { st.acc = 0; return false; } st.acc += Math.hypot(b.x - a.x, b.z - a.z); if (st.acc >= s.L) { st.acc = 0; return true; } return false;
+  }
+  if (s.k === 'dive') {
+    const inBox = (x, z, r) => (s.box ? x >= s.box[0] && x <= s.box[2] && z >= s.box[1] && z <= s.box[3] : Math.hypot(x - s.c[0], z - s.c[1]) <= r);
+    if (b.y >= s.top && inBox(b.x, b.z, s.r0)) { st.top = st.in ? Math.max(st.top, b.y) : b.y; st.t = 0; st.in = true; return false; }
+    if (!st.in) return false; st.t += dt;
+    if (st.t > s.t || !inBox(b.x, b.z, s.r)) { st.in = false; st.top = -1e9; return false; }
+    if (b.y <= s.end && st.top - b.y >= s.drop && (!s.wet || world.groundAt(b.x, b.z) <= -3.2)) { st.in = false; st.top = -1e9; return true; }
+    return false;
+  }
+  return false;
+}
+/* the viaduct: a crossing is under an arch from one face to the other; both arch spots read it */
+function spotArch(dt, b) {
+  const A = city.col && city.col.arche, R = spot.arch; if (!A) { R.side = 0; R.under = -1; return -1; }
+  const o = city.off, sw = archLocal(A, b.x - o.x, b.z - o.z), sLoc = sw[0], w = sw[1]; R.underT += dt; let hit = -1;
+  if (archUnder(b.x, b.y, b.z) !== null) { R.under = archOf(A, sLoc); R.underT = 0; }
+  else if (Math.abs(w) > A.K.half + 1 && sLoc > A.SA0 && sLoc < A.SA1) {
+    const side = w < 0 ? -1 : 1;
+    if (R.side && side !== R.side && R.under >= 0 && R.underT < 1.5) hit = R.under;
+    R.side = side; R.under = -1;
+  } else if (sLoc <= A.SA0 || sLoc >= A.SA1) { R.side = 0; R.under = -1; }
+  return hit;
+}
+function spotFrame(dt) {
+  const t0 = performance.now();
+  if (!spotOn()) { spot.have = false; return; }
+  const b = drone.pos; if (!spot.have || spot.prev.distanceToSquared(b) > 36) { spot.prev.copy(b); spot.have = true; return; }      // a respawn or a jump is not a path
+  const L = spot.grid.get(spotKey(Math.floor(b.x / SPOT_CELL), Math.floor(b.z / SPOT_CELL)));
+  if (L) {
+    const S = city.col ? city.col.S : 4, vms = drone.vel.length() * S;
+    let archHit = -2;
+    for (const i of L) {
+      const s = SPOTS[i]; if (b.x < s.bx[0] || b.x > s.bx[2] || b.z < s.bx[1] || b.z > s.bx[3]) continue;
+      let ok;
+      if (s.k === 'arch') {
+        if (archHit === -2) { archHit = spotArch(dt, b); const H = spot.arch.hits, now = performance.now() / 1000; if (archHit >= 0) H.push([archHit, now]); while (H.length && now - H[0][1] > 30) H.shift(); }
+        const now = performance.now() / 1000; ok = archHit >= 0 && new Set(spot.arch.hits.filter((h) => now - h[1] <= s.t).map((h) => h[0])).size >= s.n;
+      } else ok = spotStep(s, spot.st[i], dt, spot.prev, b, vms);
+      if (ok) spotHit(s);
+      else if (!spot.done[s.id] && !spot.hinted.has(s.id) && Math.hypot(b.x - s.mx, b.z - s.mz) < 14) { spot.hinted.add(s.id); spotHint(s); }
+    }
+  }
+  spot.prev.copy(b);
+  spot.frameMs = performance.now() - t0;
+}
+function spotHint(s) {                                                    // first time near an undiscovered spot this visit: a faint line, never its name
+  const el = $('spot-hint'); if (!el) return; el.textContent = (spotLang === 'en' ? 'A spot hides here · ' : 'Un spot se cache ici · ') + (spotLang === 'en' ? s.hintEn : s.hint);
+  el.classList.add('on'); clearTimeout(spotHint.t); spotHint.t = setTimeout(() => el.classList.remove('on'), 4200);
+}
+function spotHit(s) {
+  const fresh = !spot.done[s.id];
+  if (fresh) { spot.done[s.id] = Date.now(); store.set('tarpin-spots', JSON.stringify(spot.done)); }
+  const n = spotCount(), el = $('spot-pop');
+  if (el && (fresh || performance.now() - spot.pop > 4000)) {
+    spot.pop = performance.now(); el.querySelector('b').textContent = spotName(s);
+    el.querySelector('small').textContent = fresh ? `${n} / ${SPOTS.length} spots` : (spotLang === 'en' ? 'Spot flown again' : 'Spot refait');
+    el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); clearTimeout(spotHit.t); spotHit.t = setTimeout(() => el.classList.remove('on'), 2800);
+    if (typeof audio !== 'undefined' && audio.ctx && typeof blip === 'function') { blip(587, 0.08, 'triangle', 0.09, 784, 0, 0.5); blip(880, 0.1, 'triangle', 0.1, 1175, 0.07, 0.5); if (fresh) blip(1319, 0.22, 'sine', 0.08, 1760, 0.15, 0.6); }
+  }
+  if (fresh) {
+    if (typeof succ === 'function') { if (n >= 10) succ('spots-10'); if (n >= SPOTS.length) succ('spots-tous'); }
+    window.dispatchEvent(new CustomEvent('tarpin:spot', { detail: { id: s.id, name: s.fr, nameEn: s.en, district: s.d, n, total: SPOTS.length, date: spot.done[s.id] } }));
+  }
+}
+/* for the « Carnet de vol » (another page): every spot, with its name only once flown (a hint before) */
+function spotList() { return SPOTS.map((s) => ({ id: s.id, name: spot.done[s.id] ? s.fr : null, nameEn: spot.done[s.id] ? s.en : null, hint: s.hint, hintEn: s.hintEn, district: s.d, done: !!spot.done[s.id], date: spot.done[s.id] || null })); }
+if (window.__tarpin) Object.defineProperty(window.__tarpin, 'spots', { get: spotList, configurable: true, enumerable: true });
+/* the « Carnet de vol » (another branch) takes a tab through carnetSection when both are there; nothing happens without it */
+function spotCarnet() {
+  if (typeof carnetSection !== 'function' || spotCarnet.done) return; spotCarnet.done = true;
+  carnetSection({ id: 'spots', title: spotLang === 'en' ? 'Spots' : 'Spots', order: 30, count: () => `${spotCount()} / ${SPOTS.length}`,
+    render(el) { el.innerHTML = ''; const ul = document.createElement('ul'); ul.className = 'carnet-spots'; for (const s of spotList()) { const li = document.createElement('li'); li.className = s.done ? 'fait' : 'cache';
+      li.textContent = s.done ? `${spotLang === 'en' ? s.nameEn : s.name} · ${s.district}` : `? · ${s.district} · ${spotLang === 'en' ? s.hintEn : s.hint}`; ul.appendChild(li); } el.appendChild(ul); } });
+}
+spotCarnet(); addEventListener('tarpin:carnet-pret', spotCarnet);
+
+/* === 65-canopee.js === */
+/* ------------------------------------------------------------------ canopée: crowns one can brush (4 December 2026)
+   The owner: the Aleppo pines of the calanques were either ghosts or hard walls. Before, every tree of every district was, in the collision
+   grid of buildCityGen (07-city.js), a hard sphere of 0.9 × min(crown radius, crown half-height) round the crown's centre (well inside the
+   drawn crown, 1.12 to 1.24 × its radius: the outer leaves were a ghost, the middle a wall) and a capsule of 0.3 m from the ground to the
+   crown's centre (the trunk). In the districts of CANOP.ids the crown is no longer in the collision grid: it is a soft zone, an ellipsoid
+   the size of the drawn crown, kept in a grid of its own (city.col.can); only the trunk stays solid, up to 0.35 of the crown's half-height
+   under its centre (the top of the crown can be flown through), with the game's usual crash rule when it is hit hard.
+   Inside a crown, for the player's craft (canopStep, from updateDrone after its collisions; every flight mode, acro included):
+   - drag: the velocity is multiplied by exp(-k dt), k = depth × (KL + KQ × speed) capped at KMAX, depth 0 at the crown's skin and 1 at
+     its centre (normalised ellipsoid distance, grown by the craft's radius): a pass through slows, never stops (a multiplication), and the
+     loss per crossing hardly depends on the speed until the cap;
+   - a small rate jolt (pitch, roll, yaw) that the flight controller takes back, and a short camera shake (drone.shake, none when the
+     system asks for reduced motion);
+   - a dry rustle of needles (53-son.js: noise through a band-pass, level and colour by frame from canop.snd, no audio file);
+   - a few needles and bits of bark flying (burst into fxSmoke of 09-cannon.js: the shared pool of soft particles, no new draw call);
+   - the crown brushed sways and settles (its instance matrix turned about the trunk's foot, two crowns at most at a time, one instance
+     sent to the card: addUpdateRange).
+   Nothing when no crown is within reach: one grid cell looked up a step (CANOP.CELL = 8 m).
+   Rivals (41-ia.js) use cityCollide like the craft: in these districts they and their planner see the trunk only, and get no drag.
+   Top-level names start with canop / CANOP (one shared scope). */
+const CANOP = {
+  ids: new Set(['global-cal0', 'global-cal1', 'global-cal2', 'global-ile1']),      // the calanques; the city's plane trees keep their hard crowns (courses and AI times there were made with them)
+  CELL: 8,               // metres: the crowns' grid
+  GROW: 1.15,            // the soft zone against the pack's crown radius and half-height (the drawn crown is 1.12 to 1.24 × them)
+  TRUNK: 0.35,           // the solid trunk ends this many crown half-heights under the crown's centre
+  KL: 0.6,               // drag rate (1/s) at depth 1, at rest
+  KQ: 0.35,              // more drag (1/s per unit/s of speed) at depth 1
+  VCAP: 9,               // speed (units/s) beyond which the drag rate stops growing
+  KMAX: 3.2,             // drag rate cap (1/s)
+  JOLT: 50,              // rate jolt (rad/s per second at full brush): random each step, taken back by the controller
+  SHAKE: 0.2,            // camera shake at full brush (drone.shake: 1 is a hard knock)
+  BITS: 70,              // needles a second at full brush
+};
+const canop = { I: 0, snd: 0, depth: 0, emit: 0, sway: [null, null], n: 0, stepMs: 0, steps: 0, lost: 0 };      // lost: speed taken by the crowns (units/s, summed; read by k85)
+
+function canopOn(Hd) { return !!Hd && CANOP.ids.has(Hd.id); }
+
+/* the crowns' grid, built once per district at the end of buildCityGen: list = [x, cy, z, rx, ry, tile, slot] per crown (city units of the
+   district), sets = the tiles' instanced meshes (for the sway) */
+function canopIndex(list, hg, S, sets) {
+  const N = list.length / 7; if (!N) return null; const t0 = performance.now();
+  const cell = CANOP.CELL / S, gw = Math.ceil(2 * hg / cell), pad = DRONE_R + 0.05, d = Float32Array.from(list), off = new Uint32Array(gw * gw + 1);
+  const each = (i, fn) => { const x = d[i * 7], z = d[i * 7 + 2], r = d[i * 7 + 3] + pad;
+    const j0 = clamp(Math.floor((x - r + hg) / cell), 0, gw - 1), j1 = clamp(Math.floor((x + r + hg) / cell), 0, gw - 1), k0 = clamp(Math.floor((z - r + hg) / cell), 0, gw - 1), k1 = clamp(Math.floor((z + r + hg) / cell), 0, gw - 1);
+    for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) fn(k * gw + j); };
+  const cnt = (c) => { off[c + 1]++; }; for (let i = 0; i < N; i++) each(i, cnt);
+  for (let c = 0; c < gw * gw; c++) off[c + 1] += off[c];
+  const idx = new Uint32Array(off[gw * gw]), fill = off.slice(0, gw * gw);
+  let cur = 0; const put = (c) => { idx[fill[c]++] = cur; }; for (cur = 0; cur < N; cur++) each(cur, put);
+  return { N, d, off, idx, gw, cell, hg, sets, ms: performance.now() - t0 };      // ms: its build time (k85; the perf reviewer's budget: under 5 ms on the M1, else slice it)
+}
+
+/* ---- a step of the player's craft */
+/* the bits that fly (burst options kept, not made a step): needles, and now and then a flake of bark */
+const CANOP_NEEDLE = { speed: 1, life: 1.3, size: [0.014, 0.009], c0: [0.17, 0.2, 0.09], drag: 2.2, grav: G * 0.3, up: 0.25, jitter: 0.06, alpha: 0.95 }, CANOP_BARK = { ...CANOP_NEEDLE, c0: [0.32, 0.24, 0.13] };
+const _cpM = new THREE.Matrix4(), _cpR = new THREE.Matrix4(), _cpT = new THREE.Matrix4(), _cpA = new V3(), _cpV = new V3();
+function canopStep(dt) {
+  const d = drone;
+  canop.I = 0;
+  const C = world.city && city.col && city.col.can; if (!C || d.state === 'held' || dt <= 0) { canop.snd = 0; canop.depth = 0; canopSwayStep(dt); return; }
+  const t0 = performance.now();
+  const o = city.off, px = d.pos.x - o.x, py = d.pos.y - o.y, pz = d.pos.z - o.z;
+  const j = Math.floor((px + C.hg) / C.cell), k = Math.floor((pz + C.hg) / C.cell);
+  let depth = 0, best = -1, bx = 0, bz = 0;
+  if (j >= 0 && k >= 0 && j < C.gw && k < C.gw) {
+    const D = C.d, R = craftR(), c = k * C.gw + j;
+    for (let q = C.off[c], qe = C.off[c + 1]; q < qe; q++) {
+      const i = C.idx[q] * 7, dx = px - D[i], dy = py - D[i + 1], dz = pz - D[i + 2], ex = D[i + 3] + R, ey = D[i + 4] + R;
+      const q2 = (dx * dx + dz * dz) / (ex * ex) + dy * dy / (ey * ey); if (q2 >= 1) continue;
+      const dep = 1 - Math.sqrt(q2); if (dep > depth) { depth = dep; best = C.idx[q]; bx = dx; bz = dz; }
+    }
+  }
+  canop.depth = depth;
+  if (depth > 0) {
+    canop.steps++;
+    const sp = d.vel.length(), car = isCar(), kd = Math.min(CANOP.KMAX, depth * (CANOP.KL + CANOP.KQ * Math.min(sp, CANOP.VCAP)));
+    if (!car) { const e = Math.exp(-kd * dt); canop.lost += sp * (1 - e); d.vel.multiplyScalar(e); }               // the scooter's speed is its own (vF): it only rustles
+    const I = clamp(depth * 1.6, 0, 1) * (0.25 + 0.75 * Math.min(1, sp / 4)); canop.I = I;
+    if (!car && d.state === 'fly') { const a = CANOP.JOLT * I * dt; d.pr += rand(-1, 1) * a; d.rr += rand(-1, 1) * a; d.yawRate += rand(-1, 1) * a * 0.4; }
+    if (typeof reduceMotion === 'undefined' || !reduceMotion) d.shake = Math.max(d.shake, CANOP.SHAKE * I);
+    canop.emit += dt * CANOP.BITS * (LITE ? 0.5 : 1) * I;
+    if (canop.emit >= 1) { const n = Math.min(6, canop.emit | 0); canop.emit -= n;
+      _cpV.copy(d.vel).multiplyScalar(0.35);
+      const B = Math.random() < 0.7 ? CANOP_NEEDLE : CANOP_BARK; B.speed = 0.5 + 0.12 * Math.min(sp, 9); burst(fxSmoke, d.pos, n, B);
+      for (let m = 0; m < n; m++) { const s = ((fxSmoke.next - 1 - m) % fxSmoke.max + fxSmoke.max) % fxSmoke.max; fxSmoke.vel[s * 3] += _cpV.x; fxSmoke.vel[s * 3 + 1] += _cpV.y; fxSmoke.vel[s * 3 + 2] += _cpV.z; } }      // they leave with the craft's wake
+    if (best >= 0) canopSwayKick(C, best, bx, bz, I, d.vel);
+  }
+  canop.snd = canop.I;
+  canopSwayStep(dt);
+  const ms = performance.now() - t0; canop.stepMs += ms; canop.n++;
+}
+
+/* ---- the crown brushed sways: a damped spring on an angle about a horizontal axis through the trunk's foot */
+function canopSwayKick(C, i, dx, dz, I, vel) {
+  if (!C.sets) return;
+  let s = canop.sway.find((w) => w && w.C === C && w.i === i);
+  if (!s) {
+    const slot = canop.sway[0] === null ? 0 : canop.sway[1] === null ? 1 : (Math.abs(canop.sway[0].a) < Math.abs(canop.sway[1].a) ? 0 : 1);
+    if (canop.sway[slot]) canopSwayEnd(slot);
+    const D = C.d, set = C.sets[D[i * 7 + 5]]; if (!set) return;
+    const si = D[i * 7 + 6], m0 = [new THREE.Matrix4(), new THREE.Matrix4()]; set.crowns.getMatrixAt(si, m0[0]); set.cores.getMatrixAt(si, m0[1]);
+    s = canop.sway[slot] = { C, i, set, si, m0, a: 0, w: 0, ax: 0, az: 1, fx: D[i * 7], fy: D[i * 7 + 1] - D[i * 7 + 4] * 1.6, fz: D[i * 7 + 2] };
+  }
+  // pushed the way the craft goes, harder the deeper and faster
+  const hx = vel.x, hz = vel.z, hl = Math.hypot(hx, hz);
+  if (hl > 1e-3) { s.ax = hz / hl; s.az = -hx / hl; }                    // axis ⟂ to the travel, horizontal: the crown leans along it
+  s.w += I * Math.min(hl, 9) * 0.02;
+}
+function canopSwayStep(dt) {
+  const cur = world.city && city.col ? city.col.can : null;
+  for (let k = 0; k < 2; k++) { const s = canop.sway[k]; if (!s) continue;
+    if (s.C !== cur) { canopSwayEnd(k); continue; }                      // another district became the city: the crown is put back at once, nothing of the old district kept
+    s.w += (-38 * s.a - 3.2 * s.w) * dt; s.a += s.w * dt; s.a = clamp(s.a, -0.12, 0.12);
+    if (Math.abs(s.a) < 4e-4 && Math.abs(s.w) < 4e-3) { canopSwayEnd(k); continue; }
+    _cpA.set(s.ax, 0, s.az); _cpR.makeRotationAxis(_cpA, s.a);
+    _cpT.makeTranslation(s.fx, s.fy, s.fz).multiply(_cpR).multiply(_cpM.makeTranslation(-s.fx, -s.fy, -s.fz));
+    canopSwaySet(s, _cpT); }
+}
+function canopSwaySet(s, M) {
+  // one instance sent: three r180 merges the ranges, sends each with bufferSubData and clears them after the upload. Nothing else sets
+  // needsUpdate on these instanceMatrix after the build; if something did while a range waits, only the range would be sent.
+  for (let m = 0; m < 2; m++) { const mesh = m ? s.set.cores : s.set.crowns; _cpM.multiplyMatrices(M, s.m0[m]); mesh.setMatrixAt(s.si, _cpM);
+    const A = mesh.instanceMatrix; if (A.addUpdateRange) A.addUpdateRange(s.si * 16, 16); A.needsUpdate = true; }
+}
+function canopSwayEnd(k) { const s = canop.sway[k]; if (!s) return; _cpT.identity(); canopSwaySet(s, _cpT); canop.sway[k] = null; }
+
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { canop, CANOP, canopOn, canopStep, canopIndex }); });
+
+/* === 69-i18n.js === */
+/* ------------------------------------------------------------------ FR / EN internationalisation + 3-step first-load progress bar (69-i18n.js)
+   Self-contained module:
+   - Enhances #loading with a 3-step visual indicator (Download -> 3D Build -> Shaders & Ready).
+   - Provides FR / EN switching (?lang=en|fr, localStorage 'tarpin-lang', or browser language for real users; stays FR under webdriver unless explicitly requested).
+   - Zero overhead in FR (no MutationObserver attached). In EN, translates text nodes & accessible attributes reversibly (never replaces DOM elements, safe with React #root).
+   - Exposes window.__tarpin.i18n and window.__game.i18n ({ get, set, t }). */
+(() => {
+  const KEY = 'tarpin-lang';
+  const readLang = () => {
+    try {
+      const q = new URLSearchParams(location.search).get('lang');
+      if (q === 'en' || q === 'fr') { try { localStorage.setItem(KEY, q); } catch { /* private mode */ } return q; }
+      const saved = localStorage.getItem(KEY);
+      if (saved === 'en' || saved === 'fr') return saved;
+      if (!navigator.webdriver && /^en\b/i.test(navigator.language || '')) return 'en';
+    } catch { /* no storage */ }
+    return 'fr';
+  };
+  let curLang = readLang();
+
+  /* ---- CSS for the FR|EN pill and 3-step loading bar (self-contained, no style.css edits) */
+  if (!document.getElementById('i18n-style')) {
+    const st = document.createElement('style');
+    st.id = 'i18n-style';
+    st.textContent = `
+      .ld-steps{display:flex;justify-content:center;gap:8px;margin:0 0 12px;font-family:var(--font-osd,monospace);font-size:11px;letter-spacing:.06em;text-transform:uppercase;flex-wrap:wrap}
+      .ld-step{padding:3px 9px;border-radius:999px;border:1px solid rgba(243,239,228,.22);color:rgba(243,239,228,.45);transition:color .2s,border-color .2s,background .2s}
+      .ld-step.now{color:#f3efe4;border-color:rgba(255,122,26,.85);background:rgba(255,122,26,.22)}
+      .ld-step.done{color:#86efac;border-color:rgba(134,239,172,.5);background:rgba(134,239,172,.1)}
+      .i18n-btn{position:fixed;top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));z-index:260;
+        display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;
+        background:rgba(12,24,34,.78);border:1px solid rgba(243,239,228,.28);backdrop-filter:blur(6px);
+        font-family:var(--font-osd,monospace);font-size:11px;letter-spacing:.08em;color:#f3efe4}
+      .i18n-btn button{border:0;background:transparent;color:rgba(243,239,228,.62);padding:4px 8px;border-radius:999px;cursor:pointer;font:inherit;line-height:1}
+      .i18n-btn button[aria-pressed="true"]{background:#ff7a1a;color:#0c1822;font-weight:700}
+      .i18n-btn[hidden]{display:none}
+    `;
+    document.head.appendChild(st);
+  }
+
+  /* ---- Exact FR -> EN dictionary (menus, Acro/Radio wizard, welcome, loading, OSD, editor, missions, React overlay) */
+  const DICT = new Map([
+    // Loading & stages
+    ['Marseille arrive', 'Loading Marseille'],
+    ['Connexion…', 'Connecting…'],
+    ['En attendant, les commandes :', 'While it loads — controls:'],
+    ['Construction des rues et des immeubles…', 'Building streets and buildings…'],
+    ['Préparation…', 'Preparing…'],
+    ['Compilation…', 'Compiling shaders…'],
+    ['Chargement…', 'Loading…'],
+    ['1. Téléchargement', '1. Download'],
+    ['2. Construction 3D', '2. 3D Build'],
+    ['3. Shaders & vol', '3. Shaders & Ready'],
+
+    // Main menu & flight controls
+    ['Niveau', 'Map'],
+    ['Libre', 'Free Roam'],
+    ['Sans portes ni chrono, où vous voulez', 'No gates or timer, fly anywhere'],
+    ['Course', 'Race'],
+    ["Les portes dans l'ordre, au chrono", 'Pass gates in order against the clock'],
+    ['Missions', 'Missions'],
+    ['expérimental · fictions', 'experimental · fictional'],
+    ['Feu de garrigue', 'Wildfire Exercise'],
+    ["Exercice fictif · un feu poussé par le vent dans les calanques : on largue des capsules d'eau, on écope en rasant la mer.", 'Fictional exercise · wind-driven brush fire in the Calanques: drop water capsules, scoop by skimming the sea.'],
+    ['Secours en calanques', 'Calanques Rescue'],
+    ["Départ : point d'origine", 'Start: default spot'],
+    ['Départ : chargement du quartier…', 'Start: loading district…'],
+    ['Choisir sur la carte', 'Pick on map'],
+    ['Drone', 'Drone'],
+    ['Cinewhoop', 'Cinewhoop'],
+    ["Trott'", 'Scooter'],
+    ['Trottinette électrique : dérapages et turbo', 'Electric scooter: drifts and turbo'],
+    ['Assisté', 'Assisted'],
+    ['Clavier, freine seul', 'Keyboard, auto-brakes'],
+    ['Souris', 'Mouse'],
+    ['Va où vous regardez', 'Flies where you aim'],
+    ['Manuel', 'Manual'],
+    ['Gaz directs', 'Direct throttle'],
+    ['Acro', 'Acro'],
+    ['Rates, sans remise à plat', 'Rates, no self-leveling'],
+    ['Décoller', 'Take off'],
+    ['Reprendre', 'Resume'],
+    ['Recommencer', 'Restart'],
+    ['Revoir le vol', 'Watch replay'],
+    ['Partager ce lieu', 'Share this spot'],
+    ['Partager mon temps', 'Share my time'],
+    ['Commandes', 'Controls'],
+    ['Accueil', 'Home'],
+    ['Charger un scan', 'Load a 3D scan'],
+    ['Ajouter un scan au niveau', 'Add a scan to map'],
+    ['Réglages', 'Settings'],
+    ['son, image, aides au vol, options', 'audio, graphics, flight aids, options'],
+    ['Chien : il se réveille et vous chasse', 'Dog: wakes up and chases you'],
+    ['Chien : endormi', 'Dog: asleep'],
+    ['Combat : désactivé', 'Combat: off'],
+    ['Combat : activé', 'Combat: on'],
+    ['Livraison (expérimental) : désactivée', 'Delivery (experimental): off'],
+    ['Livraison (expérimental) : activée', 'Delivery (experimental): on'],
+    ['Ambiance', 'Sky & Weather'],
+    ['Quartier', 'District'],
+    ['Partager', 'Share'],
+    ['Réglages de vol · radio, acro, rates, PID…', 'Flight settings · USB radio, Acro, rates, PID…'],
+    ['Adresse : rue et numéro affichés', 'Street address: shown'],
+    ['Adresse : masquée', 'Street address: hidden'],
+    ['Mini-carte : masquée', 'Minimap: hidden'],
+    ['Mini-carte : affichée', 'Minimap: shown'],
+    ["Caméra d'atterrissage : coupée", 'Landing camera: off'],
+    ["Caméra d'atterrissage : active", 'Landing camera: on'],
+    ['Auto', 'Auto'],
+    ["S'adapte à l'appareil", 'Adapts to device'],
+    ['Ultra', 'Ultra'],
+    ['Version de bureau', 'Desktop edition'],
+    ['Haute', 'High'],
+    ['Ombres fines, effets', 'Crisp shadows & FX'],
+    ['Moyenne', 'Medium'],
+    ['Plus fluide', 'Smoother FPS'],
+    ['Basse', 'Low'],
+    ['Petits appareils', 'Lightweight devices'],
+    ['Conseils pour la fluidité', 'Performance tips'],
+    ['Volume', 'Volume'],
+    ['Moteur', 'Motors'],
+    ['Plein écran', 'Fullscreen'],
+    ['Quitter le jeu', 'Quit game'],
+    ['Un café pour le prochain quartier', 'Buy a coffee for the next district'],
+    ['Scan expérimental.', 'Experimental 3D scan.'],
+
+    // Welcome / Controls modal
+    ['Premier vol', 'First flight'],
+    ['Avant de décoller', 'Before take-off'],
+    ['Clavier', 'Keyboard'],
+    ['Touches', 'Keys'],
+    ['Elle dirige', 'Aims the drone'],
+    ['Manette', 'Gamepad'],
+    ['Ou radio', 'Or USB radio'],
+    ['Tactile', 'Touch'],
+    ['Deux sticks', 'Twin sticks'],
+    ["C'est parti", "Let's fly"],
+    ['Tutoriel · 1 min', 'Tutorial · 1 min'],
+    ['Retour au menu', 'Back to menu'],
+
+    // Phone heavy-city & friend-challenge dialogs
+    ['Téléphone', 'Mobile'],
+    ['Tout Marseille sur téléphone', 'Full Marseille on mobile'],
+    ['Charger quand même', 'Load anyway'],
+    ['Rester léger', 'Stay lightweight'],
+    ["Défi d'un pilote", 'Pilot challenge'],
+    ['Circuit partagé', 'Shared circuit'],
+    ['Relever le défi', 'Accept challenge'],
+    ['Voir le menu', 'Open menu'],
+
+    // OSD, Replay & Touch
+    ['Revoir', 'Replay'],
+    ['Porte', 'Gate'],
+    ['Vue FPV', 'FPV View'],
+    ['Vue poursuite', 'Chase View'],
+    ['Photo', 'Photo'],
+    ['Clip', 'Clip'],
+    ['Son', 'Sound'],
+    ['Muet', 'Muted'],
+    ['Menu', 'Menu'],
+    ['Atterrissage', 'Landing'],
+    ['Gaz · lacet', 'Throttle · Yaw'],
+    ['Tangage · roulis', 'Pitch · Roll'],
+    ['Style', 'Style'],
+    ['Turbo', 'Turbo'],
+    ['Replay', 'Replay'],
+    ['Pause', 'Pause'],
+    ['Lecture', 'Play'],
+    ['Filmer', 'Record'],
+    ['Export 4K', '4K Export'],
+    ['Quitter', 'Exit'],
+    ['Saut', 'Jump'],
+    ['Tirer', 'Fire'],
+    ['Lancer', 'Throw'],
+    ['Ciel', 'Sky'],
+    ['↺ Départ', '↺ Start'],
+    ['↺ Porte', '↺ Gate'],
+
+    // Circuits, AI rivals & Ghosts
+    ['Courir ce circuit', 'Race this circuit'],
+    ['Renvoyer avec mon temps', 'Send back with my time'],
+    ["L'oublier", 'Dismiss'],
+    ['Éditeur de parcours', 'Course editor'],
+    ['Courir mon circuit', 'Race my circuit'],
+    ['Partager le lien', 'Share link'],
+    ['Retirer la dernière porte', 'Remove last gate'],
+    ['Effacer', 'Clear'],
+    ['Course du niveau', 'Official course'],
+    ['Garder', 'Save'],
+    ['Supprimer', 'Delete'],
+    ['Rivaux IA : aucun', 'AI rivals: none'],
+    ['Niveau : moyen', 'Skill: medium'],
+    ['Niveau : facile', 'Skill: easy'],
+    ['Niveau : difficile', 'Skill: hard'],
+    ['Fantôme de mon record : oui', 'PB Ghost: on'],
+    ['Fantôme de mon record : non', 'PB Ghost: off'],
+    ['Fantôme du rival : oui', 'Rival ghost: on'],
+    ['Fantôme du rival : non', 'Rival ghost: off'],
+    ['Nom du circuit', 'Circuit name'],
+
+    // Acro & USB Radio settings (#proset / 38-pro.js / 46-radio.js)
+    ['Radio et mode acro', 'USB Radio & Acro mode'],
+    ['Réglages de vol', 'Flight settings'],
+    ["Pour voler à la radio comme sur un vrai quad. Le mode « Acro » ne remet rien à plat : les manches règlent des vitesses de rotation, les gaz la poussée.", 'Fly with a USB radio like a real FPV quad. Acro mode disables self-leveling: sticks control angular rates, throttle controls thrust.'],
+    ['Radio', 'Radio / Controller'],
+    ['Type', 'Type'],
+    ['Assigner les manches…', 'Assign sticks…'],
+    ["Annuler l'assignation", 'Cancel assignment'],
+    ['Calibrer…', 'Calibrate…'],
+    ['Inverser :', 'Invert:'],
+    ['Gaz', 'Throttle'],
+    ['Lacet', 'Yaw'],
+    ['Tangage', 'Pitch'],
+    ['Roulis', 'Roll'],
+    ['Gaz à ressort (revient au centre : DJI…)', 'Spring-centered throttle (DJI, gamepad…)'],
+    ['Zone morte', 'Deadzone'],
+    ['Modèle sélectionné', 'Rates model'],
+    ['Vitesse max', 'Max rate'],
+    ['Nom du profil', 'Profile name'],
+    ['Enregistrer', 'Save'],
+    ['Profils', 'Profiles'],
+    ['Profils de rates', 'Rate profiles'],
+    ['Quad', 'Quadcopter'],
+    ['Quad (mode Acro)', 'Quad (Acro mode)'],
+    ['Caméra FPV', 'FPV Camera'],
+    ['Inclinaison', 'Camera tilt'],
+    ['Champ de vision', 'FOV'],
+    ['Seuil gaz', 'Throttle breakpoint'],
+    ['Mode stabilisé (Manuel)', 'Angle mode (Manual)'],
+    ['Angle limite', 'Max tilt angle'],
+    ['Ralenti des moteurs en vol', 'Air-mode motor idle'],
+    ['Début', 'Min'],
+    ['Fin', 'Max'],
+    ['Fermer', 'Close'],
+    ['Réinitialiser', 'Reset defaults'],
+    ["La boucle de Betaflight, mêmes échelles. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre le vent et les turbulences ; F donne d'avance le couple que demande le manche. TPA retire du D à plein gaz.", 'Betaflight PID loop, same scales. Low P: sluggish; high P with low D: oscillation. I holds against wind and gusts; F (feedforward) boosts stick response. TPA reduces D at high throttle.'],
+
+    // Start map & Course Editor
+    ["D'où partir ?", 'Pick your start'],
+    ['Annuler', 'Cancel'],
+    ["Départ d'origine", 'Default start'],
+    ["Partir d'ici", 'Start here'],
+    ['Votre rue, une place, un monument…', 'Search a street, square, landmark…'],
+    ['Nom du parcours', 'Course name'],
+    ['Ajouter sur la carte', 'Add on map'],
+    ['Placer le départ', 'Place start'],
+    ['Rétablir', 'Redo'],
+    ['Monter', 'Raise'],
+    ['Descendre', 'Lower'],
+    ['Plus petite', 'Smaller'],
+    ['Plus grande', 'Larger'],
+    ['Insérer après', 'Insert after'],
+    ['Voler et poser des portes', 'Fly & drop gates'],
+    ['Tester', 'Test run'],
+    ["Vérifier avec l'IA", 'Verify with AI'],
+    ['Publier', 'Publish'],
+    ['Tout effacer', 'Clear all'],
+    ["Fermer l'éditeur", 'Close editor'],
+    ['Votre parcours', 'Your course'],
+    ['Votre nom de pilote', 'Pilot name'],
+    ['Un pseudo suffit', 'A handle is enough'],
+    ['Seulement le lien', 'Link only'],
+    ["Télécharger l'image", 'Download card'],
+    ['Prendre', 'Grab'],
+    ['Carte', 'Map'],
+    ["Retour à l'éditeur", 'Back to editor'],
+
+    // Missions (Feu & Secours)
+    ['exercice · mission expérimentale', 'exercise · experimental mission'],
+    ["Quitter l'exercice", 'Exit exercise'],
+    ['Rejouer', 'Play again'],
+    ['Autre scénario', 'Other scenario'],
+    ['Voler ici', 'Free fly here'],
+    ['État du randonneur', 'Hiker condition'],
+    ['Treuil', 'Winch'],
+    ['Quitter la mission', 'Exit mission'],
+
+    // React overlay (App.tsx, Communaute.tsx, Pilotage.tsx, PiloteDonnees.tsx)
+    ['Jouer dans Marseille', 'Fly over Marseille'],
+    ['Vol libre où vous voulez', 'Free roam anywhere'],
+    ['Décoller ici', 'Take off here'],
+    ['Contre la montre : Défi du jour', 'Time Trial: Daily Challenge'],
+    ['Les 10 meilleurs du jour', 'Today’s Top 10'],
+    ['Classement des pilotes', 'Pilot Leaderboard'],
+    ['Classement du parcours', 'Course Leaderboard'],
+    ['Meilleur temps IA', 'Best AI time'],
+    ['Temps IA à battre', 'AI time to beat'],
+    ['Médaille d’or', 'Gold medal'],
+    ['Votre record', 'Your PB'],
+    ['Vitesse max.', 'Top speed'],
+    ['Ou à votre façon :', 'Or fly your way:'],
+    ['Avec vous', 'With you'],
+    ['Carte postale', 'Postcard'],
+    ['Parcours', 'Courses'],
+    ['Sprint', 'Sprint'],
+    ['Revanche', 'Rematch'],
+    ['Scores gardés sur cet appareil seulement', 'Scores saved on this device only'],
+    ['Circuits de la communauté', 'Community Circuits'],
+    ['Communauté', 'Community'],
+    ['Parcours créés par les pilotes', 'Player-made courses'],
+    ['Parcours des pilotes', 'Community courses'],
+    ['Créer un parcours', 'Create a course'],
+    ['Crée le premier parcours', 'Create the first course'],
+    ['Plus de parcours', 'Load more'],
+    ['Éditeur · tester · publier', 'Editor · test · publish'],
+    ['Voler', 'Fly'],
+    ['Lien', 'Link'],
+    ['Modifier', 'Edit'],
+    ['Remixer', 'Remix'],
+    ['Signaler', 'Report'],
+    ['Mes données', 'My data'],
+    ['Confidentialité', 'Privacy'],
+    ['Jouer sur un autre appareil', 'Play on another device'],
+    ['Afficher un code', 'Show transfer code'],
+    ['Lier', 'Link'],
+    ['Retirer', 'Remove'],
+    ['Télécharger mes données', 'Download my data'],
+    ['Effacer mes données', 'Delete my data'],
+    ['Tout effacer du serveur, sans retour ?', 'Permanently delete everything from the server?'],
+    ['Oui, effacer', 'Yes, delete'],
+    ['Non', 'No'],
+    ['Carnet de vol', 'Flight Log'],
+  ]);
+
+  /* ---- Pattern-based translations for dynamic counters & statuses */
+  const PATTERNS = [
+    [/^Tout Marseille sur téléphone · (.+)$/, 'Full Marseille on mobile · $1'],
+    [/^Défi de (.+)$/, 'Challenge from $1'],
+    [/^Temps à battre : (.+)$/, 'Time to beat: $1'],
+    [/^(\d+)\s*%\s*·\s*([\d.,]+)\s*\/\s*([\d.,]+)\s*Mo$/, '$1% · $2 / $3 MB'],
+    [/^([\d.,]+)\s*Mo reçus$/, '$1 MB received'],
+    [/^Rivaux IA : (\d+)$/, 'AI rivals: $1'],
+    [/^Départ : (.+)$/, 'Start: $1'],
+    [/^Vitesse (\d+(?:\.\d+)?×)$/, 'Speed $1'],
+    [/^Porte (\d+)\/(\d+)$/, 'Gate $1/$2'],
+    [/^Alt ([\d.]+ m)$/, 'Alt $1'],
+    [/^Vit ([\d.]+ m\/s)$/, 'Spd $1'],
+    [/^Cibles (\d+\/\d+)$/, 'Targets $1'],
+    [/^Aucune radio ni manette vue\. (.+)$/, 'No USB radio or gamepad detected. Plug it in via USB, power it on, and move a stick to full throw (Safari does not expose USB radios — use Chrome, Edge, or Firefox).'],
+    [/^(\d+) sur 4 · relâchez les manches…$/, '$1 of 4 · release the sticks…'],
+    [/^(\d+) sur 4 · (.+), et tenez-le une demi-seconde$/, '$1 of 4 · move $2 and hold for half a second'],
+    [/^(\d+) g · (\d+) g de poussée par moteur · vol stationnaire vers (\d+) % de gaz · (.+)$/, '$1 g · $2 g thrust/motor · hover around $3% throttle · $4'],
+    [/^Votre circuit : (\d+) portes \((drone|trottinette)\)(.*)$/, 'Your circuit: $1 gates ($2)$3'],
+    [/^Circuit reçu : (\d+) portes \((drone|trottinette)\)(.*)$/, 'Shared circuit: $1 gates ($2)$3'],
+  ];
+
+  function translateStr(s) {
+    if (!s || typeof s !== 'string') return s;
+    const trimmed = s.trim();
+    if (!trimmed) return s;
+    const exact = DICT.get(trimmed);
+    if (exact !== undefined) return s.replace(trimmed, exact);
+    for (const [re, rep] of PATTERNS) {
+      if (re.test(trimmed)) return s.replace(trimmed, trimmed.replace(re, rep));
+    }
+    return s;
+  }
+
+  /* ---- Reversible DOM translator (only mutates textNode.nodeValue & attrs, never replaces elements) */
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'TEXTAREA', 'CANVAS', 'SVG']);
+  const ATTRS = ['placeholder', 'title', 'aria-label'];
+  const translatedNodes = new Set();
+  const translatedAttrs = new Set();
+  let obs = null, mutating = false;
+
+  function applyTextNode(n) {
+    const p = n.parentElement;
+    if (!p || SKIP_TAGS.has(p.tagName) || p.closest('.i18n-btn')) return;
+    const raw = n.nodeValue;
+    if (!raw || !raw.trim()) return;
+    const en = translateStr(raw);
+    if (en !== raw) {
+      if (n._fr === undefined) n._fr = raw;
+      else if (en !== raw && raw !== n._en) n._fr = raw; // French text changed dynamically
+      n._en = en;
+      n.nodeValue = en;
+      translatedNodes.add(n);
+    }
+  }
+
+  function applyElementAttrs(el) {
+    if (!el || el.nodeType !== 1 || SKIP_TAGS.has(el.tagName) || el.closest('.i18n-btn')) return;
+    for (const a of ATTRS) {
+      const v = el.getAttribute(a);
+      if (!v) continue;
+      const en = translateStr(v);
+      if (en !== v) {
+        if (!el._frA) el._frA = {};
+        if (el._frA[a] === undefined) el._frA[a] = v;
+        el.setAttribute(a, en);
+        translatedAttrs.add(el);
+      }
+    }
+  }
+
+  function translateSubtree(root) {
+    if (!root || curLang !== 'en') return;
+    mutating = true;
+    try {
+      if (root.nodeType === 3) { applyTextNode(root); return; }
+      if (root.nodeType === 1) applyElementAttrs(root);
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = w.nextNode())) {
+        if (node.nodeType === 3) applyTextNode(node);
+        else applyElementAttrs(node);
+      }
+    } finally { mutating = false; }
+  }
+
+  function restoreFrench() {
+    mutating = true;
+    try {
+      for (const n of translatedNodes) {
+        if (n._fr !== undefined && n.nodeValue === n._en) n.nodeValue = n._fr;
+      }
+      translatedNodes.clear();
+      for (const el of translatedAttrs) {
+        if (el._frA) for (const [a, v] of Object.entries(el._frA)) el.setAttribute(a, v);
+      }
+      translatedAttrs.clear();
+    } finally { mutating = false; }
+  }
+
+  function startObserver() {
+    if (obs || !document.body) return;
+    obs = new MutationObserver((list) => {
+      if (mutating || curLang !== 'en') return;
+      for (const m of list) {
+        if (m.type === 'characterData') translateSubtree(m.target);
+        else if (m.type === 'childList') for (const n of m.addedNodes) translateSubtree(n);
+        else if (m.type === 'attributes') applyElementAttrs(m.target);
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+  }
+  function stopObserver() { if (obs) { obs.disconnect(); obs = null; } }
+
+  /* ---- 3-step first-load progress bar inside #loading */
+  function setupLoadSteps() {
+    const bar = document.getElementById('ld-bar'), sub = document.getElementById('ld-sub');
+    if (!bar || !sub || document.getElementById('ld-steps')) return;
+    const row = document.createElement('div');
+    row.id = 'ld-steps'; row.className = 'ld-steps'; row.setAttribute('aria-hidden', 'true');
+    const labels = ['1. Téléchargement', '2. Construction 3D', '3. Shaders & vol'];
+    const els = labels.map((t) => { const s = document.createElement('span'); s.className = 'ld-step'; s.textContent = t; row.appendChild(s); return s; });
+    bar.parentElement.insertBefore(row, bar);
+    const sync = () => {
+      const txt = (sub.textContent || '').toLowerCase();
+      let step = 0;
+      if (/shader|compil|prép|prep|env/i.test(txt)) step = 2;
+      else if (/construc|build|rues|immeub/i.test(txt)) step = 1;
+      els.forEach((e, i) => { e.classList.toggle('done', i < step); e.classList.toggle('now', i === step); });
+    };
+    sync();
+    new MutationObserver(sync).observe(sub, { childList: true, characterData: true, subtree: true });
+  }
+
+  /* ---- Language switcher pill (visible on menu/welcome, hidden while actively flying) */
+  let pill = null;
+  function syncPillVisibility() {
+    if (!pill) return;
+    const osd = document.getElementById('osd');
+    const inFlight = osd && !osd.hidden;
+    pill.hidden = !!inFlight;
+  }
+  function setupPill() {
+    if (pill || !document.body) return;
+    pill = document.createElement('div');
+    pill.className = 'i18n-btn';
+    pill.setAttribute('role', 'group');
+    pill.setAttribute('aria-label', 'Language / Langue');
+    for (const code of ['fr', 'en']) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.lang = code; b.textContent = code.toUpperCase();
+      b.setAttribute('aria-pressed', String(curLang === code));
+      b.addEventListener('click', () => i18nSet(code));
+      pill.appendChild(b);
+    }
+    document.body.appendChild(pill);
+    const osd = document.getElementById('osd');
+    if (osd) new MutationObserver(syncPillVisibility).observe(osd, { attributes: true, attributeFilter: ['hidden'] });
+    syncPillVisibility();
+  }
+
+  function i18nSet(lang) {
+    const next = lang === 'en' ? 'en' : 'fr';
+    curLang = next;
+    try { localStorage.setItem(KEY, next); } catch { /* ignore */ }
+    document.documentElement.lang = next;
+    if (pill) for (const b of pill.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.lang === next));
+    if (next === 'en') { translateSubtree(document.body); startObserver(); }
+    else { stopObserver(); restoreFrench(); }
+    try { window.dispatchEvent(new CustomEvent('tarpin:lang', { detail: { lang: next } })); } catch { /* ignore */ }
+    return next;
+  }
+
+  const i18n = { get: () => curLang, set: i18nSet, t: (s) => (curLang === 'en' ? translateStr(s) : s) };
+  queueMicrotask(() => {
+    setupLoadSteps();
+    setupPill();
+    document.documentElement.lang = curLang;
+    if (curLang === 'en') { translateSubtree(document.body); startObserver(); }
+    if (window.__game) window.__game.i18n = i18n;
+    if (window.__tarpin) window.__tarpin.i18n = i18n;
+    else window.__tarpinI18n = i18n;
+  });
+})();
+
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
    A Gaussian-splat file is loaded with Spark, then the level is derived from it:
@@ -18122,6 +19096,7 @@ async function setLevel(id) {
     catch (e) { console.error(e); scanStatus(`Le niveau Marseille n'a pas pu être chargé (${e.message}).`); if (world.city) { leaveCity(); backToOffice(); } }
     finally { if (far) loadEnd(); }
     levelBusy = false;
+    if (typeof lienOfferPending === 'function' && lien.pending) lienOfferPending();
   } else if (world.city || world.isScan) { if (world.isScan) leaveScan(); leaveCity(); backToOffice(); }
 }
 const droneBlob = new THREE.Mesh(new THREE.CircleGeometry(0.15, 20), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.25, depthWrite: false }));
@@ -18163,6 +19138,7 @@ function startGame() {
   if (depart.busy) return;                                   // the district of the chosen start is still on its way
   if (world.city && settings.weather && amb.played) { const id = rollAmbiance(); if (id !== amb.id || settings.ambChoice === 'alea') setAmbiance(id); } amb.played = true;      // a new flight, another sky
   showCraft(); resetRun(); recStart(); game.state = 'play';
+  if ($('defi-ami')) $('defi-ami').hidden = true;
   $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
   initAudioSoon(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);
@@ -18568,6 +19544,7 @@ function frame(now) {
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
   pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); secFrame(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
+  spotFrame(dt);                                                         // the spots of free flight (64-spots.js)
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV
   pf('render', () => renderFrame(dt, now)); if (photo.want) photoTake(); if (clip.on) clipFrame(dt); pf('atterr', () => atterrDraw(dt)); if (rp.film) rpFilmFrame(); relanceDrawn();     // the landing camera goes over the finished frame, after a photo has been taken of it
@@ -18655,4 +19632,4 @@ function start(saved) {
 }
 window.claude?.hot?.snapshot?.(() => ({ mode: settings.mode, cam: settings.cam, craft: settings.craft }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-window.__game = { teinte, TEINTE, paintGates, succ, succ_, succFrame, succFinish, iaSurf, chrono, chronoFrame, chronoSetPb, chronoRef, chronoReset, rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, iaFrame, iaZones, iaHere, iaSolid, iaCollide, iaJobNeed, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, districtDrop, districtWalls, districtFar, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };
+window.__game = { spot, SPOTS, spotFrame, spotHit, spotList, spotCross, teinte, TEINTE, paintGates, succ, succ_, succFrame, succFinish, iaSurf, chrono, chronoFrame, chronoSetPb, chronoRef, chronoReset, rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, iaFrame, iaZones, iaHere, iaSolid, iaCollide, iaJobNeed, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, districtDrop, districtWalls, districtFar, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };

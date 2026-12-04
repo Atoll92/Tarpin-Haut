@@ -252,6 +252,12 @@ body.rp-filming #replay,body.rp-filming #osd .osd-btns,body.rp-filming #toast{di
   font-family:var(--font-osd);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--paper);text-shadow:0 0 2px #000}
 .tbtn[hidden]{display:none}
 .tbtn.on{background:rgba(255,122,26,.6);border-color:var(--gate);transform:scale(.94)}
+/* pre-flight friend-challenge card (#defi-ami) */
+#defi-ami{position:fixed;inset:0;z-index:48;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(8,14,20,.76);backdrop-filter:blur(4px)}
+#defi-ami[hidden]{display:none}
+.da-box{max-width:440px;width:100%}
+.da-time{margin:10px 0 6px;font-family:var(--font-osd);font-size:24px;color:var(--gate);letter-spacing:.04em}
+.da-sub{margin:0 0 14px;font-size:15px;color:var(--muted)}
 .tbtn.empty{opacity:.4}
 .tbtn.hop{width:78px;height:78px;right:166px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 72px)}
 .tbtn.boost{right:128px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 156px)}
@@ -263,6 +269,20 @@ body.rp-filming #replay,body.rp-filming #osd .osd-btns,body.rp-filming #toast{di
   .tbtn.boost{right:110px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 164px)}
   .tbtn.fire{right:22px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 252px)}
   #touch.air .tbtn.fire{left:56px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 164px)}
+  /* lift scooter turbo & wheelie gauges above the touch sticks on upright phones */
+  body.touch-on #turbo{bottom:auto;top:calc(max(14px,env(safe-area-inset-top)) + 90px);font-size:11.5px;gap:7px}
+  body.touch-on #turbo strong b{font-size:20px}
+  body.touch-on #wh{bottom:auto;top:calc(max(14px,env(safe-area-inset-top)) + 124px);font-size:11.5px}
+}
+/* compact touch pill bar: reset (R), next sky (L), scooter bell (B) — sits between sticks in landscape, above left stick in portrait */
+.touch-bar{position:absolute;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:8px;pointer-events:auto}
+.tpill{font-family:var(--font-osd);font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--paper);
+  background:rgba(12,24,34,.55);border:1px solid rgba(243,239,228,.45);border-radius:999px;padding:7px 11px;touch-action:none;-webkit-tap-highlight-color:transparent}
+.tpill[hidden]{display:none}
+.tpill.on{background:rgba(255,122,26,.65);border-color:var(--gate)}
+@media (max-width:520px){
+  .touch-bar{left:22px;transform:none;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 168px);gap:6px}
+  #touch.air .touch-bar{left:22px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 238px)}
 }
 
 @media (max-width:520px){
@@ -819,3 +839,11 @@ html.pad-nav input[type=range]:focus{outline-offset:6px}
 #carnet .cn-d em{font-style:normal;font-family:var(--font-osd);width:14px;text-align:center}
 #carnet .cn-d.on{color:var(--paper);border-color:#2f6b4b}#carnet .cn-d.on em{color:var(--ok)}
 @media (max-width:640px){#carnet .cn-course{grid-template-columns:1fr 1fr}#carnet .cn-c-h{grid-column:1/-1}#carnet h2{font-size:26px}}
+/* spots (62-spots.js): a pop over the upper third, then gone; a faint line when an undiscovered one is near */
+#spot-pop{position:absolute;left:50%;top:15%;transform:translateX(-50%) skewX(-8deg) translateY(-8px);text-align:center;pointer-events:none;opacity:0;transition:opacity .25s,transform .35s cubic-bezier(.2,1.6,.4,1);z-index:6}
+#spot-pop.on{opacity:1;transform:translateX(-50%) skewX(-8deg) translateY(0)}
+#spot-pop i{display:inline-block;font-style:normal;font-family:var(--font-osd);font-weight:700;font-size:clamp(10px,1.1vw,13px);letter-spacing:.32em;padding:2px 10px 2px 14px;background:#ffd23f;color:#111;box-shadow:0 2px 0 rgba(0,0,0,.6)}
+#spot-pop b{display:block;margin-top:6px;font-family:var(--font-osd);font-weight:700;font-size:clamp(22px,3.6vw,44px);line-height:1.05;color:#fff;text-shadow:0 2px 0 rgba(0,0,0,.85),0 0 22px rgba(255,190,40,.55)}
+#spot-pop small{display:block;margin-top:4px;font-family:var(--font-osd);font-size:clamp(11px,1.2vw,14px);letter-spacing:.14em;text-transform:uppercase;color:#ffd23f;text-shadow:0 1px 0 #000}
+#spot-hint{position:absolute;left:50%;bottom:clamp(86px,13vh,130px);transform:translateX(-50%);max-width:80vw;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s;font-family:var(--font-osd);font-size:clamp(11px,1.15vw,14px);letter-spacing:.06em;color:rgba(255,236,170,.82);text-shadow:0 1px 2px #000}
+#spot-hint.on{opacity:.85}
