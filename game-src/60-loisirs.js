@@ -16,7 +16,7 @@
      their distance.
    Everything is instanced (a few draw calls a subject), drawn only near the camera; scenery: no collisions. All names start with `lois`. */
 const LOIS = { url: 'levels/global/loisirs.json', para: LITE ? 6 : 14, chevaux: LITE ? 5 : 9, surf: LITE ? 5 : 10, feu: LITE ? 2600 : 8000, lampes: LITE ? 7 : 13 };
-const lois = { c: {}, pend: new Set(), blog: [], dropT: 0, busy: false, key: '', data: null, loading: false, t: 0, g: null, para: null, chev: null, surf: null, roue: null, feu: null, can: null, kite: null, cerf: null, plonge: null, train: null, base: null, gab: null, avi: null };
+const lois = { c: {}, jobs: {}, pend: new Set(), blog: [], dropT: 0, busy: false, key: '', data: null, loading: false, t: 0, g: null, para: null, chev: null, surf: null, roue: null, feu: null, can: null, kite: null, cerf: null, plonge: null, train: null, base: null, gab: null, avi: null };
 const _lm = new THREE.Matrix4(), _lm2 = new THREE.Matrix4(), _lM0 = new THREE.Matrix4(), _lq = new THREE.Quaternion(), _le = new THREE.Euler(), _lp = new V3(), _ls = new V3(), _lc = new THREE.Color(), _l0 = new THREE.Matrix4().makeScale(0, 0, 0);
 const loisY = (alt) => (alt - city.data.head.alt0) / city.col.S + city.off.y;      // an altitude (m) as a height of the scene
 function loisAlt(x, z) {                                                       // the ground's altitude at a point of the level (metres): the district under it when built, else the far relief
@@ -65,6 +65,13 @@ function loisAdd(g, x, z, alt, r) {                                             
   lois.pend.add(g); const done = () => { if (lois.pend.delete(g) && lois.g) lois.g.add(g); };
   try { const pr = fxCompile(g, scene, !!renderer.compileAsync); if (pr && pr.then) pr.catch(() => { /* compiled at first sight then */ }).then(done); else done(); } catch { done(); }
   for (const o of hid) o.visible = false;
+}
+const LOIS_BUDGET = 3;                                                          // ms a frame for the builds, all subjects together (one at a time)
+function loisRun(k, mk) {                                                       // builds subject k (mk gives its object, or a generator that returns it); true when it is there
+  const L = lois; if (L.busy || dist.job) return false; L.busy = true; let J = L.jobs[k];
+  if (!J) { const r = mk(); if (!r || typeof r.next !== 'function') { L[k] = r; return true; } J = L.jobs[k] = r; }
+  const t0 = performance.now(); let st; do st = J.next(); while (!st.done && performance.now() - t0 < LOIS_BUDGET); if (!st.done) return false;
+  L.jobs[k] = null; L[k] = st.value; return true;
 }
 function loisFree(g) {                                                          // geometries, materials, textures of a subject, but those several subjects share (loisMemo)
   if (!g) return; lois.pend.delete(g); const keep = new Set();
@@ -188,7 +195,7 @@ function loisPilotGeo(fix) {                                                    
 }
 function* loisParaBuild(D) {
   const A = yield* loisParaWorld(D); yield; const W = loisMemo('wing', loisWingGeo); yield; const Pg = loisPilotGeo(W.fix); yield;
-  const g = new THREE.Group(), n = LOIS.para, wm = { side: THREE.DoubleSide, roughness: 0.62 };
+  const g = new THREE.Group(), n = fx.quality === 'medium' ? Math.min(8, LOIS.para) : LOIS.para, wm = { side: THREE.DoubleSide, roughness: 0.62 };
   const P = { g, A, ps: [], wa: loisInst(W.a, n, g, { mat: wm }), wb: loisInst(W.b, n, g, { mat: wm }), li: loisInst(Pg.lines, n, g, { basic: true }), pi: loisInst(Pg.pilot, n, g), t: Math.random() * 500, acc: 0 };
   const HARN = [0xe23a2e, 0x1c63c7, 0x2b2f38, 0xf2c81e, 0x2aa866, 0xff8a1f, 0xf7f4ea];
   for (let i = 0; i < n; i++) { P.ps.push(loisParaNew(i)); const w = LOIS_WINGS[(i * 7 + 3) % LOIS_WINGS.length]; P.wa.setColorAt(i, _lc.set(w[0])); P.wb.setColorAt(i, _lc.set(w[1])); P.pi.setColorAt(i, _lc.set(HARN[(i * 3) % HARN.length])); }
@@ -198,8 +205,7 @@ function* loisParaBuild(D) {
 }
 function loisParaFrame(dt, cx, cz, night, storm, Pa) {
   const L = lois, D = L.data; if (!D.sites || !D.sites.length) return; if (!L.paraC) { let x = 0, z = 0; for (const q of D.sites) { x += q.x / D.sites.length; z += q.z / D.sites.length; } L.paraC = [x, z]; }
-  if (!L.para) { if (L.busy) return; if (!L.paraJob) { if (Math.hypot(cx - L.paraC[0], cz - L.paraC[1]) > LOIS_PARA.reach + 600) return; L.paraJob = loisParaBuild(D); }
-    L.busy = true; const t0 = performance.now(); let r; do r = L.paraJob.next(); while (!r.done && performance.now() - t0 < 3); if (!r.done) return; L.paraJob = null; L.para = r.value; return; }
+  if (!L.para) { if (!L.jobs.para && Math.hypot(cx - L.paraC[0], cz - L.paraC[1]) > LOIS_PARA.reach + 600) return; loisRun('para', () => loisParaBuild(D)); return; }
   const P = L.para, A = P.A, S = city.col.S, u = 1 / S, far = Math.hypot(cx - A.cx, cz - A.cz) > LOIS_PARA.reach; P.g.visible = !far && !night && !P.pre; if (far) return;
   if (P.pre > 0) { const t0 = performance.now(); while (P.pre > 0 && performance.now() - t0 < 2) { P.pre--; P.t += 0.25; for (const p of P.ps) loisParaStep(A, p, 0.25, P.t, P.ps); } return; }
   const W = amb.uni.uWindDir.value, wl = Math.hypot(W.x, W.y) || 1, wind = Pa ? Pa.wind : 0.3; A.ws = 3.6 + 4.2 * Math.min(1, wind); A.wx = W.x / wl * A.ws; A.wz = W.y / wl * A.ws; A.sun = Pa ? clamp(1 - Pa.night * 3, 0.45, 1) : 1; A.stop = !!(night || storm);
@@ -226,15 +232,16 @@ function loisTrack(D) {                                                         
   T.near = (x, z) => { let b = 0, bd = 1e9; for (let i = 0; i < m; i++) { const d = Math.hypot(X[i] - x, Z[i] - z); if (d < bd) { bd = d; b = i; } } return cum[b]; };
   return T;
 }
-function loisHorseGeo() {                                                       // a thoroughbred in six pieces that move (forward is +z, metres), and its jockey
+function* loisHorseGeo() {                                                       // a thoroughbred in six pieces that move (forward is +z, metres), and its jockey
   const dk = 0.42, torso = loisTube([[0, 1.4, -1.08, 0.1, 0.13], [0, 1.4, -0.98, 0.27, 0.3], [0, 1.37, -0.75, 0.33, 0.37], [0, 1.31, -0.4, 0.325, 0.37], [0, 1.26, 0.05, 0.345, 0.41], [0, 1.29, 0.5, 0.33, 0.43], [0, 1.36, 0.85, 0.27, 0.37], [0, 1.43, 1.06, 0.17, 0.26], [0, 1.46, 1.14, 0.08, 0.12]], 16, 0xffffff);
   const neck = mergeGeometries([loisTube([[0, -0.1, -0.14, 0.22, 0.33], [0, 0.14, 0.18, 0.19, 0.3], [0, 0.38, 0.42, 0.15, 0.24], [0, 0.58, 0.6, 0.125, 0.19], [0, 0.68, 0.72, 0.12, 0.17], [0, 0.66, 0.84, 0.125, 0.165], [0, 0.52, 1.04, 0.105, 0.135], [0, 0.36, 1.24, 0.08, 0.095, 0.8], [0, 0.28, 1.34, 0.075, 0.08, 0.6], [0, 0.25, 1.38, 0.04, 0.045, 0.5]], 10, 0xffffff),
     loisTube([[0, 0.06, -0.24, 0.035, 0.07, 0.25], [0, 0.36, 0.16, 0.035, 0.085, 0.25], [0, 0.6, 0.42, 0.03, 0.08, 0.25], [0, 0.8, 0.62, 0.025, 0.05, 0.25]], 5, 0xffffff),      // the mane
     loisTube([[0.075, 0.78, 0.7, 0.04, 0.028], [0.09, 0.95, 0.67, 0.006, 0.006]], 5, 0xffffff), loisTube([[-0.075, 0.78, 0.7, 0.04, 0.028], [-0.09, 0.95, 0.67, 0.006, 0.006]], 5, 0xffffff)]);      // the ears
-  const upF = loisTube([[0, 0.1, 0, 0.14, 0.2], [0, -0.3, 0.02, 0.1, 0.13], [0, -0.74, 0, 0.058, 0.07], [0, -0.8, 0, 0.062, 0.07]], 8, 0xffffff);      // fore: shoulder to knee
+  yield; const upF = loisTube([[0, 0.1, 0, 0.14, 0.2], [0, -0.3, 0.02, 0.1, 0.13], [0, -0.74, 0, 0.058, 0.07], [0, -0.8, 0, 0.062, 0.07]], 8, 0xffffff);      // fore: shoulder to knee
   const upH = loisTube([[0, 0.12, 0.02, 0.17, 0.27], [0, -0.3, 0.05, 0.11, 0.17], [0, -0.74, 0, 0.055, 0.075], [0, -0.8, 0, 0.06, 0.07]], 8, 0xffffff);      // hind: thigh and gaskin to the hock
   const low = mergeGeometries([loisTube([[0, 0.02, 0, 0.055, 0.062, 0.7], [0, -0.3, 0, 0.04, 0.046, dk], [0, -0.56, 0.01, 0.045, 0.05, dk], [0, -0.63, 0.04, 0.05, 0.055, dk]], 7, 0xffffff), loisTube([[0, -0.61, 0.045, 0.055, 0.06, 0.16], [0, -0.72, 0.07, 0.07, 0.075, 0.16]], 7, 0xffffff)]);      // the cannon, the pastern, the hoof
   const tail = loisTube([[0, 0, 0, 0.05, 0.05, 0.3], [0, -0.05, -0.2, 0.085, 0.085, 0.25], [0, -0.32, -0.5, 0.1, 0.1, 0.22], [0, -0.72, -0.68, 0.075, 0.075, 0.2], [0, -1.02, -0.72, 0.02, 0.02, 0.2]], 6, 0xffffff);
+  yield;
   // the jockey, crouched over the withers: silks (body, arms, cap) take the stable's colour; breeches, boots, saddle and number cloth do not
   const silks = [loisTube([[0, 1.98, -0.12, 0.15, 0.15], [0, 2.08, 0.12, 0.17, 0.16], [0, 2.16, 0.42, 0.18, 0.15], [0, 2.2, 0.58, 0.1, 0.1]], 8, 0xffffff), loisBall(0, 2.33, 0.68, 0.125, 0xffffff, 1, 0.95, 1.1), loisBox(0, 2.29, 0.83, 0.16, 0.02, 0.1, 0xffffff)];
   const rest = [loisBall(0, 2.27, 0.74, 0.1, 0xd9a583, 0.9, 0.9, 0.8), loisBox(0, 1.71, 0.2, 0.5, 0.05, 0.62, 0xf4f1ea), loisBox(0, 1.75, 0.12, 0.3, 0.06, 0.42, 0x3a2416)];
@@ -243,12 +250,14 @@ function loisHorseGeo() {                                                       
       loisStick([sd * 0.13, 1.89, 0.95], [sd * 0.06, 1.9, 1.9], 0.008, 0x2a1a10)); }      // thigh, boot, foot, hand, rein
   return { torso, neck, upF, upH, low, tail, silks: mergeGeometries(silks), rest: mergeGeometries(rest) };
 }
-function loisChevBuild(D) {
-  const g = new THREE.Group(), n = LOIS.chevaux, G = loisHorseGeo(), T = loisTrack(D), sF = T.near(D.piste.arrivee[0], D.piste.arrivee[1]), coat = { roughness: 0.55 };
+function* loisChevBuild(D) {
+  const G = yield* loisHorseGeo(); yield; const T = loisTrack(D); yield;
+  const g = new THREE.Group(), n = LOIS.chevaux, sF = T.near(D.piste.arrivee[0], D.piste.arrivee[1]), coat = { roughness: 0.55 };
   const C = { g, T, n, sS: sF + 250, D: T.len - 250, phase: 'attente', wait: 6, hs: [], torso: loisInst(G.torso, n, g, { mat: coat }), neck: loisInst(G.neck, n, g, { mat: coat }), upF: loisInst(G.upF, n * 2, g, { mat: coat }), upH: loisInst(G.upH, n * 2, g, { mat: coat }), low: loisInst(G.low, n * 4, g, { mat: coat }), tail: loisInst(G.tail, n, g), silks: loisInst(G.silks, n, g), rest: loisInst(G.rest, n, g) };
   for (let i = 0; i < n; i++) { C.hs.push({ q: -0.5 - (i % 2) * 0.2, v: 0, lat: -8 + i * (11 / Math.max(1, n - 1)), ph: Math.random(), base: 15.3 + Math.random() * 1.5, f: 0.11 + Math.random() * 0.12, p: Math.random() * 6.28, kick: Math.random() * 1.2, size: 0.96 + Math.random() * 0.08, done: false, o: {} });
     const c = LOIS_COATS[(i * 4 + 1) % LOIS_COATS.length]; for (const m of [C.torso, C.neck, C.tail]) m.setColorAt(i, _lc.set(c)); for (let k = 0; k < 2; k++) { C.upF.setColorAt(i * 2 + k, _lc.set(c)); C.upH.setColorAt(i * 2 + k, _lc.set(c)); } for (let k = 0; k < 4; k++) C.low.setColorAt(i * 4 + k, _lc.set(c)); C.silks.setColorAt(i, _lc.set(LOIS_SILKS[i % LOIS_SILKS.length])); }
   for (const m of [C.torso, C.neck, C.upF, C.upH, C.low, C.tail, C.silks]) m.instanceColor.needsUpdate = true;
+  yield;
   // the starting stalls across the track and the winning post
   const fix = [], o = {}, S = city.col.S, u = 1 / S, y0 = loisY(0); T.at(C.sS - 1.2, 0, o); const st = [];
   const o1 = T.at(C.sS - 1.2, 1, {}), sg = (o1.x - o.x) * o.tz - (o1.z - o.z) * o.tx > 0 ? 1 : -1, sp = 11 / Math.max(1, n - 1);      // local +x of the stalls: towards the outside when sg is 1
@@ -265,7 +274,7 @@ function loisLeg(mUp, mLow, iu, il, px, py, pz, aU, aL, Lu) {                   
   _lm.makeRotationX(aL); _lm.setPosition(px, py - Lu * Math.cos(aU), pz - Lu * Math.sin(aU)); _lm2.multiplyMatrices(_lM0, _lm); mLow.setMatrixAt(il, _lm2);
 }
 function loisChevFrame(dt, cx, cz, night) {
-  const L = lois, D = L.data; if (!D.piste) return; const far = Math.hypot(cx - 150, cz - 4460) > 1100 || night; if (far && !L.chev) return; if (!L.chev) { if (L.busy) return; L.busy = true; L.chev = loisChevBuild(D); }
+  const L = lois, D = L.data; if (!D.piste) return; const far = Math.hypot(cx - 150, cz - 4460) > 1100 || night; if (far && !L.chev) return; if (!L.chev && !loisRun('chev', () => loisChevBuild(D))) return;
   const C = L.chev, T = C.T, S = city.col.S, u = 1 / S; C.g.visible = !far; if (far) return; const y0 = loisY(0);
   // the field: wait in the stalls, race to the post, canter round to the stalls
   if (C.phase === 'attente') { if ((C.wait -= dt) <= 0) { C.phase = 'course'; for (const h of C.hs) { h.done = false; h.kick = Math.random() * 1.2; h.base = 15.3 + Math.random() * 1.5; } } }
@@ -321,8 +330,9 @@ function loisFoamTex() {                                                        
   for (let i = 0; i < 900; i++) { const px = rnd() * 256, py = 8 + Math.pow(rnd(), 1.6) * 52, r = 2 + rnd() * 6, a = (1 - (py - 8) / 56) * 0.5; x.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`; x.beginPath(); x.arc(px, py, r, 0, 6.3); x.fill(); x.beginPath(); x.arc(px - 256, py, r, 0, 6.3); x.fill(); x.beginPath(); x.arc(px + 256, py, r, 0, 6.3); x.fill(); }
   const t = toTex(c, true, true); return t;
 }
-function loisSurfBuild(D) {
-  const g = new THREE.Group(), n = LOIS.surf, G = loisMemo('surf', loisSurfGeo), Z = D.surf, ax = (Z.large[0] + Z.large[2]) / 2, az = (Z.large[1] + Z.large[3]) / 2, bx = (Z.rive[0] + Z.rive[2]) / 2, bz = (Z.rive[1] + Z.rive[3]) / 2, Dd = Math.hypot(bx - ax, bz - az), ex = (bx - ax) / Dd, ez = (bz - az) / Dd;
+function* loisSurfBuild(D) {
+  const G = loisMemo('surf', loisSurfGeo); yield;
+  const g = new THREE.Group(), n = LOIS.surf, Z = D.surf, ax = (Z.large[0] + Z.large[2]) / 2, az = (Z.large[1] + Z.large[3]) / 2, bx = (Z.rive[0] + Z.rive[2]) / 2, bz = (Z.rive[1] + Z.rive[3]) / 2, Dd = Math.hypot(bx - ax, bz - az), ex = (bx - ax) / Dd, ez = (bz - az) / Dd;
   const half = Math.hypot(Z.large[2] - Z.large[0], Z.large[3] - Z.large[1]) / 2, NW = 5;
   const Sf = { g, n, ax, az, ex, ez, lx: -ez, lz: ex, D: Dd, half, waves: [], next: 2, ss: [], board: loisInst(G.board, n, g, { mat: { roughness: 0.35 } }), sit: loisInst(G.sit, n, g), prone: loisInst(G.prone, n, g), stand: loisInst(G.stand, n, g),
     wave: loisInst(G.wave, NW, g, { mat: { roughness: 0.18, metalness: 0.1, transparent: true, opacity: 0.86 } }), foam: null, NW };
@@ -334,7 +344,7 @@ function loisSurfBuild(D) {
 }
 const loisLv = (x, z) => loisY(Math.min(3, loisAlt(x, z)) + 0.05);      // the bay's water is the district's own ground (the LiDAR's water level, a little over the open sea's and not quite flat)
 function loisSurfFrame(dt, cx, cz, night, storm) {
-  const L = lois, D = L.data; if (!D.surf) return; const far = Math.hypot(cx + 280, cz - 4400) > 1000 || night; if (far && !L.surf) return; if (!L.surf) { if (L.busy) return; L.busy = true; L.surf = loisSurfBuild(D); }
+  const L = lois, D = L.data; if (!D.surf) return; const far = Math.hypot(cx + 280, cz - 4400) > 1000 || night; if (far && !L.surf) return; if (!L.surf && !loisRun('surf', () => loisSurfBuild(D))) return;
   const Sf = L.surf, S = city.col.S, u = 1 / S; Sf.g.visible = !far; if (far) return;
   const t = L.t, big = storm ? 1.5 : 1;      // the bay's water is the district's own ground (the LiDAR's water level, a little over the open sea's and not quite flat)
   // the sets: a swell is born offshore, rises to the line-up, breaks, and dies on the shore
@@ -370,7 +380,7 @@ function loisSurfFrame(dt, cx, cz, night, storm) {
 }
 /* ================================================================== the Grande Roue of the Escale Borély */
 const LOIS_ROUE = { R: 25.4, hub: 28.6, n: 42, turn: 105 };                     // radius, height of the axle, gondolas, seconds a turn
-function loisRoueBuild(D) {
+function* loisRoueBuild(D) {
   const W = LOIS_ROUE, R = W.R, HUB = W.hub, g = new THREE.Group(), wheel = new THREE.Group(), S = city.col.S, u = 1 / S, white = 0xf3f4f6, grey = 0xc9ccd2, fixed = [], turn = [];
   // what stands: the deck, the legs, the cabin of the till, the fence
   fixed.push(loisBox(0, 0.6, 0, 22, 1.2, 15, 0xd9d6cf), loisBox(0, 1.25, 0, 20, 0.12, 13, 0x8d9299), loisBox(-8, 2.5, 5, 3, 2.5, 2.4, white), loisBox(-8, 3.85, 5, 3.4, 0.2, 2.8, 0x1c63c7), loisBox(0, 0.3, 8.6, 6, 0.6, 2.2, 0xbdb9b0));
@@ -378,22 +388,25 @@ function loisRoueBuild(D) {
     fixed.push(loisStick([-5.6, HUB * 0.52, sz * 3.9], [5.6, HUB * 0.52, sz * 3.9], 0.2, white), loisStick([-11.5, 1.4, sz * 5.4], [11.5, 1.4, sz * 5.4], 0.24, white), loisStick([-8.4, HUB * 0.27, sz * 4.6], [5.6, HUB * 0.52, sz * 3.9], 0.12, grey), loisStick([8.4, HUB * 0.27, sz * 4.6], [-5.6, HUB * 0.52, sz * 3.9], 0.12, grey)); }
   for (let k = 0; k < 40; k++) { const a = k / 40 * 6.2832; fixed.push(loisStick([Math.cos(a) * 10.4, 1.25, Math.sin(a) * 6.9], [Math.cos(a) * 10.4, 2.3, Math.sin(a) * 6.9], 0.03, grey)); }
   fixed.push(loisPrim(new THREE.TorusGeometry(1, 0.035, 4, 40).rotateX(Math.PI / 2).scale(10.4, 1, 6.9).translate(0, 2.3, 0), grey));
+  yield;
   // what turns: two rims, an inner ring, the spokes, the ties between the rims, the axle and its discs
-  for (const sz of [-1, 1]) { turn.push(loisPrim(new THREE.TorusGeometry(R, 0.17, 6, 126).translate(0, 0, sz * 1.5), white), loisPrim(new THREE.TorusGeometry(R * 0.93, 0.1, 5, 126).translate(0, 0, sz * 1.5), white), loisPrim(new THREE.TorusGeometry(R * 0.5, 0.07, 5, 84).translate(0, 0, sz * 1.9), grey));
+  for (const sz of [-1, 1]) { yield; turn.push(loisPrim(new THREE.TorusGeometry(R, 0.17, 6, 126).translate(0, 0, sz * 1.5), white), loisPrim(new THREE.TorusGeometry(R * 0.93, 0.1, 5, 126).translate(0, 0, sz * 1.5), white), loisPrim(new THREE.TorusGeometry(R * 0.5, 0.07, 5, 84).translate(0, 0, sz * 1.9), grey));
     for (let k = 0; k < W.n; k++) { const a = (k + 0.5) / W.n * 6.2832, c = Math.cos(a), s = Math.sin(a); turn.push(loisStick([c * 1.2, s * 1.2, sz * 2.3], [c * R, s * R, sz * 1.5], 0.045, white)); }
     for (let k = 0; k < W.n; k++) { const a = k / W.n * 6.2832, a1 = (k + 1) / W.n * 6.2832; turn.push(loisStick([Math.cos(a) * R * 0.93, Math.sin(a) * R * 0.93, sz * 1.5], [Math.cos((a + a1) / 2) * R, Math.sin((a + a1) / 2) * R, sz * 1.5], 0.05, white), loisStick([Math.cos(a1) * R * 0.93, Math.sin(a1) * R * 0.93, sz * 1.5], [Math.cos((a + a1) / 2) * R, Math.sin((a + a1) / 2) * R, sz * 1.5], 0.05, white)); }
     turn.push(loisPrim(new THREE.CylinderGeometry(3.1, 3.1, 0.25, 36).rotateX(Math.PI / 2).translate(0, 0, sz * 2.45), 0xffffff, (x, y) => { const r = Math.hypot(x, y); return r < 1.1 ? 0x1c63c7 : r < 2.3 ? 0xf3f4f6 : 0x1c63c7; })); }
   for (let k = 0; k < W.n; k++) { const a = k / W.n * 6.2832, c = Math.cos(a), s = Math.sin(a); turn.push(loisStick([c * R, s * R, -1.5], [c * R, s * R, 1.5], 0.09, white)); }
   turn.push(loisPrim(new THREE.CylinderGeometry(1.25, 1.25, 5.6, 20).rotateX(Math.PI / 2), grey));
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.25 }), ms = new THREE.Mesh(mergeGeometries(fixed), mat), mt = new THREE.Mesh(mergeGeometries(turn), mat); wheel.add(mt); wheel.position.y = HUB; g.add(ms, wheel);
+  yield; const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.25 }), ms = new THREE.Mesh(mergeGeometries(fixed), mat), mt = new THREE.Mesh(mergeGeometries(turn), mat); wheel.add(mt); wheel.position.y = HUB; g.add(ms, wheel);
+  yield;
   // a gondola: a closed cabin hung under the rim, glazed all round (white roof and floor, a blue-grey band of glass)
   const cab = mergeGeometries([loisPrim(new THREE.SphereGeometry(1.08, 14, 10).scale(1, 1.08, 0.92).translate(0, -1.95, 0), 0xffffff, (x, y) => (y > -1.6 && y < -1.02 ? 0x2c4258 : y >= -1.02 ? 0xf3f4f6 : 0xe9eaec)), loisStick([0, 0, -0.5], [0, -0.85, -0.5], 0.05, grey), loisStick([0, 0, 0.5], [0, -0.85, 0.5], 0.05, grey), loisBox(0, -2.95, 0, 1.2, 0.14, 1.1, 0x9a9da3)]);
   const gond = new THREE.InstancedMesh(cab, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.15, emissive: 0xffd9a0, emissiveIntensity: 0 }), W.n); g.add(gond);
+  yield;
   // the lights: along every spoke of both faces and round both rims; their colours are computed on the graphics card
   const NL = LOIS.lampes, pos = [], aa = [], ar = [];
   for (const sz of [-1, 1]) { for (let k = 0; k < W.n; k++) { const a = (k + 0.5) / W.n * 6.2832; for (let q = 1; q <= NL; q++) { const r = q / NL, rr = 1.6 + (R - 1.6) * r; pos.push(Math.cos(a) * rr, Math.sin(a) * rr, sz * (2.45 - 0.95 * r)); aa.push((k + 0.5) / W.n); ar.push(r); } }
     for (let k = 0; k < W.n * 4; k++) { const a = k / (W.n * 4) * 6.2832; pos.push(Math.cos(a) * (R + 0.2), Math.sin(a) * (R + 0.2), sz * 1.62); aa.push(k / (W.n * 4)); ar.push(1.08); } }
-  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); lg.setAttribute('aA', new THREE.Float32BufferAttribute(aa, 1)); lg.setAttribute('aR', new THREE.Float32BufferAttribute(ar, 1));
+  yield; const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); lg.setAttribute('aA', new THREE.Float32BufferAttribute(aa, 1)); lg.setAttribute('aR', new THREE.Float32BufferAttribute(ar, 1));
   const uni = { uTime: { value: 0 }, uNight: { value: 0 }, uScale: { value: 600 } };
   const lights = new THREE.Points(lg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: uni,
     vertexShader: `attribute float aA, aR; uniform float uTime, uNight, uScale; varying vec3 vC;
@@ -412,7 +425,7 @@ function loisRoueBuild(D) {
   loisAdd(g, D.roue.x, D.roue.z, D.roue.alt + 28, 45); return { g, wheel, gond, lights, uni, mat, a: Math.random() * 6.28 };
 }
 function loisRoueFrame(dt, cx, cz, nightK) {
-  const L = lois, D = L.data; if (!D.roue) return; const d = Math.hypot(cx - D.roue.x, cz - D.roue.z), far = d > 4500; if (far && !L.roue) return; if (!L.roue) { if (L.busy) return; L.busy = true; L.roue = loisRoueBuild(D); }
+  const L = lois, D = L.data; if (!D.roue) return; const d = Math.hypot(cx - D.roue.x, cz - D.roue.z), far = d > 4500; if (far && !L.roue) return; if (!L.roue && !loisRun('roue', () => loisRoueBuild(D))) return;
   const Rw = L.roue, W = LOIS_ROUE; Rw.g.visible = !far; if (far) return; Rw.g.position.y = loisY(D.roue.alt - 0.3);
   Rw.a += dt * 6.2832 / W.turn; Rw.wheel.rotation.z = Rw.a; Rw.uni.uTime.value = L.t; Rw.uni.uNight.value = clamp((nightK - 0.3) / 0.35, 0, 1); Rw.uni.uScale.value = 0.5 * renderer.domElement.height / Math.tan(camera.fov * Math.PI / 360); Rw.lights.visible = nightK > 0.3;
   Rw.gond.material.emissiveIntensity = 0.16 * clamp((nightK - 0.3) / 0.35, 0, 1); Rw.gond.visible = d < 2600;
@@ -422,7 +435,7 @@ function loisRoueFrame(dt, cx, cz, nightK) {
 const LOIS_FEU_COL = [[1, 0.2, 0.25], [0.25, 0.6, 1], [1, 0.76, 0.3], [0.35, 1, 0.45], [1, 0.35, 0.85], [1, 1, 1], [1, 0.5, 0.12], [0.65, 0.45, 1], [0.3, 1, 0.95]];
 const LOIS_FEU_SPOTS = [[-83, 76], [-386, 129], [-59, 1052], [337, 747], [-140, 389], [98, 1035], [-331, 46], [-175, 1490], [299, -180], [-560, 357], [-44, 1199], [151, 91], [-262, -462], [-428, 1845], [-567, 2357]];      // where a town fires them: Vieux-Port, Pharo, Prado, Vélodrome… (game units)
 function loisFeuInit() {
-  const n = LOIS.feu, F = { n, head: 0, live: 0, P: new Float32Array(n * 3), V: new Float32Array(n * 3), C: new Float32Array(n * 3), B: new Float32Array(n * 3), L: new Float32Array(n * 4), Z: new Float32Array(n), tail: 0, span: 0, wrap: false, rockets: [], rfree: [], shows: [], snd: [], clock: 0, next: 5 + Math.random() * 8, uni: { uScale: { value: 600 } } };
+  const n = fx.quality === 'medium' ? Math.min(4000, LOIS.feu) : LOIS.feu, F = { n, head: 0, live: 0, P: new Float32Array(n * 3), V: new Float32Array(n * 3), C: new Float32Array(n * 3), B: new Float32Array(n * 3), L: new Float32Array(n * 4), Z: new Float32Array(n), tail: 0, span: 0, wrap: false, rockets: [], rfree: [], shows: [], snd: [], clock: 0, next: 5 + Math.random() * 8, uni: { uScale: { value: 600 } } };
   for (let i = 0; i < 64; i++) F.snd.push({ at: -1, v: 0, d: 0, f: 0, hp: false });
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(F.P, 3)); geo.setAttribute('aCol', new THREE.BufferAttribute(F.C, 3)); geo.setAttribute('aSize', new THREE.BufferAttribute(F.Z, 1)); F.attrs = [geo.attributes.position, geo.attributes.aCol, geo.attributes.aSize];
   F.pts = new THREE.Points(geo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: F.uni,
@@ -452,7 +465,7 @@ function loisFeuShow(x, z, big) {                                               
   const F = lois.feu || (lois.feu = loisFeuInit()), n = big ? 16 : 5 + ((Math.random() * 9) | 0); F.shows.push({ x, z, alt: loisAlt(x, z), left: n, next: 0, gap: 0.35 + Math.random() * 1.1, finale: big || Math.random() < 0.4, spread: 12 + Math.random() * 45 }); return F;
 }
 function loisFeuFrame(dt, cx, cz, nightK, storm) {
-  const L = lois, S = city.col.S, u = 1 / S, dark = nightK > 0.6 && !storm; if (!L.feu) { if (!dark || L.busy) return; L.busy = true; L.feu = loisFeuInit(); } const F = L.feu; F.clock += dt;
+  const L = lois, S = city.col.S, u = 1 / S, dark = nightK > 0.6 && !storm; if (!L.feu) { if (!dark || !loisRun('feu', loisFeuInit)) return; } const F = L.feu; F.clock += dt;
   for (const q of F.snd) if (q.at >= 0 && q.at <= F.clock) { q.at = -1; thud(q.v, q.d, q.f, q.hp ? 'highpass' : 'lowpass'); }
   if (!dark && !F.shows.length && !F.rockets.length && !F.live) { loisFree(F.pts); L.feu = null; return; }      // freed by day (about 0.5 MB)
   if (dark && (F.next -= dt) <= 0 && F.shows.length < 2) { F.next = 22 + Math.random() * 55;
@@ -505,8 +518,9 @@ function loisCanAt(s, o) {                                                     /
   const sm = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   o.alt = 75 - 75 * sm(0, 950, s) + 115 * sm(1650, 2900, s) - 40 * sm(Lt - 1500, Lt - 100, s); o.scoop = s > 930 && s < 1680 ? Math.min(1, (s - 930) / 80, (1680 - s) / 80) : 0; o.drop = s > L1 + La + 900 && s < L1 + La + 1250; return o;
 }
-function loisCanBuild() {
-  const g = new THREE.Group(), G = loisCanGeo(), mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.1 }), pm = new THREE.MeshBasicMaterial({ color: 0x8a8f96, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }), u = 1 / city.col.S;
+function* loisCanBuild() {
+  const G = loisCanGeo(); yield;
+  const g = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.1 }), pm = new THREE.MeshBasicMaterial({ color: 0x8a8f96, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }), u = 1 / city.col.S;
   const K = { g, planes: [], s: Math.random() * 8000, foam: null, np: 700, P: null, V: null, Lf: null, head: 0, pts: null };
   for (let i = 0; i < LOIS_CAN.n; i++) { const pl = new THREE.Group(), b = new THREE.Mesh(G.body, mat), pr = new THREE.Mesh(G.prop, pm); pr.userData.noAO = true; pl.add(b, pr); pl.scale.setScalar(u); g.add(pl); K.planes.push({ g: pl, o: {} }); }
   K.foam = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, -0.5), new THREE.MeshBasicMaterial({ map: loisMemo('foam', loisFoamTex), transparent: true, depthWrite: false, opacity: 0.95 }), LOIS_CAN.n); K.foam.userData.noAO = true; K.foam.renderOrder = 2; g.add(K.foam);
@@ -517,7 +531,7 @@ function loisCanBuild() {
 }
 function loisSpit(K, x, y, z, vx, vy, vz, life) { const i = K.head; K.head = (K.head + 1) % K.np; K.P[i * 3] = x; K.P[i * 3 + 1] = y; K.P[i * 3 + 2] = z; K.V[i * 3] = vx; K.V[i * 3 + 1] = vy; K.V[i * 3 + 2] = vz; K.Lf[i] = life; }
 function loisCanFrame(dt, cx, cz, night, storm) {
-  const L = lois, C = LOIS_CAN, mx = (C.x1 + C.x2) / 2, mz = (C.zA + C.zB) / 2, far = Math.hypot(cx - mx, cz - mz) > 3000 || night || storm; if (far && !L.can) return; if (!L.can) { if (L.busy) return; L.busy = true; L.can = loisCanBuild(); }
+  const L = lois, C = LOIS_CAN, mx = (C.x1 + C.x2) / 2, mz = (C.zA + C.zB) / 2, far = Math.hypot(cx - mx, cz - mz) > 3000 || night || storm; if (far && !L.can) return; if (!L.can && !loisRun('can', () => loisCanBuild())) return;
   const K = L.can, S = city.col.S, u = 1 / S; K.g.visible = !far; if (far) return; K.s += C.v * dt; const y0 = loisY(0), sea = loisY(-0.45);
   for (let i = 0; i < K.planes.length; i++) { const pl = K.planes[i], o = loisCanAt(K.s - i * C.gap, pl.o), o2 = loisCanAt(K.s - i * C.gap + 40, _lTmp), climb = Math.atan2(o2.alt - o.alt, 40), fx = Math.cos(o.hd), fz = Math.sin(o.hd), alt = o.scoop > 0 ? 0.55 : Math.max(0.55, o.alt);
     pl.bank = (pl.bank || 0) + ((o.turn ? 0.4 : 0) - (pl.bank || 0)) * Math.min(1, dt * 0.9); pl.g.position.set(o.x * u, y0 + (alt + 0.9 + 0.12 * Math.sin(L.t * 2.1 + i)) * u, o.z * u); pl.g.rotation.set(-climb - (o.scoop > 0 ? 0.05 : 0), Math.PI / 2 - o.hd, pl.bank, 'YXZ');
@@ -542,7 +556,7 @@ function loisKiteBuild() {
 }
 const _lX = new V3(), _lYv = new V3(), _lZ = new V3();
 function loisKiteFrame(dt, cx, cz, night, storm, Pa) {
-  const L = lois, Q = LOIS_KITE, wind = Pa ? Pa.wind : 0.3, far = Math.hypot(cx - Q.x, cz - Q.z) > 1500 || night || storm || wind < Q.wind; if (far && !L.kite) return; if (!L.kite) { if (L.busy) return; L.busy = true; L.kite = loisKiteBuild(); }
+  const L = lois, Q = LOIS_KITE, wind = Pa ? Pa.wind : 0.3, far = Math.hypot(cx - Q.x, cz - Q.z) > 1500 || night || storm || wind < Q.wind; if (far && !L.kite) return; if (!L.kite && !loisRun('kite', () => loisKiteBuild())) return;
   const K = L.kite, S = city.col.S, u = 1 / S; K.g.visible = !far; if (far) return; const W = amb.uni.uWindDir.value, wl = Math.hypot(W.x, W.y) || 1, wx = W.x / wl, wz = W.y / wl, t = L.t;
   for (let i = 0; i < K.n; i++) { const r = K.rs[i], sea = loisY(clamp(loisAlt(r.x, r.z), -0.4, 3) + 0.05), px = -wz * r.dir, pz = wx * r.dir, dx = px - wx * 0.12, dz = pz - wz * 0.12;      // across the wind, a little into it
     r.x += dx * r.v * dt; r.z += dz * r.v * dt; if (r.turn > 0) r.turn -= dt;
@@ -574,7 +588,7 @@ function loisCerfBuild() {
   kites.instanceColor.needsUpdate = true; loisAdd(g, LOIS_CERF.x, LOIS_CERF.z, 40, LOIS_CERF.r + 130); return C;
 }
 function loisCerfFrame(dt, cx, cz, night, storm) {
-  const L = lois, far = Math.hypot(cx - LOIS_CERF.x, cz - LOIS_CERF.z) > 1400 || night || storm; if (far && !L.cerf) return; if (!L.cerf) { if (L.busy) return; L.busy = true; L.cerf = loisCerfBuild(); }
+  const L = lois, far = Math.hypot(cx - LOIS_CERF.x, cz - LOIS_CERF.z) > 1400 || night || storm; if (far && !L.cerf) return; if (!L.cerf && !loisRun('cerf', () => loisCerfBuild())) return;
   const C = L.cerf, S = city.col.S, u = 1 / S; C.g.visible = !far; if (far) return; C.uni.uTime.value = L.t; const W = amb.uni.uWindDir.value, wl = Math.hypot(W.x, W.y) || 1, wx = W.x / wl, wz = W.y / wl, t = L.t, y0 = loisY(0);
   if ((C.gt = (C.gt || 0) - dt) <= 0) { C.gt = 3; for (const k of C.ks) k.alt = loisAlt(k.x, k.z); }
   for (let i = 0; i < C.n; i++) { const k = C.ks[i], el = k.el + 0.08 * Math.sin(t * 0.6 + k.ph), sw = 0.22 * Math.sin(t * 0.43 + k.ph * 3) + 0.07 * Math.sin(t * 1.7 + k.ph);
@@ -603,9 +617,9 @@ function loisPlongeBuild(spot) {
 }
 function loisPlongeFrame(dt, cx, cz, night, storm) {
   const L = lois, Q = LOIS_PLONGE, far = Math.hypot(cx - Q.x, cz - Q.z) > 700 || night || storm; if (far && !L.plonge) return;
-  if (!L.plonge && L.plongeSpot) { if (L.busy) return; L.busy = true; L.plonge = loisPlongeBuild(L.plongeSpot); }
+  if (!L.plonge && L.plongeSpot && !loisRun('plonge', () => loisPlongeBuild(L.plongeSpot))) return;
   if (!L.plonge) { if (L.plongeNo) return; if (!L.plongeS) { if ((L.plongeT = (L.plongeT || 0) - dt) > 0) return; L.plongeT = 3; const q = iaHere(Q.x / city.col.S, Q.z / city.col.S); if (!q || !q.col) return; L.plongeS = { x: Q.x - Q.r, best: null }; }
-    if (!loisPlongeFind(L.plongeS) || L.busy) return; const spot = L.plongeS.best; L.plongeS = null; if (!spot) { L.plongeNo = true; return; } L.busy = true; L.plongeSpot = spot; L.plonge = loisPlongeBuild(spot); }
+    if (!loisPlongeFind(L.plongeS)) return; const spot = L.plongeS.best; L.plongeS = null; if (!spot) { L.plongeNo = true; return; } L.plongeSpot = spot; if (!loisRun('plonge', () => loisPlongeBuild(spot))) return; }
   const P = L.plonge, sp = P.spot, S = city.col.S, u = 1 / S; P.g.visible = !far; if (far) return; const y0 = loisY(0), yaw = Math.atan2(sp.dx, sp.dz);
   if ((P.next -= dt) <= 0) { let d = null; for (const q of P.ds) if (q.st === 'file' && (!d || q.slot < d.slot)) d = q; if (d && d.slot === 0) { d.st = 'elan'; d.t = 0; d.style = (Math.random() * 4) | 0; for (const o of P.ds) if (o.st === 'file') o.slot--; } P.next = 3.5 + Math.random() * 4; }
   for (let i = 0; i < P.n; i++) { const d = P.ds[i]; d.t += dt; let x, z, y, pitch = 0, sc = 1, spin = 0, splash = 0;
@@ -635,15 +649,16 @@ function loisTrainDress(Tn, i) {                                                
   const t = Tn.ts[i], M = LOIS_TRAIN.max; t.tgv = Math.random() < 0.5; t.units = t.tgv ? 8 : 4; const c = t.tgv ? 0xdfe4ea : [0x2f73d8, 0x2f73d8, 0xe8c11f][(Math.random() * 3) | 0];
   for (let k = 0; k < M; k++) { Tn.car.setColorAt(i * M + k, _lc.set(c)); if (k < 2) Tn.cab.setColorAt(i * 2 + k, _lc.set(c)); } Tn.car.instanceColor.needsUpdate = true; Tn.cab.instanceColor.needsUpdate = true;
 }
-function loisTrainBuild(D) {
-  const g = new THREE.Group(), n = LOIS_TRAIN.n, G = loisTrainGeo(), mat = { roughness: 0.42, metalness: 0.25, emissive: 0x8fa0b8, emissiveIntensity: 0 }, Tn = { g, n, R: D.rail.routes, ts: [], car: loisInst(G.car, n * LOIS_TRAIN.max, g, { mat }), cab: loisInst(G.cab, n * 2, g, { mat }) };
+function* loisTrainBuild(D) {
+  const G = loisTrainGeo(); yield;
+  const g = new THREE.Group(), n = LOIS_TRAIN.n, mat = { roughness: 0.42, metalness: 0.25, emissive: 0x8fa0b8, emissiveIntensity: 0 }, Tn = { g, n, R: D.rail.routes, ts: [], car: loisInst(G.car, n * LOIS_TRAIN.max, g, { mat }), cab: loisInst(G.cab, n * 2, g, { mat }) };
   for (let i = 0; i < n; i++) { Tn.ts.push({ r: (i * 2 + 1) % Tn.R.length, s0: 6, v: 0, st: 'quai', t: 6 + i * 25 + Math.random() * 10, tgv: true, units: 8 }); loisTrainDress(Tn, i); }
   let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, a = 0; for (const R of Tn.R) for (let k = 0; k < R.p.length; k += 3) { x0 = Math.min(x0, R.p[k]); x1 = Math.max(x1, R.p[k]); z0 = Math.min(z0, R.p[k + 1]); z1 = Math.max(z1, R.p[k + 1]); a += R.p[k + 2] || 0; }
   loisAdd(g, (x0 + x1) / 2, (z0 + z1) / 2, 40, Math.hypot(x1 - x0, z1 - z0) / 2 + 60); return Tn;
 }
 const _lA = { x: 0, z: 0, a: 0 }, _lB = { x: 0, z: 0, a: 0 };
 function loisTrainFrame(dt, cx, cz, nightK) {
-  const L = lois, D = L.data, Q = LOIS_TRAIN; if (!D.rail || !D.rail.routes.length) return; const far = Math.hypot(cx - Q.x, cz - Q.z) > 3200; if (far && !L.train) return; if (!L.train) { if (L.busy) return; L.busy = true; L.train = loisTrainBuild(D); }
+  const L = lois, D = L.data, Q = LOIS_TRAIN; if (!D.rail || !D.rail.routes.length) return; const far = Math.hypot(cx - Q.x, cz - Q.z) > 3200; if (far && !L.train) return; if (!L.train && !loisRun('train', () => loisTrainBuild(D))) return;
   const Tn = L.train, u = 1 / city.col.S, M = Q.max; Tn.g.visible = !far; if (far) return; Tn.car.material.emissiveIntensity = Tn.cab.material.emissiveIntensity = nightK * 0.3;
   let moving = false; for (const t of Tn.ts) if (t.st === 'part' || t.st === 'arrive') moving = true;      // one train on the move at a time: the routes share the tracks of the throat
   for (let i = 0; i < Tn.n; i++) { const t = Tn.ts[i], R = Tn.R[t.r], Lr = (R.p.length / 3 - 1) * 8; t.t -= dt;
@@ -671,7 +686,7 @@ function loisBaseBuild() {
   B.fig.setColorAt(0, _lc.set(0xd8342c)); B.fig.instanceColor.needsUpdate = true; B.ms = [B.wa, B.wb, B.li]; loisAdd(g, Q.x, Q.z, 80, 650); return B;
 }
 function loisBaseFrame(dt, cx, cz, night, storm) {
-  const L = lois, Q = LOIS_BASE, far = Math.hypot(cx - Q.x, cz - Q.z) > 2600 || night || storm; if (far && !L.base) return; if (!L.base) { if (L.busy) return; L.busy = true; L.base = loisBaseBuild(); }
+  const L = lois, Q = LOIS_BASE, far = Math.hypot(cx - Q.x, cz - Q.z) > 2600 || night || storm; if (far && !L.base) return; if (!L.base && !loisRun('base', () => loisBaseBuild())) return;
   const B = L.base, u = 1 / city.col.S; B.g.visible = !far; if (far) return; B.t -= dt; let pitch = 0, open = 0, flat = 1;
   if (B.st === 'toit') { if (B.t <= 0) { let best = 0, bh = 1e9; for (let k = 0; k < 8; k++) { const a = k / 8 * 6.2832 + 0.3, h = loisGround(Q.x + Math.cos(a) * 215, Q.z + Math.sin(a) * 215), s = (h === h ? h : 40) + Math.random() * 6; if (s < bh) { bh = s; best = a; } }      // towards the most open ground round the tower
       if (bh > 30) best = Math.PI + (Math.random() - 0.5); B.hd = Math.atan2(Math.cos(best), Math.sin(best)); const c = B.hd; B.c0 = c; B.x = Q.x + Math.sin(c) * 16; B.z = Q.z + Math.cos(c) * 13; B.alt = Q.top; B.vy = 1.8; B.vh = 3.2; B.st = 'chute'; B.t = 2.7 + Math.random() * 0.8; B.col = (B.col | 0) + 1; const w = LOIS_WINGS[(B.col * 3) % LOIS_WINGS.length]; B.wa.setColorAt(0, _lc.set(w[0])); B.wb.setColorAt(0, _lc.set(w[1])); B.wa.instanceColor.needsUpdate = B.wb.instanceColor.needsUpdate = true; }
@@ -715,11 +730,11 @@ function loisAviBuild(ax) {
 }
 function loisPortFrame(dt, cx, cz, nightK, storm) {
   const L = lois, Q = LOIS_PORT, night = nightK > 0.55, far = Math.hypot(cx - Q.x, cz - Q.z) > 1700 || storm, u = 1 / city.col.S, t = L.t;
-  if (!(far || night) || L.gab) { if (!L.gab && !L.busy) { L.busy = true; L.gab = loisGabBuild(); } if (!L.gab) return; const Gb = L.gab; Gb.g.visible = !(far || night); if (Gb.g.visible) { Gb.uni.uTime.value = t; Gb.uni.uDay.value = 1 - 0.75 * nightK;
+  if (!(far || night) || L.gab) { if (!L.gab) loisRun('gab', loisGabBuild); if (!L.gab) return; const Gb = L.gab; Gb.g.visible = !(far || night); if (Gb.g.visible) { Gb.uni.uTime.value = t; Gb.uni.uDay.value = 1 - 0.75 * nightK;
     for (let i = 0; i < Gb.n; i++) { const b = Gb.bs[i]; b.a += b.dir * b.v / b.r * dt; const r = b.r * (1 + 0.25 * Math.sin(t * 0.11 + b.ph)), x = Q.gx + b.ox + 30 * Math.sin(t * 0.021 + b.ph) + Math.cos(b.a) * r, z = Q.gz + b.oz + 20 * Math.sin(t * 0.017 + b.ph * 2) + Math.sin(b.a) * r, alt = b.h + 5 * Math.sin(t * 0.13 + b.ph * 3), s = b.size * u;
       _lq.setFromEuler(_le.set(0.06 * Math.sin(t * 0.3 + b.ph), Math.atan2(-Math.sin(b.a) * b.dir, Math.cos(b.a) * b.dir), -b.dir * 0.38, 'YXZ')); _lm.compose(_lp.set(x * u, loisY(alt), z * u), _lq, _ls.set(s, s, s)); Gb.m.setMatrixAt(i, _lm); } Gb.m.instanceMatrix.needsUpdate = true; } }
   const off = far || night; if (off && !L.avi) return;
-  if (!L.avi) { if (L.aviNo || (L.aviT = (L.aviT || 0) - dt) > 0) return; L.aviT = 3; const q = iaHere(Q.x / city.col.S, Q.z / city.col.S); if (!q || !q.col) return; if (L.busy) return; L.busy = true; L.avi = loisAviBuild(loisAviAxis()); }
+  if (!L.avi) { if (L.aviNo || (L.aviT = (L.aviT || 0) - dt) > 0) return; L.aviT = 3; const q = iaHere(Q.x / city.col.S, Q.z / city.col.S); if (!q || !q.col) return; if (!loisRun('avi', () => loisAviBuild(loisAviAxis()))) return; }
   const A = L.avi; A.g.visible = !off; if (off) return; const N = A.ax.length - 1;
   for (let i = 0; i < A.n; i++) { const b = A.bs[i]; if (b.rest > 0) { b.rest -= dt; b.v = Math.max(0, b.v - 1.2 * dt); } else b.v = Math.min(Q.v, b.v + 0.8 * dt);
     b.s += b.dir * b.v * dt / 40; if ((b.dir > 0 && b.s >= N - 0.15) || (b.dir < 0 && b.s <= 0.15)) { b.dir = -b.dir; b.rest = 7 + Math.random() * 8; b.s = clamp(b.s, 0.15, N - 0.15); }
@@ -734,12 +749,12 @@ function loisPortFrame(dt, cx, cz, nightK, storm) {
 }
 /* ================================================================== the frame */
 function loisFetch() {                                                         // also asked by transPrefetch (27-tram.js) while the city's pack comes
-  const L = lois; if (LITE || L.data || L.loading) return; L.loading = true; fetch(LOIS.url).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) L.data = j; }).catch(() => {});
+  const L = lois; if (LITE || fx.quality === 'low' || L.data || L.loading) return; L.loading = true; fetch(LOIS.url).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) L.data = j; }).catch(() => {});
 }
-function loisLeave() { const L = lois; for (const g of L.pend) { const keep = L.c; L.c = {}; loisFree(g); L.c = keep; } L.pend.clear(); L.c = {}; L.plongeS = null; L.paraJob = null; if (L.g) { L.g.traverse((o) => { const m = o.material; if (m) { if (m.map) m.map.dispose(); m.dispose(); } if (o.isInstancedMesh) o.dispose(); }); disposeTree(L.g); scene.remove(L.g); } L.g = null; L.para = L.chev = L.surf = L.roue = L.feu = L.can = L.kite = L.cerf = L.plonge = L.train = L.base = L.gab = L.avi = null; L.plongeNo = L.aviNo = false; L.plongeSpot = null; }
+function loisLeave() { const L = lois; for (const g of L.pend) { const keep = L.c; L.c = {}; loisFree(g); L.c = keep; } L.pend.clear(); L.c = {}; L.plongeS = null; L.jobs = {}; if (L.g) { L.g.traverse((o) => { const m = o.material; if (m) { if (m.map) m.map.dispose(); m.dispose(); } if (o.isInstancedMesh) o.dispose(); }); disposeTree(L.g); scene.remove(L.g); } L.g = null; L.para = L.chev = L.surf = L.roue = L.feu = L.can = L.kite = L.cerf = L.plonge = L.train = L.base = L.gab = L.avi = null; L.plongeNo = L.aviNo = false; L.plongeSpot = null; }
 function loisFrame(dt) {
-  const L = lois, on = !LITE && fx.quality !== 'low' && world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? 'global' : '';
-  if (key !== L.key) { L.key = key; loisLeave(); } if (!key) return;
+  const L = lois, on = !LITE && fx.quality !== 'low' && world.city && !world.monde && world.cityId === 'global', key = on ? 'global' : '';
+  if (key !== L.key) { L.key = key; loisLeave(); } if (!key || !city.data || !city.col) return;      // a district jump (districtGoto) empties city.col for a while: wait, keep everything
   if (!L.data) { loisFetch(); return; }
   if (!L.g) { L.g = new THREE.Group(); L.g.name = 'loisirs'; scene.add(L.g); }
   L.busy = false; const tB = performance.now(), S = city.col.S, step = Math.min(dt, 0.1), cx = camera.position.x * S, cz = camera.position.z * S;
