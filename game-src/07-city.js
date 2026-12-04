@@ -615,7 +615,7 @@ function* buildCityGen(D, opt = {}) {
   yield;
 
   // ---- ground: the terrain model at 1 m carrying the photo
-  { const gs = LITE && n >= 1600 ? 4 : 2, m = Math.floor(n / gs), pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx = new Uint32Array((m - 1) * (m - 1) * 6); let k = 0;      // light build of a large level: a 6 m mesh instead of 3 m
+  { const gs = LITE && (n >= 1600 || NATURE.ids.has(Hd.id)) ? 4 : 2, m = Math.floor(n / gs), pos = new Float32Array(m * m * 3), uv = new Float32Array(m * m * 2), idx = new Uint32Array((m - 1) * (m - 1) * 6); let k = 0;      // light build of a large level: a 6 m mesh instead of 3 m
     // a district of a larger level keeps its ground inside its rectangles of real data (its neighbours cover the rest): rows next to an edge are moved onto it
     const trim = Hd.district ? [Hd.box, ...(Hd.boxes || [])].filter(Boolean) : null, step = cg * gs, snap = (v, es) => { for (const e of es) if (Math.abs(v - e) <= step * 0.5001) return e; return v; };
     const ex = trim ? trim.flatMap((b) => [b[0], b[2]]) : [], ez = trim ? trim.flatMap((b) => [b[1], b[3]]) : [], inData = (x, z) => !trim || trim.some((b) => x > b[0] && x < b[2] && z > b[1] && z < b[3]);
@@ -749,7 +749,7 @@ function* buildCityGen(D, opt = {}) {
   { const P = [], U = [], I = [], near = (b, x, z, out) => {
       let bd = 1e9; for (const ring of b.rings) for (let i = 0; i < ring.length; i++) { const a = ring[i], c = ring[(i + 1) % ring.length], ex = c[0] - a[0], ez = c[1] - a[1], t = clamp(((x - a[0]) * ex + (z - a[1]) * ez) / (ex * ex + ez * ez || 1), 0, 1), qx = a[0] + ex * t, qz = a[1] + ez * t, d = (x - qx) ** 2 + (z - qz) ** 2; if (d < bd) { bd = d; out[0] = qx; out[1] = qz; } }
     }, q = [0, 0];
-    const flat = LITE && n >= 1600;                                                 // light build: no modelled roofs, the caps below everywhere
+    const flat = LITE && (n >= 1600 || NATURE.ids.has(Hd.id));                                                 // light build: no modelled roofs, the caps below everywhere
     const roofOne = (b, bi) => {
       if (b.r1 < 0 || ghost.has(bi)) return; const id = bi + 1, r0 = Math.max(0, b.r0 - 1), r1 = Math.min(n - 1, b.r1 + 1), c0 = Math.max(0, b.c0 - 1), c1 = Math.min(n - 1, b.c1 + 1), w = c1 - c0 + 1, map = new Int32Array(w * (r1 - r0 + 1)).fill(-1), inside = new Uint8Array(map.length);
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
