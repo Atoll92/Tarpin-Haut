@@ -51,12 +51,12 @@ function natureClosest(p, a, b, c, out) {
   const den = 1 / (va + vb + vc); out.copy(a).addScaledVector(_nab, vb * den).addScaledVector(_nac, vc * den); return true;
 }
 const _nOut = new V3(), _nD = new V3(), _nDv = new V3();
-function natureTri(p, r, a, b, c, onHit) {
+function natureTri(p, r, a, b, c, onHit, under) {
   _nN.subVectors(b, a).cross(_nD.subVectors(c, a)).normalize(); if (_nN.y < 0) _nN.negate();              // the face's normal, out of the rock (up the slope)
   const s = _nD.subVectors(p, a).dot(_nN); if (s >= r || s < -2) return;
   const inside = natureClosest(p, a, b, c, _nOut); _nD.subVectors(p, _nOut); const d2 = _nD.lengthSq();
   if (s >= 0) { if (d2 >= r * r) return; const d = Math.sqrt(d2); if (d > 1e-6) _nD.multiplyScalar(1 / d); else _nD.copy(_nN); p.addScaledVector(_nD, r - d); onHit(_nD); }
-  else if (inside || (d2 < r * r && s > -r * 2.5)) { p.addScaledVector(_nN, r - s); onHit(_nN); }          // behind the face or grazing a shared cliff ridge at high speed: push out of the rock
+  else if (inside || (under && d2 < r * r && s > -r * 2.5)) { p.addScaledVector(_nN, r - s); onHit(_nN); }   // behind the face, or past a shared ridge at speed with the centre under the rock's surface: out of the rock (not when skimming over a crest)
 }
 function natureCollide(C, it, p, r, onHit) {
   if (p.y - r > it.y1 || p.y + r < it.y0) return;
@@ -65,7 +65,8 @@ function natureCollide(C, it, p, r, onHit) {
   const ra = Math.max(it.r0, Math.floor((p.z - r + hg) / cg - 0.5)), rb = Math.min(it.r1, Math.floor((p.z + r + hg) / cg - 0.5));
   for (let rr = ra; rr <= rb; rr++) for (let c = ca; c <= cb; c++) { const i = rr * n + c; if (!m[i]) continue;
     _nA.set(X(c), g[i], X(rr)); _nB.set(X(c + 1), g[i + 1], X(rr)); _nC.set(X(c), g[i + n], X(rr + 1)); const D = _nDv.set(X(c + 1), g[i + n + 1], X(rr + 1));
-    natureTri(p, r, _nA, D, _nB, onHit); natureTri(p, r, _nA, _nC, D, onHit); }
+    const u = clamp((p.x - _nA.x) / cg, 0, 1), v = clamp((p.z - _nA.z) / cg, 0, 1), under = p.y < (g[i] * (1 - u) + g[i + 1] * u) * (1 - v) + (g[i + n] * (1 - u) + g[i + n + 1] * u) * v;   // the centre in the rock (a height field: under its surface)
+    natureTri(p, r, _nA, D, _nB, onHit, under); natureTri(p, r, _nA, _nC, D, onHit, under); }
 }
 
 /* ---- the park's core */

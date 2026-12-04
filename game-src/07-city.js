@@ -546,9 +546,10 @@ function addLod(G, fine, coarse, T, hg, dist) {
 /* buildCity runs the generator at once (the city one opens); a neighbour district runs it a slice a frame (districtJob, 20-districts.js),
    with the city of the moment put aside around each slice. The yields sit between the big loops, never inside the helpers. */
 function buildCity(D, opt = {}) { const g = buildCityGen(D, opt); while (!g.next().done) { /* all at once */ } }
+/* the first district of a level, behind the loading screen, in slices of `budget` ms (no long task of 5-7 s); a hidden tab gets no frames: timers there */
 function buildCityAsync(D, opt = {}, budget = 14) {
   return new Promise((resolve, reject) => {
-    const g = buildCityGen(D, opt);
+    const g = buildCityGen(D, opt), later = (f) => (document.hidden ? setTimeout(f, 0) : requestAnimationFrame(f));
     const step = () => {
       const t0 = performance.now();
       try {
@@ -556,9 +557,9 @@ function buildCityAsync(D, opt = {}, budget = 14) {
           if (g.next().done) { resolve(); return; }
         }
       } catch (e) { reject(e); return; }
-      requestAnimationFrame(step);
+      later(step);
     };
-    requestAnimationFrame(step);
+    later(step);
   });
 }
 function* buildCityGen(D, opt = {}) {

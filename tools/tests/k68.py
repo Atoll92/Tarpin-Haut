@@ -37,7 +37,7 @@ for i in range(N):
         print('gate 3', r); check(r['cls'].startswith('on') and r['txt'][:1] in '−+' and ',' in r['txt'] and r['sub'] == 'sur l’IA', 'gate 3: a delta against the AI, French comma')
         await page.wait_for_timeout(250); await page.screenshot(path='/home/claude/test/k68-ia.png')
 print('finish', r)
-saved = await J("(() => { const k = Object.keys(localStorage).filter((k) => k.endsWith('-fantome')); return { keys: k, len: k.length ? JSON.parse(localStorage.getItem(k[0])).length : 0 }; })()")
+saved = await J("(() => { const k = Object.keys(localStorage).filter((k) => k.endsWith('-fantome')); return { keys: k, len: k.length ? (((f) => f && f.v === 2 ? f.d.length / 8 : f.length)(JSON.parse(localStorage.getItem(k[0])))) : 0 }; })()")
 print('saved', saved)
 check(saved['len'] > 50, 'the record keeps its ghost')
 # run 2: against the record
