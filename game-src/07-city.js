@@ -293,7 +293,7 @@ async function loadFacadePhotos(D) {
 let _lodT = 0;
 const _lodDist = [], _lodWant = new Set();
 function updateFacadeLod(dt) {
-  _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh || !city.col) return;      // city.col: not while the first district is still being built (buildCityAsync) _lodT = 0.75;
+  _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh || !city.col) return; _lodT = 0.75;      // city.col: not while the first district is still being built (buildCityAsync)
   // Avoid mid-race GPU texture upload & mipmap hitches on web/lower presets; Desktop Ultra streams freely
   const S = city.col.S, ultraDesk = DESKTOP && fx.quality === 'ultra';
   if (!ultraDesk && game.state === 'play' && (!freeRoam() || drone.vel.length() * S > 18)) return;
