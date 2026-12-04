@@ -64,10 +64,16 @@ function buildLandmarks(D, G, groundAt, segs, spheres, S) {
     g.position.set(N.x / S, base, N.z / S); g.rotation.y = Math.atan2(-N.ax[1], N.ax[0]); G.add(g);
   }
 }
-/* The canopy holds what lands on it and lets through what flies under. */
+/* The canopy holds what lands on it and lets through what flies under. Its height is kept over the ring's own rectangle of the grid
+   (C.ceilBox: rows r0.., columns c0.., w × h cells, NaN outside the ring; read by cityCollide). It was two whole grids of the level, `ceil`
+   and a `flr` that stayed empty: 37 MB of NaN for the centre. The world level (10-monde.js) still sets whole `ceil` and `flr` grids, which
+   cityCollide reads first. */
 function landmarkCollision(D, C, S) {
   const O = D.head.landmarks && D.head.landmarks.ombriere; if (!O || O.y === undefined) return;
-  const P = O.ring.map(([x, z]) => [x / S, z / S]), xs = P.map((v) => v[0]), zs = P.map((v) => v[1]); C.ceil = C.ceil || new Float32Array(C.n * C.n).fill(NaN); C.flr = C.flr || new Float32Array(C.n * C.n).fill(NaN);
-  for (let r = Math.max(0, Math.floor((Math.min(...zs) + C.hg) / C.cg)); r <= Math.min(C.n - 1, Math.ceil((Math.max(...zs) + C.hg) / C.cg)); r++) for (let c = Math.max(0, Math.floor((Math.min(...xs) + C.hg) / C.cg)); c <= Math.min(C.n - 1, Math.ceil((Math.max(...xs) + C.hg) / C.cg)); c++)
-    if (inPoly(P, -C.hg + (c + 0.5) * C.cg, -C.hg + (r + 0.5) * C.cg)) C.ceil[r * C.n + c] = O.y;
+  const P = O.ring.map(([x, z]) => [x / S, z / S]), xs = P.map((v) => v[0]), zs = P.map((v) => v[1]);
+  const r0 = Math.max(0, Math.floor((Math.min(...zs) + C.hg) / C.cg)), r1 = Math.min(C.n - 1, Math.ceil((Math.max(...zs) + C.hg) / C.cg)), c0 = Math.max(0, Math.floor((Math.min(...xs) + C.hg) / C.cg)), c1 = Math.min(C.n - 1, Math.ceil((Math.max(...xs) + C.hg) / C.cg));
+  if (r1 < r0 || c1 < c0) return;
+  const w = c1 - c0 + 1, h = r1 - r0 + 1, a = new Float32Array(w * h).fill(NaN);
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (inPoly(P, -C.hg + (c + 0.5) * C.cg, -C.hg + (r + 0.5) * C.cg)) a[(r - r0) * w + c - c0] = O.y;
+  C.ceilBox = { r0, c0, w, h, a };
 }

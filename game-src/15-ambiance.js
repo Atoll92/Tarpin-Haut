@@ -233,6 +233,7 @@ function applyAmbiance(recapture = true) {
   districtAmb(P);
   for (const m of city.photoMesh || []) if (m) m.material.emissiveIntensity = P.glow;
   if (fx.lens) { const u = fx.lens.uniforms; u.uHi.value.fromArray(P.grade.hi); u.uLo.value.fromArray(P.grade.lo); u.uSat.value = P.grade.sat; u.uCon.value = P.grade.con; }
+  teinteAmbiance(P);                                                      // 57-teinte-photo-jour.js: less haze by day over Marseille global
   syncFx(); ambLabel();
   if (recapture && city.built) { const c = game.state === 'play' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); captureCityEnv(amb.envAt || (game.state === 'play' || game.state === 'paused' ? c.clone().setY(c.y + 1.5) : undefined)); scene.environmentIntensity = P.env; }
 }

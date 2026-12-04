@@ -1,4 +1,4 @@
-    # --- Tarpin Haut: what the site's server block serves (included by tarpin-haut.conf; __APP__ and __PORT__ filled in by remote-install.sh)
+    # --- Tarpin Haut: what the site's server block serves (included by tarpin-haut.conf; __APP__ and __PORT__ filled in, and the #GZS / #BRS lines kept or dropped, by remote-install.sh)
     root __APP__/dist;
     index index.html;
     client_max_body_size 1m;
@@ -38,11 +38,37 @@
         proxy_read_timeout 30s;
     }
 
+    # Files compressed once, at each deploy, by remote-install.sh (« fichiers précompressés »: <file>.gz beside the big JSON, the scripts,
+    # the styles, the pages and nature.bin; never in the repository): nginx sends them as they are instead of compressing 4.7 MB of
+    # trafic.json again for every visitor. The lines marked #GZS are kept only when this nginx has the gzip_static module (nginx -V),
+    # those marked #BRS only when a brotli_static module is already loaded and the `brotli` tool is there; without them, or for a
+    # file that has no .gz, the answer is compressed on the fly as before. Only in the game's own locations.
+
     # the game's data, from the repository's copy (cache rules: $tarpin_cache in tarpin-haut-commun.conf)
     location ~ ^/levels/.+\.pack\.\d\d$ { root __APP__; gzip off; }
+    # the garrigue of a calanques district (levels/<district>/nature.bin, 0.5 to 1.1 MB of packed numbers, a quarter less once
+    # compressed): its type, application/octet-stream, is not in the list above
+    location ~ ^/levels/[^/]+/nature\.bin$ {
+        root __APP__;
+        gzip_types application/octet-stream;
+#GZS        gzip_static on;
+#BRS        brotli_static on;
+    }
     # a JavaScript module (vendor/mp4-muxer/mp4-muxer.mjs, the 4K export): the stock mime.types has no .mjs and browsers refuse a module
     # sent as application/octet-stream
-    location ~ ^/(vendor|landing|data|levels)/.+\.mjs$ { root __APP__; types { } default_type text/javascript; }
-    location ~ ^/(levels|vendor|data|landing)/ { root __APP__; }
+    location ~ ^/(vendor|landing|data|levels)/.+\.mjs$ {
+        root __APP__; types { } default_type text/javascript;
+#GZS        gzip_static on;
+#BRS        brotli_static on;
+    }
+    location ~ ^/(levels|vendor|data|landing)/ {
+        root __APP__;
+#GZS        gzip_static on;
+#BRS        brotli_static on;
+    }
 
-    location / { try_files $uri $uri/ =404; }
+    location / {
+        try_files $uri $uri/ =404;
+#GZS        gzip_static on;
+#BRS        brotli_static on;
+    }

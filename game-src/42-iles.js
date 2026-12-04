@@ -28,9 +28,11 @@ function ilesSink(D) {
 function ilesFetch() {
   if (!iles.load) iles.load = (async () => {
     const pic = async (u, raw) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return createImageBitmap(await r.blob(), raw ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {}); };
-    const meta = await (await fetch('levels/global/iles.json')).json(), out = {};
-    for (const k of ILES_GRIDS) { if (!meta[k] || (LITE && k !== 'frioul' && k !== 'if')) continue;      /* a light build: the Frioul and If only */ const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
-      const c = newCanvas(h.width, h.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(h, 0, 0); out[k] = { ...meta[k], px: g.getImageData(0, 0, h.width, h.height).data, photo: p }; h.close?.(); }
+    const meta = await (await fetch('levels/global/iles.json')).json(), out = {}; let turn = Promise.resolve();
+    // every island is asked for at once (one after the other, the last came seven round trips late); each height picture is then read in a task of its own, in turn
+    await Promise.all(ILES_GRIDS.map(async (k) => { if (!meta[k] || (LITE && k !== 'frioul' && k !== 'if')) return;      /* a light build: the Frioul and If only */ const [h, p] = await Promise.all([pic(`levels/global/iles-h-${k}.png`, true), pic(`levels/global/iles-${k}.webp`)]);
+      await (turn = turn.then(() => new Promise((r) => setTimeout(r, 0))));
+      const c = newCanvas(h.width, h.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(h, 0, 0); out[k] = { ...meta[k], px: g.getImageData(0, 0, h.width, h.height).data, photo: p }; h.close?.(); }));
     return { grids: out, castle: meta.castle };
   })().catch((e) => { console.warn('îles :', e.message); return null; });
   return iles.load;
