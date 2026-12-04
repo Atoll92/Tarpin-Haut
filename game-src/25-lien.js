@@ -9,6 +9,7 @@ const LIEUX = [                                                      // slug, na
   ['panier', 'Le Panier', -230.9, -49], ['la-plaine', 'La Plaine', 151.1, 91], ['cours-julien', 'Cours Julien', 97.2, 123.2], ['saint-charles', 'Gare Saint-Charles', 28.9, -122.2], ['canebiere', 'La Canebière', 6.8, 23.1],
   ['pharo', 'Palais du Pharo', -386, 129.4], ['borely', 'Parc Borély', 98.3, 1035.2], ['catalans', 'Plage des Catalans', -462.6, 215.1], ['castellane', 'Place Castellane', 111.4, 325.8], ['major', 'La Major', -283.2, -32.1],
   ['friche', 'Friche la Belle de Mai', 227.3, -342.2], ['opera', 'Opéra', -46.9, 127.6], ['prefecture', 'Préfecture', 11, 228.7], ['reformes', 'Les Réformés', 138.9, -42.1], ['prophete', 'Plage du Prophète', -312.3, 691.6], ['refuge', 'Place du Refuge', -232.8, -17.4],
+  ['grande-roue', 'La Grande Roue · Escale Borély', -44.4, 1199.4], ['hippodrome', 'Hippodrome Borély', 20, 1150], ['plage-huveaune', 'Plage de l’Huveaune · surf', -56, 1098], ['escalette', 'Parapentes de l’Escalette', -430, 2162],
   ['montredon', 'La Madrague de Montredon', -428, 1845], ['mont-rose', 'Le Mont Rose', -490, 1890],
   ['goudes', 'Les Goudes', -608, 2205], ['callelongue', 'Callelongue', -452, 2378],
   ['marseilleveyre', 'Sommet de Marseilleveyre', -76.25, 2075.25], ['calanque-de-marseilleveyre', 'Calanque de Marseilleveyre', -62.75, 2474.25], ['podestat', 'Calanque de Podestat', 177.75, 2421.25], ['escu', 'Calanque de l\'Escu', 295.5, 2381.5],
