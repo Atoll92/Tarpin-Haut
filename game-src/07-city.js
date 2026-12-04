@@ -531,6 +531,13 @@ function cutRects(ax, az, bx, bz, y0, y1, cuts) {
    Cut by district, the camera and the sun's shadow box only pay for what they see. */
 /* A neighbour district is built a slice a frame (buildCityGen): the heavy helpers are generators too, run through with yield* there and
    at once elsewhere (cityRun). They touch nothing but their own arrays and the group they are given between two yields. */
+/* What never moves once it is placed has its matrices made once: the district's group, and what the builder itself puts in it (tiles of
+   ground, walls and roofs, the instanced tiles of trees, lamp posts and parked cars, the far relief, the sky, the sea). three.js otherwise
+   composes each object's matrix and multiplies it by its parent's on every frame (2 800 of the centre's objects). What other modules add
+   (monuments, the kiosk, the vegetation's tiles…) is left as they made it: an object that updates itself still does under a still group.
+   Rule for whoever adds to a district's group later an object with matrixAutoUpdate off: call its updateMatrixWorld(true) once
+   (52-nature.js does); tools/tests/perf/ville.sh matrix checks every still object of the scene. */
+function cityStill(o) { o.updateMatrix(); o.matrixAutoUpdate = false; o.updateMatrixWorld(true); return o; }
 function cityRun(g) { for (;;) { const r = g.next(); if (r.done) return r.value; } }
 const CITY_SLICE = 15000;                                                    // triangles, cells or items between two yields of a heavy loop (a few ms)
 /* geo.computeVertexNormals() of three.js, on the arrays: the same sums in the same order (the same normals, to the last bit), faster, in slices */
@@ -602,7 +609,7 @@ function buildCityAsync(D, opt = {}, budget = 14) {
 }
 function* buildCityGen(D, opt = {}) {
   if (!D.dsm) throw new Error('pack ' + (D.head && D.head.id) + ' : ses grilles ont été libérées après sa construction, il faut le recharger');      // a pack is built once (the end of this function lets its grids go); enterCity fetches it again
-  amb.night.length = 0;
+  amb.night.length = 0; city.group.matrixAutoUpdate = true;                 // the group is made still by whoever places it (cityStill: enterCity, districtJobStep); the world level moves it afterwards (10-monde.js)
   const Hd = cityHead(D.head, opt.S || D.head.S), S = Hd.S, n = Hd.n, cg = Hd.cs / S, hg = Hd.half / S, G = city.group, z0 = Hd.zmin - Hd.alt0, cuts = opt.cuts || null;
   if (city.built) disposeCity();
   buildFacadeLibrary(); const CU = Hd.cu || 100, CM = Hd.cs / 0.5, TILES = Math.max(3, Math.round(2 * Hd.half / 180)), BT = Math.max(3, Math.round(2 * Hd.half / 420)), LODD = 300 / S;      // TILES: 180 m tiles for trees and street furniture; BT: 420 m tiles for ground, walls and roofs (a draw call costs the processor more than a few thousand triangles cost the graphics card)      // footprint units to the metre; cell size against the 50 cm the roof rules were written for
@@ -894,9 +901,9 @@ function* buildCityGen(D, opt = {}) {
       }
       spheres.push([x, cy, z, Math.min(rad, ry) * 0.9]); segs.push([x, z, x, z, gy, cy, 0.3 / S]);
     }
-    sets.forEach((st, k) => { if (!st) return; const { crowns, cores, trunks } = st; crowns.castShadow = cores.castShadow = trunks.castShadow = true; crowns.receiveShadow = cores.receiveShadow = true; for (const m of [crowns, cores, trunks]) { m.computeBoundingSphere(); m.computeBoundingBox(); } G.add(crowns, cores, trunks);
+    sets.forEach((st, k) => { if (!st) return; const { crowns, cores, trunks } = st; crowns.castShadow = cores.castShadow = trunks.castShadow = true; crowns.receiveShadow = cores.receiveShadow = true; for (const m of [crowns, cores, trunks]) { m.computeBoundingSphere(); m.computeBoundingBox(); m.matrixAutoUpdate = false; } G.add(crowns, cores, trunks);
       tier(trunks, k, 0, 240); tier(crowns, k, 0, 480); tier(cores, k, 0, 480); });
-    fars.forEach((far, k) => { if (!far) return; far.receiveShadow = true; far.computeBoundingSphere(); far.computeBoundingBox(); G.add(far);      // drawn from 200 m of its tile on: nearer trees keep it inside their leaves, like a second core, so nothing shows when a small tile changes hands
+    fars.forEach((far, k) => { if (!far) return; far.receiveShadow = true; far.computeBoundingSphere(); far.computeBoundingBox(); far.matrixAutoUpdate = false; G.add(far);      // drawn from 200 m of its tile on: nearer trees keep it inside their leaves, like a second core, so nothing shows when a small tile changes hands
       city.tiers.push({ o: far, x: -hg + (k % BT + 0.5) * bw, z: -hg + (((k / BT) | 0) + 0.5) * bw, r: bw * 0.71, min: 200, max: 1e9 }); }); }
   yield;
 
@@ -941,7 +948,7 @@ function* buildCityGen(D, opt = {}) {
       L.forEach((li, i) => { const [x, z, dx, dz] = lamps[li], gy = groundAt(x, z), yaw = Math.atan2(dx, dz); qq.setFromEuler(_e.set(0, yaw, 0));
         pole.setMatrixAt(i, m4.compose(pp.set(x, gy + H / 2, z), qq, sc.set(1, 1, 1))); arm.setMatrixAt(i, m4.compose(pp.set(x + dx * 0.5 / S, gy + H - 0.1 / S, z + dz * 0.5 / S), qq, sc.set(1, 1, 1)));
         lan.setMatrixAt(i, m4.compose(pp.set(x + dx * 1.0 / S, gy + H - 0.3 / S, z + dz * 1.0 / S), qq, sc.set(1, 1, 1))); });
-      pole.castShadow = arm.castShadow = true; for (const m of [pole, arm, lan]) { m.computeBoundingSphere(); G.add(m); } tier(pole, k, 0, 420); tier(arm, k, 0, 260); tier(lan, k, 0, 700); }
+      pole.castShadow = arm.castShadow = true; for (const m of [pole, arm, lan]) { m.computeBoundingSphere(); m.matrixAutoUpdate = false; G.add(m); } tier(pole, k, 0, 420); tier(arm, k, 0, 260); tier(lan, k, 0, 700); }
     lamps.forEach(([x, z]) => { const gy = groundAt(x, z); segs.push([x, z, x, z, gy, gy + H, 0.09 / S]); });
     // parked cars: body, glasshouse and wheels
     const bodyGeo = new RoundedBoxGeometry(1.75 / S, 0.75 / S, 4.1 / S, 2, 0.18 / S), bodyMat = new THREE.MeshPhysicalMaterial({ roughness: 0.32, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.15 }), cabinGeo = new RoundedBoxGeometry(1.55 / S, 0.6 / S, 2.2 / S, 2, 0.2 / S), cabinMat = new THREE.MeshPhysicalMaterial({ color: 0x1a2028, roughness: 0.08, metalness: 0.2, clearcoat: 1 }), wheelGeo = new THREE.CylinderGeometry(0.32 / S, 0.32 / S, 0.22 / S, 14), wheelMat = flat(0x141414, 0.8, 0);
@@ -952,12 +959,12 @@ function* buildCityGen(D, opt = {}) {
         body.setMatrixAt(i, m4.compose(pp.set(x, gy + 0.62 / S, z), qq, sc.set(1, 1, 1))); body.setColorAt(i, c3);
         const bx = Math.sin(yaw), bz = Math.cos(yaw); cabin.setMatrixAt(i, m4.compose(pp.set(x - bx * 0.2 / S, gy + 1.22 / S, z - bz * 0.2 / S), qq, sc.set(1, 1, 1)));
         let w = 0; wq.setFromEuler(_e.set(0, yaw, Math.PI / 2)); for (const fr of [-1.35, 1.35]) for (const sdd of [-0.8, 0.8]) { wheel.setMatrixAt(i * 4 + w++, m4.compose(pp.set(x + bx * fr / S + bz * sdd / S, gy + 0.32 / S, z + bz * fr / S - bx * sdd / S), wq, sc.set(1, 1, 1))); } });
-      body.castShadow = cabin.castShadow = body.receiveShadow = true; for (const m of [body, cabin, wheel]) { m.computeBoundingSphere(); G.add(m); }
+      body.castShadow = cabin.castShadow = body.receiveShadow = true; for (const m of [body, cabin, wheel]) { m.computeBoundingSphere(); m.matrixAutoUpdate = false; G.add(m); }
       if (!VK) { tier(body, k, 0, 650); tier(cabin, k, 0, 420); tier(wheel, k, 0, 170); continue; }
       tier(body, k, voit.near, 650); tier(cabin, k, voit.near, 420); tier(wheel, k, 9e8, 9e9);
       VK.geos.forEach((geo, mi) => { const mine = L.filter((ci) => (ci * 7 + ((ci / 4) | 0)) % VK.geos.length === mi); if (!mine.length) return; const im = new THREE.InstancedMesh(geo, VK.mat, mine.length);
         mine.forEach((ci, i) => { const [x, z, yaw, col] = cars[ci]; im.setMatrixAt(i, m4.compose(pp.set(x, groundAt(x, z), z), qq.setFromEuler(_e.set(0, yaw + (ci % 2 ? Math.PI : 0), 0)), sc.set(1, 1, 1))); im.setColorAt(i, c3.setRGB(voitPaint(col), 0, 0)); });
-        im.castShadow = im.receiveShadow = true; im.computeBoundingSphere(); G.add(im); tier(im, k, 0, voit.near); }); }
+        im.castShadow = im.receiveShadow = true; im.computeBoundingSphere(); im.matrixAutoUpdate = false; G.add(im); tier(im, k, 0, voit.near); }); }
     cars.forEach(([x, z, yaw]) => { const gy = groundAt(x, z), bx = Math.sin(yaw), bz = Math.cos(yaw); segs.push(['obb', x, z, gy, gy + 1.42 / S, 1.98 / S, 0.85 / S, bx, bz]); });
     city.cars = cars.map(([x, z, yaw]) => [x, z, yaw, groundAt(x, z), -9]); city.carGrid = new Map(); city.cars.forEach((c, i) => { const k = Math.floor(c[1] / 1.2) * 8192 + Math.floor(c[0] / 1.2), L = city.carGrid.get(k); if (L) L.push(i); else city.carGrid.set(k, [i]); });   // for the scooter: cars to clear, cars to brush
     city.furniture = { lamps: lamps.length, cars: cars.length }; }
@@ -994,15 +1001,15 @@ function* buildCityGen(D, opt = {}) {
       fix = new THREE.BufferAttribute(new Uint32Array(all.length), 1); fix.setUsage(THREE.DynamicDrawUsage);
     } else yield* cityNormalsGen(geo);
     yield;
-    const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); if (NATURE.rock.has(Hd.id)) far.material.color.setRGB(...NATURE.ground); far.position.y = -0.12; G.add(far);
+    const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); if (NATURE.rock.has(Hd.id)) far.material.color.setRGB(...NATURE.ground); far.position.y = -0.12; cityStill(far); G.add(far);
     city.far = { mesh: far, m, cc, hg, box: wet.box }; if (fix) city.far.ix = fix; ilesAttach(D, far, S); }          // the Frioul and If beyond it (42-iles.js)
 
   yield;
   // ---- sky
   { const a = Hd.sun.az * DEG, e = Hd.sun.el * DEG; city.toSun.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
     city.sky = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 16), ambSkyMaterial()); amb.sky = city.sky.material;
-    city.sky.userData.noAO = true; city.sky.frustumCulled = false; city.sky.renderOrder = -10; G.add(city.sky);
-    const sea = new THREE.Mesh(new THREE.CircleGeometry(3900, 96), seaMaterial(wet.col, 3900, city.sky.material, seaLand(Hd, D.head.id, 3900, wet.box), S)); sea.rotation.x = -Math.PI / 2; sea.position.y = (-0.5 - Hd.alt0) / S; G.add(sea); city.sea = sea; }      // the open sea, built after the sky whose colours its rim takes
+    city.sky.userData.noAO = true; city.sky.frustumCulled = false; city.sky.renderOrder = -10; cityStill(city.sky); G.add(city.sky);
+    const sea = new THREE.Mesh(new THREE.CircleGeometry(3900, 96), seaMaterial(wet.col, 3900, city.sky.material, seaLand(Hd, D.head.id, 3900, wet.box), S)); sea.rotation.x = -Math.PI / 2; sea.position.y = (-0.5 - Hd.alt0) / S; cityStill(sea); G.add(sea); city.sea = sea; }      // the open sea, built after the sky whose colours its rim takes
 
   yield;
   // ---- collision data
@@ -1200,7 +1207,7 @@ async function enterCity(which = 'marseille', first = 0) {
   if (world.isScan) leaveScan();
   clearWorld(); recClear(); world.group.visible = false; world.isScan = false; world.city = true; world.name = D.head.name;
   if (city.key !== D.head.id + ':S' + D.head.S) await buildCityAsync(D);
-  city.off.set(d1 ? d1.off[0] : 0, 0, d1 ? d1.off[1] : 0); city.group.position.copy(city.off); world.cityId = which;
+  city.off.set(d1 ? d1.off[0] : 0, 0, d1 ? d1.off[1] : 0); city.group.position.copy(city.off); cityStill(city.group); world.cityId = which;
   const C = city.col, lim = C.hg - 1.5, top = cityTop(D);                     // a hill with a basilica on it needs a higher ceiling
   const bx = D.head.box, x0 = bx ? Math.max(-lim, bx[0] + 1.5) : -lim, z0 = bx ? Math.max(-lim, bx[1] + 1.5) : -lim, x1 = bx ? Math.min(lim, bx[2] - 1.5) : lim, z1 = bx ? Math.min(lim, bx[3] - 1.5) : lim;   // the playable rectangle: where the square holds real data
   const annRaw = D.head.boxes || (D.head.box2 ? [D.head.box2] : []);
