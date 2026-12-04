@@ -66,8 +66,8 @@ async function loadCityData(which = 'marseille', activate = true) {
   const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
   const fit = (max) => (big ? { resizeWidth: max, resizeHeight: max, resizeQuality: 'medium' } : {});
   const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), { premultiplyAlpha: 'none', ...(max ? fit(max) : {}) })); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
-  head.id = which; const natD = await natureFetch(which);                  // a calanque's vegetation and trails (52-nature.js), beside its pack
-  const DD = city.packs[which] = { nature: natD,
+  head.id = which; const [natD, toitD] = await Promise.all([natureFetch(which), toitFetch(which)]);      // a calanque's vegetation and trails (52-nature.js) and what stands on the roofs (58-toits-cheminees-lidar.js), beside its pack
+  const DD = city.packs[which] = { nature: natD, toits: toitD,
     head, dsm: new Uint16Array(part.dsm.buffer), dtm: new Uint16Array(part.dtm.buffer), ids: new Uint16Array(part.ids.buffer), coords: new Int16Array(part.coords.buffer), flags: part.flags,
     trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: await image(big && part.ortho_m ? part.ortho_m : part.ortho, big ? (LITE_SMALL ? 2048 : 4096) : 0), ctxOrtho: await image(part.ctxortho),
     photo: part.photo ? new Float32Array(part.photo.buffer) : null, photoTex: [], road: null, paint: null, boats: part.boats ? new Float32Array(part.boats.buffer) : null, addr: part.addr ? new Int16Array(part.addr.buffer) : null,
@@ -960,6 +960,7 @@ function* buildCityGen(D, opt = {}) {
     if (!cs.length) cs.push([Hd.spawn[0], 45 / S, Hd.spawn[1], 120 / S, 8]);
     amb.gulls = null; buildGulls(G, cs, S); }
   yield* natureBuildGen(D, Hd, G, groundAt, S, hg);                         // the calanques: garrigue, pines, trails (52-nature.js)
+  yield* toitGen(D, Hd, G, Bs, ids, roof, ghost, S, n, cg, hg);              // chimney stacks and roof housings (58-toits-cheminees-lidar.js)
   mute = false; yield; buildLandmarks(D, G, groundAt, segs, spheres, S); yield; buildMonuments(D, G, groundAt, segs, spheres, S); yield; colinExtras(D, G, S, Bs, segs); yield; buildStreetIndex(D, Hd);
   yield;
 

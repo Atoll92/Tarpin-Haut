@@ -1,0 +1,123 @@
+# What stands on the roofs (4 December 2026, game-src/58-toits-cheminees-lidar.js, data by tools/pipeline/toits/mktoits.py): chimney stacks and
+# roof housings of Marseille global.
+#   PART=check (default)  opens ?lieu=panier (the centre: Panier, Vieux-Port, Castellane, Cours Julien are all in it), ?lieu=pointe-rouge and
+#                         ?lieu=goudes; reads city.toits; reads every instance back from the meshes of the active district and checks: inside
+#                         a footprint, a stack's top 0.05 to 3.2 m over the roof under it (citySurf: neither buried nor afloat), a housing's
+#                         base on its roof (0.35 m) and its top above it, none on a building a model replaces or 40-colin.js dresses
+#                         (landmarks.hide / open / ndg.hide, TOIT.skip: the Bourse, the Opéra, the Vieille Charité, the Cité radieuse…);
+#                         TOIT.live equals the instanced meshes in the scene. Les Goudes has none (its photograph is 0.78 m a pixel): said, not failed.
+#                         Then a contact sheet k78-planche.jpg: 40 random stacks of the centre on the pack's own photograph.
+#   PART=shots            stills with ?toits=0 and with them, same cameras: k78-<view>-<sky>-{sans,avec}.jpg (30 m and 8 m over the roofs;
+#                         jour, doree, one by nuit) and the draw calls and triangles of each.
+#   PART=perf             three roof views of the centre, the objects shown and hidden in turn on the same page (three rounds): a frame drawn
+#                         and waited for (gl.finish, 120 frames), draw calls, triangles; then, at the Pointe Rouge, the neighbours' builds
+#                         (dist.built and city.toits[id]: ms, slices, worst) with the objects and with ?toits=0; then districts dropped
+#                         (a jump to the centre): TOIT.live against the meshes left in the scene, renderer.info.memory.
+# Run: GL=gpu .venv/bin/python tools/tests/run.py tools/tests/k78.py
+import json, os, base64, math, random, pathlib, gzip, struct, io
+PART = os.environ.get('PART', 'check')
+async def J(js):
+    v = await page.evaluate("(async () => JSON.stringify(await (" + js + ")))()"); return json.loads(v) if v else None
+async def ready():
+    for n in range(200):
+        await page.wait_for_timeout(2000)
+        if await page.evaluate("!!(window.__game && __game.world.city && __game.city.col && __game.city.data) && !__game.depart.busy && document.getElementById('loading').hidden !== false"): return n
+async def open_(q, sky='jour', quality='high'):
+    await page.evaluate("localStorage.clear()"); await page.goto('http://game.test/index.html?' + q); await ready()
+    await page.evaluate("""(() => { const G = __game, V = G.drone.pos.constructor; G.setPlay('libre'); G.startGame(); G.QUALITY.high.samples = 0; G.settings.weather = true; G.setQuality('%s', true); G.setAmbiance('%s'); window.T = { t: 1e7 }; G.settings.cam = 'chase';
+      const S = () => G.city.col.S;
+      T.gy = (x, z) => { try { const y = G.citySurf(x, z); return Number.isFinite(y) ? y : 0; } catch { return 0; } };
+      T.over = (x, z) => { let m = -1e9; for (const [dx, dz] of [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]]) m = Math.max(m, T.gy(x + dx, z + dz)); return m; };
+      T.cam = (x, z, h, lx, lz, lh, fov) => { const d = G.drone, L = new V(lx, T.gy(lx, lz) + lh / S(), lz), P = new V(x, T.over(x, z) + h / S(), z); G.cine.on = true; G.cine.puppet = true; G.cine.pos.copy(P); G.cine.look.copy(L); G.cine.fov = fov || 60; d.pos.copy(L); d.pos.y += 60; d.state = 'fly'; d.landed = false; d.group.visible = false; };
+      T.frames = (n) => { for (let i = 0; i < n; i++) { T.t += 33; G.frame(T.t); } };
+      T.shot = async (n = 8) => { for (let k = 0; k < 3; k++) { G.updateFacadeLod(1); for (let w = 0; w < 60 && G.city.data.photoBusy; w++) await new Promise((r) => setTimeout(r, 100)); } T.frames(n); const I = G.renderer.info; I.autoReset = false; I.reset(); T.frames(1); const r = { calls: I.render.calls, tris: I.render.triangles }; I.autoReset = true; return { r, img: G.canvas.toDataURL('image/jpeg', 0.9) }; };
+      T.groups = () => { const a = []; G.scene.traverse((o) => { if (o.name === 'toits') a.push(o); }); return a; };
+      T.show = (v) => { for (const g of T.groups()) g.visible = v; };
+      T.meshes = () => T.groups().reduce((s, g) => s + g.children.length, 0);
+      T.time = (n = 120) => { const gl = G.renderer.getContext(), t = []; for (let i = 0; i < n; i++) { T.t += 16; const a = performance.now(); G.frame(T.t); gl.finish(); t.push(performance.now() - a); } t.sort((a, b) => a - b); const I = G.renderer.info; I.autoReset = false; I.reset(); T.frames(1); const r = { mean: +(t.reduce((s, v) => s + v, 0) / n).toFixed(2), p50: +t[n >> 1].toFixed(2), p95: +t[Math.floor(n * 0.95)].toFixed(2), calls: I.render.calls, tris: I.render.triangles }; I.autoReset = true; return r; };
+      /* every instance of the active district, read back from its meshes and checked against the roof */
+      T.read = () => { const C = G.city.col, Sc = C.S, o = G.city.off, D = G.city.data, LM = D.head.landmarks || {}, id = D.head.id, bad = new Set([...(LM.hide || []), ...(LM.open || []), ...((LM.ndg && LM.ndg.hide) || []), ...(G.TOIT.skip[id] || [])]);
+        const out = { id, stacks: 0, boxes: 0, off: 0, buried: 0, afloat: 0, boxBad: 0, onSkip: 0, ex: [], pts: [] }, M = new G.THREE.Matrix4(), W = new G.THREE.Matrix4();
+        for (const g of T.groups()) { let p = g; while (p && p !== G.city.group) p = p.parent; if (!p) continue; g.updateWorldMatrix(true, true);
+          for (const m of g.children) { const isS = m.geometry === G.TOIT.geo.stack;
+            for (let j = 0; j < m.count; j++) { m.getMatrixAt(j, M); W.multiplyMatrices(m.matrixWorld, M); const e = W.elements, x = e[12], y = e[13], z = e[14], lx = x - o.x, lz = z - o.z, c = Math.floor((lx + C.hg) / C.cg), r = Math.floor((lz + C.hg) / C.cg), cell = c < 0 || r < 0 || c >= C.n || r >= C.n ? -1 : r * C.n + c, b = cell < 0 ? 0 : C.ids[cell];
+              if (isS) out.stacks++; else out.boxes++;
+              if (!b) { out.off++; if (out.ex.length < 6) out.ex.push(['off', +lx.toFixed(1), +lz.toFixed(1)]); continue; }
+              if (bad.has(b - 1)) out.onSkip++;
+              const surf = G.citySurf(x, z);
+              if (isS) { const d = (y - surf) * Sc; if (d < 0.05) { out.buried++; if (out.ex.length < 6) out.ex.push(['buried', +lx.toFixed(1), +lz.toFixed(1), +d.toFixed(2)]); } else if (d > 3.2) { out.afloat++; if (out.ex.length < 6) out.ex.push(['afloat', +lx.toFixed(1), +lz.toFixed(1), +d.toFixed(2)]); } out.pts.push([+(lx * Sc).toFixed(1), +(lz * Sc).toFixed(1)]); }
+              else { const base = (y - surf) * Sc + 0.3, top = base + e[5] * Sc - 0.3; if (Math.abs(base) > 0.35 || top < 1) { out.boxBad++; if (out.ex.length < 6) out.ex.push(['box', +lx.toFixed(1), +lz.toFixed(1), +base.toFixed(2), +top.toFixed(2)]); } } } } }
+        return out; }; })()""" % (quality, sky))
+    await page.wait_for_timeout(1500)
+def save(name, d): open('/home/claude/test/%s.jpg' % name, 'wb').write(base64.b64decode(d.split(',')[1]))
+ok = True
+# the views: [name, x, z, h over the roofs under the camera, lx, lz, lh, fov] in game units of Marseille global
+PLACES = {'panier': (-230.9, -49), 'vieux-port': (-98, 60), 'castellane': (111.4, 325.8), 'cours-julien': (97.2, 123.2)}
+def views(x, z): return [['30', x - 9, z + 12, 30, x, z, 1, 62], ['8', x - 4.5, z + 6, 8, x + 3, z - 4, 1, 68]]
+
+if PART == 'check':
+    for q in ('lieu=panier', 'lieu=pointe-rouge', 'lieu=goudes'):
+        await open_(q)
+        rec = await J("__game.city.toits || {}"); r = await J("(() => { const r = T.read(); r.n = r.pts.length; return r; })()"); live = await J("({ live: __game.TOIT.live, meshes: T.meshes(), groups: T.groups().length })")
+        mine = rec.get(r['id']); pts = r.pop('pts')
+        print(q, r['id'], 'record', mine); print('   read back', r, live)
+        if q == 'lieu=goudes':
+            if r['stacks'] or r['boxes']: print('   (unexpected objects at Les Goudes)')
+            else: print('   Les Goudes: none (photograph too coarse for the tool), as expected')
+        else:
+            if not mine or mine['stacks'] <= 0 or r['stacks'] != mine['stacks'] or r['boxes'] != mine['boxes']: ok = False; print('   FAIL counts')
+        if r['off'] or r['buried'] or r['afloat'] or r['boxBad'] or r['onSkip']: ok = False; print('   FAIL placement')
+        if live['live'] != live['meshes']: ok = False; print('   FAIL live')
+        if q == 'lieu=panier':
+            # the contact sheet: 40 random stacks on the pack's own photograph
+            from PIL import Image, ImageDraw
+            Image.MAX_IMAGE_PIXELS = None
+            lv = pathlib.Path('/home/claude/test').parent / 'drone' / 'levels' / 'global'; m = json.load(open(lv / 'city.pack.parts.json'))
+            raw = gzip.decompress(b''.join(open(lv / p['file'], 'rb').read() for p in m['parts'])); hl = struct.unpack('<I', raw[:4])[0]; h = json.loads(raw[4:4 + hl]); part = {k: (o, l) for k, o, l in h['index']}
+            o, l = part['ortho']; im = Image.open(io.BytesIO(raw[4 + hl + o:4 + hl + o + l])); half = h['half']; mpp = 2 * half / im.size[0]
+            random.seed(78); sel = random.sample(pts, 40); sh = Image.new('RGB', (8 * 244, 5 * 244), 'white'); R = 7 / mpp
+            for i, (x, z) in enumerate(sel):
+                cx, cy = (x + half) / mpp, (z + half) / mpp; cr = im.crop((int(cx - R), int(cy - R), int(cx + R), int(cy + R))).resize((240, 240), Image.BICUBIC); ImageDraw.Draw(cr).ellipse((120 - 16, 120 - 16, 120 + 16, 120 + 16), outline=(255, 0, 0))
+                sh.paste(cr, ((i % 8) * 244, (i // 8) * 244))
+            sh.save('/home/claude/test/k78-planche.jpg', quality=88); print('   contact sheet: k78-planche.jpg (40 of %d stacks, 14 m crops)' % len(pts))
+
+if PART == 'shots':
+    for tag, extra in (('sans', '&toits=0'), ('avec', '')):
+        for q, places in (('lieu=panier', PLACES), ('lieu=pointe-rouge', {'pointe-rouge': (-175, 1490)}), ('niveau=global&d=420,640', {'prado': (420, 640)})):
+            await open_(q + extra)
+            for sky in (('jour', 'doree', 'nuit') if q == 'lieu=panier' else ('jour',)):
+                await page.evaluate("__game.setAmbiance('%s')" % sky)
+                for pl, (x, z) in places.items():
+                    if sky == 'nuit' and pl != 'panier': continue
+                    if sky == 'doree' and pl not in ('panier', 'castellane'): continue
+                    for v in views(x, z):
+                        await page.evaluate("T.cam(%f, %f, %f, %f, %f, %f, %f)" % tuple(v[1:])); await page.evaluate("T.shot(6)"); d = await J("T.shot()")
+                        save('k78-%s-%s-%s-%s' % (pl, v[0], sky, tag), d['img']); print('shot', pl, v[0], sky, tag, d['r'])
+
+if PART == 'perf':
+    await open_('lieu=panier')
+    for rnd in range(3):
+        for pl in ('panier', 'vieux-port', 'castellane'):
+            v = views(*PLACES[pl])[0]; await page.evaluate("T.cam(%f, %f, %f, %f, %f, %f, %f)" % tuple(v[1:])); await page.evaluate("T.frames(30)")
+            a = await J("(T.show(true), T.frames(10), T.time())"); b = await J("(T.show(false), T.frames(10), T.time())"); await page.evaluate("T.show(true)")
+            print('frame', rnd, pl, 'with', a, 'without', b, '| calls +%d, tris +%d, mean %+.2f ms, p50 %+.2f ms' % (a['calls'] - b['calls'], a['tris'] - b['tris'], a['mean'] - b['mean'], a['p50'] - b['p50']))
+    print('centre record', await J("__game.city.toits"))
+    for extra in ('', '&toits=0', '', '&toits=0'):
+        await open_('lieu=pointe-rouge' + extra); seen = {}
+        for k in range(45):
+            b = await J("__game.dist.built")
+            if b and b['id'] not in seen: seen[b['id']] = b
+            await page.wait_for_timeout(1000)
+        print('neighbours built at the Pointe Rouge', 'without' if extra else 'with', list(seen.values())); print('   toits', await J("__game.city.toits || null"))
+        if not extra:
+            m0 = await J("({ live: __game.TOIT.live, meshes: T.meshes(), groups: T.groups().length, mem: __game.renderer.info.memory })")
+            await page.evaluate("__game.districtGoto(-83, 75.8)")
+            for k in range(60):
+                await page.wait_for_timeout(1500)
+                if await page.evaluate("__game.dist.list[__game.dist.cur].id === 'global' && !__game.depart.busy"): break
+            await page.evaluate("for (let i = 0; i < 40; i++) __game.districtUpdate(1)"); await page.wait_for_timeout(3000)
+            m1 = await J("({ live: __game.TOIT.live, meshes: T.meshes(), groups: T.groups().length, mem: __game.renderer.info.memory, here: __game.dist.list.filter((d) => d.state).map((d) => d.id) })")
+            print('   before the jump', m0); print('   after the jump to the centre', m1)
+            if m1['live'] != m1['meshes']: ok = False; print('   FAIL: instanced meshes alive that are no longer in the scene')
+print('LOGS', [l[:300] for l in logs if 'ERR_FAILED' not in l and 'ReadPixels' not in l][:8])
+print('PASS' if ok else 'FAIL')
