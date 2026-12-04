@@ -135,7 +135,10 @@ ss -tlnp            # ce qui écoute, et où
 Les niveaux (~440 Mo en tout ; un joueur charge le niveau global et les quartiers voisins, de l’ordre de 100 à 200 Mo à sa première visite (le centre seul : 129 Mo de fichiers, dont le pack de 46 Mo), puis presque rien : les parts de packs sont gardées un an par le navigateur, le reste revérifié par ETag) partent de nginx sur le serveur.
 
 - **Ici (Hetzner)** : 20 To de trafic compris par mois (au-delà ~1 €/To), soit de l’ordre de 100 000 premières visites complètes par mois. Rien à ouvrir nulle part. Limite : un seul serveur en Allemagne et un débit partagé ; une vague (un passage télé, un tweet qui part) peut le saturer, et le jeu ralentirait aussi pour turbogazette.fr.
-- **Cloudflare R2 (+ son CDN)** : sortie gratuite, stockage ~0,015 $/Go/mois (moins de 1 $ ici), copies proches de chaque joueur, le serveur ne sert plus que les pages et l'API. Il faut un compte Cloudflare à ton nom, un sous-domaine (`cdn.tarpin-haut.fr`), envoyer les packs avec `rclone`, et une petite modification du jeu pour aller chercher `levels/` à cette adresse (pas faite).
+- **Cloudflare R2 (+ son CDN)** : sortie gratuite, stockage ~0,015 $/Go/mois (moins de 1 $ ici), copies proches de chaque joueur, le serveur ne sert plus que les pages et l'API. Le jeu est déjà prêt (`ASSETS_BASE` dans `game-src/01-core.js`, `vite.config.ts` et `deploy/sync-r2.sh`) — vide par défaut (tout reste sur Hetzner, et toujours vide sur le build Desktop hors-ligne). Pour basculer le jour d'un pic en 3 étapes :
+  1. Créer un bucket R2 public relié au sous-domaine `cdn.<ton-domaine>` avec une règle CORS autorisant `GET`/`HEAD` (`AllowedOrigins: ["*"]` ou `["https://<ton-domaine>"]`).
+  2. Envoyer `levels/` et `data/` (en-têtes `Cache-Control` identiques à nginx) : `deploy/sync-r2.sh r2:<nom-du-bucket>` (tester d'abord avec `--dry-run`).
+  3. Redéployer le site avec la variable d'environnement : `VITE_ASSETS_BASE=https://cdn.<ton-domaine> deploy/deploy.sh <user>@<serveur> --domain <ton-domaine>`. Pour revenir instantanément sur Hetzner, relancer `deploy/deploy.sh` sans `VITE_ASSETS_BASE`.
 - Conseil : commencer ici, surveiller `vnstat` ou la console Hetzner, passer à R2 si le trafic dépasse quelques To par mois ou à l'annonce d'une promotion.
 
 ## 13. Compter les visites avec le GoatCounter du serveur

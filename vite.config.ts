@@ -14,6 +14,8 @@ function readBuildVersion(): { id: string; commit: string; date: string } {
 }
 
 export default defineConfig(() => {
+  const assetsBase = String(process.env.VITE_ASSETS_BASE || '').trim().replace(/\/+$/, '');
+  const validAssetsBase = /^https?:\/\/[^/\s]+(\/[^\s?#]*)?$/i.test(assetsBase) ? assetsBase : '';
   return {
     base: './',
     define: { __TARPIN_BUILD__: JSON.stringify(readBuildVersion()) },
@@ -21,6 +23,19 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      // Optional CDN base URL for heavy static packs (levels/, data/): set VITE_ASSETS_BASE=https://cdn.<domain> at build time (deploy/LISEZ-MOI.md § 12).
+      // Empty by default: dist/play.html is untouched and assets stay same-origin.
+      {
+        name: 'inject-assets-base',
+        transformIndexHtml() {
+          if (!validAssetsBase) return [];
+          const origin = new URL(validAssetsBase).origin;
+          return [
+            { tag: 'link', attrs: { rel: 'preconnect', href: origin, crossorigin: '' }, injectTo: 'head-prepend' },
+            { tag: 'script', children: `window.__TARPIN_ASSETS_BASE=${JSON.stringify(validAssetsBase)};`, injectTo: 'head-prepend' },
+          ];
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
