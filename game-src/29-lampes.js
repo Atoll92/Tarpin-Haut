@@ -7,7 +7,9 @@
    kind, drawn as a lamp's 4.4 m halo half a metre above the ground: 2 900 balls of light lying on the pavements, 44 of them round
    the Hôtel de Ville, which the owner saw as a bug. Every district draws its own, three instanced meshes and two clouds of glows that
    come up with the night.
-   The lamp turns towards the nearest street. Marseille global only (its districts then leave out the lamp posts they used to invent). */
+   The lamp turns towards the nearest street. Marseille global only (its districts then leave out the lamp posts they used to invent).
+   The posts of a square are left out of a frame whose view does not hold them (the sphere round all of them, taken once they are placed:
+   they cast no shadow, so nothing else needs them); the glows are few points and stay. Nothing here ever moves: matrices are set once. */
 const LAMPES = { url: 'levels/global/lampes.json', h: [8.2, 5.6, 7.6] };                                          // height of the lantern by kind (m)
 const lampes = { key: '', data: null, loading: false, failed: false, root: null, parts: [], seen: [], t: 0, mats: null, near: [], boxes: [], scan: 0 };
 function lampesGeos(u) {
@@ -33,23 +35,31 @@ function lampesBuildDistrict(i) {
     if (kind === 9) { low.push(x, y + 0.12 * u, z); continue; } if (kind === 7) { low.push(x, y + 6 * u, z); continue; } if (kind === 8) { glow.push(x, y + 7.5 * u, z); continue; } if (LITE && kind === 1) { glow.push(x, y + LAMPES.h[1] * u, z); continue; }
     const yaw = toward(lx, lz), h = LAMPES.h[kind], r = kind === 1 ? 0.95 : 1.45; { const ck = kind + ':' + Math.floor(x / CH) + ':' + Math.floor(z / CH); let l = lists.get(ck); if (!l) lists.set(ck, l = []); l.push([x, y, z, yaw]); } glow.push(x + Math.sin(yaw) * r * u, y + (h - 0.25) * u, z + Math.cos(yaw) * r * u); if (kind !== 1) keep.push(x, y, z); }
   const count = [0, 0, 0];                                                                                                     // one mesh per kind and per square of 420 m: only the squares round the camera are drawn
-  lists.forEach((Lk, ck) => { const [kind, cx, cz] = ck.split(':').map(Number), m = new THREE.InstancedMesh(T.geos[kind], T.mats.post, Lk.length); count[kind] += Lk.length; Lk.forEach(([x, y, z, yaw], n) => { m4.compose(p4.set(x, y, z), q4.setFromEuler(e4.set(0, yaw, 0)), one); m.setMatrixAt(n, m4); }); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; m.userData.c = [(cx + 0.5) * CH, (cz + 0.5) * CH]; m.visible = false; G_.add(m); });
+  lists.forEach((Lk, ck) => { const [kind, cx, cz] = ck.split(':').map(Number), m = new THREE.InstancedMesh(T.geos[kind], T.mats.post, Lk.length); count[kind] += Lk.length; Lk.forEach(([x, y, z, yaw], n) => { m4.compose(p4.set(x, y, z), q4.setFromEuler(e4.set(0, yaw, 0)), one); m.setMatrixAt(n, m4); }); m.computeBoundingSphere(); m.frustumCulled = true; m.castShadow = false; m.receiveShadow = false; m.userData.c = [(cx + 0.5) * CH, (cz + 0.5) * CH]; m.visible = false; G_.add(m); });
   if (glow.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(glow, 3)); const pts = new THREE.Points(g, T.mats.glow); pts.frustumCulled = false; pts.renderOrder = 4; G_.add(pts); }
   if (low.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(low, 3)); const pts = new THREE.Points(g, T.mats.low); pts.frustumCulled = false; pts.renderOrder = 4; G_.add(pts); }
   G_.userData = { posts: Float32Array.from(keep), n: count, glow: glow.length / 3, low: low.length / 3 };
+  transFreeze(G_);
 }
 function lampesLeave() { const T = lampes; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.parts = []; T.seen = []; }
-function updateLampes(dt) {
-  const T = lampes, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
-  if (key !== T.key) { T.key = key; lampesLeave(); } if (!key) return;
-  if (!T.data) { if (!T.loading && !T.failed) { T.loading = true; fetch(LAMPES.url).then((r) => { if (!r.ok) throw new Error(LAMPES.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); } return; }
+function lampesStart() { return transFetch(lampes, LAMPES.url); }
+function lampesReady() {                                                     // the root and the materials, made once the data is there; false until then
+  const T = lampes, key = transOn() ? world.cityId : '';
+  if (key !== T.key) { T.key = key; lampesLeave(); } if (!key) return false;
+  if (!T.data) { lampesStart(); return false; }
   const S = city.col.S, u = 1 / S;
-  if (!T.root) { T.root = new THREE.Group(); scene.add(T.root); T.geos = T.geos || lampesGeos(u);
+  if (!T.root) { T.root = new THREE.Group(); transFreeze(T.root); scene.add(T.root); T.geos = T.geos || lampesGeos(u);
     const gc = newCanvas(64, 64), gx = gc.getContext('2d'), gr = gx.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,236,190,1)'); gr.addColorStop(0.25, 'rgba(255,205,130,0.55)'); gr.addColorStop(1, 'rgba(255,180,90,0)'); gx.fillStyle = gr; gx.fillRect(0, 0, 64, 64);
     T.mats = { post: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.25, emissive: 0xffc878, emissiveIntensity: 0 }), glow: new THREE.PointsMaterial({ map: toTex(gc, true, false), size: 4.4 * u, sizeAttenuation: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffd9a0 }) };
     T.mats.low = new THREE.PointsMaterial({ map: T.mats.glow.map, size: 0.9 * u, sizeAttenuation: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffe2b4 });      // the lights in the ground and the floodlights: a fifth of a lamp's halo, and nothing at all from far
     T.mats.glow.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>\n\tgl_PointSize = max(gl_PointSize, 3.0);'); }; }      // from high up a lamp is still a point of light, never less than three pixels
-  if ((T.t -= dt) <= 0) { T.t = 0.6; const n = dist.list ? dist.list.length : 1; for (let i = 0; i < n; i++) { const c = tramCol(i), id = c ? c[0] : null; if (T.seen[i] !== id) { T.seen[i] = id; lampesBuildDistrict(i); break; } } }
+  return true;
+}
+function lampesDistrictSeen(i) { const c = tramCol(i); lampes.seen[i] = c ? c[0] : null; lampesBuildDistrict(i); }
+function updateLampes(dt) {
+  const T = lampes; if (!lampesReady()) return;
+  const S = city.col.S, u = 1 / S;
+  if ((T.t -= dt) <= 0) { const i = tramPending(T.seen); if (i < 0) T.t = 0.6; else if (tramToken()) { T.t = 0.6; lampesDistrictSeen(i); } }      // one district per pass, in a frame where neither the trams nor the buses build theirs
   const night = amb.uni.uNight.value || 0; T.mats.glow.opacity = night * 0.95; T.mats.glow.visible = night > 0.03; T.mats.low.opacity = night * 0.8; T.mats.low.visible = night > 0.03; T.mats.post.emissiveIntensity = night * 0.25;
   // what the drone can hit: the posts within a few metres of it
   if ((T.scan -= dt) <= 0) { T.scan = 0.25; const p = drone.pos, R = 14 * u, cam = camera.position, far = 800 * u; let bi = 0;
