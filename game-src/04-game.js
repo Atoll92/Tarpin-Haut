@@ -699,7 +699,7 @@ function updateHud(dt) {
   timeEl.textContent = lvOn ? mmss(liv.clock) : dailyCd ? fmt(viral.daily.timeLeft) : total ? fmt(game.time) : '';
   timeEl.style.color = dailyCd && viral.daily.timeLeft <= 15 ? '#ff3b3b' : dailyCd && viral.daily.timeLeft <= 35 ? '#ffb020' : '';
   $('pips').style.visibility = lvOn ? 'hidden' : '';
-  $('osd-gates').innerHTML = lvOn ? `Service · <b>${liv.n}</b> livré${liv.n > 1 ? 's' : ''}` : total ? `Porte <b>${Math.min(game.next + 1, total)}</b>/${total}` : car ? 'Balade libre' : 'Vol libre';
+  $('osd-gates').innerHTML = secOn() ? secOsd() : lvOn ? `Service · <b>${liv.n}</b> livré${liv.n > 1 ? 's' : ''}` : total ? `Porte <b>${Math.min(game.next + 1, total)}</b>/${total}` : car ? 'Balade libre' : 'Vol libre';
   $('osd-mode').textContent = car ? 'Trottinette' : MODE_LABEL[settings.mode];
   $('osd-alt').textContent = car ? (d.drift ? 'Dérapage' : d.turbo ? 'Turbo' : '') : (world.city ? `Alt ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * city.col.S).toFixed(0)} m` : `Alt ${Math.max(0, d.pos.y - craftR()).toFixed(1)} m`);
   $('osd-spd').textContent = car ? `${Math.round(Math.abs(d.vF || 0) * (world.city ? city.col.S : 1) * 3.6)} km/h` : `Vit ${d.vel.length().toFixed(1)} m/s`;

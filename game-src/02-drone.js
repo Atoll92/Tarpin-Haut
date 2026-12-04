@@ -388,6 +388,7 @@ function flyQuad(dt) {
   const sp = d.vel.length();
   d.vel.addScaledVector(_up, d.thrust * dt); d.vel.y -= G * dt;
   d.vel.addScaledVector(d.vel, -(0.3 + 0.1 * sp) * secDrag() * dt);      // a mission's craft is quicker (55-secours.js)
+  if (manual) secCap(d.vel, dt);                                           // and in manual it is held to the speed the assisted mode flies at
 }
 
 /* The scooter: arcade handling, built to cruise. In the streets it tops out at 90 km/h, more on a boost; indoors it is a toy at walking pace.
