@@ -1953,6 +1953,15 @@ function renderFrame(dt, now) {
   if (typeof acroLens === 'function') acroLens(u, fpv);                                          // acro: its own lens and picture (45-acro.js)
   if (fx.composer) fx.composer.render(dt); else renderer.render(scene, camera);
 }
+/* Compile the shaders of `obj` as the frame will draw them. A program's key holds the output colour space and tone mapping, which three
+   takes from the render target in use: compiled with none (the screen: sRGB, ACES), as `renderer.compile` did, every program was the wrong
+   variant when the frame draws into the composer's target (linear, no tone mapping), and each was compiled again the first time its object
+   came into view: 7 programs and 100 geometries in one frame of 113 to 1 260 ms over Borély when the camera first turned north. */
+function fxCompile(obj, target, async) {
+  const prev = renderer.getRenderTarget(); renderer.setRenderTarget(fx.composer ? fx.composer.readBuffer : null);
+  try { return async ? renderer.compileAsync(obj, camera, target) : renderer.compile(obj, camera, target); }
+  finally { renderer.setRenderTarget(prev); }
+}
 
 /* === 06-replay.js === */
 /* ------------------------------------------------------------------ flight recorder
@@ -2637,34 +2646,60 @@ async function loadFacadePhotos(D) {
   await Promise.all(Array.from({ length: 8 }, one));
   D.photoHi = new Map(); D.photoBusy = false;
 }
-/* Large levels keep a small copy of every atlas page and fetch the full one for the districts round the drone (three at most). */
+/* Large levels keep a small copy of every atlas page and fetch the full one for the walls round the drone: three full pages at most
+   (six in « Ultra »), all districts together; a district left (districtSwap) gives its full pages back at once. A page is as near as the
+   nearest wall it covers: `D.photoCells[page]` holds boxes (metres of the pack's frame) of its photographed walls by cells of FAC_CELL m,
+   gathered by buildCityGen. A page packed DENSE (Mapillary: one page for a whole district) had one centre and a radius of a kilometre in
+   `head.photo.pos`, so it was always « near » and held a place for good. `head.photo.pos` stays the fallback. */
+const FAC_CELL = 48;
 let _lodT = 0;
 const _lodDist = [], _lodWant = new Set();
+function facadePageDist(D, i, x, z) {
+  const C = D.photoCells && D.photoCells[i];
+  if (C && C.length) { let best = 1e18; for (let k = 0; k < C.length; k += 4) { const dx = Math.max(C[k] - x, 0, x - C[k + 2]), dz = Math.max(C[k + 1] - z, 0, z - C[k + 3]), d = dx * dx + dz * dz; if (d < best) best = d; } return Math.sqrt(best); }
+  const p = D.head.photo.pos && D.head.photo.pos[i]; return p ? Math.hypot(p[0] - x, p[1] - z) - p[2] : 1e9;
+}
+function facadeHiCap() { return fx.quality === 'ultra' ? 6 : 3; }
+function facadeHiFree(D, meshes, i) {                                       // back to the small copy, the full page let go
+  const t = D.photoHi && D.photoHi.get(i); if (!t) return;
+  const m = meshes && meshes[i]; if (m && D.photoTex[i]) m.material.map = m.material.emissiveMap = D.photoTex[i];
+  t.dispose(); try { t.image?.close?.(); } catch { /* gone */ } D.photoHi.delete(i);
+}
+function facadeHiDrop(D, meshes) { if (D && D.photoHi) for (const i of [...D.photoHi.keys()]) facadeHiFree(D, meshes, i); }
+function facadeHiCount() {
+  let n = city.data && city.data.photoHi ? city.data.photoHi.size : 0;
+  if (typeof dist !== 'undefined' && dist.list) for (const d of dist.list) { const D = d.state && d.state.data; if (D && D !== city.data && D.photoHi) n += D.photoHi.size; }
+  return n;
+}
 function updateFacadeLod(dt) {
-  _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh || !city.col) return;      // city.col: not while the first district is still being built (buildCityAsync) _lodT = 0.75;
+  _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh || !city.col) return; _lodT = 0.75;      // city.col: not while the first district is still being built (buildCityAsync)
   // Avoid mid-race GPU texture upload & mipmap hitches on web/lower presets; Desktop Ultra streams freely
   const S = city.col.S, ultraDesk = DESKTOP && fx.quality === 'ultra';
   if (!ultraDesk && game.state === 'play' && (!freeRoam() || drone.vel.length() * S > 18)) return;
   const D = city.data, P = D.head.photo; if (!P || !P.lod || !D.photoHi) return;
   const x = (drone.pos.x - city.off.x) * S, z = (drone.pos.z - city.off.z) * S;
   _lodDist.length = 0;
-  for (let i = 0; i < P.pos.length; i++) { const p = P.pos[i]; _lodDist.push([Math.hypot(p[0] - x, p[1] - z) - p[2], i]); }
+  for (let i = 0; i < P.pages.length; i++) _lodDist.push([facadePageDist(D, i, x, z), i]);
+  const byPage = _lodDist.slice();
   _lodDist.sort((a, b) => a[0] - b[0]);
   _lodWant.clear();
-  const U = fx.quality === 'ultra', nHi = U ? 6 : 3, rHi = U ? 520 : 240, rOut = U ? 620 : 300;      // « Ultra »: six full pages within 520 m (some 500 MB of video memory) instead of three within 240
-  for (let k = 0; k < nHi && k < _lodDist.length; k++) if (_lodDist[k][0] < rHi) _lodWant.add(_lodDist[k][1]);
-  for (const [i, t] of D.photoHi) if (!_lodWant.has(i) && (P.pos[i] ? Math.hypot(P.pos[i][0] - x, P.pos[i][1] - z) - P.pos[i][2] : 1e9) > rOut) {     // far again: back to the small copy
-    const m = city.photoMesh[i]; if (m && D.photoTex[i]) { m.material.map = m.material.emissiveMap = D.photoTex[i]; } t.dispose(); if (t.image && t.image.close) t.image.close(); D.photoHi.delete(i); }
+  const U = fx.quality === 'ultra', cap = facadeHiCap(), rHi = U ? 520 : 240, rOut = U ? 620 : 300;      // « Ultra »: six full pages within 520 m instead of three within 240
+  for (let k = 0; k < cap && k < _lodDist.length; k++) if (_lodDist[k][0] < rHi) _lodWant.add(_lodDist[k][1]);
+  const far = (i) => (byPage[i] ? byPage[i][0] : 1e9);
+  for (const i of [...D.photoHi.keys()]) if (!_lodWant.has(i) && far(i) > rOut) facadeHiFree(D, city.photoMesh, i);      // far again
+  const spare = () => { let f = -1, fd = -1; for (const i of D.photoHi.keys()) if (!_lodWant.has(i) && far(i) > fd) { fd = far(i); f = i; } return f; };
+  while (facadeHiCount() > cap) { const f = spare(); if (f < 0) break; facadeHiFree(D, city.photoMesh, f); }      // over the cap (« Ultra » left): the farthest goes
   if (D.photoBusy) return;
   for (let k = 0; k < _lodDist.length; k++) {
     const i = _lodDist[k][1];
     if (_lodWant.has(i) && !D.photoHi.has(i) && city.photoMesh[i]) {
+      if (facadeHiCount() >= cap) { const f = spare(); if (f < 0) break; facadeHiFree(D, city.photoMesh, f); }      // a nearer page wanted: the farthest kept one makes room
       D.photoBusy = true; const key = city.key;
       fetch(P.dir + (LITE ? P.pages[i] : P.hi[i])).then((r) => r.ok ? r.blob() : Promise.reject(new Error(r.status))).then((b) => createImageBitmap(b, { premultiplyAlpha: 'none' })).then((bmp) => {
         if (city.key !== key || city.data !== D) { bmp.close(); return; }
         const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true);
         return new Promise((ok) => texSendLater(t, ok)).then(() => {                // sent to the card in bands first (20-districts.js): whole, a page held its frame ~200 ms
-          if (city.key !== key || city.data !== D) { t.dispose(); return; }
+          if (city.key !== key || city.data !== D || facadeHiCount() >= facadeHiCap()) { t.dispose(); return; }      // the district was left meanwhile
           D.photoHi.set(i, t); const m = city.photoMesh[i]; if (m) m.material.map = m.material.emissiveMap = t; });
       }).catch((e) => console.warn('façades', P.hi[i], e.message)).finally(() => { D.photoBusy = false; });
       break;
@@ -3022,6 +3057,9 @@ function* buildCityGen(D, opt = {}) {
     const key = q[0] * 65536 + q[1] * 4096 + q[2], sz = PH.size, list = photo.get(key) || [];
     list.push([q[3], q[4], q[5] / S, pg, (q[8] + 0.5) / sz, (q[8] + q[10] - 0.5) / sz, (q[9] + q[11] - 0.5) / sz, (q[9] + 0.5) / sz]); photo.set(key, list);
   }
+  const facCells = D.photoTex.map(() => new Map());                       // where each page's walls are (updateFacadeLod): boxes by cell of FAC_CELL m
+  const facCell = (pg, xa, za, xb, zb) => { const M = facCells[pg], k = Math.floor((xa + xb) / 2 / FAC_CELL) * 65536 + Math.floor((za + zb) / 2 / FAC_CELL), b = M.get(k);
+    if (b) { b[0] = Math.min(b[0], xa, xb); b[1] = Math.min(b[1], za, zb); b[2] = Math.max(b[2], xa, xb); b[3] = Math.max(b[3], za, zb); } else M.set(k, [Math.min(xa, xb), Math.min(za, zb), Math.max(xa, xb), Math.max(za, zb)]); };
   let nPhoto = 0; city.photoMesh = []; if (D.photoHi) { for (const t of D.photoHi.values()) t.dispose(); D.photoHi.clear(); }
   const wallOne = (b, bi) => {
     if (gone.has(bi)) return; mute = ghost.has(bi);
@@ -3056,6 +3094,7 @@ function* buildCityGen(D, opt = {}) {
         if (yb - y0 > 0.001) quad(W.blind, x0, z0, x1, z1, y0, yb, nx, nz, 0, Lm * (tb - ta) / 4, 0, (yb - y0) * S / 4, 0.8);
         const o = Wp[pg], n0 = o.p.length / 3, ybb = Math.max(yb, y0);
         quad(o, x0, z0, x1, z1, ybb, top, nx, nz, ua, ub, vb, vt, 1); t = tb; nPhoto++;
+        facCell(pg, x0 * S, z0 * S, x1 * S, z1 * S);
         for (let k = n0 * 3; k < o.p.length; k += 3) {                                // second UV set in metres, for the plaster grain: from the position along the edge and the height
           const tt = Math.abs(ex) > Math.abs(ez) ? (o.p[k] - ax) / ex : (o.p[k + 2] - az) / ez; o.u2.push(tt * Lm / 2.2, o.p[k + 1] * S / 2.2);
         }
@@ -3076,6 +3115,7 @@ function* buildCityGen(D, opt = {}) {
   };
   for (let pg = 0; pg < Wp.length; pg++) if (Wp[pg]) { yield* photoOne(Wp[pg], pg); yield; }
   city.photoQuads = nPhoto;
+  D.photoCells = facCells.map((M) => Float32Array.from([...M.values()].flat()));
   yield;
   // ramparts (head.walls: the line of each wall, its foot and its top): a battered stone wall on a sloping base, a parapet, a walk behind it.
   // The ground grid alone turns such a wall into a ramp of smeared photo; the wall stands in front of that ramp and hides it.
@@ -3492,7 +3532,7 @@ async function enterCity(which = 'marseille', first = 0) {
   amb.envAt = null; amb.id = rollAmbiance(); amb.played = false; applyAmbiance();                                       // the hour and the weather: sun, sky, haze, reflections
   districtsEnter(which, d1 ? first : 0); departHome();
   // Pre-compile WebGL shader programs before takeoff so the first seconds of flight have zero shader stutter
-  if (!IS_SOFTWARE_GL) { try { renderer.compile(scene, camera); } catch { /* ignore */ } }
+  if (!IS_SOFTWARE_GL) { try { fxCompile(scene, null, false); } catch { /* ignore */ } }
 }
 /* which tiles of trees, cars and lamp posts are drawn, from where the camera is: checked five times a second, for the city and for every neighbour on show */
 const tierClock = { t: 0 };
@@ -6405,7 +6445,7 @@ function districtStage(d) {
   g.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k in m) { const v = m[k]; if (v && v.isTexture && v.image) tex.add(v); } });
   const D = st.data; for (const t of [D && D.road, D && D.paint]) if (t && t.image) tex.add(t);
   list.push(...tex);
-  st.ready = (renderer.compileAsync ? renderer.compileAsync(g, camera, scene) : Promise.resolve()).catch(() => { /* compiled on first sight then */ }).then(() => new Promise((res) => {
+  st.ready = (renderer.compileAsync ? fxCompile(g, scene, true) : Promise.resolve()).catch(() => { /* compiled on first sight then */ }).then(() => new Promise((res) => {
     let cur = null;
     const step = () => {
       if (d.state !== st || st.shown) { if (!st.shown) for (const j of jobs) j.abort(); return res(); }
@@ -6423,7 +6463,9 @@ function districtStage(d) {
 }
 function districtSwap(j, quiet) {
   if (dist.job && dist.job.fin && dist.job.i === j) districtJobStep(Infinity);      // built, not yet staged: staged now (show() below adds it)
-  const L = dist.list, A = L[dist.cur], B = L[j]; if (B.state && B.state.show) B.state.show(); A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
+  const L = dist.list, A = L[dist.cur], B = L[j]; if (B.state && B.state.show) B.state.show();
+  facadeHiDrop(city.data, city.photoMesh);                                   // the district left gives its full façade pages back (07-city.js): they stayed on the card until districtDrop
+  A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
   citySet(B.state); districtGhost(B.state, false); B.data = B.state.data; B.state = null; dist.cur = j; applyAmbiance(false); districtFar();
   if (!quiet) toast(B.name);
 }
