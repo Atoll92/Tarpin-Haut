@@ -48,7 +48,8 @@ for i, a in enumerate(meta):
     if i % parts != part: continue
     img = cv2.imread(PIN + '/%s.jpg' % a['id']); x0, y0 = geo.l93(a['lon'], a['lat']); az0 = (a['az'] or 0) - geo.CONV; pro = a['model'].startswith('imajbox'); dk = deck(x0, y0)
     hs = (reg.HCAM[a['model']],)
-    r, o, mod = built(img, x0, y0, az0, hs[0]) if os.environ.get('BUILT') and not pro else reg.register(img, x0, y0, az0, hs=hs + tuple(h + dk for h in hs) if dk > 1.5 else hs, span=4.0 if pro else 12.0, hspan=3.0 if pro else 30.0, hfine=0, pen=0.12 if pro else 0.04)
-    r.update(x0=x0, y0=y0, az0=az0, col=a['col'], model=a['model'], t=a.get('t', ''), deck=dk); res[a['id']] = r
+    lev = bool(a.get('levelled'))      # Mapillary, levelled through its own reconstruction (mapillary/fetch.py): its heading is already right to a degree or two and its position to a few metres
+    r, o, mod = (built(img, x0, y0, az0, hs[0], span=5.0, hspan=8.0) if lev else built(img, x0, y0, az0, hs[0], hspan=float(os.environ.get('HSPAN', 30)))) if os.environ.get('BUILT') and not pro else reg.register(img, x0, y0, az0, hs=hs + tuple(h + dk for h in hs) if dk > 1.5 else hs, span=4.0 if pro else 12.0, hspan=3.0 if pro else 30.0, hfine=0, pen=0.12 if pro else 0.04)
+    r.update(x0=x0, y0=y0, az0=az0, col=a['col'], model=a['model'], t=a.get('t', ''), deck=dk, levelled=lev); res[a['id']] = r
     if len(res) % 10 == 0: print(part, len(res), flush=True)
 json.dump(res, open('%s/reg_%d_%d.json' % (out, part, len(done)), 'w'))

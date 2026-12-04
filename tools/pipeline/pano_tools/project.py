@@ -16,6 +16,18 @@ for pid, r in reg.items():
     if IDS[rr, cc]: continue                                               # ended up inside a footprint: not to be trusted
     cams.append(dict(id=pid, x=r['x'], y=r['y'], z=float(geo.bil(MNT, r['x'], r['y'])) + r['h'], head=r['head'], tilt=r.get('tilt_use', [0, 0]), q=QW.get(r['model'], 0.6) * (1.0 if r['cost'] < 3.5 else 0.75), model=r['model'], wide=WIDE[pid]))
 PLAN = os.environ.get('PLAN'); CW = np.array([4096.0 if PLAN else float(c['wide']) for c in cams]); CX = np.array([c['x'] for c in cams]); CY = np.array([c['y'] for c in cams]); print('cameras', len(cams))
+COV = {i: cv2.imread(PIN + '/%s.cov.png' % c['id'], cv2.IMREAD_GRAYSCALE) for i, c in enumerate(cams) if os.path.exists(PIN + '/%s.cov.png' % c['id'])}      # flat photographs (mapillary/flat.py): what they see, 1 degree a pixel
+def covered(ci, x0, y0, x1, y1, z0, z1):
+    """A camera without a coverage picture sees all round; a flat photograph must see the stretch of wall from its foot to its top."""
+    m = COV.get(ci)
+    if m is None: return True
+    c = cams[ci]
+    for tt in (0.1, 0.5, 0.9):
+        px, py = x0 + (x1 - x0) * tt, y0 + (y1 - y0) * tt; dxy = np.hypot(px - c['x'], py - c['y']); az = (np.degrees(np.arctan2(px - c['x'], py - c['y'])) - c['head'] + 180) % 360
+        for pz in (z0, z1):
+            el = np.degrees(np.arctan2(pz - c['z'], dxy))
+            if m[int(np.clip(90 - el, 0, 179)), int(az) % 360] < 128: return False
+    return True
 def visible(c, px, py, pz):
     d = np.hypot(px - c['x'], py - c['y']); n = max(2, int(d / 0.5)); t = np.linspace(0, 1, n)[2:]; t = t[t * d < d - 1.2]
     if not len(t): return True
@@ -40,6 +52,7 @@ for bi, b in enumerate(B):
                 top3 = []
                 for ci in sorted(cand, key=lambda ci: -cams[ci]['q'] / max(foot[ci], 0.02)):
                     c = cams[ci]; sc = c['q'] / max(foot[ci], 0.02)
+                    if COV and not covered(ci, x0, y0, x1, y1, gm + 0.5, ytop - 0.3): continue
                     vis = sum(visible(c, x0 + (x1 - x0) * tt, y0 + (y1 - y0) * tt, gm + hh) for tt in (0.2, 0.5, 0.8) for hh in (3.0, max(3.5, Hm * 0.7)))
                     if vis >= 5: top3.append((sc, int(ci)))
                     if len(top3) == 3: break
