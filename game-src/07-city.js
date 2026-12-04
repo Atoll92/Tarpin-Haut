@@ -7,13 +7,19 @@ const city = { data: null, built: false, key: '', off: new V3(), group: new THRE
 city.group.visible = false; scene.add(city.group);
 const CITY_PALETTE = [0xe9dcc3, 0xdfc79d, 0xe5cbb8, 0xdcd6c8, 0xecdcab, 0xe7e3da, 0xdbb093, 0xd9c9b0, 0xe8d3bd, 0xcfd3d0];
 
+const CITY_PICS = new Set(['ortho', 'ortho_m', 'ctxortho', 'roadmask', 'road_m', 'paintmask', 'paint_m']);      // the parts of a pack that are pictures (loadCityData)
 const PACK_PARTS = new Set(['global-cal1', 'global-cal2']);                             // district packs over 12 MiB, cut in parts (tools/split-pack.py)
 async function loadCityData(which = 'marseille', activate = true) {
   city.packs = city.packs || {};
   const had = city.packs[which];                                           // a pack whose pictures went to the card and left main memory (spent) is fetched again, unless it is the city on show
   if (had && (!had.spent || had === city.data)) return activate ? (city.data = had) : had;
   if (had) { cityPackFree(had); delete city.packs[which]; }
+  /* What comes beside the pack is asked for at once, and the pack's four pictures are decoded together (they were fetched and decoded one
+     after the other: 1.9 s of decoding in a row for the centre). The light build keeps the queue: its pictures are resized while they are
+     decoded, and how much memory several at once take on a phone was not measured. */
+  const par = !LITE, natP = par ? natureFetch(which) : null, voitP = par ? voituresLoad() : null;
   let gz; if (/^global/.test(which)) traficLoad();
+  if (typeof transPrefetch === 'function') transPrefetch();                // trams, buses, lamps: their files asked for with the pack (27-tram.js, 29-lampes.js, 30-bus.js)
   const el = which === 'marseille' ? document.getElementById('data-marseille') : null;
   if (el) {                                                                // a single-file build carries the home level inside the page
     const b64 = el.textContent.trim(), bin = atob(b64); gz = new Uint8Array(bin.length);
@@ -62,25 +68,28 @@ async function loadCityData(which = 'marseille', activate = true) {
   if (/^global/.test(which)) await traficLoad();                            // the streets of the cars and walkers: parked cars keep to the car streets (31-trafic.js)
   const raw = new Uint8Array(await cityGunzip(gz));                        // in a worker (20-districts.js): on the page's thread it held a frame 130-170 ms
   const hl = new DataView(raw.buffer).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + hl)));
-  const part = {}; for (const [k, off, len] of head.index) part[k] = raw.slice(4 + hl + off, 4 + hl + off + len);
+  const part = {}; for (const [k, off, len] of head.index) part[k] = CITY_PICS.has(k) ? raw.subarray(4 + hl + off, 4 + hl + off + len) : raw.slice(4 + hl + off, 4 + hl + off + len);      // the pictures are only read (a Blob copies them): no copy of their 28 MB; the grids need buffers of their own
   const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
   const fit = (max) => (big ? { resizeWidth: max, resizeHeight: max, resizeQuality: 'medium' } : {});
   const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), { premultiplyAlpha: 'none', ...(max ? fit(max) : {}) })); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
-  head.id = which; const natD = await natureFetch(which);                  // a calanque's vegetation and trails (52-nature.js), beside its pack
-  const DD = city.packs[which] = { nature: natD,
+  const mask = async (bytes, red) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...fit(2048) }));
+    t.flipY = false; t.colorSpace = THREE.NoColorSpace; if (red) t.format = THREE.RedFormat; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
+  head.id = which;
+  const DD = { nature: null,                                               // a calanque's vegetation and trails (52-nature.js), beside its pack
     head, dsm: new Uint16Array(part.dsm.buffer), dtm: new Uint16Array(part.dtm.buffer), ids: new Uint16Array(part.ids.buffer), coords: new Int16Array(part.coords.buffer), flags: part.flags,
-    trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: await image(big && part.ortho_m ? part.ortho_m : part.ortho, big ? (LITE_SMALL ? 2048 : 4096) : 0), ctxOrtho: await image(part.ctxortho),
+    trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: null, ctxOrtho: null,
     photo: part.photo ? new Float32Array(part.photo.buffer) : null, photoTex: [], road: null, paint: null, boats: part.boats ? new Float32Array(part.boats.buffer) : null, addr: part.addr ? new Int16Array(part.addr.buffer) : null,
   };
-  if (part.roadmask) {                                                     // carriageways (R), road paint and kerbs (G), paved public space (B), from OpenStreetMap
-    const t = new THREE.Texture(await createImageBitmap(new Blob([big && part.road_m ? part.road_m : part.roadmask], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...fit(2048) }));
-    t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; DD.road = free(t);
-  }
-  if (part.paintmask) {                                                    // large levels: the paint alone, twice as fine, one byte a texel
-    const t = new THREE.Texture(await createImageBitmap(new Blob([big && part.paint_m ? part.paint_m : part.paintmask], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...fit(2048) }));
-    t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.format = THREE.RedFormat; t.anisotropy = ANISO; t.needsUpdate = true; DD.paint = free(t);
-  }
-  await loadFacadePhotos(DD); await voituresLoad(); if (activate) city.data = DD;
+  const facP = par ? loadFacadePhotos(DD) : null;                          // the façade pages: asked for as soon as the head names them (eight at a time, as ever)
+  const pics = [() => image(big && part.ortho_m ? part.ortho_m : part.ortho, big ? (LITE_SMALL ? 2048 : 4096) : 0), () => image(part.ctxortho),
+    () => (part.roadmask ? mask(big && part.road_m ? part.road_m : part.roadmask, false) : null),      // carriageways (R), road paint and kerbs (G), paved public space (B), from OpenStreetMap
+    () => (part.paintmask ? mask(big && part.paint_m ? part.paint_m : part.paintmask, true) : null)];   // large levels: the paint alone, twice as fine, one byte a texel
+  let got;
+  if (par) got = await Promise.all([natP, ...pics.map((f) => f())]);
+  else { got = [await natureFetch(which)]; for (const f of pics) got.push(await f()); }
+  DD.nature = got[0]; DD.ortho = got[1]; DD.ctxOrtho = got[2]; DD.road = got[3]; DD.paint = got[4];
+  city.packs[which] = DD;
+  await (facP || loadFacadePhotos(DD)); await (voitP || voituresLoad()); if (activate) city.data = DD;
   return DD;
 }
 
@@ -1022,7 +1031,7 @@ function* buildCityGen(D, opt = {}) {
   yield;
   const gAt = cliff ? natureGround(gnd, n, cg, hg, cliff) : groundAt;
   yield;
-  city.col = { n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, arche: AR };
+  city.col = { n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
   city.built = true; city.key = opt.key || Hd.id + ':S' + S; landmarkCollision(D, city.col, S);
   yield;
   // the working lists of this function would live as long as the ground function kept in city.col (same scope): several hundred megabytes of plain arrays. Emptied here.
@@ -1096,9 +1105,10 @@ function cityCollide(p, r, onHit) {
   if (C.arche && archCollide(C.arche, p, r, onHit)) { p.add(o); return; }                  // the viaduct: its own vault, piers, floor and parapets
   const i = cityCell(p.x, p.z);
   if (i >= 0 && C.ids[i]) { const ry = C.roof[i]; if (p.y - r < ry && p.y > ry - 0.4) { p.y = ry + r; onHit(_cn.set(0, 1, 0)); } }
-  else if (i >= 0 && C.ceil) {                                            // over the scanned office: its roof and its floor, both hard from above only
-    const ry = C.ceil[i]; if (ry === ry && p.y - r < ry && p.y > ry - 0.05) { p.y = ry + r; onHit(_cn.set(0, 1, 0)); }
-    const fy = C.flr[i]; if (fy === fy && p.y - r < fy && p.y > fy - 0.3) { p.y = fy + r; onHit(_cn.set(0, 1, 0)); } }
+  else if (i >= 0 && (C.ceil || C.ceilBox)) {                             // over the scanned office: its roof and its floor, both hard from above only (whole grids, 10-monde.js); the Ombrière's canopy: its own rectangle of the grid (ceilBox, 11-landmarks.js)
+    let ry = NaN; if (C.ceil) ry = C.ceil[i]; else { const B = C.ceilBox, br = Math.floor(i / C.n) - B.r0, bc = i % C.n - B.c0; if (br >= 0 && bc >= 0 && br < B.h && bc < B.w) ry = B.a[br * B.w + bc]; }
+    if (ry === ry && p.y - r < ry && p.y > ry - 0.05) { p.y = ry + r; onHit(_cn.set(0, 1, 0)); }
+    if (C.flr) { const fy = C.flr[i]; if (fy === fy && p.y - r < fy && p.y > fy - 0.3) { p.y = fy + r; onHit(_cn.set(0, 1, 0)); } } }
   const gy = C.groundAt(p.x, p.z);
   if (p.y - r < gy) { p.y = gy + r; p.add(o); onHit(citySlope(p.x, p.z, _cn)); return; }
   p.add(o);
@@ -1117,30 +1127,64 @@ function citySun(x, y, z) {                                         // the shado
 }
 /* The city's reflection probe, drawn one cube face a frame after the call (six frames, then the PMREM in a seventh): the whole city drawn
    six times in one task froze the start (2.2 s) and the first change of sky (1.9 s). Until it is done the previous probe stays. 128 px
-   (512 in « Ultra »). */
-let cityEnvJob = null;
+   (512 in « Ultra »).
+   The faces are drawn without reflections and without the craft. That used to be `scene.environment = null` and the craft's group hidden,
+   its glow with it: both are part of a shader's key (environment map or none, number of point lights), so the six faces compiled a second
+   variant of every program on show, used for nothing else (some sixty programs: 1.3 s in one frame at the first probe, as much at the first
+   change of sky). Now the environment stays a probe-shaped texture at intensity 0 (the last probe when it has the size of the next one,
+   else a texture of zeros: cityEnvBlank) and the glow stays in the scene at intensity 0: the same programs as the frame's, the same
+   pixels as before (0 × the map, 0 × the light; tools/tests/k75.py reads the faces back both ways).
+   `done`: a promise kept by the job, resolved when the new probe is the scene's environment (or the job gave way). */
+let cityEnvJob = null, cityEnvZero = null;
+function cityEnvSize() { return fx.quality === 'ultra' ? 512 : 128; }
+function cityEnvFits(t, size) { return !!t && t.mapping === THREE.CubeUVReflectionMapping && !!t.image && t.image.height === 4 * size; }      // what a program's key keeps of an environment: its mapping and its height (PMREM of a cube of `size`: 4 × size)
+function cityEnvBlank(size) {
+  if (cityEnvZero && cityEnvZero.size === size) return cityEnvZero.rt.texture;
+  cityEnvBlankFree();
+  const cube = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType }), cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), col = renderer.getClearColor(new THREE.Color()), al = renderer.getClearAlpha();
+  renderer.setClearColor(0x000000, 1); for (let f = 0; f < 6; f++) { renderer.setRenderTarget(cube, f, 0); renderer.clear(); }
+  renderer.setRenderTarget(cur, cf, cm); renderer.setClearColor(col, al);
+  const rt = pmrem.fromCubemap(cube.texture); cube.dispose(); cityEnvZero = { size, rt };
+  return rt.texture;
+}
+function cityEnvBlankFree() { if (!cityEnvZero) return; if (scene.environment === cityEnvZero.rt.texture) return; cityEnvZero.rt.dispose(); cityEnvZero = null; }
+/* one face of the probe into `rt` (also called by the tests, with a target of their own) */
+function cityEnvFace(rt, cam, face, size, mips) {
+  if (cam.coordinateSystem !== renderer.coordinateSystem) { cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); }
+  const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible), envWas = scene.environment, envI = scene.environmentIntensity; hide.forEach((o) => { o.visible = false; });
+  const gl = drone.glow, glP = gl && gl.parent, glAt = glP ? glP.children.indexOf(gl) : -1, glI = gl ? gl.intensity : 0, glV = gl ? gl.visible : false;      // the craft's glow: counted as in the frame, lighting nothing
+  if (glP) { scene.add(gl); gl.intensity = 0; gl.visible = true; }
+  const cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled, gm = rt.texture.generateMipmaps;
+  renderer.xr.enabled = false; rt.texture.generateMipmaps = mips ? gm : false; scene.environment = cityEnvFits(envWas, size) ? envWas : cityEnvBlank(size); scene.environmentIntensity = 0;
+  try { renderer.setRenderTarget(rt, face, 0); renderer.render(scene, cam.children[face]); }
+  finally {
+    rt.texture.generateMipmaps = gm; renderer.setRenderTarget(cur, cf, cm); renderer.xr.enabled = xr; scene.environment = envWas; scene.environmentIntensity = envI; hide.forEach((o, i) => { o.visible = was[i]; });
+    if (glP) { glP.add(gl); const k = glP.children.indexOf(gl); if (k !== glAt && glAt >= 0) { glP.children.splice(k, 1); glP.children.splice(glAt, 0, gl); } gl.intensity = glI; gl.visible = glV; }
+  }
+}
 function captureCityEnv(at) {
-  if (cityEnvJob) { cityEnvJob.rt.dispose(); cityEnvJob = null; }
-  const rt = new THREE.WebGLCubeRenderTarget(fx.quality === 'ultra' ? 512 : 128, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
+  if (cityEnvJob) { const o = cityEnvJob; cityEnvJob = null; o.rt.dispose(); o.end(); }
+  const size = cityEnvSize(), rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
   if (at) cam.position.copy(at); else { cam.position.copy(world.spawn.pos); cam.position.y += 3; }
-  cam.updateMatrixWorld(); const J = cityEnvJob = { rt, cam, face: 0, key: city.key };
+  cam.updateMatrixWorld(); const J = cityEnvJob = { rt, cam, face: 0, key: city.key, size, t: performance.now(), end: null, done: null };
+  J.done = new Promise((ok) => { J.end = ok; });
   const step = () => {
     if (cityEnvJob !== J) return;
-    if (!city.built || !world.city || city.key !== J.key) { rt.dispose(); cityEnvJob = null; return; }
-    if (J.face < 6) {
-      if (cam.coordinateSystem !== renderer.coordinateSystem) { cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); }
-      const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible), envWas = scene.environment; hide.forEach((o) => { o.visible = false; });
-      const cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled, gm = rt.texture.generateMipmaps;
-      renderer.xr.enabled = false; rt.texture.generateMipmaps = J.face === 5 ? gm : false; scene.environment = null;
-      renderer.setRenderTarget(rt, J.face, 0); renderer.render(scene, cam.children[J.face]);
-      rt.texture.generateMipmaps = gm; renderer.setRenderTarget(cur, cf, cm); renderer.xr.enabled = xr; scene.environment = envWas; hide.forEach((o, i) => { o.visible = was[i]; });
-      J.face++; requestAnimationFrame(step); return;
-    }
+    if (!city.built || !world.city || city.key !== J.key) { rt.dispose(); cityEnvJob = null; J.end(); cityEnvBlankFree(); return; }
+    J.t = performance.now();
+    if (J.face < 6) { cityEnvFace(rt, cam, J.face, size, J.face === 5); J.face++; requestAnimationFrame(step); return; }
     rt.texture.needsPMREMUpdate = true;
     const env = pmrem.fromCubemap(rt.texture); rt.dispose(); if (city.env) city.env.dispose(); city.env = env; cityEnvJob = null;
-    scene.environment = env.texture;
+    scene.environment = env.texture; cityEnvBlankFree(); J.end();
   };
   requestAnimationFrame(step);
+}
+/* The probe under way, awaited (enterCity): resolved when it is the scene's environment, or when no face has been drawn for `stall` ms
+   (a hidden tab gets no frames: the level must open all the same; the probe then ends when the tab is seen again). */
+function cityEnvWait(stall = 1500) {
+  const J = cityEnvJob; if (!J) return Promise.resolve();
+  return new Promise((ok) => { let over = false; const end = () => { if (!over) { over = true; clearInterval(iv); ok(); } };
+    const iv = setInterval(() => { if (cityEnvJob !== J || performance.now() - J.t > stall) end(); }, 100); J.done.then(end); });
 }
 /* `first`: the district of the level to open on when it is not the first one (the start asked for lies there): only its pack is fetched,
    the first district follows like any neighbour, when the craft comes near it or the level's own start or course is wanted */
@@ -1177,8 +1221,17 @@ async function enterCity(which = 'marseille', first = 0) {
   setGates(list);
   amb.envAt = null; amb.id = rollAmbiance(); amb.played = false; applyAmbiance();                                       // the hour and the weather: sun, sky, haze, reflections
   districtsEnter(which, d1 ? first : 0); departHome();
-  // Pre-compile WebGL shader programs before takeoff so the first seconds of flight have zero shader stutter
-  if (!IS_SOFTWARE_GL) { try { fxCompile(scene, null, false); } catch { /* ignore */ } }
+  /* Shaders before the menu. The probe asked for by applyAmbiance above is awaited (seven frames behind the loading screen), then whatever
+     the frames drawn meanwhile did not compile is compiled in the background (compileAsync), with the environment the frames will have.
+     It used to be one synchronous compile here, with the studio's environment still in place (another height: another key): every program
+     was compiled for nothing, then again in the menu, at the probe's first face and when the probe arrived (1.5 to 2 s of long tasks).
+     Behind the loading screen the environment is at once a texture of zeros of the probe's size, so the frames drawn while the probe is
+     made compile the final programs too. Software renderer, or no compileAsync: as before. */
+  if (IS_SOFTWARE_GL) return;
+  if (!renderer.compileAsync) { try { fxCompile(scene, null, false); } catch { /* ignore */ } return; }
+  if (cityEnvJob && loadUi.on && !cityEnvFits(scene.environment, cityEnvJob.size)) scene.environment = cityEnvBlank(cityEnvJob.size);
+  await cityEnvWait();
+  try { await Promise.race([fxCompile(scene, null, true), new Promise((ok) => setTimeout(ok, 4000))]); } catch { /* compiled on first sight then */ }
 }
 /* which tiles of trees, cars and lamp posts are drawn, from where the camera is: checked five times a second, for the city and for every neighbour on show */
 const tierClock = { t: 0 };
