@@ -74,7 +74,7 @@ async def boot(q):
     if ok: await page.evaluate("(() => { const G = __game; G.setQuality('high', true); G.setAmbiance('%s'); G.settings.cam = 'chase'; })()" % SKY); await page.wait_for_timeout(1200)
     return ok
 
-if PART in ('all', 'relais'):
+async def part_relais():
     ok = await boot('mission=secours'); s = await J(STATE) if ok else None
     check('?mission=secours starts the mission at Callelongue', ok and s['d'] == 'global-cal1' and s['n'] == 3 and s['phase'] == 'vers', s)
     if ok:
@@ -149,7 +149,7 @@ if PART in ('all', 'relais'):
         check('« Quitter la mission » from the pause gives everything back', vis['state'] == 'paused' and vis['quit'] and not back['on'] and back['state'] == 'menu' and back['near'] == 600 and back['k'] == 1 and back['objs'] == 0 and back['mats'] == 0 and back['hud'] and back['quit'], back)
         await page.wait_for_timeout(1500); await shot('menu')
 
-if PART in ('all', 'hopital'):
+async def part_hopital():
     await page.evaluate("localStorage.clear()"); await page.goto('http://game.test/index.html?niveau=global&lieu=callelongue')
     await wait("!!(window.__game && __game.world.city && __game.city.col) && !__game.depart.busy && document.getElementById('loading').hidden !== false && __game.game.state === 'menu'", 240)
     r = await J("__tarpin.missions.secours({ variante: 'hopital' })"); await page.wait_for_timeout(1000)
@@ -206,7 +206,7 @@ if PART in ('all', 'hopital'):
     ok = await wait("!!__game.sec.pad && __game.sec.pad.visible", 60); pad = await J("(() => { const G = __game, P = G.sec.pad; if (!P) return null; const [x, z] = G.secHosp().pad, C = G.city.col, o = G.city.off, i = Math.floor((z - o.z + C.hg) / C.cg) * C.n + Math.floor((x - o.x + C.hg) / C.cg); return { y: P.position.y, y_m: +(P.position.y * 4).toFixed(1), roof: G.citySurf(x, z), ground: G.world.groundAt(x, z), building: C.ids[i], d: G.dist.list[G.dist.cur].id, etat: G.sec.etat }; })()")
     check('the helipad stands on the roof of Saint-Joseph (building 1211 of global-sud) at the roof\'s height', ok and pad and pad['building'] == 1211 and abs(pad['y'] - pad['roof']) < 0.02 and pad['roof'] - pad['ground'] > 2, pad)
     if pad:
-        px, pz = way[-1]
+        px, pz = await J("__game.secHosp().pad")
         await page.evaluate(PUT % (px - 9, pad['y'] + 5, pz + 8)); await shot('helisurface', [px + 5.5, pad['y'] + 3.2, pz + 6.5, px, pad['y'] + 0.4, pz], 55)
         await shot('helisurface-loin', [px - 30, pad['y'] + 16, pz + 40, px, pad['y'], pz], 50)
         await page.evaluate(PUT % (px, pad['y'] + 4, pz)); await page.wait_for_timeout(600)
@@ -218,7 +218,7 @@ if PART in ('all', 'hopital'):
         # a landing on the pad also counts: a second run, the craft landed on the deck with the stretcher beside it
     await page.evaluate("__tarpin.missions.secoursQuitter()"); await page.wait_for_timeout(2500)
     back = await J("({ on: __game.sec.on, near: __game.dist.near, state: __game.game.state })"); check('left by the bridge', not back['on'] and back['near'] == 600, back)
-if PART in ('all', 'phone'):
+async def part_phone():
     import pathlib, mimetypes
     ROOTP = pathlib.Path(os.environ.get('ROOT', str(pathlib.Path(os.environ.get('TARPIN_TEST', str(pathlib.Path(OUT).parent))) / 'drone')))
     async def serve(route):
@@ -253,4 +253,8 @@ if PART in ('all', 'phone'):
             if STILLS: await pg.screenshot(path='/home/claude/test/k75-tel-mission.jpg', type='jpeg', quality=85)
     if plog: print('  phone logs', plog[:8])
     await ctx.close()
+for name, part in (('relais', part_relais), ('hopital', part_hopital), ('phone', part_phone)):
+    if PART not in ('all', name): continue
+    try: await part()
+    except Exception as e: check('part %s ran to its end' % name, False, repr(e)[:400]); print('  console', logs[-6:])
 print('k75', 'PASS' if res and all(res) else 'FAIL', '%d/%d' % (sum(res), len(res)))
