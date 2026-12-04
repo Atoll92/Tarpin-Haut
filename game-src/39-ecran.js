@@ -118,8 +118,8 @@ function atterrWanted(dt) {
   const A = atterr, d = drone; if (!settings.atterr || !hudLive() || isCar() || d.state !== 'fly' || clip.on || pro.exp || cine.on) { A.on = false; return false; }
   const unit = ecranUnit(), out = world.city && !!world.groundAt, sc = out ? 1 : 0.045, alt = ecranAlt() * unit, vy = d.vel.y * unit, hs = Math.hypot(d.vel.x, d.vel.z) * unit; A.h = alt;
   A.down = d.landed ? A.down + dt : 0;
-  if (!A.on) { if (!d.landed && d.airT > 0.6 && ((alt < 14 * sc && vy < -0.4 * sc && hs < 7 * sc) || (alt < 4.5 * sc && hs < 3.5 * sc && vy < 0.3 * sc))) A.on = true; }
-  else if (A.down > 1.1 || alt > 20 * sc || hs > 12 * sc || (vy > 1.2 * sc && alt > 5 * sc)) A.on = false;
+  if (!A.on) { if (!d.landed && d.airT > 0.6 && (secLook() || (alt < 14 * sc && vy < -0.4 * sc && hs < 7 * sc) || (alt < 4.5 * sc && hs < 3.5 * sc && vy < 0.3 * sc))) A.on = true; }
+  else if (secLook() ? A.down > 1.1 : A.down > 1.1 || alt > 20 * sc || hs > 12 * sc || (vy > 1.2 * sc && alt > 5 * sc)) A.on = false;
   return A.on;
 }
 function atterrDraw(dt) {

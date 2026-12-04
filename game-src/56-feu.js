@@ -598,7 +598,7 @@ function feugChoix() {
 }
 {
   const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
-  const box = $('missions'); if (box && !LITE) box.hidden = false;
+  const box = $('missions'); if (box && !LITE) box.hidden = false; if ($('mission-feu')) $('mission-feu').hidden = LITE;      // one « Missions » block with the rescue (55-secours.js): the fire is refused on a phone
   on('mission-feu', feugChoix); on('fgc-fermer', () => { $('feug-choix').hidden = true; });
   on('fgf-rejouer', () => { const id = feug.sc && feug.sc.id; if (id) feugOpen(id, { graine: feug.asked }); });
   on('fgf-autre', () => { feugStop(); goHome(); feugChoix(); });

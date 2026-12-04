@@ -174,6 +174,7 @@
     <button type="button" id="play-libre" aria-pressed="true"><b>Libre</b><span>Sans portes ni chrono, où vous voulez</span></button>
     <button type="button" id="play-course" aria-pressed="false"><b>Course</b><span>Les portes dans l'ordre, au chrono</span></button>
   </div>
+  <div id="missions" class="missions" hidden><p class="missions-t">Missions <small>expérimental · fictions</small></p><button type="button" class="mission" id="mission-feu"><b>Feu de garrigue</b><span>Exercice fictif · un feu poussé par le vent dans les calanques : on largue des capsules d'eau, on écope en rasant la mer.</span></button></div>
   <button type="button" class="pick" id="btn-start" hidden title="Ouvre la carte du niveau : touchez l'endroit d'où partir"><span id="start-label">Départ : point d'origine</span><em>Choisir sur la carte</em></button>
   <div id="circ" hidden>
     <div id="circ-recu" hidden><p id="circ-recu-txt"></p><div class="circ-btns"><button type="button" id="circ-recu-run" aria-pressed="false">Courir ce circuit</button><button type="button" id="circ-recu-share" title="Le même circuit, avec votre meilleur temps à battre">Renvoyer avec mon temps</button><button type="button" id="circ-recu-drop">L'oublier</button></div></div>
@@ -195,7 +196,6 @@
     <button type="button" id="mode-manual" aria-pressed="false"><b>Manuel</b><span>Gaz directs</span></button>
     <button type="button" id="mode-acro" aria-pressed="false" hidden><b>Acro</b><span>Rates, sans remise à plat</span></button>
   </div>
-  <div id="missions" hidden><span>Missions (expérimental)</span><button type="button" id="mission-feu" title="Exercice : un feu de garrigue poussé par le vent dans les calanques. On largue des capsules d'eau, on écope en rasant la mer.">Feu de garrigue</button></div>
 
 
   <div class="actions">
@@ -321,3 +321,22 @@
 <button type="button" id="feug-quit" hidden>Quitter l'exercice</button>
 <section id="feug-choix" hidden role="dialog" aria-modal="true" aria-labelledby="fgc-t"><div class="fg-card"><h2 id="fgc-t">Feu de garrigue <small>exercice · mission expérimentale</small></h2><p class="fg-lede">Un feu part dans la garrigue et le vent le pousse. Larguez des capsules d'eau : elles éteignent les flammes et mouillent la végétation autour. Réservoir vide ? Rasez la mer pour écoper. On compte les hectares que vous sauvez.</p><div id="fgc-liste"></div><p class="fg-note" id="fgc-note"></p><button type="button" class="fg-btn" id="fgc-fermer">Fermer</button></div></section>
 <section id="feug-fin" hidden role="dialog" aria-modal="true" aria-labelledby="fgf-titre"><div class="fg-card"><p class="fg-kick" id="fgf-scen"></p><h2 id="fgf-titre"></h2><p id="fgf-etoiles"></p><p id="fgf-gros"></p><canvas id="fgf-carte" width="320" height="320" aria-label="Carte de l'exercice"></canvas><p class="fg-leg"><i class="k2"></i>sauvé (aurait brûlé sans vous) <i class="k1"></i>parcouru par le feu <i class="k3"></i>mer <i class="k4"></i>maisons</p><p id="fgf-detail"></p><p id="fgf-rec"></p><div class="fg-btns"><button type="button" class="fg-btn hot" id="fgf-rejouer">Rejouer</button><button type="button" class="fg-btn" id="fgf-autre">Autre scénario</button><button type="button" class="fg-btn" id="fgf-libre">Voler ici</button><button type="button" class="fg-btn" id="fgf-accueil">Accueil</button></div><p class="fg-note" id="fgf-note"></p></div></section>
+<!-- Secours en calanques (55-secours.js) -->
+<div id="sec-hud" hidden role="status">
+  <div class="sec-top"><b id="sec-who"></b><span id="sec-what"></span></div>
+  <div class="sec-row"><span>État du randonneur</span><div class="sec-bar"><i id="sec-etat"></i></div><em id="sec-pct"></em></div>
+  <div class="sec-row" id="sec-treuil-row" hidden><span id="sec-treuil-l">Treuil</span><div class="sec-bar t"><i id="sec-treuil"></i></div><em></em></div>
+  <p id="sec-tip"></p>
+</div>
+<button type="button" id="sec-quit" hidden>Quitter la mission</button>
+<section id="sec-fin" hidden role="dialog" aria-modal="true" aria-labelledby="sec-fin-t">
+  <div class="sec-fin-in">
+    <p class="kicker" id="sec-fin-k"></p>
+    <p id="sec-fin-stars" aria-hidden="true"></p>
+    <h2 id="sec-fin-t"></h2>
+    <p id="sec-fin-d"></p>
+    <p id="sec-fin-r"></p>
+    <div class="sec-fin-b"><button type="button" class="btn primary" id="sec-fin-again">Rejouer</button><button type="button" class="btn" id="sec-fin-quit">Quitter la mission</button></div>
+    <p id="sec-fin-note"></p>
+  </div>
+</section>
