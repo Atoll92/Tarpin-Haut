@@ -4,10 +4,10 @@
 #   PART=print   what a build makes, as hashes, into .test/perf/ville-print-TAG.json: for the centre and Les Goudes (built behind the loading screen)
 #                and for a neighbour of each (built a slice a frame): collision grids and items, the ground function, the canopy's ceiling cell by
 #                cell, what 30 000 spheres pushed into the city come back as, every geometry of the group; `dist.built` of the neighbours
-#   PART=matrix  every object whose matrices are made once (matrixAutoUpdate off): its matrix is its position, rotation and scale composed, and
+#   PART=matrix  (a guard; making the district groups still was tried and dropped: 0.1 ms a frame at most, within the noise)
+#                every object whose matrices are made once (matrixAutoUpdate off): its matrix is its position, rotation and scale composed, and
 #                its world matrix is its parent's times its own, to the bit; at the menu, in flight, with a neighbour shown, after crossing into
-#                it, after a jump to Les Goudes (the vegetation's tiles come), after the neighbour was dropped and built again. Then the time
-#                of scene.updateMatrixWorld() with those objects still and with them updating themselves as before, turn about
+#                it, after a jump to Les Goudes (the vegetation's tiles come), after the neighbour was dropped and built again
 #   PART=relevel global, BB, global, the home level, global, BB: each opens; the grids of a pack are let go after its build (kept for the home level)
 #   PART=hidden  a level opened while the page gets no frames (requestAnimationFrame silent, document.hidden): it opens in bounded time
 #   PART=cmp     compares ville-print-$A.json and ville-print-$B.json (default base, new): everything must be equal
@@ -177,7 +177,6 @@ if PART == 'matrix':
         await frames(4); r = await J(MATRIX_JS)
         print(tag, {k: r[k] for k in ['cur', 'shown', 'groups', 'objs', 'still', 'inGroups', 'stillInGroups', 'nature']}, 'load', up(), flush=True)
         check(tag + ': %d still objects, each matrix is its position, rotation and scale; each world matrix its parent\'s times its own' % r['still'], r['nBadLocal'] == 0 and r['nBadWorld'] == 0, [r['nBadLocal'], r['badLocal'], r['nBadWorld'], r['badWorld']])
-        if TAG != 'base' and need: check(tag + ': over %d objects of the districts are still' % (need * 3 // 4), r['stillInGroups'] > need * 3 // 4, r['stillInGroups'])
         return r
     async def hold(x, z): await page.evaluate("__ev(`(() => { const x = %f, z = %f; window.__hp = [x, z]; if (!window.__hold) { window.__hold = () => { const [x, z] = window.__hp, y = (cityCell(x - city.off.x, z - city.off.z) >= 0 ? citySurf(x, z) : drone.pos.y - 8) + 8; drone.pos.set(x, y, z); drone.vel.set(0, 0, 0); requestAnimationFrame(window.__hold); }; window.__hold(); } })()`)" % (x, z))
     async def shown(did, want=True):
@@ -213,17 +212,6 @@ if PART == 'matrix':
         if await page.evaluate("__ev('dist.list[dist.cur].id')") == 'global': break
         await page.wait_for_timeout(100)
     r = await mcheck('back in the centre', 2000); check('the centre is the city', r['cur'] == 'global', r['cur'])
-    if TAG != 'base':
-        # the time of scene.updateMatrixWorld(), the objects still, then updating themselves as before the change (groups, instanced tiles, far relief, sky, sea), turn about
-        t = await J("""__ev(`(() => { const was = []; const sts = [{ group: city.group, far: city.far, sky: city.sky, sea: city.sea }]; for (const d of dist.list) if (d.state && d.state.group.parent) sts.push(d.state);
-          for (const s of sts) { was.push(s.group); for (const o of s.group.children) if (o.isInstancedMesh && !o.matrixAutoUpdate) was.push(o); for (const o of [s.far && s.far.mesh, s.sky, s.sea]) if (o && !o.matrixAutoUpdate) was.push(o); }
-          const run = () => { const t0 = performance.now(); for (let i = 0; i < 60; i++) scene.updateMatrixWorld(); return (performance.now() - t0) / 60; };
-          const A = [], B = []; for (let k = 0; k < 7; k++) { A.push(run()); for (const o of was) o.matrixAutoUpdate = true; scene.updateMatrixWorld(); B.push(run()); for (const o of was) o.matrixAutoUpdate = false; scene.updateMatrixWorld(); }
-          const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1]; return { n: was.length, still: +med(A).toFixed(3), before: +med(B).toFixed(3), A: A.map((v) => +v.toFixed(3)), B: B.map((v) => +v.toFixed(3)) }; })()`)""")
-        print('scene.updateMatrixWorld(), ms a call, median of 7 turns of 60 calls: still', t['still'], '; as before', t['before'], '(%d objects put back to updating themselves)' % t['n'], t, 'load', up())
-        check('updateMatrixWorld is not slower with the objects still', t['still'] <= t['before'])
-        await mcheck('after the timing', 2000)
-
 async def level(lid, limit=240):
     t0 = time.time(); await page.evaluate("__ev(`window.__lv = setLevel('%s').then(() => 'ok', (e) => 'error ' + e)`)" % lid)
     for n in range(limit * 4):

@@ -131,7 +131,7 @@ function districtJobStep(budget) {
   catch (e) { console.error(e); d.failed = true; J.st = cityState(); citySet(keep); districtJobCancel(); return; }
   const sl = performance.now() - t; J.ms += sl; J.mx = Math.max(J.mx || 0, sl); J.n = (J.n || 0) + 1;
   if (!done) { J.st = cityState(); citySet(keep); return; }
-  city.group.position.copy(city.off); cityStill(city.group); applyAmbiance(false);      // placed for good: its matrices are made once (07-city.js)
+  city.group.position.copy(city.off); applyAmbiance(false);
   d.state = cityState(); districtGhost(d.state, true); world.bounds.max.y = Math.max(world.bounds.max.y, cityTop(d.data)); world.bounds.min.y = Math.min(world.bounds.min.y, d.state.col.gmin - 0.5);      // a neighbour with a higher hill raises the ceiling
   citySet(keep); applyAmbiance(false); J.fin = 1; if (budget === Infinity) districtJobEnd(J, budget);      // the ambiance of the city of the moment back in the same frame
 }
