@@ -10,8 +10,8 @@ contextBridge.exposeInMainWorld('tarpinDesktop', {
   steam: () => ipcRenderer.invoke('tarpin:steam'),                       // { name, lang } when launched from Steam, otherwise null
   achievement: (id) => ipcRenderer.invoke('tarpin:achievement', id),     // for later: Steam achievements, by their API name
   onSaved: (fn) => ipcRenderer.on('tarpin:saved', (_e, file) => fn(file)),
-  presence: (p) => ipcRenderer.invoke('tarpin:presence', p),             // Steam Rich Presence: { token, vars, status } (game-src/63-presence.js)
-  textInput: (o) => ipcRenderer.invoke('tarpin:text-input', o),          // Steam's gamepad keyboard (Big Picture, Steam Deck): the text typed, or null (61-manette.js)
+  presence: (p) => ipcRenderer.invoke('tarpin:presence', p),             // Steam Rich Presence: { token, vars, status } (game-src/66-presence.js)
+  textInput: (o) => ipcRenderer.invoke('tarpin:text-input', o),          // Steam's gamepad keyboard (Big Picture, Steam Deck): the text typed, or null (62-manette.js)
 });
 
 /* ------------------------------------------------------------------ Steam Cloud: the device's progress in one file that Steam syncs

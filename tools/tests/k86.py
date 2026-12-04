@@ -1,17 +1,17 @@
 import json, os, pathlib
-# The whole menu tree with a gamepad alone (61-manette.js) and the « Carnet de vol » (62-carnet.js), at the Steam Deck's 1280 x 800.
+# The whole menu tree with a gamepad alone (62-manette.js) and the « Carnet de vol » (63-carnet.js), at the Steam Deck's 1280 x 800.
 # A fake standard pad (navigator.getGamepads) is pressed by the test: the D-pad walks to each target (greedy: the direction of the target),
 # A presses, B goes back, LB / RB change tabs, Start pauses. Checks: the ring and the focus, every launcher's window opened and closed with
 # the focus given back, the Réglages fold and a slider, the start map's cursor, the flight settings page, the Carnet and its tabs, pause and
 # resume with Start (no bounce), Select in flight (sticks still fly, buttons do not leak), the replay's bar, a text field's hint, nothing read
 # while a radio is being assigned, the Carnet's achievement texts against desktop/steam/achievements.json.
-# Run: tools/tests/prepare.sh dist; ROOT=$PWD/dist GL=gpu .venv/bin/python tools/tests/run.py tools/tests/k82.py   (pictures k82-*.png in OUT)
+# Run: tools/tests/prepare.sh dist; ROOT=$PWD/dist GL=gpu .venv/bin/python tools/tests/run.py tools/tests/k86.py   (pictures k86-*.png in OUT)
 REPO = pathlib.Path(os.environ.get('REPO', '.')).resolve()
 FAILS = []
 def ok(cond, what):
     print(('PASS ' if cond else 'FAIL ') + what)
     if not cond: FAILS.append(what)
-async def shot(n): await page.screenshot(path=f'/home/claude/test/k82-{n}.png')
+async def shot(n): await page.screenshot(path=f'/home/claude/test/k86-{n}.png')
 async def J(js): return json.loads(await page.evaluate("JSON.stringify(" + js + ")"))
 async def press(i, hold=90):
     await page.evaluate(f"(() => {{ const b = window.FAKE.buttons[{i}]; b.pressed = true; b.value = 1; }})()"); await page.wait_for_timeout(hold)
@@ -71,9 +71,9 @@ await page.evaluate("document.getElementById('menu').scrollTop = 0")
 # ---- the launchers of the shell (portalled into #menu-quick, #menu-commu): open with A, close with B, focus back
 for lab in ['Lieux', 'Circuits', 'Scores', 'Défi du jour', 'Communauté']:
     sel = f"#menu-quick button, #menu-commu button"
-    tgt = await J(f"(() => {{ const b = [...document.querySelectorAll({json.dumps(sel)})].find((e) => e.textContent.includes({json.dumps(lab)}) && e.getClientRects().length); if (!b) return null; b.setAttribute('data-k82', {json.dumps(lab)}); return b.textContent.trim().slice(0, 30); }})()")
+    tgt = await J(f"(() => {{ const b = [...document.querySelectorAll({json.dumps(sel)})].find((e) => e.textContent.includes({json.dumps(lab)}) && e.getClientRects().length); if (!b) return null; b.setAttribute('data-k86', {json.dumps(lab)}); return b.textContent.trim().slice(0, 30); }})()")
     if not tgt: print('  no launcher', lab); continue
-    r = await reach(f'[data-k82="{lab}"]')
+    r = await reach(f'[data-k86="{lab}"]')
     ok(r, f'reach launcher « {lab} »')
     if not r: continue
     await press(A); await page.wait_for_timeout(700)
@@ -87,14 +87,14 @@ for lab in ['Lieux', 'Circuits', 'Scores', 'Défi du jour', 'Communauté']:
         t2 = await J("(() => { const g = document.querySelector('#root .fixed.inset-0 [role=tablist], #root .fixed.inset-0 [data-pad-tabs]'); return g ? [...g.querySelectorAll('[role=tab], button')].map((t) => t.getAttribute('aria-selected') || t.getAttribute('aria-pressed')) : null; })()")
         ok(t2 != tabs, f'RB changes the tab in « {lab} »')
     # a text field there: A gives the hint
-    tf = await J("(() => { const i = [...document.querySelectorAll('#root .fixed.inset-0 input[type=text], #root .fixed.inset-0 input[type=search], #root .fixed.inset-0 input:not([type])')].find((e) => e.getClientRects().length); if (!i) return false; i.setAttribute('data-k82t', '1'); return true; })()")
-    if tf and await reach('[data-k82t="1"]', 25):
+    tf = await J("(() => { const i = [...document.querySelectorAll('#root .fixed.inset-0 input[type=text], #root .fixed.inset-0 input[type=search], #root .fixed.inset-0 input:not([type])')].find((e) => e.getClientRects().length); if (!i) return false; i.setAttribute('data-k86t', '1'); return true; })()")
+    if tf and await reach('[data-k86t="1"]', 25):
         await press(A); await page.wait_for_timeout(300)
         ok('Champ de texte' in await page.evaluate("document.getElementById('toast').textContent"), f'text field hint in « {lab} »')
         await shot('02-' + lab.split()[0].lower() + '-texte')
     await press(B); await page.wait_for_timeout(500)
     gone = await page.evaluate("!document.querySelector('#root .fixed.inset-0')")
-    back = await J(f"(() => document.activeElement && document.activeElement.getAttribute('data-k82'))()")
+    back = await J(f"(() => document.activeElement && document.activeElement.getAttribute('data-k86'))()")
     ok(gone and back == lab, f'B closes « {lab} », focus back on its launcher ({back})')
 
 # ---- the Carnet de vol, from the home screen

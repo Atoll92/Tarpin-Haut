@@ -130,7 +130,7 @@ ipcMain.handle('tarpin:fullscreen', () => { if (win) win.setFullScreen(!win.isFu
 ipcMain.handle('tarpin:is-fullscreen', () => (win ? win.isFullScreen() : false));
 ipcMain.handle('tarpin:quit', () => app.quit());
 ipcMain.handle('tarpin:steam', () => (steam ? { name: steam.localplayer.getName(), lang: steam.apps.currentGameLanguage?.(), deck: !!steam.utils?.isSteamRunningOnSteamDeck?.() } : null));
-/* Steam Rich Presence (game-src/63-presence.js): `steam_display` names a token of desktop/steam/rich_presence_*.vdf, its %variables% are keys of
+/* Steam Rich Presence (game-src/66-presence.js): `steam_display` names a token of desktop/steam/rich_presence_*.vdf, its %variables% are keys of
    their own; `status` is the plain line. Without Steam, nothing. */
 const PRES_VARS = new Set(['course', 'lieu', 'mission']);
 ipcMain.handle('tarpin:presence', (_e, p) => {

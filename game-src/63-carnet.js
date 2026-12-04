@@ -8,7 +8,7 @@
    HOOK for a later section (a « spots / gaps » counter): call carnetSection({ id, title, order, count?, render(el) }) from a later module;
    it gets its own tab, `count()` (optional) is shown in the tab's title and in the summary line, `render(el)` fills an empty element each time
    the page or the tab is opened. The texts of the achievements (CARNET_SUCC) must stay the same as desktop/steam/achievements.json
-   (tools/tests/k82.py checks it). */
+   (tools/tests/k86.py checks it). */
 const CARNET_SUCC = {
   brevet: ['Brevet du Vieux-Port', 'Terminer le tutoriel et recevoir son brevet de pilote.', 'Vieux-Port licence', "Finish the tutorial and get your pilot's licence."],
   'premier-parcours': ['Tarpin loin', 'Boucler La Corniche ou le Grand Tour de Marseille.', 'Tarpin far', 'Finish La Corniche or the Grand Tour of Marseille.'],

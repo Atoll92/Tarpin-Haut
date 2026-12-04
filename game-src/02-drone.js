@@ -111,7 +111,7 @@ function readInput(dt) {
   try {
     const pad0 = proPad();                                                              // the radio the sticks were assigned on, otherwise the first device with four axes
     for (const gp of pad0 ? [pad0] : []) {
-      const own = typeof mntOwns === 'function' && gp.mapping === 'standard' ? mntOwns() : 0;     // 61-manette.js: 2 a menu or a window has the pad, 1 Select lent the D-pad to the screen's buttons (the sticks still fly)
+      const own = typeof mntOwns === 'function' && gp.mapping === 'standard' ? mntOwns() : 0;     // 62-manette.js: 2 a menu or a window has the pad, 1 Select lent the D-pad to the screen's buttons (the sticks still fly)
       if (own === 2) { padPrev = gp.buttons.map((x) => x.pressed); break; }
       const PR = !car ? proRadio(gp) : null;                                 // a radio with its sticks assigned: the four axes as they are, the gas over its whole travel
       if (PR) { lx = PR.yaw; ly = PR.thr * 2 - 1; rx = PR.roll; ry = PR.pitch; analog = true; pro.thr = PR.thr; pro.radio = true; padPrev = gp.buttons.map((x) => x.pressed); break; }
