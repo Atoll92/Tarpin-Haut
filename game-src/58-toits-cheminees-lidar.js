@@ -14,9 +14,10 @@
    nothing outside Marseille global, nothing on the buildings a model replaces or 40-colin.js dresses. ?toits=0 turns it off. */
 const TOIT = {
   levels: /^global/, on: !/[?&]toits=0/.test(location.search), probable: true, cap: 12000,
-  range: { ultra: 150, high: 220, medium: 150, low: 0 },                // metres from a tile's edge; « ultra » counts every distance for half (updateTiers): 300 m
+  range: { ultra: 150, high: 220, medium: 150, low: -100 },             // metres from a tile's edge; « ultra » counts every distance for half (updateTiers): 300 m; « low » hides what an earlier quality built (under updateTiers' 30 m of slack)
   tint: [0xe6d6b8, 0xdcc49a, 0xe2c2aa, 0xd6cdbd, 0xead9c0, 0xcfb89a], gain: 1,      // the render of the stacks, by building; to be tuned with the roof photo's tint (57-teinte.js)
   pot: [0.74, 0.43, 0.31], box: 0xd9d0bf, plate: 0.78, door: [0.3, 0.29, 0.28],
+  hmax: 1.9, lmax: 1.8, inset: 0.45,                                    // a stack is at most this tall and long (metres), and its middle at least this far inside its building's outline (none hangs off a wall)
   depth: 2.8,                                                            // metres of shaft under a stack's top: its foot is inside the building, whatever the slope
   skip: { global: [28477, 24746, 0, 7766, 4816, 4815, 21337, 347, 21817, 1693, 1782, 28673, 24714, 24689], 'global-s3': [1558], 'global-n1': [32, 115, 140, 136], 'global-c2': [1716, 1717], 'global-s6': [478, 55, 56], 'global-cal1': [916] },      // dressed by hand in 40-colin.js
   live: 0,                                                               // instanced meshes alive (the tests check that a dropped district gives its own back)
@@ -58,23 +59,28 @@ function toitMaterial() {
 function* toitGen(D, Hd, G, Bs, ids, roof, ghost, S, n, cg, hg) {
   const buf = D && D.toits; if (!buf || !toitWanted(Hd.id) || !city.tiers) return;
   let t0 = performance.now(), ms = 0, slices = 1, worst = 0; const cut = () => { const d = performance.now() - t0; ms += d; if (d > worst) worst = d; }, back = () => { t0 = performance.now(); slices++; };
-  const dv = new DataView(buf), count = Math.min(dv.getUint32(8, true), (buf.byteLength - 12) >> 3), rec = { cells: count, stacks: 0, sure: 0, boxes: 0, skipped: 0, ms: 0, slices: 0, worst: 0 };
+  const dv = new DataView(buf), count = Math.min(dv.getUint32(8, true), (buf.byteLength - 12) >> 3), rec = { cells: count, stacks: 0, sure: 0, boxes: 0, skipped: 0, moved: 0, ms: 0, slices: 0, worst: 0 };
   const skip = new Set(TOIT.skip[Hd.id] || []), BT = Math.max(3, Math.round(2 * Hd.half / 420)), bw = 2 * hg / BT;
   // more than the cap: the tallest stay (a histogram of the height byte gives the bar)
   let bar = 0; if (count > TOIT.cap) { const hst = new Uint32Array(128); for (let i = 0; i < count; i++) hst[dv.getUint8(12 + i * 8 + 7) & 127]++; let left = TOIT.cap; bar = 127; while (bar > 0 && left - hst[bar] >= 0) left -= hst[bar--]; bar++; }
   // pass 1: which items stand, on which tile, at what height
-  const keep = new Uint8Array(count), tile = new Uint16Array(count), ys = new Float32Array(count), nS = new Uint32Array(BT * BT), nB = new Uint32Array(BT * BT);
+  const keep = new Uint8Array(count), tile = new Uint16Array(count), ys = new Float32Array(count), xs = new Float32Array(count), zs = new Float32Array(count), inset = TOIT.inset / S, nS = new Uint32Array(BT * BT), nB = new Uint32Array(BT * BT);
   const at = (x, z, id) => {                                               // the drawn roof under a point: its vertices are the cell centres of this building
     const fc = clamp((x + hg) / cg - 0.5, 0, n - 1.001), fr = clamp((z + hg) / cg - 0.5, 0, n - 1.001), c = fc | 0, r = fr | 0, a = fc - c, b = fr - r, i = r * n + c, own = roof[clamp(Math.round(fr), 0, n - 1) * n + clamp(Math.round(fc), 0, n - 1)];
     const v = (j) => (ids[j] === id ? roof[j] : own);
     return (v(i) * (1 - a) + v(i + 1) * a) * (1 - b) + (v(i + n) * (1 - a) + v(i + n + 1) * a) * b; };
   for (let i = 0; i < count; i++) {
-    if ((i & 2047) === 2047) { cut(); yield; back(); }
-    const o = 12 + i * 8, x = dv.getInt16(o, true) / 10 / S, z = dv.getInt16(o + 2, true) / 10 / S, yb = dv.getUint8(o + 4), hb = dv.getUint8(o + 7), isBox = hb > 127;
+    if ((i & 1023) === 1023) { cut(); yield; back(); }
+    const o = 12 + i * 8; let x = dv.getInt16(o, true) / 10 / S, z = dv.getInt16(o + 2, true) / 10 / S; const yb = dv.getUint8(o + 4), hb = dv.getUint8(o + 7), isBox = hb > 127;
     const c = Math.floor((x + hg) / cg), r = Math.floor((z + hg) / cg), id = c >= 0 && r >= 0 && c < n && r < n ? ids[r * n + c] : 0, b = id ? Bs[id - 1] : null;
     if (!b || ghost.has(id - 1) || skip.has(id - 1) || (hb & 127) < bar || (!isBox && yb > 127 && !TOIT.probable) || (isBox && b.ridge) || roof[r * n + c] < -1e8) { rec.skipped++; continue; }
+    if (!isBox) {                                                            // a stack too near its building's outline is moved in, square to the nearest edge (kept where it was when that would take it out of the building)
+      let bd = inset * inset, qx = 0, qz = 0;
+      for (const ring of b.rings) for (let j = 0, a = ring[ring.length - 1]; j < ring.length; a = ring[j++]) { const e2 = ring[j], ex = e2[0] - a[0], ez = e2[1] - a[1], t = clamp(((x - a[0]) * ex + (z - a[1]) * ez) / (ex * ex + ez * ez || 1), 0, 1), px = a[0] + ex * t, pz = a[1] + ez * t, d = (x - px) * (x - px) + (z - pz) * (z - pz); if (d < bd) { bd = d; qx = px; qz = pz; } }
+      if (bd < inset * inset && bd > 1e-10) { const k = inset / Math.sqrt(bd), nx = qx + (x - qx) * k, nz = qz + (z - qz) * k, c2 = Math.floor((nx + hg) / cg), r2 = Math.floor((nz + hg) / cg); if (c2 >= 0 && r2 >= 0 && c2 < n && r2 < n && ids[r2 * n + c2] === id) { x = nx; z = nz; rec.moved++; } }
+    }
     const k = clamp(Math.floor((z + hg) / bw), 0, BT - 1) * BT + clamp(Math.floor((x + hg) / bw), 0, BT - 1);
-    keep[i] = isBox ? 2 : 1; tile[i] = k; ys[i] = at(x, z, id); if (isBox) { nB[k]++; rec.boxes++; } else { nS[k]++; rec.stacks++; if (yb < 128) rec.sure++; }
+    keep[i] = isBox ? 2 : 1; tile[i] = k; xs[i] = x; zs[i] = z; ys[i] = at(x, z, id); if (isBox) { nB[k]++; rec.boxes++; } else { nS[k]++; rec.stacks++; if (yb < 128) rec.sure++; }
   }
   // the items in the order of their tiles (a counting sort), so that pass 2 reads each once
   const first = new Uint32Array(BT * BT + 1); for (let k = 0; k < BT * BT; k++) first[k + 1] = first[k] + nS[k] + nB[k];
@@ -91,9 +97,9 @@ function* toitGen(D, Hd, G, Bs, ids, roof, ghost, S, n, cg, hg) {
       if (!nS[k] && !nB[k]) continue;
       const ms_ = nS[k] ? new THREE.InstancedMesh(geo.stack, mat, nS[k]) : null, mb = nB[k] ? new THREE.InstancedMesh(geo.box, mat, nB[k]) : null; let js = 0, jb = 0;
       for (let q = first[k]; q < first[k + 1]; q++) { const i = order[q];
-        const o = 12 + i * 8, x = dv.getInt16(o, true) / 10 / S, z = dv.getInt16(o + 2, true) / 10 / S, yaw = (dv.getUint8(o + 4) & 127) * Math.PI / 128, len = dv.getUint8(o + 5) / 10, wid = dv.getUint8(o + 6) / 10, h = (dv.getUint8(o + 7) & 127) / 20;
+        const o = 12 + i * 8, x = xs[i], z = zs[i], yaw = (dv.getUint8(o + 4) & 127) * Math.PI / 128, len = dv.getUint8(o + 5) / 10, wid = dv.getUint8(o + 6) / 10, h = (dv.getUint8(o + 7) & 127) / 20;
         const bi = ids[Math.floor((z + hg) / cg) * n + Math.floor((x + hg) / cg)] - 1, hsh = ((bi * 2654435761) >>> 0) / 4294967296, tone = (0.9 + 0.16 * (((i * 40503) & 255) / 255)) * TOIT.gain;
-        if (keep[i] === 1) { put(ms_, js, x, ys[i] + h / S, z, yaw, len / S, 1 / S, wid / 0.55 / S); ms_.setColorAt(js++, col.copy(tints[(hsh * tints.length) | 0]).multiplyScalar(tone)); }
+        if (keep[i] === 1) { put(ms_, js, x, ys[i] + Math.min(h, TOIT.hmax) / S, z, yaw, Math.min(len, TOIT.lmax) / S, 1 / S, wid / 0.55 / S); ms_.setColorAt(js++, col.copy(tints[(hsh * tints.length) | 0]).multiplyScalar(tone)); }
         else { put(mb, jb, x, ys[i] - 0.3 / S, z, yaw, len / S, (h + 0.3) / S, wid / S); mb.setColorAt(jb++, col.copy(boxCol).multiplyScalar(tone)); }
       }
       for (const m of [ms_, mb]) { if (!m) continue; m.matrixAutoUpdate = false; m.castShadow = false; m.receiveShadow = true; m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.computeBoundingSphere(); out.add(m); meshes.push(m); TOIT.live++;

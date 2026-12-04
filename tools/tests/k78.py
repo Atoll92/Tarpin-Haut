@@ -7,8 +7,9 @@
 #                         (landmarks.hide / open / ndg.hide, TOIT.skip: the Bourse, the Opéra, the Vieille Charité, the Cité radieuse…);
 #                         TOIT.live equals the instanced meshes in the scene. Les Goudes has none (its photograph is 0.78 m a pixel): said, not failed.
 #                         Then a contact sheet k78-planche.jpg: 40 random stacks of the centre on the pack's own photograph.
-#   PART=shots            stills with ?toits=0 and with them, same cameras: k78-<view>-<sky>-{sans,avec}.jpg (30 m and 8 m over the roofs;
-#                         jour, doree, one by nuit) and the draw calls and triangles of each.
+#   PART=shots            stills without (the objects hidden on the same page) and with them, same cameras: k78-<view>-<sky>-{sans,avec}.jpg
+#                         (30 m and 8 m over the roofs; jour, doree, the Panier by nuit) and the draw calls and triangles of each.
+#                         VIEWS=panier,prado and SKY=jour,doree choose.
 #   PART=perf             three roof views of the centre, the objects shown and hidden in turn on the same page (three rounds): a frame drawn
 #                         and waited for (gl.finish, 120 frames), draw calls, triangles; then, at the Pointe Rouge, the neighbours' builds
 #                         (dist.built and city.toits[id]: ms, slices, worst) with the objects and with ?toits=0; then districts dropped
@@ -37,7 +38,7 @@ async def open_(q, sky='jour', quality='high'):
       T.time = (n = 120) => { const gl = G.renderer.getContext(), t = []; for (let i = 0; i < n; i++) { T.t += 16; const a = performance.now(); G.frame(T.t); gl.finish(); t.push(performance.now() - a); } t.sort((a, b) => a - b); const I = G.renderer.info; I.autoReset = false; I.reset(); T.frames(1); const r = { mean: +(t.reduce((s, v) => s + v, 0) / n).toFixed(2), p50: +t[n >> 1].toFixed(2), p95: +t[Math.floor(n * 0.95)].toFixed(2), calls: I.render.calls, tris: I.render.triangles }; I.autoReset = true; return r; };
       /* every instance of the active district, read back from its meshes and checked against the roof */
       T.read = () => { const C = G.city.col, Sc = C.S, o = G.city.off, D = G.city.data, LM = D.head.landmarks || {}, id = D.head.id, bad = new Set([...(LM.hide || []), ...(LM.open || []), ...((LM.ndg && LM.ndg.hide) || []), ...(G.TOIT.skip[id] || [])]);
-        const out = { id, stacks: 0, boxes: 0, off: 0, buried: 0, afloat: 0, boxBad: 0, onSkip: 0, ex: [], pts: [] }, M = new G.THREE.Matrix4(), W = new G.THREE.Matrix4();
+        const out = { id, stacks: 0, boxes: 0, off: 0, buried: 0, afloat: 0, boxBad: 0, onSkip: 0, ex: [], pts: [], ws: [], wb: [] }, M = new G.THREE.Matrix4(), W = new G.THREE.Matrix4();
         for (const g of T.groups()) { let p = g; while (p && p !== G.city.group) p = p.parent; if (!p) continue; g.updateWorldMatrix(true, true);
           for (const m of g.children) { const isS = m.geometry === G.TOIT.geo.stack;
             for (let j = 0; j < m.count; j++) { m.getMatrixAt(j, M); W.multiplyMatrices(m.matrixWorld, M); const e = W.elements, x = e[12], y = e[13], z = e[14], lx = x - o.x, lz = z - o.z, c = Math.floor((lx + C.hg) / C.cg), r = Math.floor((lz + C.hg) / C.cg), cell = c < 0 || r < 0 || c >= C.n || r >= C.n ? -1 : r * C.n + c, b = cell < 0 ? 0 : C.ids[cell];
@@ -45,15 +46,19 @@ async def open_(q, sky='jour', quality='high'):
               if (!b) { out.off++; if (out.ex.length < 6) out.ex.push(['off', +lx.toFixed(1), +lz.toFixed(1)]); continue; }
               if (bad.has(b - 1)) out.onSkip++;
               const surf = G.citySurf(x, z);
-              if (isS) { const d = (y - surf) * Sc; if (d < 0.05) { out.buried++; if (out.ex.length < 6) out.ex.push(['buried', +lx.toFixed(1), +lz.toFixed(1), +d.toFixed(2)]); } else if (d > 3.2) { out.afloat++; if (out.ex.length < 6) out.ex.push(['afloat', +lx.toFixed(1), +lz.toFixed(1), +d.toFixed(2)]); } out.pts.push([+(lx * Sc).toFixed(1), +(lz * Sc).toFixed(1)]); }
-              else { const base = (y - surf) * Sc + 0.3, top = base + e[5] * Sc - 0.3; if (Math.abs(base) > 0.35 || top < 1) { out.boxBad++; if (out.ex.length < 6) out.ex.push(['box', +lx.toFixed(1), +lz.toFixed(1), +base.toFixed(2), +top.toFixed(2)]); } } } } }
-        return out; }; })()""" % (quality, sky))
+              if (isS) { const d = (y - surf) * Sc; if (d < 0.05) { out.buried++; if (out.ex.length < 6) out.ex.push(['buried', +lx.toFixed(1), +lz.toFixed(1), +d.toFixed(2)]); } else if (d > 3.2) { out.afloat++; if (out.ex.length < 6) out.ex.push(['afloat', +lx.toFixed(1), +lz.toFixed(1), +d.toFixed(2)]); } out.pts.push([+(lx * Sc).toFixed(1), +(lz * Sc).toFixed(1)]); out.ws.push(x, z); }
+              else { const base = (y - surf) * Sc + 0.3, top = base + e[5] * Sc - 0.3; out.wb.push(x, z); if (Math.abs(base) > 0.35 || top < 1) { out.boxBad++; if (out.ex.length < 6) out.ex.push(['box', +lx.toFixed(1), +lz.toFixed(1), +base.toFixed(2), +top.toFixed(2)]); } } } } }
+        return out; };
+      /* where to look near a place: the 40 m cell with the most objects of a kind within R metres (the same place whenever the data is the same) */
+      T.best = (x, z, R, kind) => { const r = T.rd || (T.rd = T.read()), P = kind === 'box' ? r.wb : r.ws, Sc = S(), cell = 40 / Sc, m = new Map(); let bk = null, bn = 0;
+        for (let i = 0; i < P.length; i += 2) { if (Math.hypot(P[i] - x, P[i + 1] - z) * Sc > R) continue; const k = Math.floor(P[i] / cell) + ',' + Math.floor(P[i + 1] / cell), e = m.get(k) || [0, 0, 0]; e[0]++; e[1] += P[i]; e[2] += P[i + 1]; m.set(k, e); if (e[0] > bn) { bn = e[0]; bk = e; } }
+        return bk ? [bk[1] / bk[0], bk[2] / bk[0], bn] : [x, z, 0]; }; })()""" % (quality, sky))
     await page.wait_for_timeout(1500)
 def save(name, d): open('/home/claude/test/%s.jpg' % name, 'wb').write(base64.b64decode(d.split(',')[1]))
 ok = True
 # the views: [name, x, z, h over the roofs under the camera, lx, lz, lh, fov] in game units of Marseille global
-PLACES = {'panier': (-230.9, -49), 'vieux-port': (-98, 60), 'castellane': (111.4, 325.8), 'cours-julien': (97.2, 123.2)}
-def views(x, z): return [['30', x - 9, z + 12, 30, x, z, 1, 62], ['8', x - 4.5, z + 6, 8, x + 3, z - 4, 1, 68]]
+PLACES = {'panier': (-230.9, -49), 'canebiere': (6.8, 23.1), 'vieux-port': (-98, 60), 'castellane': (111.4, 325.8), 'cours-julien': (97.2, 123.2)}
+def views(x, z): return [['30', x - 6, z + 8, 30, x, z, 1, 62], ['8', x - 3, z + 4, 8, x, z, 1, 62]]      # 40 m and 20 m from the spot looked at, 30 m and 8 m over the roofs under the camera
 
 if PART == 'check':
     for q in ('lieu=panier', 'lieu=pointe-rouge', 'lieu=goudes'):
@@ -82,16 +87,20 @@ if PART == 'check':
             sh.save('/home/claude/test/k78-planche.jpg', quality=88); print('   contact sheet: k78-planche.jpg (40 of %d stacks, 14 m crops)' % len(pts))
 
 if PART == 'shots':
-    for tag, extra in (('sans', '&toits=0'), ('avec', '')):
-        for q, places in (('lieu=panier', PLACES), ('lieu=pointe-rouge', {'pointe-rouge': (-175, 1490)}), ('niveau=global&d=420,640', {'prado': (420, 640)})):
-            await open_(q + extra)
-            for sky in (('jour', 'doree', 'nuit') if q == 'lieu=panier' else ('jour',)):
-                await page.evaluate("__game.setAmbiance('%s')" % sky)
-                for pl, (x, z) in places.items():
-                    if sky == 'nuit' and pl != 'panier': continue
-                    if sky == 'doree' and pl not in ('panier', 'castellane'): continue
-                    for v in views(x, z):
-                        await page.evaluate("T.cam(%f, %f, %f, %f, %f, %f, %f)" % tuple(v[1:])); await page.evaluate("T.shot(6)"); d = await J("T.shot()")
+    only = os.environ.get('VIEWS'); skies = os.environ.get('SKY')
+    for q, places in (('lieu=panier', PLACES), ('lieu=pointe-rouge', {'pointe-rouge': (-175, 1490)}), ('niveau=global&d=420,640', {'prado': (420, 640)})):
+        if only and not any(pl in only.split(',') for pl in places): continue
+        await open_(q)
+        for sky in (skies.split(',') if skies else ('jour', 'doree', 'nuit') if q == 'lieu=panier' else ('jour',)):
+            await page.evaluate("__game.setAmbiance('%s')" % sky)
+            for pl, (x, z) in places.items():
+                if only and pl not in only.split(','): continue
+                if sky == 'nuit' and pl != 'panier': continue
+                bx, bz, bn = await J("T.best(%f, %f, %d, '%s')" % (x, z, 160, 'box' if pl == 'prado' else 'stack')); print('view', pl, 'looks at', round(bx, 1), round(bz, 1), 'where', bn, 'objects stand within 40 m')
+                for v in views(bx, bz):
+                    await page.evaluate("T.cam(%f, %f, %f, %f, %f, %f, %f)" % tuple(v[1:])); await page.evaluate("T.shot(6)")
+                    for tag, on in (('sans', 'false'), ('avec', 'true')):      # the same page, the same camera: the objects hidden, then shown
+                        await page.evaluate("T.show(%s)" % on); d = await J("T.shot()")
                         save('k78-%s-%s-%s-%s' % (pl, v[0], sky, tag), d['img']); print('shot', pl, v[0], sky, tag, d['r'])
 
 if PART == 'perf':
