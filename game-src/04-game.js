@@ -742,6 +742,7 @@ function afterDraw(cb) {
 }
 function frame(now) {
   const film = pro.exp && now === pro.exp.now; if (pro.exp && !film) { requestAnimationFrame(frame); return; }      // a film is being written (Pilote Pro): the export steps the frames itself
+  if (city.building) { last = now; requestAnimationFrame(frame); return; }      // the first district is being built in slices (buildCityAsync, 07-city.js): nothing runs on, nor draws, a half-built city; the loading screen stays
   if (PROF) { PROF.n++; renderer.info.autoReset = false; PROF.calls = renderer.info.render.calls; PROF.tris = renderer.info.render.triangles; renderer.info.reset(); }
   const raw = Math.max(0, (now - last) / 1000), dt = Math.min(0.1, raw); last = now;   // up to 10 fps the game keeps real time
   if (city.mirror) { const M = city.mirror; M.mesh.visible = !!world.city && fx.quality !== 'low' && camera.position.y < M.y + city.off.y && Math.hypot(camera.position.x - M.x - city.off.x, camera.position.z - M.z - city.off.z) < 32; }

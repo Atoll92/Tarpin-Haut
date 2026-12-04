@@ -546,20 +546,23 @@ function addLod(G, fine, coarse, T, hg, dist) {
 /* buildCity runs the generator at once (the city one opens); a neighbour district runs it a slice a frame (districtJob, 20-districts.js),
    with the city of the moment put aside around each slice. The yields sit between the big loops, never inside the helpers. */
 function buildCity(D, opt = {}) { const g = buildCityGen(D, opt); while (!g.next().done) { /* all at once */ } }
-/* the first district of a level, behind the loading screen, in slices of `budget` ms (no long task of 5-7 s); a hidden tab gets no frames: timers there */
+/* the first district of a level, behind the loading screen, in slices of `budget` ms (no long task of 5-7 s). Meanwhile the game loop does nothing
+   (city.building, frame() in 04-game.js): no module reads a half-built city and nothing draws it. A hidden tab gets no frames and its timers
+   come once a second: there the rest is built at once */
 function buildCityAsync(D, opt = {}, budget = 14) {
   return new Promise((resolve, reject) => {
-    const g = buildCityGen(D, opt), later = (f) => (document.hidden ? setTimeout(f, 0) : requestAnimationFrame(f));
+    const g = buildCityGen(D, opt), end = (e) => { city.building = false; if (e) reject(e); else resolve(); };
+    city.building = true;
     const step = () => {
-      const t0 = performance.now();
+      const t0 = performance.now(), B = document.hidden ? Infinity : budget;
       try {
-        while (performance.now() - t0 < budget) {
-          if (g.next().done) { resolve(); return; }
+        while (performance.now() - t0 < B) {
+          if (g.next().done) { end(); return; }
         }
-      } catch (e) { reject(e); return; }
-      later(step);
+      } catch (e) { end(e); return; }
+      if (document.hidden) setTimeout(step, 0); else requestAnimationFrame(step);
     };
-    later(step);
+    if (document.hidden) setTimeout(step, 0); else requestAnimationFrame(step);
   });
 }
 function* buildCityGen(D, opt = {}) {
