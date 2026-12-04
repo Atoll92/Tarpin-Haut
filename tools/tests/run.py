@@ -1,5 +1,6 @@
 import sys, asyncio, pathlib, mimetypes, json, os
 from playwright.async_api import async_playwright
+from slot import take_slot
 # Paths: everything is relative to the repository, so the tests run the same on a Mac and on Linux.
 #   TARPIN_TEST  the test folder (default <repo>/.test, ignored by git; `tools/tests/prepare.sh` fills it)
 #   ROOT         what is served as http://game.test/ (default $TARPIN_TEST/drone; ROOT=<repo>/dist to test the React shell)
@@ -11,6 +12,7 @@ from playwright.async_api import async_playwright
 #                `gpu`: the machine's own GPU (Metal on a Mac), faster and closer to what a player sees
 #   HEADED=1     show the browser window
 #   CHROME_ARGS  more flags, e.g. --auto-accept-this-tab-capture for k48
+#   TARPIN_JOBS  how many runs at the same time on this machine (default 2, see slot.py); the others wait
 REPO = pathlib.Path(__file__).resolve().parents[2]
 TEST = pathlib.Path(os.environ.get('TARPIN_TEST', REPO / '.test'))
 ROOT = pathlib.Path(os.environ.get('ROOT', TEST / 'drone'))
@@ -46,6 +48,7 @@ def launch_opts():
 async def main(script):
     if not (ROOT / 'index.html').exists() and not (ROOT / 'play.html').exists():
         sys.exit(f'nothing to serve in {ROOT}: run tools/tests/prepare.sh first')
+    slot = take_slot()                 # held until the process ends
     async with async_playwright() as pw:
         b = await pw.chromium.launch(**launch_opts())
         ctx = await b.new_context(viewport={'width':1280,'height':720})
