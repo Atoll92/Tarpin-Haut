@@ -383,6 +383,7 @@ function startGame() {
   if (depart.busy) return;                                   // the district of the chosen start is still on its way
   if (world.city && settings.weather && amb.played) { const id = rollAmbiance(); if (id !== amb.id || settings.ambChoice === 'alea') setAmbiance(id); } amb.played = true;      // a new flight, another sky
   showCraft(); resetRun(); recStart(); game.state = 'play';
+  if ($('defi-ami')) $('defi-ami').hidden = true;
   $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
   initAudioSoon(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);

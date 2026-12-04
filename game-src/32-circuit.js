@@ -317,7 +317,24 @@ function circSync() {
   const m = circDec(store.get(circStoreKey('')) || '', 1); if (m) circ.mine = m; if (typeof editEnrich === 'function') editEnrich();      // its names, sizes and start, kept by the editor (49-editeur.js)
   try { const r = JSON.parse(store.get(circStoreKey('recu-')) || 'null'), c = r && circDec(r.c); if (c) { c.t = r.t > 0 ? +r.t : 0; circ.recu = circExtra(c, r); } } catch { /* nothing kept */ }
   circDraft();
-  if (circ.recu && open === world.cityId) circRun(circ.recu, true); else circUi();
+  if (circ.recu && open === world.cityId) { circRun(circ.recu, true); circShowChallenge(circ.recu); } else circUi();
+}
+/* Pre-flight challenge card when arriving via a friend's shared link (?circuit= or ?parcours=):
+   shows the author, course name and time to beat, with a one-click « Relever le défi » launch button. */
+function circShowChallenge(c) {
+  const el = $('defi-ami'); if (!el || !c) return;
+  const gates = Array.isArray(c.gates) ? c.gates.length : Number(c.portes) || 0;
+  const sec = c.bestSec > 0 ? +c.bestSec : c.t > 0 ? +c.t : c.authorSec > 0 ? +c.authorSec : 0;
+  const auteur = c.auteur || '';
+  const nom = c.nom || (gates ? `Circuit · ${gates} portes` : 'Circuit partagé');
+  const kind = c.sol ? 'Trottinette' : 'Drone';
+  $('da-k').textContent = auteur ? `Défi de ${auteur}` : 'Défi partagé';
+  $('da-t').textContent = nom;
+  $('da-time').textContent = sec > 0 ? `Temps à battre : ${fmt(sec)}` : 'Premier temps à poser';
+  $('da-sub').textContent = `${kind} · ${gates} portes · Marseille${c.bestPilot ? ` · record : ${c.bestPilot}` : ''}`;
+  el.hidden = false;
+  $('da-go').onclick = () => { el.hidden = true; if (game.state !== 'play') startGame(); };
+  $('da-menu').onclick = () => { el.hidden = true; };
 }
 /* the gates being laid, as plain hoops in free roam: the first one orange, as the next gate of a course is */
 function circDraft() {

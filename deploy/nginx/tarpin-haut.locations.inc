@@ -67,6 +67,48 @@
 #BRS        brotli_static on;
     }
 
+    # Dynamic Open Graph meta tags for shared links (?lieu=, ?parcours=, ?circuit=, ?mission=):
+    # only requests carrying a share parameter hit server.ts; normal visits stay purely static in nginx,
+    # and if Node is briefly restarting, @play_static / @index_static serve the static HTML with zero downtime.
+    location = /play.html {
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+        error_page 502 503 504 = @play_static;
+        if ($args ~* "(^|&)(lieu|parcours|circuit|mission)=") {
+            proxy_pass http://127.0.0.1:__PORT__;
+            break;
+        }
+        try_files $uri =404;
+#GZS        gzip_static on;
+#BRS        brotli_static on;
+    }
+    location @play_static {
+        try_files /play.html =404;
+#GZS        gzip_static on;
+#BRS        brotli_static on;
+    }
+    location = / {
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+        error_page 502 503 504 = @index_static;
+        if ($args ~* "(^|&)(lieu|parcours|circuit|mission)=") {
+            proxy_pass http://127.0.0.1:__PORT__;
+            break;
+        }
+        try_files /index.html =404;
+#GZS        gzip_static on;
+#BRS        brotli_static on;
+    }
+    location @index_static {
+        try_files /index.html =404;
+#GZS        gzip_static on;
+#BRS        brotli_static on;
+    }
+
     location / {
         try_files $uri $uri/ =404;
 #GZS        gzip_static on;

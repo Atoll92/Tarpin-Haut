@@ -251,6 +251,12 @@ body.rp-filming #replay,body.rp-filming #osd .osd-btns,body.rp-filming #toast{di
   font-family:var(--font-osd);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--paper);text-shadow:0 0 2px #000}
 .tbtn[hidden]{display:none}
 .tbtn.on{background:rgba(255,122,26,.6);border-color:var(--gate);transform:scale(.94)}
+/* pre-flight friend-challenge card (#defi-ami) */
+#defi-ami{position:fixed;inset:0;z-index:48;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(8,14,20,.76);backdrop-filter:blur(4px)}
+#defi-ami[hidden]{display:none}
+.da-box{max-width:440px;width:100%}
+.da-time{margin:10px 0 6px;font-family:var(--font-osd);font-size:24px;color:var(--gate);letter-spacing:.04em}
+.da-sub{margin:0 0 14px;font-size:15px;color:var(--muted)}
 .tbtn.empty{opacity:.4}
 .tbtn.hop{width:78px;height:78px;right:166px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 72px)}
 .tbtn.boost{right:128px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 156px)}
