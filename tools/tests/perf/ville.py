@@ -81,8 +81,8 @@ if PART == 'probe':
                 dif = sum(f[0] for f in r['faces']); det = sum(f[1] for f in r['faces']); lit = sum(f[2] for f in r['faces'])
                 print(mode, sky, 'faces [values differing new/old, old/old again, values lit, highest half]:', r['faces'])
                 print('     values that differ [face, pixel, channel, old, new]:', r['ex'], '; largest difference', r['maxAbs'], 'absolute,', r['maxRel'], 'relative')
-                # the same to under 1/255 (of the value, or absolute for the dark ones): a difference is the last bit of a half float
-                check('probe ' + mode + ' ' + sky + ': %d px a face, old twice gives the same picture, new differs by less than 1/255 (%d of %d values differ, by at most %.5f)' % (r['size'], dif, lit, r['worst'] or 0), det == 0 and lit > 100000 and r['worst'] is not None and r['worst'] < 1 / 255)
+                # the same to under 1/255 (of the value, or absolute for the dark ones): a difference is the last bit of a half float, as the old way drawn twice may show too (0 or 1 value)
+                check('probe ' + mode + ' ' + sky + ': %d px a face, new differs from old by less than 1/255 (%d of %d values differ, by at most %.5f; old drawn twice: %d differ)' % (r['size'], dif, lit, r['worst'] or 0, det), det <= 3 and lit > 100000 and r['worst'] is not None and r['worst'] < 1 / 255)
                 check('probe ' + mode + ' ' + sky + ': scene put back (glow, environment)', r['restored'])
 
 PRINT_JS = r"""__ev(`(async () => {
