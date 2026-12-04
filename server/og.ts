@@ -94,6 +94,12 @@ export function hasShareQuery(query: Record<string, unknown>): boolean {
   return Boolean(query.parcours || query.circuit || query.lieu || query.mission);
 }
 
+/* the ?parcours= query is prepared once per database, not on every request (perf review) */
+const ogStmts = new WeakMap<Database.Database, Database.Statement>();
+function ogParcoursQ(db: Database.Database, sql: string): Database.Statement {
+  let st = ogStmts.get(db); if (!st) { st = db.prepare(sql); ogStmts.set(db, st); } return st;
+}
+
 export function resolveOgMeta(
   query: Record<string, unknown>,
   db: Database.Database,
@@ -113,7 +119,7 @@ export function resolveOgMeta(
   const slug = cleanText(query.parcours, 20).toLowerCase();
   if (slug && /^[a-z0-9]{6,16}$/.test(slug)) {
     try {
-      const row = db.prepare(`
+      const row = ogParcoursQ(db, `
         SELECT c.nom, c.sol, c.gates, c.author_sec, c.best_sec,
                COALESCE(p.name, 'un pilote') AS auteur,
                bp.name AS holder

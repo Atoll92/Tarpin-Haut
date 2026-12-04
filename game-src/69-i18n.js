@@ -367,7 +367,7 @@
     const p = n.parentElement;
     if (!p || SKIP_TAGS.has(p.tagName) || p.closest('.i18n-btn')) return;
     const raw = n.nodeValue;
-    if (!raw || !raw.trim()) return;
+    if (!raw || !/[A-Za-zÀ-ÿ]/.test(raw)) return;      // perf review: the race clock and numbers change every frame and have nothing to translate
     const en = translateStr(raw);
     if (en !== raw) {
       if (n._fr === undefined) n._fr = raw;
@@ -375,6 +375,7 @@
       n._en = en;
       n.nodeValue = en;
       translatedNodes.add(n);
+      if (translatedNodes.size > 4000) for (const t of translatedNodes) if (!t.isConnected) translatedNodes.delete(t);      // nodes gone from the page are not kept
     }
   }
 
@@ -427,7 +428,7 @@
     obs = new MutationObserver((list) => {
       if (mutating || curLang !== 'en') return;
       for (const m of list) {
-        if (m.type === 'characterData') translateSubtree(m.target);
+        if (m.type === 'characterData') { const v = m.target.nodeValue; if (v && /[A-Za-zÀ-ÿ]/.test(v)) translateSubtree(m.target); }
         else if (m.type === 'childList') for (const n of m.addedNodes) translateSubtree(n);
         else if (m.type === 'attributes') applyElementAttrs(m.target);
       }
