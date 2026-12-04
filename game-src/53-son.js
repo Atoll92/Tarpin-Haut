@@ -114,4 +114,5 @@ function sonRead(S, power, loud, high, rate) {
 function sonFrame(power, loud, high, rate) { if (!audio.son) return; sonApply(audio.son, sonRead(son.st, power, loud, high, rate), audio.ctx.currentTime); }
 function sonSetVol(v) { son.vol = clamp(v, 0, 1); store.set('tarpin-volume-moteur', String(son.vol)); const o = $('vol-moteur-out'); if (o) o.textContent = Math.round(son.vol * 100) + ' %'; }
 { const el = $('vol-moteur'); if (el) { el.value = String(Math.round(son.vol * 100)); $('vol-moteur-out').textContent = Math.round(son.vol * 100) + ' %'; el.addEventListener('input', (e) => sonSetVol(+e.target.value / 100)); } }
+document.addEventListener('visibilitychange', () => { if (!audio.ctx) return; if (document.hidden) audio.ctx.suspend?.().catch?.(() => {}); else audio.ctx.resume?.().catch?.(() => {}); });      // a tab in the background makes no sound
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { son, SON, sonBuild, sonApply, sonRead, sonSetVol }); });

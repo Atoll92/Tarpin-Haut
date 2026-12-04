@@ -21,7 +21,8 @@ async def handler(route):
     if url.startswith('http://game.test/'):
         p = ROOT / (url.split('game.test/')[1].split('?')[0] or 'index.html')
         if not p.exists(): return await route.fulfill(status=404, body='')     # no server: /api/* answers 404, as on GitHub Pages
-        return await route.fulfill(path=str(p), content_type=mimetypes.guess_type(str(p))[0] or 'text/html')
+        ct = mimetypes.guess_type(str(p))[0] or ('text/html' if p.suffix in ('', '.htm') else 'application/octet-stream')      # a .pack served as text/html was decoded as text by the inspector the harness attaches: 180 ms a pack on the page's thread, never seen by a player
+        return await route.fulfill(path=str(p), content_type=ct)
     if 'cdn.jsdelivr.net/npm/' in url:
         rest = url.split('/npm/')[1]
         if rest.startswith('@'):
