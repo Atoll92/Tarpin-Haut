@@ -40,28 +40,28 @@ function busBuild() {
     P.v = new Float32Array(P.n).fill(BUS.vmax); for (let k = 3; k < P.n - 3; k++) { const a = Math.atan2(P.Z[k] - P.Z[k - 3], P.X[k] - P.X[k - 3]), b = Math.atan2(P.Z[k + 3] - P.Z[k], P.X[k + 3] - P.X[k]); let d = Math.abs(b - a); if (d > Math.PI) d = 2 * Math.PI - d; P.v[k] = clamp(Math.sqrt(1.4 * (d > 1e-4 ? 3 * TRAM.step / d : 1e9)), 2.8, BUS.vmax); }
     for (let k = P.n - 2; k >= 0; k--) P.v[k] = Math.min(P.v[k], Math.sqrt(P.v[k + 1] * P.v[k + 1] + 2 * BUS.brk * 0.8 * TRAM.step));
     P.stops = (Ld.stops || []).filter((s) => s > 12 && s < P.len - 12); P.head = Ld.headway || 600; const sp = P.head * 4.2, nb = Math.max(1, Math.round(P.len / sp)); P.cars = []; P.gap = Math.max(25, P.head * nb - P.len / 4.2);      // the wait off the map that keeps one bus per headway
-    for (let i = 0; i < nb; i++) { const s = ((i + ((T.lines.length * 0.61) % 1)) / nb) * P.len; const nx = P.stops.findIndex((q) => q > s + 4); P.cars.push({ s, v: 0, wait: 0, next: nx < 0 ? P.stops.length : nx, away: false, ix: n++ }); }
+    for (let i = 0; i < nb; i++) { const s = ((i + ((T.lines.length * 0.61) % 1)) / nb) * P.len; const nx = P.stops.findIndex((q) => q > s + 4); P.cars.push({ s, v: 0, wait: 0, next: nx < 0 ? P.stops.length : nx, away: false, ix: n++, P, rs: 0, rv: 0 }); }
     T.lines.push(P); }
-  T.n = n; T.mat = busMaterial(); T.mesh = new THREE.InstancedMesh(busGeo(u), T.mat, n); T.mesh.frustumCulled = false; T.mesh.castShadow = true; T.mesh.receiveShadow = true; for (let i = 0; i < n; i++) T.mesh.setMatrixAt(i, _tr0); root.add(T.mesh);
+  T.n = n; T.flat = T.lines.flatMap((P) => P.cars); T.mat = busMaterial(); T.mesh = new THREE.InstancedMesh(busGeo(u), T.mat, n); T.mesh.frustumCulled = false; T.mesh.castShadow = true; T.mesh.receiveShadow = true; for (let i = 0; i < n; i++) T.mesh.setMatrixAt(i, _tr0); root.add(T.mesh);
 }
-function busLeave() { const T = bus; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.lines = []; T.mesh = null; T.seen = []; }
+function busLeave() { const T = bus; if (T.root) { disposeTree(T.root); scene.remove(T.root); } dropColliders(T.boxes); T.root = null; T.lines = []; T.flat = null; T.mesh = null; T.seen = []; }
 function updateBus(dt) {
   const T = bus, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col && !LITE, key = on ? world.cityId : '';
   if (key !== T.key) { T.key = key; busLeave(); } if (!key) return;
   if (!T.data) { if (!T.loading && !T.failed) { T.loading = true; fetch(BUS.url).then((r) => { if (!r.ok) throw new Error(BUS.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); } return; }
   if (!T.root) busBuild();
   if ((T.t -= dt) <= 0) { T.t = 0.7; const n = dist.list ? dist.list.length : 1; for (let i = 0; i < n; i++) { const c = tramCol(i), id = c ? c[0] : null; if (T.seen[i] !== id) { T.seen[i] = id; for (const P of T.lines) if (tramHeights(P, i, !!c)) tramSmooth(P); break; } } }
-  const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, hl = BUS.L / 2 - 0.4; let bi = 0;
+  const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'menu', rpv = vrec.play, cam = camera.position, hl = BUS.L / 2 - 0.4; let bi = 0;      // in the replay: where the flight saw them (54-replay-vehicules.js)
   for (const P of T.lines) for (const c of P.cars) {
     if (moving) { if (c.wait > 0) { c.wait -= step; if (c.wait <= 0 && c.away) { c.away = false; c.s = hl + 1; c.v = BUS.vmax * 0.6; c.next = 0; } }
       else { const end = c.next >= P.stops.length, tgt = end ? P.len - hl - 1 : P.stops[c.next], d = tgt - c.s, k = Math.min(P.n - 1, Math.round(c.s / TRAM.step)); let want = end ? P.v[k] : Math.min(P.v[k], Math.sqrt(2 * BUS.brk * 0.85 * Math.max(0, d - 0.25)));
         let ahead = 1e9; if (c.hx !== undefined) { ahead = traficAhead(c.px, c.pz, c.hx, c.hz, BUS.W / 2, 32) - BUS.L / 2; if (ahead < 30) want = Math.min(want, Math.sqrt(2 * BUS.brk * Math.max(0, ahead - 2.5))); }      // a car of the traffic in its way (31-trafic.js)
         c.v += clamp(want - c.v, -BUS.brk * 1.4 * step, BUS.acc * step); if (ahead < 1.5) c.v = 0; c.s += c.v * step;
         if (end ? d < 1 : (d < 0.6 && c.v < 0.5)) { if (end) { c.away = true; c.wait = P.gap; c.v = 0; } else { c.v = 0; c.s = tgt; c.wait = BUS.dwell; c.next++; } } } }
-    if (c.away || !tramAt(P, c.s + hl, _ta2) || !tramAt(P, c.s - hl, _tb2)) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
+    const cs = rpv ? c.rs : c.s; if ((rpv ? !c.rv : c.away) || !tramAt(P, cs + hl, _ta2) || !tramAt(P, cs - hl, _tb2)) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
     const dx = _ta2.x - _tb2.x, dy = _ta2.y - _tb2.y, dz = _ta2.z - _tb2.z, l = Math.hypot(dx, dz) || 1; _trp.set((_ta2.x + _tb2.x) / 2 - dz / l * BUS.side * u, (_ta2.y + _tb2.y) / 2 + 0.03 * u, (_ta2.z + _tb2.z) / 2 + dx / l * BUS.side * u);
     if (cam.distanceTo(_trp) > 1300 * u) { T.mesh.setMatrixAt(c.ix, _tr0); continue; }
-    _trq.setFromEuler(_tre.set(0, Math.atan2(-dz, dx), Math.atan2(dy, l), 'YZX')); _trm.compose(_trp, _trq, _trs); T.mesh.setMatrixAt(c.ix, _trm); c.px = _trp.x; c.pz = _trp.z; c.hx = dx / l; c.hz = dz / l;
+    _trq.setFromEuler(_tre.set(0, Math.atan2(-dz, dx), Math.atan2(dy, l), 'YZX')); _trm.compose(_trp, _trq, _trs); T.mesh.setMatrixAt(c.ix, _trm); if (rpv) continue; c.px = _trp.x; c.pz = _trp.z; c.hx = dx / l; c.hz = dz / l;
     if (bi < 10 && drone.pos.distanceTo(_trp) < 55 * u) { let b = T.boxes[bi]; if (!b) { b = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(b); } bi++; setObb(b, _trp.x, _trp.z, _trp.y + 0.15 * u, _trp.y + (0.28 + BUS.H) * u, BUS.L * 0.49 * u, BUS.W * 0.49 * u, dx / l, dz / l); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }

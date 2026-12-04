@@ -82,11 +82,11 @@ function tramBuild() {
     const tl = TRAM.mods.reduce((a, b) => a + b, 0) + TRAM.gap * (TRAM.mods.length - 1); P.Ys = new Float32Array(P.n).fill(NaN); P.stops = (Ld.stops || []).map(([n, s]) => ({ n, s: clamp(s, tl / 2 + 0.5, P.len - tl / 2 - 0.5) }));
     if (!P.stops.length || P.stops[P.stops.length - 1].s < P.len - 30) P.stops.push({ n: '', s: P.len - tl / 2 - 1, end: true }); else P.stops[P.stops.length - 1].end = true;
     const sp = (TRAM.headway[Ld.ref] || 330) * 4.0, n = Math.max(1, Math.round(P.len / sp)); P.cars = [];
-    for (let i = 0; i < n; i++) { const s = (i + 0.5 + ((T.lines.length * 0.37) % 1) * 0.5) * P.len / n % P.len; P.cars.push({ s, v: 0, wait: 0, next: tramNext(P, s), vis: false, dist: 1e9 }); }
+    for (let i = 0; i < n; i++) { const s = (i + 0.5 + ((T.lines.length * 0.37) % 1) * 0.5) * P.len / n % P.len; P.cars.push({ s, v: 0, wait: 0, next: tramNext(P, s), vis: false, dist: 1e9, P, rs: 0, rv: 0 }); }
     T.lines.push(P);
   }
-  // ---- the trams: every module of every set is one instance
-  const [mm, cm] = tramTextures(), nc = T.lines.reduce((a, P) => a + P.cars.length, 0); T.mats = [mm, cm]; T.n = nc;
+  // ---- the trams: every module of every set is one instance (T.flat: the sets in that order, for the replay, 54-replay-vehicules.js)
+  const [mm, cm] = tramTextures(), nc = T.lines.reduce((a, P) => a + P.cars.length, 0); T.mats = [mm, cm]; T.n = nc; T.flat = T.lines.flatMap((P) => P.cars);
   const inst = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _tr0); root.add(m); return m; };
   T.mid = inst(tramModule(TRAM.mods[1], false, u), mm, nc * (TRAM.mods.length - 2)); T.cab = inst(tramModule(TRAM.mods[0], true, u), cm, nc * 2);
   const pg = mergeGeometries([new THREE.BoxGeometry(1.6 * u, 0.12 * u, 1.5 * u).translate(0, 5.5 * u, 0), new THREE.BoxGeometry(1.9 * u, 0.06 * u, 0.06 * u).rotateZ(0.62).translate(-0.7 * u, 4.55 * u, 0), new THREE.BoxGeometry(1.9 * u, 0.06 * u, 0.06 * u).rotateZ(-0.62).translate(-0.7 * u, 4.55 * u + 0.0001, 0.3 * u), new THREE.BoxGeometry(1.8 * u, 0.3 * u, 1.3 * u).translate(0, 3.7 * u, 0)], false);
@@ -144,7 +144,7 @@ function dropColliders(list) { for (const c of list) { const i = world.colliders
 function tramLeave() {
   const T = tram; if (T.root) { disposeTree(T.root); scene.remove(T.root); } for (const m of T.labels.values()) { m.map.dispose(); m.dispose(); } T.labels.clear();
   dropColliders(T.boxes);
-  T.root = null; T.parts = []; T.seen = []; T.lines = []; T.ways = []; T.mid = T.cab = T.panto = null; T.mats = [];
+  T.root = null; T.parts = []; T.seen = []; T.lines = []; T.flat = null; T.ways = []; T.mid = T.cab = T.panto = null; T.mats = [];
 }
 function updateTram(dt) {
   const T = tram, on = world.city && !world.monde && world.cityId === 'global' && city.data && city.col, key = on ? world.cityId : '';
@@ -155,7 +155,7 @@ function updateTram(dt) {
   if (!T.lines.length) return;
   // ---- the trams
   const S = city.col.S, u = 1 / S, M = TRAM.mods, nm = M.length, total = M.reduce((a, b) => a + b, 0) + TRAM.gap * (nm - 1), night = amb.uni.uNight.value, cam = camera.position; let ci = 0, mi = 0, bi = 0;
-  const step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu';
+  const step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'menu', rpv = vrec.play;      // in the replay the trams stand where the flight saw them (54-replay-vehicules.js)
   for (const P of T.lines) for (const c of P.cars) {
     if (moving) {
       if (c.wait > 0) { c.wait -= step; if (c.wait <= 0) { if (c.end) { c.end = false; c.s = total / 2 + 1; c.v = 0; c.next = tramNext(P, c.s); } else if (c.vis && c.dist < 45) { const k = clamp(1 - c.dist / 45, 0, 1) * 0.16; blip(1245, 0.55, 'sine', k, 0, 0, 0.6); blip(1245, 0.7, 'sine', k, 0, 0.38, 0.6); } } }
@@ -164,16 +164,16 @@ function updateTram(dt) {
         if (d < 0.6 && c.v < 0.5) { c.v = 0; c.s = st.s; if (st.end) { c.wait = TRAM.lay; c.end = true; } else { c.wait = TRAM.dwell; c.next++; } } }
     }
     // each module sits on the track by its two ends: the set bends where the track bends
-    let head = c.s + total / 2, ok = !c.end || c.wait > TRAM.lay - 8; const base = ci * (nm - 2), near = ok && tramAt(P, c.s, _ta2) && cam.distanceTo(_ta2) < 1400 * u;
+    const cs = rpv ? c.rs : c.s; let head = cs + total / 2, ok = rpv ? c.rv === 1 : !c.end || c.wait > TRAM.lay - 8; const base = ci * (nm - 2), near = ok && tramAt(P, cs, _ta2) && cam.distanceTo(_ta2) < 1400 * u;
     for (let m = 0; m < nm; m++) { const a = head, b = head - M[m]; head = b - TRAM.gap; const mesh = m === 0 || m === nm - 1 ? T.cab : T.mid, ix = m === 0 ? ci * 2 : m === nm - 1 ? ci * 2 + 1 : base + m - 1;
       if (!near || !tramAt(P, a, _ta2) || !tramAt(P, b, _tb2)) { mesh.setMatrixAt(ix, _tr0); if (m === 3) T.panto.setMatrixAt(ci, _tr0); continue; }
       const dx = _ta2.x - _tb2.x, dy = _ta2.y - _tb2.y, dz = _ta2.z - _tb2.z, yaw = Math.atan2(-dz, dx) + (m === nm - 1 ? Math.PI : 0), pitch = Math.atan2(dy, Math.hypot(dx, dz)) * (m === nm - 1 ? -1 : 1);
       _trp.set((_ta2.x + _tb2.x) / 2, (_ta2.y + _tb2.y) / 2 + 0.06 * u, (_ta2.z + _tb2.z) / 2); _trq.setFromEuler(_tre.set(0, yaw, pitch, 'YZX')); _trm.compose(_trp, _trq, _trs); mesh.setMatrixAt(ix, _trm); if (m === 3) T.panto.setMatrixAt(ci, _trm);
-      if (bi < 28 && drone.pos.distanceTo(_trp) < 60 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++;                       // what the drone can hit: the modules close to it
+      if (!rpv && bi < 28 && drone.pos.distanceTo(_trp) < 60 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++;                       // what the drone can hit: the modules close to it
         const l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l, isCab = m === 0 || m === nm - 1, off = isCab ? (m === 0 ? -0.22 * u : 0.22 * u) : 0;
         setObb(bx, _trp.x + ux * off, _trp.z + uz * off, _trp.y + 0.15 * u, _trp.y + 3.52 * u, (isCab ? M[m] * 0.46 : M[m] * 0.49) * u, TRAM.wid * 0.48 * u, ux, uz); }
     }
-    c.vis = near; c.dist = near && tramAt(P, c.s, _ta2) ? cam.distanceTo(_ta2) : 1e9; ci++; mi++;
+    if (!rpv) { c.vis = near; c.dist = near && tramAt(P, c.s, _ta2) ? cam.distanceTo(_ta2) : 1e9; } ci++; mi++;
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { const b = T.boxes[k]; b.min[1] = -9999; b.max[1] = -9998; }
   for (const m of [T.mid, T.cab, T.panto]) m.instanceMatrix.needsUpdate = true; for (const m of T.mats) m.emissiveIntensity = (night || 0) * 1.15;

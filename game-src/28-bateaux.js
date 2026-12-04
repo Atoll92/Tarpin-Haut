@@ -41,19 +41,19 @@ function updateBateaux(dt) {
   if (key !== T.key) { T.key = key; boatsLeave(); } if (!key) return;
   if (!T.data) { if (!T.loading && !T.failed) { T.loading = true; fetch(BATEAU.url).then((r) => { if (!r.ok) throw new Error(BATEAU.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; }).finally(() => { T.loading = false; }); } return; }
   if (!T.root) boatsBuild();
-  const S = city.col.S, u = 1 / S, sea = (0.4 - city.data.head.alt0) / S + city.off.y, moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', step = Math.min(dt, 0.1), night = amb.uni.uNight.value || 0, cam = camera.position, Bx = BATEAU.box; let bi = 0;
+  const S = city.col.S, u = 1 / S, sea = (0.4 - city.data.head.alt0) / S + city.off.y, moving = game.state === 'play' || game.state === 'menu', rpv = vrec.play, step = Math.min(dt, 0.1), night = amb.uni.uNight.value || 0, cam = camera.position, Bx = BATEAU.box; let bi = 0;
   T.t += step; T.mats.win.emissiveIntensity = night * 0.9;
   for (const b of T.list) { const P = b.P, F = b.F;
     if (moving) { if (b.wait > 0) b.wait -= step; else { const end = b.dir > 0 ? P.len : 0, d = Math.abs(end - b.s), k = clamp(Math.round(b.s / 5), 0, P.n - 1), near = Math.hypot(P.X[k] * S - BATEAU.port[0], P.Z[k] * S - BATEAU.port[1]) < BATEAU.slow;
         const want = Math.min(near ? F.vslow : F.v, Math.sqrt(2 * 0.25 * Math.max(0, d - 0.2)) + 0.05); b.v += clamp(want - b.v, -0.5 * step, 0.3 * step); b.s += b.dir * b.v * step;
         if (d < 0.6) { b.s = end; b.v = 0; b.wait = F.dwell; b.dir = -b.dir; } } }
-    const f = clamp(b.s, 0, P.len - 0.01) / 5, k = Math.min(P.n - 2, Math.floor(f)), t = f - k, x = P.X[k] + (P.X[k + 1] - P.X[k]) * t, z = P.Z[k] + (P.Z[k + 1] - P.Z[k]) * t, mx = x * S, mz = z * S;
-    const show = mx > Bx[0] && mx < Bx[2] && mz > Bx[1] && mz < Bx[3] && Math.hypot(cam.x - x, cam.z - z) < 900; b.g.visible = show; if (!show) continue;
+    const bs = rpv ? b.rs : b.s, f = clamp(bs, 0, P.len - 0.01) / 5, k = Math.min(P.n - 2, Math.floor(f)), t = f - k, x = P.X[k] + (P.X[k + 1] - P.X[k]) * t, z = P.Z[k] + (P.Z[k + 1] - P.Z[k]) * t, mx = x * S, mz = z * S;
+    const show = (rpv ? b.rv : 1) && mx > Bx[0] && mx < Bx[2] && mz > Bx[1] && mz < Bx[3] && Math.hypot(cam.x - x, cam.z - z) < 900; b.g.visible = !!show; if (!show) continue;
     const k0 = Math.max(0, k - 2), k1 = Math.min(P.n - 1, k + 3), head = Math.atan2(-(P.Z[k1] - P.Z[k0]), P.X[k1] - P.X[k0]) + (b.dir < 0 && F.turn ? Math.PI : 0); if (b.yaw === null) b.yaw = head;
-    let dy = head - b.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.yaw += dy * Math.min(1, step * (b.v > 0.3 ? 1.2 : 0.09));                                      // under way she follows her route; at the quay she swings round slowly for the trip back
-    b.g.position.set(x, sea + Math.sin(T.t * 0.9 + b.ph) * 0.05 * u, z); b.g.rotation.set(Math.sin(T.t * 0.7 + b.ph) * 0.018, b.yaw, Math.sin(T.t * 1.1 + b.ph) * 0.01);
-    const D = b.g.userData, wk = D.wake, wl = clamp(b.v / F.v, 0, 1); wk.visible = wl > 0.05; wk.scale.set((4 + wl * D.L * 2.2) * u, 1, (D.B * (0.9 + wl * 1.4)) * u); T.mats.wake.opacity = 0.4;
-    if (drone.pos.distanceTo(b.g.position) < 80 * u && bi < 6) { let c = T.boxes[bi]; if (!c) { c = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(c); } bi++;
+    if (!rpv) { let dy = head - b.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.yaw += dy * Math.min(1, step * (b.v > 0.3 ? 1.2 : 0.09)); }      // under way she follows her route; at the quay she swings round slowly for the trip back (in the replay: as she was)
+    const yaw = rpv ? b.ryaw : b.yaw; b.g.position.set(x, sea + Math.sin(T.t * 0.9 + b.ph) * 0.05 * u, z); b.g.rotation.set(Math.sin(T.t * 0.7 + b.ph) * 0.018, yaw, Math.sin(T.t * 1.1 + b.ph) * 0.01);
+    const D = b.g.userData, wk = D.wake, wl = clamp((rpv ? b.rsp : b.v) / F.v, 0, 1); wk.visible = wl > 0.05; wk.scale.set((4 + wl * D.L * 2.2) * u, 1, (D.B * (0.9 + wl * 1.4)) * u); T.mats.wake.opacity = 0.4;
+    if (!rpv && drone.pos.distanceTo(b.g.position) < 80 * u && bi < 6) { let c = T.boxes[bi]; if (!c) { c = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(c); } bi++;
       { const d = drone, top = c.max[1], over = inObbXZ(d.pos.x, d.pos.z, c, 0.05), on = b.box === c && game.state === 'play' && d.state === 'fly' && (d.grounded || d.landed) && over && Math.abs(d.pos.y - top - craftR()) < 0.1;      // a craft set down on the roof goes with the boat
         if (on) { d.pos.x += x - b.px; d.pos.z += z - b.pz; if (!b.ridden) { b.ridden = true; toast(F.kind === 'ferry' ? 'Posé sur le Ferry Boat : la traversée est offerte' : 'Posé sur la navette : en route pour le large'); if (freeOn()) trottScore(200, F.kind === 'ferry' ? 'Posé sur le Ferry Boat' : 'Posé sur la navette'); } } else if (b.ridden && !over) b.ridden = false;
         b.box = c; b.px = x; b.pz = z; }

@@ -18,10 +18,11 @@ function recPush() {
   a[o + 26] = input.yaw; a[o + 27] = (typeof pro !== 'undefined' && pro.radio && pro.thr !== null) ? pro.thr * 2 - 1 : input.throttle; a[o + 28] = input.roll; a[o + 29] = input.pitch;
   rec.n++;
   if (typeof iaRecPush === 'function') iaRecPush();
+  if (typeof vrecPush === 'function') vrecPush(rec.n - 1);                      // the trams, buses, boats, cars and sails near the craft (54-replay-vehicules.js)
 }
 function recStart() { rec.n = 0; rec.t = 0; rec.acc = 0; rec.on = true; rec.events.length = 0; rec.craft = settings.craft; rec.world = world.name; if (typeof iaRecStart === 'function') iaRecStart(); recPush(); }
 function recTick(h) { if (!rec.on) return; rec.t += h; rec.acc += h; if (rec.acc >= 1 / REC_HZ) { rec.acc -= 1 / REC_HZ; recPush(); } }
-function recClear() { rec.n = 0; rec.on = false; if (typeof iaRecClear === 'function') iaRecClear(); }
+function recClear() { rec.n = 0; rec.on = false; if (typeof iaRecClear === 'function') iaRecClear(); if (typeof vrecClear === 'function') vrecClear(); }
 const hasReplay = () => rec.n > REC_HZ * 1.5 && rec.craft === settings.craft && rec.world === world.name;
 for (const k of Object.keys(sfx)) {
   if (k === 'ui') continue;
