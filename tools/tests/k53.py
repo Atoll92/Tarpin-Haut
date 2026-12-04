@@ -48,8 +48,8 @@ if os.environ.get('DESK', '1') == '1':
     print('help closed', await page.evaluate("document.getElementById('bienvenue').hidden"), 'still paused', (await state(page)).get('state'))
     await page.locator('#btn-home').click(); await page.wait_for_timeout(800)
     print('home again', (await state(page)).get('state'))
-    await page.locator('#menu-more summary').click(); await page.wait_for_timeout(300); await page.locator('#menu-more').scroll_into_view_if_needed(); await shot(page, '07-settings')
-    await page.locator('#menu-more summary').click(); await page.evaluate("document.getElementById('menu').scrollTop = 0")
+    await page.locator('#menu-more > summary').click(); await page.wait_for_timeout(300); await page.locator('#menu-more').scroll_into_view_if_needed(); await shot(page, '07-settings')
+    await page.locator('#menu-more > summary').click(); await page.evaluate("document.getElementById('menu').scrollTop = 0")
     for lab, n in [('Lieux', '08-spots'), ('Circuits', '09-circuits'), ('Scores', '10-scores'), ('Défi du jour', '11-daily')]:
         b = page.locator('#menu-quick button', has_text=lab).first
         if await b.count():

@@ -7,12 +7,17 @@ const city = { data: null, built: false, key: '', off: new V3(), group: new THRE
 city.group.visible = false; scene.add(city.group);
 const CITY_PALETTE = [0xe9dcc3, 0xdfc79d, 0xe5cbb8, 0xdcd6c8, 0xecdcab, 0xe7e3da, 0xdbb093, 0xd9c9b0, 0xe8d3bd, 0xcfd3d0];
 
+const CITY_PICS = new Set(['ortho', 'ortho_m', 'ctxortho', 'roadmask', 'road_m', 'paintmask', 'paint_m']);      // the parts of a pack that are pictures (loadCityData)
 const PACK_PARTS = new Set(['global-cal1', 'global-cal2']);                             // district packs over 12 MiB, cut in parts (tools/split-pack.py)
 async function loadCityData(which = 'marseille', activate = true) {
   city.packs = city.packs || {};
   const had = city.packs[which];                                           // a pack whose pictures went to the card and left main memory (spent) is fetched again, unless it is the city on show
-  if (had && (!had.spent || had === city.data)) return activate ? (city.data = had) : had;
+  if (had && ((!had.spent && (had.dsm || which === 'marseille')) || had === city.data)) return activate ? (city.data = had) : had;
   if (had) { cityPackFree(had); delete city.packs[which]; }
+  /* What comes beside the pack is asked for at once, and the pack's four pictures are decoded together (they were fetched and decoded one
+     after the other: 1.9 s of decoding in a row for the centre). The light build keeps the queue: its pictures are resized while they are
+     decoded, and how much memory several at once take on a phone was not measured. */
+  const par = !LITE, natP = par ? natureFetch(which) : null, voitP = par ? voituresLoad() : null;
   let gz; if (/^global/.test(which)) traficLoad();
   const el = which === 'marseille' ? document.getElementById('data-marseille') : null;
   if (el) {                                                                // a single-file build carries the home level inside the page
@@ -59,28 +64,32 @@ async function loadCityData(which = 'marseille', activate = true) {
     }
     if (loadUi.on) { loadSay('Construction des rues et des immeubles…'); await new Promise((ok) => setTimeout(ok, 50)); }
   }
+  if (typeof transPrefetch === 'function') transPrefetch(which);           // trams, lamps, buses, boats, islands (27-tram.js; Marseille global only, it looks at `which`): asked for once the pack is here, while it is unpacked and built. Not earlier: nineteen requests ahead of the pack's parts on a server without http2 (six connections) would hold them back
   if (/^global/.test(which)) await traficLoad();                            // the streets of the cars and walkers: parked cars keep to the car streets (31-trafic.js)
   const raw = new Uint8Array(await cityGunzip(gz));                        // in a worker (20-districts.js): on the page's thread it held a frame 130-170 ms
   const hl = new DataView(raw.buffer).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + hl)));
-  const part = {}; for (const [k, off, len] of head.index) part[k] = raw.slice(4 + hl + off, 4 + hl + off + len);
+  const part = {}; for (const [k, off, len] of head.index) part[k] = CITY_PICS.has(k) ? raw.subarray(4 + hl + off, 4 + hl + off + len) : raw.slice(4 + hl + off, 4 + hl + off + len);      // the pictures are only read (a Blob copies them): no copy of their 28 MB; the grids need buffers of their own
   const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
   const fit = (max) => (big ? { resizeWidth: max, resizeHeight: max, resizeQuality: 'medium' } : {});
   const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), { premultiplyAlpha: 'none', ...(max ? fit(max) : {}) })); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
-  head.id = which; const natD = await natureFetch(which);                  // a calanque's vegetation and trails (52-nature.js), beside its pack
-  const DD = city.packs[which] = { nature: natD,
+  const mask = async (bytes, red) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...fit(2048) }));
+    t.flipY = false; t.colorSpace = THREE.NoColorSpace; if (red) t.format = THREE.RedFormat; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
+  head.id = which;
+  const DD = { nature: null,                                               // a calanque's vegetation and trails (52-nature.js), beside its pack
     head, dsm: new Uint16Array(part.dsm.buffer), dtm: new Uint16Array(part.dtm.buffer), ids: new Uint16Array(part.ids.buffer), coords: new Int16Array(part.coords.buffer), flags: part.flags,
-    trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: await image(big && part.ortho_m ? part.ortho_m : part.ortho, big ? (LITE_SMALL ? 2048 : 4096) : 0), ctxOrtho: await image(part.ctxortho),
+    trees: new Float32Array(part.trees.buffer), ctx: new Uint16Array(part.ctx.buffer), ortho: null, ctxOrtho: null,
     photo: part.photo ? new Float32Array(part.photo.buffer) : null, photoTex: [], road: null, paint: null, boats: part.boats ? new Float32Array(part.boats.buffer) : null, addr: part.addr ? new Int16Array(part.addr.buffer) : null,
   };
-  if (part.roadmask) {                                                     // carriageways (R), road paint and kerbs (G), paved public space (B), from OpenStreetMap
-    const t = new THREE.Texture(await createImageBitmap(new Blob([big && part.road_m ? part.road_m : part.roadmask], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...fit(2048) }));
-    t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; DD.road = free(t);
-  }
-  if (part.paintmask) {                                                    // large levels: the paint alone, twice as fine, one byte a texel
-    const t = new THREE.Texture(await createImageBitmap(new Blob([big && part.paint_m ? part.paint_m : part.paintmask], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', ...fit(2048) }));
-    t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.format = THREE.RedFormat; t.anisotropy = ANISO; t.needsUpdate = true; DD.paint = free(t);
-  }
-  await loadFacadePhotos(DD); await voituresLoad(); if (activate) city.data = DD;
+  const facP = par ? loadFacadePhotos(DD) : null; if (facP) facP.catch(() => {});      // marked as handled here; the await below still throws                          // the façade pages: asked for as soon as the head names them (eight at a time, as ever)
+  const pics = [() => image(big && part.ortho_m ? part.ortho_m : part.ortho, big ? (LITE_SMALL ? 2048 : 4096) : 0), () => image(part.ctxortho),
+    () => (part.roadmask ? mask(big && part.road_m ? part.road_m : part.roadmask, false) : null),      // carriageways (R), road paint and kerbs (G), paved public space (B), from OpenStreetMap
+    () => (part.paintmask ? mask(big && part.paint_m ? part.paint_m : part.paintmask, true) : null)];   // large levels: the paint alone, twice as fine, one byte a texel
+  let got;
+  if (par) got = await Promise.all([natP, ...pics.map((f) => f())]);
+  else { got = [await natureFetch(which)]; for (const f of pics) got.push(await f()); }
+  DD.nature = got[0]; DD.ortho = got[1]; DD.ctxOrtho = got[2]; DD.road = got[3]; DD.paint = got[4];
+  city.packs[which] = DD;
+  await (facP || loadFacadePhotos(DD)); await (voitP || voituresLoad()); if (activate) city.data = DD;
   return DD;
 }
 
@@ -342,7 +351,7 @@ function updateFacadeLod(dt) {
         if (city.key !== key || city.data !== D) { bmp.close(); return; }
         const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true);
         return new Promise((ok) => texSendLater(t, ok)).then(() => {                // sent to the card in bands first (20-districts.js): whole, a page held its frame ~200 ms
-          if (city.key !== key || city.data !== D || facadeHiCount() >= facadeHiCap()) { t.dispose(); return; }      // the district was left meanwhile
+          if (city.key !== key || city.data !== D || facadeHiCount() >= facadeHiCap()) { try { t.image?.close?.(); } catch { /* already closed */ } t.dispose(); return; }      // the district was left meanwhile
           D.photoHi.set(i, t); const m = city.photoMesh[i]; if (m) m.material.map = m.material.emissiveMap = t; });
       }).catch((e) => console.warn('façades', P.hi[i], e.message)).finally(() => { D.photoBusy = false; });
       break;
@@ -523,7 +532,7 @@ function cutRects(ax, az, bx, bz, y0, y1, cuts) {
 /* A neighbour district is built a slice a frame (buildCityGen): the heavy helpers are generators too, run through with yield* there and
    at once elsewhere (cityRun). They touch nothing but their own arrays and the group they are given between two yields. */
 function cityRun(g) { for (;;) { const r = g.next(); if (r.done) return r.value; } }
-const CITY_SLICE = 60000;                                                    // triangles, cells or items between two yields of a heavy loop (a few ms)
+const CITY_SLICE = 15000;                                                    // triangles, cells or items between two yields of a heavy loop (a few ms)
 /* geo.computeVertexNormals() of three.js, on the arrays: the same sums in the same order (the same normals, to the last bit), faster, in slices */
 function* cityNormalsGen(geo) {
   const P = geo.attributes.position.array, nv = P.length / 3; let A = geo.attributes.normal;
@@ -592,16 +601,17 @@ function buildCityAsync(D, opt = {}, budget = 14) {
   });
 }
 function* buildCityGen(D, opt = {}) {
+  if (!D.dsm) throw new Error('pack ' + (D.head && D.head.id) + ' : ses grilles ont été libérées après sa construction, il faut le recharger');      // a pack is built once (the end of this function lets its grids go); enterCity fetches it again
   amb.night.length = 0;
   const Hd = cityHead(D.head, opt.S || D.head.S), S = Hd.S, n = Hd.n, cg = Hd.cs / S, hg = Hd.half / S, G = city.group, z0 = Hd.zmin - Hd.alt0, cuts = opt.cuts || null;
   if (city.built) disposeCity();
   buildFacadeLibrary(); const CU = Hd.cu || 100, CM = Hd.cs / 0.5, TILES = Math.max(3, Math.round(2 * Hd.half / 180)), BT = Math.max(3, Math.round(2 * Hd.half / 420)), LODD = 300 / S;      // TILES: 180 m tiles for trees and street furniture; BT: 420 m tiles for ground, walls and roofs (a draw call costs the processor more than a few thousand triangles cost the graphics card)      // footprint units to the metre; cell size against the 50 cm the roof rules were written for
   const kq = Hd.kiosque ? Hd.kiosque.i : -1, ids = D.ids.slice(), LM = Hd.landmarks || {}, om = LM.ombriere ? LM.ombriere.i : -1, ghost = new Set([...(LM.ndg ? LM.ndg.hide : []), ...(LM.hide || [])]), gone = new Set([kq, om, ...(LM.open || [])]); gone.delete(-1); let mute = false;
-  if (gone.size) for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (ids[i] && gone.has(ids[i] - 1)) ids[i] = 0; }   // the kiosk is replaced, see below
+  if (gone.size) for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; if (ids[i] && gone.has(ids[i] - 1)) ids[i] = 0; }   // the kiosk is replaced, see below
   yield;
   const gnd = new Float32Array(n * n), roof = new Float32Array(n * n).fill(-1e9);
   yield;
-  for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; gnd[i] = (z0 + D.dtm[i] / 100) / S; }
+  for (let i = 0; i < n * n; i++) { if ((i & 0xffff) === 0xffff) yield; gnd[i] = (z0 + D.dtm[i] / 100) / S; }
   yield;
   if (opt.flatten) { const F = opt.flatten, xs = F.poly.map((p) => p[0]), zs = F.poly.map((p) => p[1]);   // under the scanned office the ground steps down out of sight
     const c0 = Math.max(0, Math.floor((Math.min(...xs) + hg) / cg) - 1), c1 = Math.min(n - 1, Math.ceil((Math.max(...xs) + hg) / cg) + 1), r0 = Math.max(0, Math.floor((Math.min(...zs) + hg) / cg) - 1), r1 = Math.min(n - 1, Math.ceil((Math.max(...zs) + hg) / cg) + 1);
@@ -620,42 +630,42 @@ function* buildCityGen(D, opt = {}) {
     Bs.push({ eave: eave / S, base: base / S, floors, usage, rings, r0: n, r1: -1, c0: n, c1: -1 }); if ((Bs.length & 1023) === 0) yield;
   }
   yield;
-  for (let r = 0; r < n; r++) { if ((r & 255) === 255) yield; for (let c = 0; c < n; c++) { const id = ids[r * n + c]; if (!id) continue; const b = Bs[id - 1]; if (r < b.r0) b.r0 = r; if (r > b.r1) b.r1 = r; if (c < b.c0) b.c0 = c; if (c > b.c1) b.c1 = c; } }
+  for (let r = 0; r < n; r++) { if ((r & 63) === 63) yield; for (let c = 0; c < n; c++) { const id = ids[r * n + c]; if (!id) continue; const b = Bs[id - 1]; if (r < b.r0) b.r0 = r; if (r > b.r1) b.r1 = r; if (c < b.c0) b.c0 = c; if (c > b.c1) b.c1 = c; } }
   yield;
   // roof heights: the surface model inside each footprint, never far below the eave (unmapped courtyards become terraces)
-  for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (ids[i]) { const b = Bs[ids[i] - 1]; roof[i] = clamp((z0 + D.dsm[i] / 100) / S, b.eave - 1.5 / S, b.eave + 5 / S); } }
+  for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; if (ids[i]) { const b = Bs[ids[i] - 1]; roof[i] = clamp((z0 + D.dsm[i] / 100) / S, b.eave - 1.5 / S, b.eave + 5 / S); } }
   yield;
   { // distance to the edge of the footprint, in cells: a roof may only rise so fast from its eave (the photo would smear down a cliff otherwise)
     const dist = new Uint8Array(n * n).fill(255); let front = [];
-    for (let r = 0; r < n; r++) { if ((r & 255) === 255) yield; for (let c = 0; c < n; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; if (r === 0 || c === 0 || r === n - 1 || c === n - 1 || ids[i - 1] !== id || ids[i + 1] !== id || ids[i - n] !== id || ids[i + n] !== id) { dist[i] = 1; front.push(i); } } }
+    for (let r = 0; r < n; r++) { if ((r & 63) === 63) yield; for (let c = 0; c < n; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; if (r === 0 || c === 0 || r === n - 1 || c === n - 1 || ids[i - 1] !== id || ids[i + 1] !== id || ids[i - n] !== id || ids[i + n] !== id) { dist[i] = 1; front.push(i); } } }
     yield;
-    for (let d = 2, w = 0; d <= 6 && front.length; d++) { const next = []; for (const i of front) { if ((++w & 0x3ffff) === 0) yield; for (const j of [i - 1, i + 1, i - n, i + n]) if (j >= 0 && j < n * n && ids[j] === ids[i] && dist[j] === 255) { dist[j] = d; next.push(j); } } front = next; }
+    for (let d = 2, w = 0; d <= 6 && front.length; d++) { const next = []; for (const i of front) { if ((++w & 0xffff) === 0) yield; for (const j of [i - 1, i + 1, i - n, i + n]) if (j >= 0 && j < n * n && ids[j] === ids[i] && dist[j] === 255) { dist[j] = d; next.push(j); } } front = next; }
     yield;
-    for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (ids[i] && dist[i] <= 6) { const e = Bs[ids[i] - 1].eave; roof[i] = clamp(roof[i], e - dist[i] * 0.5 * CM / S, e + (dist[i] - 0.5) * 0.45 * CM / S); } }
+    for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; if (ids[i] && dist[i] <= 6) { const e = Bs[ids[i] - 1].eave; roof[i] = clamp(roof[i], e - dist[i] * 0.5 * CM / S, e + (dist[i] - 0.5) * 0.45 * CM / S); } }
     const med = roof.slice(), w9 = new Float32Array(9);                                             // chimneys and aerials come out as needles at 50 cm: a median takes them off
     yield;
     for (let r = 1; r < n - 1; r++) { for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let k = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const j = i + dr * n + dc; w9[k++] = ids[j] === id ? med[j] : med[i]; } w9.sort(); roof[i] = w9[4]; } if ((r & 15) === 15) yield; }
   }
   yield;
   { const tmp = roof.slice();                                                                     // light smoothing inside a roof: LiDAR noise would shade as bumps
-    for (let r = 1; r < n - 1; r++) { for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let s = tmp[i] * 4, w = 4; for (const j of [i - 1, i + 1, i - n, i + n]) if (ids[j] === id) { s += tmp[j]; w++; } roof[i] = s / w; } if ((r & 255) === 255) yield; } }
+    for (let r = 1; r < n - 1; r++) { for (let c = 1; c < n - 1; c++) { const i = r * n + c, id = ids[i]; if (!id) continue; let s = tmp[i] * 4, w = 4; for (const j of [i - 1, i + 1, i - n, i + n]) if (ids[j] === id) { s += tmp[j]; w++; } roof[i] = s / w; } if ((r & 63) === 63) yield; } }
   yield;
   { /* Clean roofs. The LiDAR at this grain gives lumps where Marseille has plain tiled slopes, so each roof is redrawn the way the town builds
        them: it rises from the outer edge of the block at the pitch the LiDAR measures for that building, up to the ridge height it measures,
        and stays flat where the building is flat. Rows of houses share one long ridge; the photo and the tile grain do the rest. */
-    const dd = new Float32Array(n * n), BIG = 1e6; for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; dd[i] = ids[i] ? BIG : 0; }
+    const dd = new Float32Array(n * n), BIG = 1e6; for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; dd[i] = ids[i] ? BIG : 0; }
     yield;
-    for (let r = 1; r < n - 1; r++) { if ((r & 255) === 255) yield; for (let c = 1; c < n - 1; c++) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i - 1] + 1, dd[i - n] + 1, dd[i - n - 1] + 1.414, dd[i - n + 1] + 1.414); } }
+    for (let r = 1; r < n - 1; r++) { if ((r & 63) === 63) yield; for (let c = 1; c < n - 1; c++) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i - 1] + 1, dd[i - n] + 1, dd[i - n - 1] + 1.414, dd[i - n + 1] + 1.414); } }
     yield;
-    for (let r = n - 2; r > 0; r--) { if ((r & 255) === 0) yield; for (let c = n - 2; c > 0; c--) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i + 1] + 1, dd[i + n] + 1, dd[i + n + 1] + 1.414, dd[i + n - 1] + 1.414); } }
+    for (let r = n - 2; r > 0; r--) { if ((r & 63) === 0) yield; for (let c = n - 2; c > 0; c--) { const i = r * n + c; if (!dd[i]) continue; dd[i] = Math.min(dd[i], dd[i + 1] + 1, dd[i + n] + 1, dd[i + n + 1] + 1.414, dd[i + n - 1] + 1.414); } }
     yield;
     const rise = Bs.map(() => []), pitch = Bs.map(() => []);
-    for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; { const id = ids[i]; if (!id || dd[i] >= BIG) continue; const b = Bs[id - 1], v = (z0 + D.dsm[i] / 100) / S - b.eave; rise[id - 1].push(v); if (dd[i] >= 2 && v > 0.25 / S) pitch[id - 1].push(v / ((dd[i] - 0.5) * cg)); } }
+    for (let i = 0; i < n * n; i++) { if ((i & 0xffff) === 0xffff) yield; { const id = ids[i]; if (!id || dd[i] >= BIG) continue; const b = Bs[id - 1], v = (z0 + D.dsm[i] / 100) / S - b.eave; rise[id - 1].push(v); if (dd[i] >= 2 && v > 0.25 / S) pitch[id - 1].push(v / ((dd[i] - 0.5) * cg)); } }
     yield;
     const pct = (a, q) => { if (!a.length) return 0; a.sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(a.length * q))]; };
-    for (let bi = 0, w = 0; bi < Bs.length; bi++) { w += 64 + rise[bi].length + pitch[bi].length; if (w > 120000) { w = 0; yield; } const b = Bs[bi]; const big = b.usage === 2, h = clamp(pct(rise[bi], big ? 0.8 : 0.7), 0, (big ? 9 : 3.6) / S), t = pitch[bi].length > 6 ? clamp(pct(pitch[bi], 0.5), 0.18, big ? 0.9 : 0.42) : 0.33; /* canal tiles do not hold on more than a gentle slope: what the LiDAR shows above that is a set-back storey, not a roof */ b.ridge = h < 0.7 / S ? 0 : h; b.pitch = t; b.flat = h < 0.7 / S ? clamp(pct(rise[bi], 0.5), 0, 1 / S) : 0; }
+    for (let bi = 0, w = 0; bi < Bs.length; bi++) { w += 64 + rise[bi].length + pitch[bi].length; if (w > 30000) { w = 0; yield; } const b = Bs[bi]; const big = b.usage === 2, h = clamp(pct(rise[bi], big ? 0.8 : 0.7), 0, (big ? 9 : 3.6) / S), t = pitch[bi].length > 6 ? clamp(pct(pitch[bi], 0.5), 0.18, big ? 0.9 : 0.42) : 0.33; /* canal tiles do not hold on more than a gentle slope: what the LiDAR shows above that is a set-back storey, not a roof */ b.ridge = h < 0.7 / S ? 0 : h; b.pitch = t; b.flat = h < 0.7 / S ? clamp(pct(rise[bi], 0.5), 0, 1 / S) : 0; }
     yield;
-    for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; { const id = ids[i]; if (!id) continue; const b = Bs[id - 1]; roof[i] = b.eave + (b.ridge ? Math.min(Math.max(0, dd[i] - 0.6) * cg * b.pitch, b.ridge) : b.flat); } }
+    for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; { const id = ids[i]; if (!id) continue; const b = Bs[id - 1]; roof[i] = b.eave + (b.ridge ? Math.min(Math.max(0, dd[i] - 0.6) * cg * b.pitch, b.ridge) : b.flat); } }
   }
   yield;
 
@@ -674,6 +684,7 @@ function* buildCityGen(D, opt = {}) {
     const mat = new THREE.MeshStandardMaterial({ map: D.ortho, normalMap: tar.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.93, metalness: 0 });
     if (D.road) groundLayers(mat, D.road, 2 * Hd.half, D.paint, (2.5 - Hd.alt0) / S, natureOn(Hd) ? 0 : 1);      // the calanques: the paths are not paved (52-nature.js draws them)
     if (NATURE.rock.has(Hd.id)) mat.color.setRGB(...NATURE.ground);                 // bare limestone in the June sun turned white as snow on the slopes facing it (52-nature.js)
+    teinteGround(mat, Hd);                                                  // 57-teinte-photo-jour.js
     if (AR) archDeck(AR, G, mat, uvOf, D);
     const cs4 = gs === 4 ? 2 : 4, ci = []; for (let r = 0; r + cs4 < m; r += cs4) for (let c = 0; c + cs4 < m; c += cs4) { const a = r * m + c; ci.push(a, a + cs4 * m, a + cs4, a + cs4, a + cs4 * m, a + cs4 * m + cs4); }
     yield;
@@ -819,6 +830,7 @@ function* buildCityGen(D, opt = {}) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); yield; geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(I), 1)); yield* cityNormalsGen(geo);
     yield;
     const roofMat = new THREE.MeshStandardMaterial({ map: D.ortho, roughness: 0.88, metalness: 0 }); roofTiles(roofMat, 2 * Hd.half);
+    teinteRoof(roofMat, Hd);                                                // 57-teinte-photo-jour.js
     // far districts: one flat cap per building at its eaves
     const P2 = [], U2 = [], I2 = [];
     for (let bi = 0; bi < Bs.length; bi++) { if ((bi & 255) === 255) yield; const b = Bs[bi]; if (b.r1 < 0 || ghost.has(bi)) continue; const con = b.rings[0].map((v) => new THREE.Vector2(v[0], v[1])), holes = b.rings.slice(1).map((r) => r.map((v) => new THREE.Vector2(v[0], v[1]))), base = P2.length / 3;
@@ -985,6 +997,7 @@ function* buildCityGen(D, opt = {}) {
     } else yield* cityNormalsGen(geo);
     yield;
     const far = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: D.ctxOrtho, roughness: 1, metalness: 0 })); if (NATURE.rock.has(Hd.id)) far.material.color.setRGB(...NATURE.ground); far.position.y = -0.12; G.add(far);
+    teinteFar(far.material, Hd);                                            // 57-teinte-photo-jour.js: the photograph as an albedo, not lit twice
     city.far = { mesh: far, m, cc, hg, box: wet.box }; if (fix) city.far.ix = fix; ilesAttach(D, far, S); }          // the Frioul and If beyond it (42-iles.js)
 
   yield;
@@ -1002,7 +1015,7 @@ function* buildCityGen(D, opt = {}) {
     : { t: 0, ax: s[0], az: s[1], bx: s[2], bz: s[3], y0: s[4], y1: s[5], r: s[6] || 0 });
   for (const s of spheres) if (s[3] > 0) items.push({ t: 1, x: s[0], y: s[1], z: s[2], r: s[3] });
   yield;
-  const cliff = natureCliffs(Hd, gnd, n, cg, hg, CELL, items);                 // the calanques: steep ground as triangles of the collision grid (52-nature.js); null elsewhere
+  const cliff = yield* natureCliffsGen(Hd, gnd, n, cg, hg, CELL, items);                 // the calanques: steep ground as triangles of the collision grid (52-nature.js); null elsewhere
   // the items of each 4 m cell, as one list of indices and where each cell starts in it (two passes: count, then fill)
   const bOff = new Uint32Array(gw * gw + 1), span = (it, fn) => {
     let x0, x1, z0b, z1;
@@ -1018,15 +1031,19 @@ function* buildCityGen(D, opt = {}) {
   const bIdx = new Uint32Array(bOff[gw * gw]), bFill = bOff.slice(0, gw * gw); let cur = 0; const put = (c) => { bIdx[bFill[c]++] = cur; };
   for (cur = 0; cur < items.length; cur++) { span(items[cur], put); if ((cur & 16383) === 16383) yield; }
   yield;
-  let gmin = 1e9; for (let i = 0; i < n * n; i++) { if ((i & 0xfffff) === 0xfffff) yield; if (gnd[i] < gmin) gmin = gnd[i]; }
+  let gmin = 1e9; for (let i = 0; i < n * n; i++) { if ((i & 0x3ffff) === 0x3ffff) yield; if (gnd[i] < gmin) gmin = gnd[i]; }
   yield;
   const gAt = cliff ? natureGround(gnd, n, cg, hg, cliff) : groundAt;
   yield;
-  city.col = { n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, arche: AR };
+  city.col = { n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
   city.built = true; city.key = opt.key || Hd.id + ':S' + S; landmarkCollision(D, city.col, S);
   yield;
   // the working lists of this function would live as long as the ground function kept in city.col (same scope): several hundred megabytes of plain arrays. Emptied here.
   for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0;
+  /* The pack's three grids (surface, ground, building numbers: 28 MB for a district the size of the centre) were only read here: let go
+     once the city is built, its ceiling kept (cityTop). A build that was cancelled keeps them (nothing below ran). The home level keeps
+     them: the world level builds it again at another scale and reads its ground (10-monde.js). */
+  if (D.head.id !== 'marseille') { D.top = cityTop(D); D.dsm = D.dtm = D.ids = null; }
 }
 const _treeGreen = new THREE.Color(0x3d5a2c);
 const CAR_COLORS = [0xe9e9e6, 0xd8d9db, 0x1c1d20, 0x5a5e64, 0x9aa0a6, 0x7a1d1d, 0x1f3b66, 0xb9b2a2, 0x2e4a3a, 0xc4c7cc];
@@ -1096,9 +1113,10 @@ function cityCollide(p, r, onHit) {
   if (C.arche && archCollide(C.arche, p, r, onHit)) { p.add(o); return; }                  // the viaduct: its own vault, piers, floor and parapets
   const i = cityCell(p.x, p.z);
   if (i >= 0 && C.ids[i]) { const ry = C.roof[i]; if (p.y - r < ry && p.y > ry - 0.4) { p.y = ry + r; onHit(_cn.set(0, 1, 0)); } }
-  else if (i >= 0 && C.ceil) {                                            // over the scanned office: its roof and its floor, both hard from above only
-    const ry = C.ceil[i]; if (ry === ry && p.y - r < ry && p.y > ry - 0.05) { p.y = ry + r; onHit(_cn.set(0, 1, 0)); }
-    const fy = C.flr[i]; if (fy === fy && p.y - r < fy && p.y > fy - 0.3) { p.y = fy + r; onHit(_cn.set(0, 1, 0)); } }
+  else if (i >= 0 && (C.ceil || C.ceilBox)) {                             // over the scanned office: its roof and its floor, both hard from above only (whole grids, 10-monde.js); the Ombrière's canopy: its own rectangle of the grid (ceilBox, 11-landmarks.js)
+    let ry = NaN; if (C.ceil) ry = C.ceil[i]; else { const B = C.ceilBox, br = Math.floor(i / C.n) - B.r0, bc = i % C.n - B.c0; if (br >= 0 && bc >= 0 && br < B.h && bc < B.w) ry = B.a[br * B.w + bc]; }
+    if (ry === ry && p.y - r < ry && p.y > ry - 0.05) { p.y = ry + r; onHit(_cn.set(0, 1, 0)); }
+    if (C.flr) { const fy = C.flr[i]; if (fy === fy && p.y - r < fy && p.y > fy - 0.3) { p.y = fy + r; onHit(_cn.set(0, 1, 0)); } } }
   const gy = C.groundAt(p.x, p.z);
   if (p.y - r < gy) { p.y = gy + r; p.add(o); onHit(citySlope(p.x, p.z, _cn)); return; }
   p.add(o);
@@ -1117,36 +1135,73 @@ function citySun(x, y, z) {                                         // the shado
 }
 /* The city's reflection probe, drawn one cube face a frame after the call (six frames, then the PMREM in a seventh): the whole city drawn
    six times in one task froze the start (2.2 s) and the first change of sky (1.9 s). Until it is done the previous probe stays. 128 px
-   (512 in « Ultra »). */
-let cityEnvJob = null;
+   (512 in « Ultra »).
+   The faces are drawn without reflections and without the craft. That used to be `scene.environment = null` and the craft's group hidden,
+   its glow with it: both are part of a shader's key (environment map or none, number of point lights), so the six faces compiled a second
+   variant of every program on show, used for nothing else (some sixty programs: 1.3 s in one frame at the first probe, as much at the first
+   change of sky). Now the environment stays a probe-shaped texture at intensity 0 (the last probe when it has the size of the next one,
+   else a texture of zeros: cityEnvBlank) and the glow stays in the scene at intensity 0: the same programs as the frame's, the same
+   picture as before (0 × the map, 0 × the light; tools/tests/perf/ville.sh probe reads the six faces back both ways: 5 or 6 values
+   of 294 912 differ, by the last bit of a half float).
+   `done`: a promise kept by the job, resolved when the new probe is the scene's environment (or the job gave way). */
+let cityEnvJob = null, cityEnvZero = null;
+function cityEnvSize() { return fx.quality === 'ultra' ? 512 : 128; }
+function cityEnvFits(t, size) { return !!t && t.mapping === THREE.CubeUVReflectionMapping && !!t.image && t.image.height === 4 * size; }      // what a program's key keeps of an environment: its mapping and its height (PMREM of a cube of `size`: 4 × size)
+function cityEnvBlank(size) {
+  if (cityEnvZero && cityEnvZero.size === size) return cityEnvZero.rt.texture;
+  cityEnvBlankFree();
+  const cube = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType }), cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), col = renderer.getClearColor(new THREE.Color()), al = renderer.getClearAlpha();
+  renderer.setClearColor(0x000000, 1); for (let f = 0; f < 6; f++) { renderer.setRenderTarget(cube, f, 0); renderer.clear(); }
+  renderer.setRenderTarget(cur, cf, cm); renderer.setClearColor(col, al);
+  const rt = pmrem.fromCubemap(cube.texture); cube.dispose(); cityEnvZero = { size, rt };
+  return rt.texture;
+}
+function cityEnvBlankFree() { if (!cityEnvZero) return; if (scene.environment === cityEnvZero.rt.texture) return; cityEnvZero.rt.dispose(); cityEnvZero = null; }
+/* one face of the probe into `rt` (also called by the tests, with a target of their own) */
+function cityEnvFace(rt, cam, face, size, mips) {
+  if (cam.coordinateSystem !== renderer.coordinateSystem) { cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); }
+  const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible), envWas = scene.environment, envI = scene.environmentIntensity; hide.forEach((o) => { o.visible = false; });
+  const gl = drone.glow, glP = gl && gl.parent, glAt = glP ? glP.children.indexOf(gl) : -1, glI = gl ? gl.intensity : 0, glV = gl ? gl.visible && (!drone.group || drone.group.visible) : false;      // the craft's glow: counted as in the frame, lighting nothing
+  if (glP && glV) { scene.add(gl); gl.intensity = 0; }                        // (a glow switched off, the ghost craft of a replay, is not counted in the frame either: left hidden with the craft)
+  const cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled, gm = rt.texture.generateMipmaps;
+  renderer.xr.enabled = false; rt.texture.generateMipmaps = mips ? gm : false; scene.environment = cityEnvFits(envWas, size) ? envWas : cityEnvBlank(size); scene.environmentIntensity = 0;
+  try { renderer.setRenderTarget(rt, face, 0); renderer.render(scene, cam.children[face]); }
+  finally {
+    rt.texture.generateMipmaps = gm; renderer.setRenderTarget(cur, cf, cm); renderer.xr.enabled = xr; scene.environment = envWas; scene.environmentIntensity = envI; hide.forEach((o, i) => { o.visible = was[i]; });
+    if (glP && glV) { glP.add(gl); const k = glP.children.indexOf(gl); if (k !== glAt && glAt >= 0) { glP.children.splice(k, 1); glP.children.splice(glAt, 0, gl); } gl.intensity = glI; }
+  }
+}
 function captureCityEnv(at) {
-  if (cityEnvJob) { cityEnvJob.rt.dispose(); cityEnvJob = null; }
-  const rt = new THREE.WebGLCubeRenderTarget(fx.quality === 'ultra' ? 512 : 128, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
+  if (cityEnvJob) { const o = cityEnvJob; cityEnvJob = null; o.rt.dispose(); o.end(); }
+  const size = cityEnvSize(), rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType }), cam = new THREE.CubeCamera(0.1, 6000, rt);
   if (at) cam.position.copy(at); else { cam.position.copy(world.spawn.pos); cam.position.y += 3; }
-  cam.updateMatrixWorld(); const J = cityEnvJob = { rt, cam, face: 0, key: city.key };
+  cam.updateMatrixWorld(); const J = cityEnvJob = { rt, cam, face: 0, key: city.key, size, t: performance.now(), end: null, done: null };
+  J.done = new Promise((ok) => { J.end = ok; });
   const step = () => {
     if (cityEnvJob !== J) return;
-    if (!city.built || !world.city || city.key !== J.key) { rt.dispose(); cityEnvJob = null; return; }
-    if (J.face < 6) {
-      if (cam.coordinateSystem !== renderer.coordinateSystem) { cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); }
-      const hide = [world.gateGroup, drone.group, dog.root, ...(scan.mesh ? [scan.mesh] : [])], was = hide.map((o) => o.visible), envWas = scene.environment; hide.forEach((o) => { o.visible = false; });
-      const cur = renderer.getRenderTarget(), cf = renderer.getActiveCubeFace(), cm = renderer.getActiveMipmapLevel(), xr = renderer.xr.enabled, gm = rt.texture.generateMipmaps;
-      renderer.xr.enabled = false; rt.texture.generateMipmaps = J.face === 5 ? gm : false; scene.environment = null;
-      renderer.setRenderTarget(rt, J.face, 0); renderer.render(scene, cam.children[J.face]);
-      rt.texture.generateMipmaps = gm; renderer.setRenderTarget(cur, cf, cm); renderer.xr.enabled = xr; scene.environment = envWas; hide.forEach((o, i) => { o.visible = was[i]; });
-      J.face++; requestAnimationFrame(step); return;
-    }
+    if (!city.built || !world.city || city.key !== J.key) { rt.dispose(); cityEnvJob = null; J.end(); cityEnvBlankFree(); return; }
+    J.t = performance.now();
+    if (J.face < 6) { cityEnvFace(rt, cam, J.face, size, J.face === 5); J.face++; requestAnimationFrame(step); return; }
     rt.texture.needsPMREMUpdate = true;
     const env = pmrem.fromCubemap(rt.texture); rt.dispose(); if (city.env) city.env.dispose(); city.env = env; cityEnvJob = null;
-    scene.environment = env.texture;
+    scene.environment = env.texture; cityEnvBlankFree(); J.end();
   };
   requestAnimationFrame(step);
 }
+/* The probe under way, awaited (enterCity): resolved when it is the scene's environment, or when no face has been drawn for `stall` ms
+   (frames that stop without the page being hidden; a hidden tab is citySeen's business: the level must open all the same, the probe
+   then ends when frames come again). */
+function cityEnvWait(stall = 1500) {
+  const J = cityEnvJob; if (!J) return Promise.resolve();
+  return new Promise((ok) => { let over = false; const end = () => { if (!over) { over = true; clearInterval(iv); ok(); } };
+    const iv = setInterval(() => { if (cityEnvJob !== J || performance.now() - J.t > stall) end(); }, 100); J.done.then(end); });
+}
 /* `first`: the district of the level to open on when it is not the first one (the start asked for lies there): only its pack is fetched,
    the first district follows like any neighbour, when the craft comes near it or the level's own start or course is wanted */
-function cityTop(D) { let zmax = 0; for (let i = 0; i < D.dsm.length; i += 7) if (D.dsm[i] > zmax) zmax = D.dsm[i]; return Math.max(25, (D.head.zmin - D.head.alt0 + zmax / 100) / D.head.S + 8); }
+function cityTop(D) { if (D.top !== undefined) return D.top; let zmax = 0; for (let i = 0; i < D.dsm.length; i += 7) if (D.dsm[i] > zmax) zmax = D.dsm[i]; return Math.max(25, (D.head.zmin - D.head.alt0 + zmax / 100) / D.head.S + 8); }
 async function enterCity(which = 'marseille', first = 0) {
-  districtsLeave(); const d1 = first > 0 && DISTRICTS[which] && DISTRICTS[which][first] ? DISTRICTS[which][first] : null, D = await loadCityData(d1 ? d1.id : which);
+  districtsLeave(); const d1 = first > 0 && DISTRICTS[which] && DISTRICTS[which][first] ? DISTRICTS[which][first] : null; let D = await loadCityData(d1 ? d1.id : which);
+  if (city.key !== D.head.id + ':S' + D.head.S && !D.dsm) { if (city.built) disposeCity(); if (city.data === D) city.data = null; cityPackFree(D); D = await loadCityData(d1 ? d1.id : which); }      // to be built again, and its grids went with its first build: fetched anew
   if (world.isScan) leaveScan();
   clearWorld(); recClear(); world.group.visible = false; world.isScan = false; world.city = true; world.name = D.head.name;
   if (city.key !== D.head.id + ':S' + D.head.S) await buildCityAsync(D);
@@ -1177,8 +1232,34 @@ async function enterCity(which = 'marseille', first = 0) {
   setGates(list);
   amb.envAt = null; amb.id = rollAmbiance(); amb.played = false; applyAmbiance();                                       // the hour and the weather: sun, sky, haze, reflections
   districtsEnter(which, d1 ? first : 0); departHome();
-  // Pre-compile WebGL shader programs before takeoff so the first seconds of flight have zero shader stutter
-  if (!IS_SOFTWARE_GL) { try { fxCompile(scene, null, false); } catch { /* ignore */ } }
+  /* What follows only makes the menu's first frames lighter, and all of it waits for frames or timers, which a hidden tab does not get
+     (no frames at all, timers once a second, later once a minute): each wait ends the moment the page is hidden (citySeen), and none is
+     begun in a hidden page. What was not done is done as it always was, by each module's own update and at first sight. */
+  if (typeof transPrebuild === 'function') await citySeen(() => transPrebuild());      // trams, buses and lamps built behind the loading screen (27-tram.js, 29-lampes.js, 30-bus.js), when those modules offer it
+  if (typeof viePrebuild === 'function') await citySeen(() => viePrebuild());          // the same for the walkers and the boats (43-vie.js)
+  /* Shaders before the menu. The probe asked for by applyAmbiance above is awaited (seven frames behind the loading screen), then whatever
+     the frames drawn meanwhile did not compile is compiled in the background (compileAsync), with the environment the frames will have.
+     It used to be one synchronous compile here, with the studio's environment still in place (another height: another key): every program
+     was compiled for nothing, then again in the menu, at the probe's first face and when the probe arrived (1.5 to 2 s of long tasks).
+     Behind the loading screen the environment is at once a texture of zeros of the probe's size, so the frames drawn while the probe is
+     made compile the final programs too. Software renderer, or no compileAsync: as before. */
+  if (IS_SOFTWARE_GL || document.hidden) return;
+  if (!renderer.compileAsync) { try { fxCompile(scene, null, false); } catch { /* ignore */ } return; }
+  const envWas = scene.environment; let blank = null;
+  if (cityEnvJob && loadUi.on && !cityEnvFits(envWas, cityEnvJob.size)) scene.environment = blank = cityEnvBlank(cityEnvJob.size);
+  await citySeen(() => cityEnvWait());
+  if (blank && scene.environment === blank) { scene.environment = envWas; cityEnvBlankFree(); }      // the probe did not come (no frames: a hidden tab): the menu opens as it always did, with the environment it had, until the probe is done
+  await citySeen(() => Promise.race([fxCompile(scene, null, true), new Promise((ok) => setTimeout(ok, 4000))]));      // (a failed compile: compiled on first sight then)
+}
+/* what `make` starts, awaited while the page is seen: resolved when it ends (or fails), or at once when the page is or becomes hidden */
+function citySeen(make) {
+  if (document.hidden) return Promise.resolve();
+  return new Promise((ok) => {
+    const end = () => { document.removeEventListener('visibilitychange', on); ok(); }, on = () => { if (document.hidden) end(); };
+    document.addEventListener('visibilitychange', on);
+    let p; try { p = Promise.resolve(make()); } catch (e) { p = Promise.reject(e); }
+    p.then(end, (e) => { console.error(e); end(); });
+  });
 }
 /* which tiles of trees, cars and lamp posts are drawn, from where the camera is: checked five times a second, for the city and for every neighbour on show */
 const tierClock = { t: 0 };

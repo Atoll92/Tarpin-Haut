@@ -17,15 +17,18 @@ const nature = { parc: null, parcBox: null, parcLoad: null, inCore: false, shown
 function natureOn(Hd) { return !!Hd && NATURE.ids.has(Hd.id); }
 
 /* ---- cliffs */
-function natureCliffs(Hd, gnd, n, cg, hg, CELL, items) {
+function natureCliffs(Hd, gnd, n, cg, hg, CELL, items) { const g = natureCliffsGen(Hd, gnd, n, cg, hg, CELL, items); for (;;) { const r = g.next(); if (r.done) return r.value; } }
+/* in slices for buildCityGen (yield* there): the whole grid in one go was the longest segment left in a calanque's build (36 ms for cal1) */
+function* natureCliffsGen(Hd, gnd, n, cg, hg, CELL, items) {
   if (!natureOn(Hd)) return null;
   const lim = cg * NATURE.tan, mask = new Uint8Array(n * n), X = (c) => -hg + (c + 0.5) * cg, cells = new Map(); let nq = 0;
-  for (let r = 0; r < n - 1; r++) for (let c = 0; c < n - 1; c++) {
+  for (let r = 0; r < n - 1; r++) { if ((r & 127) === 127) yield; for (let c = 0; c < n - 1; c++) {
     const i = r * n + c, a = gnd[i], b = gnd[i + 1], d = gnd[i + n], e = gnd[i + n + 1], lo = Math.min(a, b, d, e), hi = Math.max(a, b, d, e);
     if (hi - lo <= lim) continue; mask[i] = 1; nq++;
     const k = Math.floor((X(c) + hg) / CELL) + Math.floor((X(r) + hg) / CELL) * 65536; let q = cells.get(k);
     if (!q) cells.set(k, q = { t: 3, c0: c, c1: c, r0: r, r1: r, y0: lo, y1: hi });
-    else { if (c < q.c0) q.c0 = c; if (c > q.c1) q.c1 = c; if (r < q.r0) q.r0 = r; if (r > q.r1) q.r1 = r; if (lo < q.y0) q.y0 = lo; if (hi > q.y1) q.y1 = hi; } }
+    else { if (c < q.c0) q.c0 = c; if (c > q.c1) q.c1 = c; if (r < q.r0) q.r0 = r; if (r > q.r1) q.r1 = r; if (lo < q.y0) q.y0 = lo; if (hi > q.y1) q.y1 = hi; } } }
+  yield;
   for (const q of cells.values()) { q.x0 = X(q.c0); q.x1 = X(q.c1 + 1); q.z0 = X(q.r0); q.z1 = X(q.r1 + 1); items.push(q); }
   nature.lastCliffs = { quads: nq, items: cells.size };
   return mask;

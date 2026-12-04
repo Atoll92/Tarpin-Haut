@@ -20,7 +20,7 @@
       @font-face{font-family:"Barlow";font-style:normal;font-weight:600;font-display:swap;src:url(./landing/fonts/barlow-latin-600-normal.woff2) format("woff2")}
       @font-face{font-family:"Share Tech Mono";font-style:normal;font-weight:400;font-display:swap;src:url(./landing/fonts/share-tech-mono-latin-400-normal.woff2) format("woff2")}
     </style>
-    <link rel="stylesheet" href="./tarpin-engine.css" />
+    <link rel="stylesheet" href="./tarpin-engine.css?v=594a65b571-202612041353" />
     <script type="importmap">
       {
         "imports": {
@@ -29,6 +29,29 @@
         }
       }
     </script>
+    <!-- preload:begin (written by scripts/build-game.mjs: do not edit) -->
+    <link rel="modulepreload" href="./tarpin-engine.js?v=594a65b571-202612041353" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/build/three.module.min.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/environments/RoomEnvironment.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/geometries/RoundedBoxGeometry.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/EffectComposer.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/RenderPass.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/GTAOPass.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/OutputPass.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/ShaderPass.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/objects/Reflector.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/utils/BufferGeometryUtils.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/build/three.core.min.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/CopyShader.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/MaskPass.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/Pass.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/GTAOShader.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/PoissonDenoiseShader.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/math/SimplexNoise.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/LuminosityHighPassShader.js" vite-ignore />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/OutputShader.js" vite-ignore />
+    <!-- preload:end -->
   </head>
   <body>
     <canvas id="view" aria-label="Vue 3D du bureau"></canvas>

@@ -12,7 +12,7 @@
    - Sails (`voiles`): sailing yachts and a few motor boats out in the rade, between the coast and the islands and off the Prado beaches,
      within some 2.6 km of the camera, on a reach to the wind of the sky (the mistral heels them more), tacking away from the coast (SEA_COAST, kept 250 m off) and from the
      islands (42-iles.js); the motor boats leave a wake. Two to four draw calls for the whole bay. */
-const VIE = { n: LITE ? 140 : 460, near: 260, far: 320, top: 220 };
+const VIE = { n: LITE ? 140 : 460, near: 260, far: 320, top: 220, cell: 128, slack: 48, fill: false };    // cell, slack (metres): the grid of the lines a walker may be put on (viePlace)
 // where people walk most: level axes of Marseille global (game units, as LIEUX), radius (game units), weight
 const VIE_HOT = [[-83, 76, 95, 1], [-20, 40, 70, 1], [10, 23, 60, 1], [40, 60, 40, 0.8], [97, 123, 40, 1], [151, 91, 45, 0.9], [-231, -49, 55, 0.8], [111, 326, 45, 0.8],
   [-59, 1052, 140, 1], [-330, 50, 50, 0.7], [-560, 357, 35, 0.8], [-175, 1490, 90, 0.8], [-283, -32, 35, 0.6], [28.9, -122, 35, 0.7]];
@@ -33,7 +33,20 @@ function vieNetBuild(j, N) {
     return o; });
   for (const ce of N.E) if (ce.xs.length) ce.xo = new Int16Array(ce.xs.length);
   const live = []; E.forEach((e, i) => { if (e.len > 4 && e.kind === 0) live.push(i); });
-  return { E, nodes, live };
+  /* the live lines by cell of VIE.cell metres (of their middle point), so that viePlace draws among those round the camera */
+  const c = VIE.cell / S; let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const i of live) { const e = E[i]; x0 = Math.min(x0, e.mx); x1 = Math.max(x1, e.mx); z0 = Math.min(z0, e.mz); z1 = Math.max(z1, e.mz); }
+  const gx = live.length ? Math.floor((x1 - x0) / c) + 1 : 0, gz = live.length ? Math.floor((z1 - z0) / c) + 1 : 0, start = new Int32Array(gx * gz + 1), items = new Int32Array(live.length), cellOf = (e) => Math.floor((e.mz - z0) / c) * gx + Math.floor((e.mx - x0) / c);
+  for (const i of live) start[cellOf(E[i]) + 1]++; for (let k = 0; k < gx * gz; k++) start[k + 1] += start[k];
+  const fillAt = start.slice(0, gx * gz); for (const i of live) items[fillAt[cellOf(E[i])]++] = i;
+  return { E, nodes, live, grid: { x0, z0, c, gx, gz, start, items }, cand: new Int32Array(live.length), nc: 0, cx: NaN, cz: NaN };
+}
+/* the lines a walker may be put on now: those of the cells within VIE.near + VIE.slack of the camera, so every line within VIE.near of it
+   until it has moved VIE.slack (viePlace then asks again). A few hundred to a few thousand of the 30 000 odd. */
+function vieCand(W, cx, cz, S) {
+  const G = W.grid, R = (VIE.near + VIE.slack) / S, C = W.cand; let n = 0;
+  const i0 = Math.max(0, Math.floor((cx - R - G.x0) / G.c)), i1 = Math.min(G.gx - 1, Math.floor((cx + R - G.x0) / G.c)), j0 = Math.max(0, Math.floor((cz - R - G.z0) / G.c)), j1 = Math.min(G.gz - 1, Math.floor((cz + R - G.z0) / G.c));
+  for (let j = j0; j <= j1; j++) for (let k = G.start[j * G.gx + i0], e = i0 <= i1 ? G.start[j * G.gx + i1 + 1] : k; k < e; k++) C[n++] = G.items[k];
+  W.nc = n; W.cx = cx; W.cz = cz;
 }
 function vieAt(V, e, s, lat, o) {                                              // a point s metres along walk edge e, lat metres to its right (x, z game units; tx, tz along the edge)
   const c = e.cum, p = e.pts, L = e.len, S = trafic.net.S; s = s < 0 ? 0 : s > L ? L : s; let lo = 0, hi = c.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= s) lo = m; else hi = m; }
@@ -42,14 +55,25 @@ function vieAt(V, e, s, lat, o) {                                              /
 }
 function vieSafe(N, e) {                                                       // may a walker step onto crossing e: no car coming on the street it crosses, no car in the junction next to it
   if (e.car < 0 || !N.E[e.car]) return true; const ce = N.E[e.car], cars = trafic.cars, L = ce.len;
-  for (const rev of [0, 1]) { const d = e.car * 2 + rev; if (!N.dOk[d]) continue; const xs = rev ? L - e.xs : e.xs;
-    for (const j of N.occ[d]) { const q = cars[j], gap = xs - q.s; if (gap > -3.5 && gap < Math.max(10, q.v * q.v / 4 + 7)) return false; } }
-  for (const [n, s] of [[ce.a, e.xs], [ce.b, L - e.xs]]) if (s < N.nodes[n].r + 8 && N.nodes[N.jr[n]].occ > 0) return false;
+  for (let rev = 0; rev < 2; rev++) { const d = e.car * 2 + rev; if (!N.dOk[d]) continue; const xs = rev ? L - e.xs : e.xs, O = N.occ[d];
+    for (let k = 0; k < O.length; k++) { const q = cars[O[k]], gap = xs - q.s; if (gap > -3.5 && gap < Math.max(10, q.v * q.v / 4 + 7)) return false; } }
+  if (e.xs < N.nodes[ce.a].r + 8 && N.nodes[N.jr[ce.a]].occ > 0) return false;
+  if (L - e.xs < N.nodes[ce.b].r + 8 && N.nodes[N.jr[ce.b]].occ > 0) return false;
   return true;
 }
-function viePlace(V, p, first) {                                               // a walker on a line round the camera, out of the foreground once the game runs
-  const W = V.net, S = trafic.net.S, cx = camera.position.x, cz = camera.position.z, lo = first ? 0 : 150 / S, hi = VIE.near / S;
-  for (let t = 0; t < 24; t++) { const i = W.live[(Math.random() * W.live.length) | 0], e = W.E[i], d = Math.hypot(e.mx - cx, e.mz - cz); if (d < lo || d > hi || Math.random() > e.hot || !traficGround(e.di)) continue;
+/* a walker on a line round the camera, out of the foreground once the game runs. As before: 24 tries among all the live lines of the city,
+   a try kept when its line is within VIE.near of the camera (and past 150 m), passes its weight (e.hot) and lies on built ground. Nearly
+   every try fell on a line elsewhere in the city (the hypot and the line's record read for nothing: 1.3 s of a four-minute flight). Now
+   only the tries that fall on a line near the camera are made: how many of the 24 are skipped before each is drawn from the law the old
+   loop followed (a try lands near the camera with probability q = lines near / all lines, so the count of misses before a hit is
+   geometric), and the line of a hit is drawn among the near ones (vieCand). Same chances for every line, same pace of the crowd filling.
+   VIE.fill (off; tools/tests/ktrafic.py PART=crowd FILL=1) skips no try: the pavements fill at once, a denser crowd in fast flight. */
+function viePlace(V, p, first) {
+  const W = V.net, S = trafic.net.S, cx = camera.position.x, cz = camera.position.z, lo = first ? 0 : 150 / S, hi = VIE.near / S, mx = cx - W.cx, mz = cz - W.cz, sl = VIE.slack / S;
+  if (!(mx * mx + mz * mz <= sl * sl)) vieCand(W, cx, cz, S);
+  const nc = W.nc, C = W.cand, q = nc / W.live.length, lq = q < 1 && !VIE.fill ? Math.log(1 - q) : 0;
+  if (nc) for (let t = 0; ;) { t += lq ? 1 + Math.floor(Math.log(1 - Math.random()) / lq) : 1; if (t > 24) break;
+    const i = C[(Math.random() * nc) | 0], e = W.E[i], d = Math.hypot(e.mx - cx, e.mz - cz); if (d < lo || d > hi || Math.random() > e.hot || !traficGround(e.di)) continue;
     p.e = i; p.dir = Math.random() < 0.5 ? 1 : -1; p.s = Math.random() * e.len; p.on = true; p.wait = 0; p.nx = -1; p.x = 0; return; }
   p.on = false;
 }
@@ -61,8 +85,10 @@ function vieBuild() {
   V.legs = new THREE.InstancedMesh(legs, mat(), n); V.body = new THREE.InstancedMesh(body, mat(), n); V.head = new THREE.InstancedMesh(head, mat(), n);
   V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ e: 0, dir: 1, s: 0, lat: 0.3 + Math.random() * 0.7, on: false, vis: false, wait: 0, nx: -1, ndir: 1, xing: -1, x: 0, z: 0, yaw: null, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
     V.legs.setColorAt(i, _vc.set(VIE_LEGS[(Math.random() * VIE_LEGS.length) | 0])); V.body.setColorAt(i, _vc.set(VIE_TOPS[(Math.random() * VIE_TOPS.length) | 0])); V.head.setColorAt(i, _vc.set(VIE_SKIN[(Math.random() * VIE_SKIN.length) | 0])); }
-  for (const m of [V.legs, V.body, V.head]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.instanceColor.needsUpdate = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); m.userData.noAO = true; V.g.add(m); }
+  V.meshes = [V.legs, V.body, V.head];
+  for (const m of V.meshes) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.instanceColor.needsUpdate = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); m.userData.noAO = true; V.g.add(m); }
 }
+function vieHide(V, i, p) { if (!p.vis) return false; p.vis = false; V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); return true; }
 function vieCross(V, p, on) { const e = V.net.E[p.xing]; if (e && e.xi >= 0) { const ce = trafic.net.E[e.car]; if (ce && ce.xo) ce.xo[e.xi] = Math.max(0, ce.xo[e.xi] + (on ? 1 : -1)); } }
 function vieOff(V, p) { if (p.xing >= 0) { vieCross(V, p, false); p.xing = -1; } p.on = false; }
 function vieLeave() { const V = vie; if (V.g) { disposeTree(V.g); scene.remove(V.g); } if (V.net && trafic.net) for (const ce of trafic.net.E) if (ce.xo) ce.xo.fill(0); V.g = null; V.ppl = []; }
@@ -86,12 +112,11 @@ function vieUpdate(dt) {
   if (!V.first && V.acc < 0.032) return;
   const step = Math.min(V.acc, 0.1); V.acc = 0;
   const moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', far2 = (VIE.far * u) ** 2, night = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].night > 0.5, t = performance.now() * 0.001;
-  const hide = (i, p) => { if (!p.vis) return false; p.vis = false; V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); return true; };
   let shown = 0, dirty = false;
   for (let i = 0; i < V.ppl.length; i++) {
-    const p = V.ppl[i]; if (night && p.night) { if (p.on) vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
-    if (!p.on) { if (V.first || (moving && Math.random() < step * 2)) viePlace(V, p, V.first); if (!p.on) { if (hide(i, p)) dirty = true; continue; } }
-    let e = W.E[p.e]; const g = traficGround(e.di); if (!g) { vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
+    const p = V.ppl[i]; if (night && p.night) { if (p.on) vieOff(V, p); if (vieHide(V, i, p)) dirty = true; continue; }
+    if (!p.on) { if (V.first || (moving && Math.random() < step * 2)) viePlace(V, p, V.first); if (!p.on) { if (vieHide(V, i, p)) dirty = true; continue; } }
+    let e = W.E[p.e]; const g = traficGround(e.di); if (!g) { vieOff(V, p); if (vieHide(V, i, p)) dirty = true; continue; }
     let walking = moving;
     if (moving) {
       if (p.wait > 0) {                                                        // at the kerb, waiting to cross
@@ -110,7 +135,7 @@ function vieUpdate(dt) {
     }
     const room = e.kind === 1 ? 0.3 : e.room, edge = Math.min(p.s, e.len - p.s), lat = p.lat * room * p.dir * Math.min(1, edge / 1.5);   // to the right of the way it walks, less near the ends of a line
     vieAt(V, e, p.s, lat, _tfA); const x = _tfA.x, z = _tfA.z, dx = x - cam.x, dz = z - cam.z;
-    if (dx * dx + dz * dz > far2) { vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
+    if (dx * dx + dz * dz > far2) { vieOff(V, p); if (vieHide(V, i, p)) dirty = true; continue; }
     const want = Math.atan2(_tfA.tx * p.dir, _tfA.tz * p.dir); if (p.yaw === null) p.yaw = want; let dy = want - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, step * 8);
     p.x = x; p.z = z; const y = g[0].groundAt(x - g[1].x, z - g[1].z) + g[1].y, w = walking ? t * p.v * 5.2 + p.ph : p.ph, bob = walking ? Math.abs(Math.sin(w)) * 0.035 * u : 0;
     _vq.setFromEuler(_ve.set(0, p.yaw, walking ? Math.sin(w) * 0.035 : 0)); _vs.set(1, p.h, 1);
@@ -118,9 +143,24 @@ function vieUpdate(dt) {
     p.vis = true; shown++; dirty = true;
   }
   V.first = false; V.shown = shown; V.g.visible = shown > 0;
-  if (dirty) for (const m of [V.legs, V.body, V.head]) m.instanceMatrix.needsUpdate = true;
+  if (dirty) for (let k = 0; k < V.meshes.length; k++) V.meshes[k].instanceMatrix.needsUpdate = true;
 }
-queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vie, vieSafe }); });
+/* The networks and the meshes of the cars and the walkers made behind the loading screen, a step a frame, instead of in the first frame
+   of the menu (vieNetBuild alone held it 170 ms). Called by enterCity when it knows it (07-city.js, under `typeof viePrebuild`); without
+   that call, or outside Marseille global, or while trafic.json has not come (or failed), updateTrafic and vieUpdate build as before, at
+   their first frame: every step here is the one they would take, under the same test, so whichever comes first does it once. It waits
+   for nothing but a frame (and 60 ms at most for that one: a hidden tab has no frames). */
+async function viePrebuild() {
+  const T = trafic, V = vie, ok = () => world.city && !world.monde && world.cityId === 'global' && city.data && city.col && T.data && !T.failed;
+  const frame = () => new Promise((r) => { let done = false; const f = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(f); setTimeout(f, 60); });
+  if (!ok()) return;
+  if (T.key !== 'global') { T.key = 'global'; traficLeave(); } if (V.key !== 'global') { V.key = 'global'; vieLeave(); }
+  const had = T.net; let N = traficNet(city.col.S); if (!N) return; if (N !== had) { await frame(); if (!ok() || T.key !== 'global') return; }      // a frame is waited for only after a step that built something
+  if (!T.g) { N = traficNet(city.col.S); if (!N) return; traficBuild(); T.first = true; await frame(); if (!ok() || V.key !== 'global') return; }
+  N = traficNet(city.col.S); if (!N) return; if (!V.net || V.netFor !== N) { V.net = vieNetBuild(T.data, N); V.netFor = N; for (const p of V.ppl) p.on = false; await frame(); if (!ok() || V.key !== 'global') return; }
+  if (!V.g) { vieBuild(); V.first = true; }
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vie, VIE, vieSafe, viePrebuild, viePlace }); });
 
 /* ---- sails in the bay: level frame, metres */
 const VOILES = { n: LITE ? 12 : 30, motor: 0.2, box: [-9000, -3500, 2000, 13800], near: [250, 2600], far: 3600 };          // box: the frame metres they may sail in (covers bay, Marseilleveyre, Jarre & Riou)
@@ -144,7 +184,7 @@ function voilesBuild() {
   V.hull = new THREE.InstancedMesh(hull, new THREE.MeshStandardMaterial({ roughness: 0.4 }), n); V.sail = new THREE.InstancedMesh(sail, new THREE.MeshStandardMaterial({ color: 0xf6f3ea, roughness: 0.7, side: THREE.DoubleSide }), n);
   const wc = newCanvas(32, 128), w = wc.getContext('2d'), gr = w.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); w.fillStyle = gr; w.beginPath(); w.moveTo(14, 0); w.lineTo(18, 0); w.lineTo(32, 128); w.lineTo(0, 128); w.fill();
   const wake = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5); V.wake = new THREE.InstancedMesh(wake, new THREE.MeshBasicMaterial({ map: toTex(wc, true, false), transparent: true, depthWrite: false, fog: true }), n);
-  V.boats = []; for (let i = 0; i < n; i++) { const motor = i < n * VOILES.motor; V.boats.push({ x: 0, z: 0, yaw: 0, motor, len: motor ? 8 + Math.random() * 6 : 9 + Math.random() * 7, v: motor ? 7 + Math.random() * 5 : 2.2 + Math.random() * 1.6, on: false, vis: false, chk: 0, ph: Math.random() * 6.28 });
+  V.boats = []; for (let i = 0; i < n; i++) { const motor = i < n * VOILES.motor; V.boats.push({ x: 0, z: 0, yaw: 0, motor, len: motor ? 8 + Math.random() * 6 : 9 + Math.random() * 7, v: motor ? 7 + Math.random() * 5 : 2.2 + Math.random() * 1.6, on: false, vis: false, chk: 0, ph: Math.random() * 6.28, rv: 0, rx: 0, rz: 0, ryaw: 0 });
     V.hull.setColorAt(i, _vc.set(motor ? [0xffffff, 0xf0f0f0, 0x1d2f4f][i % 3] : [0xffffff, 0xf4f1e8, 0x1d2f4f, 0xffffff, 0x8f1d1d][i % 5])); }
   for (const m of [V.hull, V.sail, V.wake]) { m.frustumCulled = false; m.castShadow = false; m.receiveShadow = m !== V.wake; m.userData.noAO = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); V.g.add(m); } V.hull.instanceColor.needsUpdate = true; V.wake.renderOrder = 2; V.shown = 0;
 }
@@ -153,11 +193,11 @@ function voilesUpdate(dt) {
   if (key !== V.key) { V.key = key; if (V.g) { disposeTree(V.g); scene.remove(V.g); V.g = null; } } if (!key) return;
   if (!V.g) voilesBuild();
   const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), sea = (-0.45 - city.data.head.alt0) / S + city.off.y, W = amb.uni.uWindDir.value, P = amb.on ? AMBIANCES[amb.id] : null, wind = P ? P.wind : 0.3, t = (V.t += step);
-  const night = P && P.night > 0.5, storm = P && P.storm, cx = camera.position.x * S, cz = camera.position.z * S;
+  const night = P && P.night > 0.5, storm = P && P.storm, cx = camera.position.x * S, cz = camera.position.z * S, rpv = vrec.play;     // rpv: a replay plays (54-replay-vehicules.js): nothing sails on or is born, the sails written down are drawn where they were
   // Early-out inland when the bay is outside spawn reach (prevents 360+ polygon/island checks every frame over Vélodrome/Longchamp)
   const nearSea = cx <= VOILES.box[2] + VOILES.near[1] && cx >= VOILES.box[0] - VOILES.near[1] && cz >= VOILES.box[1] - VOILES.near[1] && cz <= VOILES.box[3] + VOILES.near[1];
   let spawnBudget = 0;
-  if (nearSea && !storm) {
+  if (nearSea && !storm && !rpv) {
     V.spawnT -= step;
     if (V.spawnT <= 0) { V.spawnT = 0.25; spawnBudget = 4; }
   }
@@ -165,7 +205,7 @@ function voilesUpdate(dt) {
   let shown = 0, dirty = false;
   for (let i = 0; i < V.boats.length; i++) {
     const b = V.boats[i];
-    if (b.on && Math.hypot(b.x - cx, b.z - cz) > VOILES.far) b.on = false;                       // left far behind: it sails again somewhere round the camera
+    if (!rpv && b.on && Math.hypot(b.x - cx, b.z - cz) > VOILES.far) b.on = false;                       // left far behind: it sails again somewhere round the camera
     if (!b.on && spawnBudget > 0 && !(night && !b.motor)) {
       spawnBudget--;
       for (let k = 0; k < 6; k++) {
@@ -174,17 +214,19 @@ function voilesUpdate(dt) {
         b.x = x; b.z = z; b.yaw = b.motor ? Math.random() * 6.28 : wa + (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.8); b.on = true; b.chk = 0; break;
       }
     }
-    if (!b.on || storm || (night && !b.motor)) {
+    const rv = rpv && b.rv;
+    if (!rv && (!b.on || storm || (night && !b.motor))) {
       if (b.vis) { b.vis = false; V.hull.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _v0); V.wake.setMatrixAt(i, _v0); dirty = true; }
       continue;
     }       // nobody sails in a storm, nor at night
-    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), v = b.motor ? b.v : b.v * (0.6 + 0.6 * Math.min(1.5, wind));
-    b.x += fx * v * step; b.z += fz * v * step;
-    if ((b.chk -= step) <= 0) { b.chk = 1; if (!voilesSea(b.x + fx * 120, b.z + fz * 120)) { b.yaw += Math.PI + (Math.random() - 0.5) * 0.8; if (!voilesSea(b.x, b.z)) b.on = false; } }       // about, away from the coast
-    const heel = b.motor ? 0 : clamp(wind, 0.2, 1.4) * 0.22 * Math.sign(Math.sin(b.yaw - wa) || 1), roll = Math.sin(t * 1.3 + b.ph) * 0.03, pitch = Math.sin(t * 0.9 + b.ph * 2) * 0.02;
-    _vq.setFromEuler(_ve.set(pitch, b.yaw - Math.PI / 2, heel + roll, 'YXZ')); const L = b.len * u;
-    _vm.compose(_vp.set(b.x * u, sea, b.z * u), _vq, _vs.set(L, L, L)); V.hull.setMatrixAt(i, _vm);
-    if (b.motor) { V.sail.setMatrixAt(i, _v0); _vq.setFromEuler(_ve.set(0, b.yaw + Math.PI, 0)); _vm.compose(_vp.set((b.x - fx * b.len * 0.45) * u, sea + 0.06 * u, (b.z - fz * b.len * 0.45) * u), _vq, _vs.set(b.len * 0.7 * u, 1, b.len * 4 * u)); V.wake.setMatrixAt(i, _vm); }
+    if (!rpv) { const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), v = b.motor ? b.v : b.v * (0.6 + 0.6 * Math.min(1.5, wind));
+      b.x += fx * v * step; b.z += fz * v * step;
+      if ((b.chk -= step) <= 0) { b.chk = 1; if (!voilesSea(b.x + fx * 120, b.z + fz * 120)) { b.yaw += Math.PI + (Math.random() - 0.5) * 0.8; if (!voilesSea(b.x, b.z)) b.on = false; } } }       // about, away from the coast
+    const bx = rv ? b.rx * S : b.x, bz = rv ? b.rz * S : b.z, yaw = rv ? b.ryaw : b.yaw, fx = Math.sin(yaw), fz = Math.cos(yaw);      // in the replay: a sail written down near the craft where it was, the others stay put (54-replay-vehicules.js)
+    const heel = b.motor ? 0 : clamp(wind, 0.2, 1.4) * 0.22 * Math.sign(Math.sin(yaw - wa) || 1), roll = Math.sin(t * 1.3 + b.ph) * 0.03, pitch = Math.sin(t * 0.9 + b.ph * 2) * 0.02;
+    _vq.setFromEuler(_ve.set(pitch, yaw - Math.PI / 2, heel + roll, 'YXZ')); const L = b.len * u;
+    _vm.compose(_vp.set(bx * u, sea, bz * u), _vq, _vs.set(L, L, L)); V.hull.setMatrixAt(i, _vm);
+    if (b.motor) { V.sail.setMatrixAt(i, _v0); _vq.setFromEuler(_ve.set(0, yaw + Math.PI, 0)); _vm.compose(_vp.set((bx - fx * b.len * 0.45) * u, sea + 0.06 * u, (bz - fz * b.len * 0.45) * u), _vq, _vs.set(b.len * 0.7 * u, 1, b.len * 4 * u)); V.wake.setMatrixAt(i, _vm); }
     else { V.wake.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _vm); }
     b.vis = true; shown++; dirty = true;
   }

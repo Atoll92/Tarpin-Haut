@@ -22,8 +22,10 @@ function traficLoad() {                                                       //
   const T = trafic; if (!T.loading) T.loading = fetch(TRAFIC.url).then((r) => { if (!r.ok) throw new Error(TRAFIC.url + ' : ' + r.status); return r.json(); }).then((j) => { T.data = j; }).catch((e) => { console.error(e); T.failed = true; });
   return T.loading;
 }
+let _tDiL = null, _tDiR = null;                                                // the districts' rectangles, flat (x0, z0, x1, z1, district), in the order they are tried: made once, nothing allocated a call
 function traficDi(x, z) {                                                     // the district of Marseille global under a point of the level (game units), or -1
-  const L = DISTRICTS.global; for (let i = 0; i < L.length; i++) { const d = L[i]; for (const b of [d.box, ...(d.boxes || [])]) if (x > b[0] && x < b[2] && z > b[1] && z < b[3]) return i; } return -1;
+  const L = DISTRICTS.global; if (_tDiL !== L) { const R = []; for (let i = 0; i < L.length; i++) { const d = L[i]; for (const b of [d.box, ...(d.boxes || [])]) R.push(b[0], b[1], b[2], b[3], i); } _tDiR = Float64Array.from(R); _tDiL = L; }
+  const R = _tDiR; for (let k = 0; k < R.length; k += 5) if (x > R[k] && x < R[k + 2] && z > R[k + 1] && z < R[k + 3]) return R[k + 4]; return -1;
 }
 function traficGround(di) { if (di < 0) return null; const c = tramCol(di); return c; }
 /* the car network in game units (positions) and metres (lengths, widths, speeds); directed edge d = 2 * edge + (against the drawing) */
@@ -113,19 +115,29 @@ function traficBuild() {
   for (const m of [T.body, T.cabin, T.wheel]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; T.g.add(m); for (let i = 0; i < n; i++) m.setMatrixAt(i, _tr0); } T.body.instanceColor.needsUpdate = true;
   if (VK) {                                                                             // real cars: each car of the traffic is one of the four models, in one of the ten paints
     for (const m of [T.body, T.cabin, T.wheel]) m.visible = false;
-    T.mod = VK.geos.map((geo) => { const im = new THREE.InstancedMesh(geo, VK.mat, n); for (let i = 0; i < n; i++) { im.setMatrixAt(i, _tr0); im.setColorAt(i, _fc.setRGB((Math.random() * voit.n) | 0, 0, 0)); } im.frustumCulled = false; im.castShadow = false; im.receiveShadow = true; T.g.add(im); return im; });
+    const per = Math.ceil(n / VK.geos.length);                                          // car i is instance floor(i / K) of model i % K (traficPut): each mesh holds its own cars only, not n places of which three in four stayed empty
+    T.mod = VK.geos.map((geo) => { const im = new THREE.InstancedMesh(geo, VK.mat, per); for (let i = 0; i < per; i++) { im.setMatrixAt(i, _tr0); im.setColorAt(i, _fc.setRGB((Math.random() * voit.n) | 0, 0, 0)); } im.frustumCulled = false; im.castShadow = false; im.receiveShadow = true; T.g.add(im); return im; });
   }
+  T.meshes = T.mod || [T.body, T.cabin, T.wheel];
 }
-function traficPut(i, m) { const T = trafic; if (T.mod) T.mod[i % T.mod.length].setMatrixAt(i, m); else { T.body.setMatrixAt(i, m); T.cabin.setMatrixAt(i, m); T.wheel.setMatrixAt(i, m); } }
+/* a car's matrix into its instanced mesh; the mesh is marked when a value really changed, and sent to the card only then (traficFlush):
+   at pause nothing is sent */
+function traficSet(im, k, m) { const a = im.instanceMatrix.array, e = m.elements, o = k * 16; let ch = false; for (let j = 0; j < 16; j++) { const v = Math.fround(e[j]); if (a[o + j] !== v) ch = true; a[o + j] = v; } if (ch) im.userData.moved = true; }
+function traficPut(i, m) { const T = trafic, M = T.mod; if (M) { const K = M.length; traficSet(M[i % K], (i / K) | 0, m); } else { traficSet(T.body, i, m); traficSet(T.cabin, i, m); traficSet(T.wheel, i, m); } }
+function traficFlush() { const L = trafic.meshes; for (let k = 0; k < L.length; k++) { const m = L[k]; if (m.userData.moved) { m.userData.moved = false; m.instanceMatrix.needsUpdate = true; } } }
 function traficLeave() { const T = trafic; if (T.g) { disposeTree(T.g); scene.remove(T.g); } dropColliders(T.boxes); if (T.net) { for (const L of T.net.occ) L.length = 0; for (const n of T.net.nodes) { n.occ = 0; n.from = -1; n.grp = -1; n.nl = 0; n.starve = -1; } } T.g = null; T.cars = []; }
 /* buses and trams on the way: their boxes this frame (from their instanced meshes), x, z, direction, half length, half width (metres) */
 function trafObstacles(S) {
-  const T = trafic, O = T.obs, cam = camera.position, r2 = (TRAFIC.near / S) ** 2; let n = 0;
-  const add = (m, hl, hw) => { if (!m || !m.visible) return; const a = m.instanceMatrix.array; for (let i = 0; i < m.count && n < 96; i++) { const o = i * 16, sx = Math.hypot(a[o], a[o + 2]); if (sx < 1e-6) continue; const x = a[o + 12], z = a[o + 14], dx = x - cam.x, dz = z - cam.z; if (dx * dx + dz * dz > r2) continue;
-    O[n * 6] = x; O[n * 6 + 1] = z; O[n * 6 + 2] = a[o] / sx; O[n * 6 + 3] = a[o + 2] / sx; O[n * 6 + 4] = hl; O[n * 6 + 5] = hw; n++; } };
-  if (bus.mesh && bus.root && bus.root.visible !== false) add(bus.mesh, BUS.L / 2, BUS.W / 2);
-  if (tram.cab) { add(tram.cab, 3.6, TRAM.wid / 2); add(tram.mid, 2.9, TRAM.wid / 2); }
+  const T = trafic, r2 = (TRAFIC.near / S) ** 2; let n = 0;
+  if (bus.mesh && bus.root && bus.root.visible !== false) n = trafObsAdd(bus.mesh, BUS.L / 2, BUS.W / 2, n, r2);
+  if (tram.cab) { n = trafObsAdd(tram.cab, 3.6, TRAM.wid / 2, n, r2); n = trafObsAdd(tram.mid, 2.9, TRAM.wid / 2, n, r2); }
   T.nobs = n;
+}
+function trafObsAdd(m, hl, hw, n, r2) {
+  if (!m || !m.visible) return n; const O = trafic.obs, cam = camera.position, a = m.instanceMatrix.array;
+  for (let i = 0; i < m.count && n < 96; i++) { const o = i * 16, sx = Math.hypot(a[o], a[o + 2]); if (sx < 1e-6) continue; const x = a[o + 12], z = a[o + 14], dx = x - cam.x, dz = z - cam.z; if (dx * dx + dz * dz > r2) continue;
+    O[n * 6] = x; O[n * 6 + 1] = z; O[n * 6 + 2] = a[o] / sx; O[n * 6 + 3] = a[o + 2] / sx; O[n * 6 + 4] = hl; O[n * 6 + 5] = hw; n++; }
+  return n;
 }
 /* free metres ahead of a point along a heading, among the cars of the traffic (buses and trams ask before moving on) */
 function traficAhead(x, z, hx, hz, halfW, range) {
@@ -167,7 +179,8 @@ function updateTrafic(dt) {
   if (!T.data) { if (!T.failed) traficLoad(); return; }
   const N = traficNet(city.col.S); if (!N) return;
   if (!T.g) { traficBuild(); T.first = true; }
-  const S = N.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', cam = camera.position, far2 = (TRAFIC.far * u) ** 2, now = (T.t += moving ? step : 0); let bi = 0;
+  if (vrec.play) { vrecTrafic(); return; }                                      // the replay: the cars where the flight saw them, the simulation left as it was (54-replay-vehicules.js)
+  const S = N.S, u = 1 / S, step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'menu', cam = camera.position, far2 = (TRAFIC.far * u) ** 2, now = (T.t += moving ? step : 0); let bi = 0;
   camera.updateMatrixWorld(); _tPM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); T.fr.setFromProjectionMatrix(_tPM);
   trafObstacles(S); const O = T.obs, cars = T.cars;
   for (const c of cars) if (!c.on && (T.first || (moving && Math.random() < step * 0.5))) traficPlace(N, c, T.first);
@@ -211,7 +224,7 @@ function updateTrafic(dt) {
     if (bi < 12 && Math.abs(x - drone.pos.x) < 30 * u && Math.abs(z - drone.pos.z) < 30 * u) { let bx = T.boxes[bi]; if (!bx) { bx = T.boxes[bi] = { min: [0, 0, 0], max: [0, 0, 0], dogIgnore: true }; world.colliders.push(bx); } bi++; setObb(bx, x, z, y + 0.05 * u, y + 1.42 * u, 1.98 * u, 0.85 * u, Math.cos(c.yaw), -Math.sin(c.yaw)); }
   }
   keepColliders(T.boxes); for (let k = bi; k < T.boxes.length; k++) { T.boxes[k].min[1] = -9999; T.boxes[k].max[1] = -9998; }
-  for (const m of T.mod || [T.body, T.cabin, T.wheel]) m.instanceMatrix.needsUpdate = true;
+  traficFlush();
 }
 /* parked cars (07-city.js): on the asphalt of a car street only, along its edge, clear of its moving lanes; x, z in game units of the level.
    The car is moved to 1 m inside the edge of the asphalt the ground shows (the kerb strip); null: no car here (a pedestrian street, a
