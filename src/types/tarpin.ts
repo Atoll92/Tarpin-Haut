@@ -144,7 +144,8 @@ export interface TarpinBridge {
     countdown?: boolean;
   }): Promise<void>;
   startDailyChallenge(dailyData: DailyResponse, opts?: { rivals?: number }): Promise<void>;
-  startTutorial?(): Promise<void>;                                         // the first-flight tutorial (game-src/48-tuto.js)
+  startTutorial?(): Promise<void>;
+  openCarnet?(tab?: string): void;                                          // « Carnet de vol »: achievements, medals, badge, districts (game-src/63-carnet.js)                                         // the first-flight tutorial (game-src/48-tuto.js)
   stopDailyChallenge(): void;
   finishDailyEarly(): void;
   flushPlayerSync(): void;

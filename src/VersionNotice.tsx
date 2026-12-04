@@ -53,6 +53,7 @@ export default function VersionNotice({ quiet }: { quiet: boolean }) {
   return (
     <div
       role="status"
+      data-pad-extra=""
       className="fixed bottom-[max(16px,env(safe-area-inset-bottom))] left-1/2 z-[80] flex w-[min(94vw,520px)] -translate-x-1/2 items-center gap-3 rounded border border-[#ff7a1a]/80 bg-[#091118]/95 px-3.5 py-2.5 text-[#f3efe4] shadow-2xl"
     >
       <RefreshCw className="h-4 w-4 shrink-0 text-[#ff7a1a]" />

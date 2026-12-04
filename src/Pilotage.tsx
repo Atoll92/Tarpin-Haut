@@ -27,7 +27,7 @@ export function FlightBadge({ flight }: { flight?: string | null }) {
 export function FlightFilter({ value, onChange, withTrott = false }: { value: '' | Flight; onChange: (f: '' | Flight) => void; withTrott?: boolean }) {
   const opts: ('' | Flight)[] = ['', 'assist', 'mouse', 'manual', 'acro', ...(withTrott ? (['trott'] as Flight[]) : [])];
   return (
-    <div className="flex flex-wrap gap-1" role="group" aria-label="Filtrer par mode de pilotage">
+    <div className="flex flex-wrap gap-1" role="group" data-pad-tabs="" aria-label="Filtrer par mode de pilotage">
       {opts.map((f) => (
         <button
           key={f || 'tous'}
