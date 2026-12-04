@@ -13,7 +13,7 @@
 const NATURE = { ids: new Set(['global-cal1', 'global-cal2', 'global-ile1']), rock: new Set(['global-cal0', 'global-cal1', 'global-cal2', 'global-ile1']), ground: [0.36, 0.355, 0.34],      // rock: the districts whose ground and far relief are darkened (limestone in June light)
   tan: Math.tan(50 * Math.PI / 180), TILE: 64, reach: { ultra: 260, high: 200, medium: 140, low: 90 }, liteReach: 90, perFrame: 3,
   BANNER: 'Cœur du Parc national des Calanques : vol possible ici dans le jeu seulement — en vrai, les drones y sont interdits sous 1 000 m.' };
-const nature = { parc: null, parcLoad: null, inCore: false, shown: -1e9, t: 0, sets: [], geo: null, mats: null, msgT: -1e9 };
+const nature = { parc: null, parcBox: null, parcLoad: null, inCore: false, shown: -1e9, t: 0, frameT: 0, lastX: 1e9, lastZ: 1e9, sets: [], geo: null, mats: null, msgT: -1e9 };
 function natureOn(Hd) { return !!Hd && NATURE.ids.has(Hd.id); }
 
 /* ---- cliffs */
@@ -51,12 +51,12 @@ function natureClosest(p, a, b, c, out) {
   const den = 1 / (va + vb + vc); out.copy(a).addScaledVector(_nab, vb * den).addScaledVector(_nac, vc * den); return true;
 }
 const _nOut = new V3(), _nD = new V3(), _nDv = new V3();
-function natureTri(p, r, a, b, c, onHit) {
+function natureTri(p, r, a, b, c, onHit, under) {
   _nN.subVectors(b, a).cross(_nD.subVectors(c, a)).normalize(); if (_nN.y < 0) _nN.negate();              // the face's normal, out of the rock (up the slope)
   const s = _nD.subVectors(p, a).dot(_nN); if (s >= r || s < -2) return;
   const inside = natureClosest(p, a, b, c, _nOut); _nD.subVectors(p, _nOut); const d2 = _nD.lengthSq();
   if (s >= 0) { if (d2 >= r * r) return; const d = Math.sqrt(d2); if (d > 1e-6) _nD.multiplyScalar(1 / d); else _nD.copy(_nN); p.addScaledVector(_nD, r - d); onHit(_nD); }
-  else if (inside) { p.addScaledVector(_nN, r - s); onHit(_nN); }                                          // behind the face: inside the rock, out the way it faces
+  else if (inside || (under && d2 < r * r && s > -r * 2.5)) { p.addScaledVector(_nN, r - s); onHit(_nN); }   // behind the face, or past a shared ridge at speed with the centre under the rock's surface: out of the rock (not when skimming over a crest)
 }
 function natureCollide(C, it, p, r, onHit) {
   if (p.y - r > it.y1 || p.y + r < it.y0) return;
@@ -65,18 +65,43 @@ function natureCollide(C, it, p, r, onHit) {
   const ra = Math.max(it.r0, Math.floor((p.z - r + hg) / cg - 0.5)), rb = Math.min(it.r1, Math.floor((p.z + r + hg) / cg - 0.5));
   for (let rr = ra; rr <= rb; rr++) for (let c = ca; c <= cb; c++) { const i = rr * n + c; if (!m[i]) continue;
     _nA.set(X(c), g[i], X(rr)); _nB.set(X(c + 1), g[i + 1], X(rr)); _nC.set(X(c), g[i + n], X(rr + 1)); const D = _nDv.set(X(c + 1), g[i + n + 1], X(rr + 1));
-    natureTri(p, r, _nA, D, _nB, onHit); natureTri(p, r, _nA, _nC, D, onHit); }
+    const u = clamp((p.x - _nA.x) / cg, 0, 1), v = clamp((p.z - _nA.z) / cg, 0, 1), under = p.y < (g[i] * (1 - u) + g[i + 1] * u) * (1 - v) + (g[i + n] * (1 - u) + g[i + n + 1] * u) * v;   // the centre in the rock (a height field: under its surface)
+    natureTri(p, r, _nA, D, _nB, onHit, under); natureTri(p, r, _nA, _nC, D, onHit, under); }
 }
 
 /* ---- the park's core */
 function natureParc() {
-  if (!nature.parcLoad) nature.parcLoad = fetch('levels/global/parc-coeur.json').then((r) => r.ok ? r.json() : null).then((j) => { nature.parc = j && j.rings; return nature.parc; }).catch(() => null);
+  if (!nature.parcLoad) nature.parcLoad = fetch('levels/global/parc-coeur.json').then((r) => r.ok ? r.json() : null).then((j) => {
+    const R = j && j.rings;
+    if (R && R.length) {
+      let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+      for (const ring of R) {
+        let rx0 = 1e9, rx1 = -1e9, rz0 = 1e9, rz1 = -1e9;
+        for (const pt of ring.p) {
+          if (pt[0] < rx0) rx0 = pt[0]; if (pt[0] > rx1) rx1 = pt[0];
+          if (pt[1] < rz0) rz0 = pt[1]; if (pt[1] > rz1) rz1 = pt[1];
+        }
+        ring.box = [rx0, rx1, rz0, rz1];
+        if (rx0 < x0) x0 = rx0; if (rx1 > x1) x1 = rx1; if (rz0 < z0) z0 = rz0; if (rz1 > z1) z1 = rz1;
+      }
+      nature.parcBox = [x0, x1, z0, z1];
+    }
+    nature.parc = R;
+    return nature.parc;
+  }).catch(() => null);
   return nature.parcLoad;
 }
 /* x, z in metres of the frame of Marseille global (x east, z south of the first district's centre): inside the core (holes are not) */
 function natureCore(xm, zm) {
-  const R = nature.parc; if (!R) return false; let inn = false;
-  for (const ring of R) { const P = ring.p; let o = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > zm) !== (b[1] > zm) && xm < (b[0] - a[0]) * (zm - a[1]) / (b[1] - a[1]) + a[0]) o = !o; } if (o) inn = !inn; }
+  const R = nature.parc, B = nature.parcBox; if (!R || !B) return false;
+  if (xm < B[0] || xm > B[1] || zm < B[2] || zm > B[3]) return false;
+  let inn = false;
+  for (const ring of R) {
+    const rb = ring.box; if (rb && (xm < rb[0] || xm > rb[1] || zm < rb[2] || zm > rb[3])) continue;
+    const P = ring.p; let o = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > zm) !== (b[1] > zm) && xm < (b[0] - a[0]) * (zm - a[1]) / (b[1] - a[1]) + a[0]) o = !o; }
+    if (o) inn = !inn;
+  }
   return inn;
 }
 function natureGlobal() { return world.city && /^global/.test(world.cityId || '') && city.col; }
@@ -118,7 +143,7 @@ function natureMats() {
   for (let i = 0; i < q.count; i++) { const k = 0.7 + rn() * 0.5; q.setXYZ(i, q.getX(i) * k, q.getY(i) * (0.55 + rn() * 0.25), q.getZ(i) * k); } crown.computeVertexNormals();
   const trunk = new THREE.CylinderGeometry(0.5, 1, 1, 5); trunk.translate(0, 0.5, 0);
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), pine = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); ambSway(pine, 0.6);
-  const bark = flat(0x5b4a3c, 0.95), trail = new THREE.MeshStandardMaterial({ color: 0xcdc1b2, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, opacity: 0.78, depthWrite: false });
+  const bark = flat(0x5b4a3c, 0.95), trail = new THREE.MeshStandardMaterial({ color: 0xcdc1b2, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, transparent: true, opacity: 0.78, depthWrite: false });
   for (const o of [bush, crown, trunk, mat, pine, bark, trail]) o.userData.shared = true;          // shared by every district: cityGroupFree never frees them (a freed one would be sent and compiled again in flight)
   return (nature.mats = { bush, crown, trunk, mat, pine, bark, trail });
 }
@@ -136,7 +161,7 @@ function* natureBuildGen(D, Hd, G, groundAt, S, hg) {
   if (sent && sent.w) { const P = [], I = []; let v = 0;
     for (const w of sent.w) { const half = (w[0] === 1 ? 1.5 : 0.7) / S; for (let k = 1; k + 3 < w.length; k += 2) {
       const ax = w[k] / S, az = w[k + 1] / S, bx = w[k + 2] / S, bz = w[k + 3] / S, L = Math.hypot(bx - ax, bz - az); if (L < 1e-4) continue; const nx = -(bz - az) / L * half, nz = (bx - ax) / L * half, steps = Math.max(1, Math.ceil(L * S / 3));
-      for (let s = 0; s <= steps; s++) { const x = ax + (bx - ax) * s / steps, z = az + (bz - az) * s / steps; P.push(x + nx, groundAt(x + nx, z + nz) + 0.06 / S, z + nz, x - nx, groundAt(x - nx, z - nz) + 0.06 / S, z - nz); if (s) I.push(v - 2, v - 1, v, v - 1, v + 1, v); v += 2; } } }
+      for (let s = 0; s <= steps; s++) { const x = ax + (bx - ax) * s / steps, z = az + (bz - az) * s / steps; P.push(x + nx, groundAt(x + nx, z + nz) + 0.14 / S, z + nz, x - nx, groundAt(x - nx, z - nz) + 0.14 / S, z - nz); if (s) I.push(v - 2, v - 1, v, v - 1, v + 1, v); v += 2; } } }
     if (I.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals(); const m = new THREE.Mesh(g, M.trail); m.name = 'sentiers'; m.renderOrder = 1; m.receiveShadow = true; out.add(m); }
     nature.lastTrails = { ways: sent.w.length, tris: I.length / 3 }; }
   yield;
@@ -172,16 +197,36 @@ function natureTile(set, t) {
   g.matrixAutoUpdate = false; g.userData.shared = true; return g;
 }
 /* each frame (from updateTrafic's caller): the tiles of every built nature district within reach of the camera are made, the far ones freed */
+const _nWantT = [], _nWantD = [];
 function natureFrame(dt) {
   natureBanner(dt);
-  if (!world.city) return; const reach = (LITE ? NATURE.liteReach : NATURE.reach[fx.quality] || 200), cam = camera.position; let made = 0;
+  if (!world.city || !nature.sets.length) return;
+  const cam = camera.position;
+  nature.frameT -= dt;
+  const moved2 = (cam.x - nature.lastX) * (cam.x - nature.lastX) + (cam.z - nature.lastZ) * (cam.z - nature.lastZ);
+  if (nature.frameT > 0 && moved2 < 4) return;                             // throttle tile scan (~8 Hz or when camera moves > 8 m in city)
+  nature.frameT = 0.12; nature.lastX = cam.x; nature.lastZ = cam.z;
+  const reach = (LITE ? NATURE.liteReach : NATURE.reach[fx.quality] || 200); let made = 0;
   for (const set of nature.sets) { if (!set.group.parent || !set.group.parent.parent) continue;        // a neighbour still being built, or set aside
-    const S = set.S, R = reach / S, Rout = R * 1.25, gp = set.group.parent ? set.group.parent.position : _npp.set(0, 0, 0), lx = cam.x - gp.x, lz = cam.z - gp.z, T = set.T, nt = set.nt;
+    const S = set.S, R = reach / S, Rout = R * 1.35, gp = set.group.parent ? set.group.parent.position : _npp.set(0, 0, 0), lx = cam.x - gp.x, lz = cam.z - gp.z, T = set.T, nt = set.nt;
     for (const [t, g] of set.live) { const cx = -set.hg + ((t % nt) + 0.5) * T, cz = -set.hg + (((t / nt) | 0) + 0.5) * T; if (Math.hypot(cx - lx, cz - lz) > Rout + T * 0.71) { set.group.remove(g); g.children.forEach((m) => m.dispose()); set.live.delete(t); } }
     const c0 = Math.max(0, Math.floor((lx - R + set.hg) / T)), c1 = Math.min(nt - 1, Math.floor((lx + R + set.hg) / T)), r0 = Math.max(0, Math.floor((lz - R + set.hg) / T)), r1 = Math.min(nt - 1, Math.floor((lz + R + set.hg) / T));
-    const want = []; for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const t = r * nt + c; if (set.live.has(t) || set.start[t] === set.start[t + 1]) continue; const d = Math.hypot(-set.hg + (c + 0.5) * T - lx, -set.hg + (r + 0.5) * T - lz); if (d < R + T * 0.71) want.push([d, t]); }
-    want.sort((a, b) => a[0] - b[0]);
-    for (const [, t] of want) { if (made >= NATURE.perFrame) break; const g = natureTile(set, t); set.group.add(g); g.updateMatrixWorld(true); set.live.set(t, g); made++; }
+    _nWantT.length = 0; _nWantD.length = 0;
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const t = r * nt + c; if (set.live.has(t) || set.start[t] === set.start[t + 1]) continue;
+      const d = Math.hypot(-set.hg + (c + 0.5) * T - lx, -set.hg + (r + 0.5) * T - lz);
+      if (d < R + T * 0.71) { _nWantT.push(t); _nWantD.push(d); }
+    }
+    // pick the closest NATURE.perFrame tiles without sorting/allocating tuples
+    let rem = _nWantT.length;
+    while (made < NATURE.perFrame && rem > 0) {
+      let bi = 0, bd = _nWantD[0];
+      for (let k = 1; k < rem; k++) if (_nWantD[k] < bd) { bd = _nWantD[k]; bi = k; }
+      const t = _nWantT[bi];
+      rem--; _nWantT[bi] = _nWantT[rem]; _nWantD[bi] = _nWantD[rem];
+      const g = natureTile(set, t); set.group.add(g); g.updateMatrixWorld(true); set.live.set(t, g); made++;
+    }
+    if (rem > 0) nature.frameT = 0;                                        // more tiles still pending: build next batch on next frame
   }
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { nature, NATURE, natureCore, natureCoreWorld, natureGround, natureCollide, natureFrame, natureTile, natureParc }); });

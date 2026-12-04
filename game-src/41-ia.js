@@ -484,6 +484,7 @@ function iaFrame(dt) {
       const o = i * stride + bi * IA_RS, p = o + stride;
       let k = f - i; if (Math.hypot(a[p] - a[o], a[p + 1] - a[o + 1], a[p + 2] - a[o + 2]) > 0.6) k = k < 0.5 ? 0 : 1;
       b.pos.set(lerp(a[o], a[p], k), lerp(a[o + 1], a[p + 1], k), lerp(a[o + 2], a[p + 2], k));
+      if (k === 0 || k === 1) b.vel.set(0, 0, 0); else b.vel.set((a[p] - a[o]) * REC_HZ, (a[p + 1] - a[o + 1]) * REC_HZ, (a[p + 2] - a[o + 2]) * REC_HZ);       // for the Doppler of their sound (53-son.js)
       b.quat.copy(_iaQ1.set(a[o + 3], a[o + 4], a[o + 5], a[o + 6])).slerp(_iaQ2.set(a[p + 3], a[p + 4], a[p + 5], a[p + 6]), k);
       b.thrust = lerp(a[o + 7], a[p + 7], k) * 27;
       const fl = a[k < 0.5 ? o + 8 : p + 8];

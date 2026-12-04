@@ -46,13 +46,15 @@ const acro = {
   soc: 1, volt: 25.2, amp: 0, mah: 0, restT: 0, cost: 0,
   pid: { i: { roll: 0, pitch: 0, yaw: 0 }, dl: { roll: 0, pitch: 0, yaw: 0 }, gPrev: { roll: 0, pitch: 0, yaw: 0 }, s1: { roll: 0, pitch: 0, yaw: 0 }, s2: { roll: 0, pitch: 0, yaw: 0 }, sPrev: { roll: 0, pitch: 0, yaw: 0 }, relax: { roll: 0, pitch: 0, yaw: 0 }, sum: { roll: 0, pitch: 0, yaw: 0 } },
 };
-const _acOut = { roll: 0, pitch: 0, yaw: 0 }, _acMix = [0, 0, 0, 0];
+const _acOut = { roll: 0, pitch: 0, yaw: 0 }, _acSp = { roll: 0, pitch: 0, yaw: 0 }, _acMix = [0, 0, 0, 0];
 const _acQ = new THREE.Quaternion(), _acQi = new THREE.Quaternion(), _acV = new V3(), _acW = new V3(), _acB = new V3(), _acT = new V3(), _acF = new V3();
+const ACRO_VOC = [[0, 3.27], [0.05, 3.5], [0.1, 3.6], [0.2, 3.7], [0.4, 3.78], [0.6, 3.87], [0.8, 4.0], [0.9, 4.08], [1, 4.2]];
+const _acC = { h: 0, q: null, kS: 0, kD: 0, kR: 0, kN: 0, kUp: 0, kDn: 0, vh: 1 };
 const acroQuad = () => ACRO.QUADS[pro.cfg.quad] || ACRO.QUADS['5'];
 /* metres in a game unit for the flight: the city's 4 in real scale, otherwise 1 (the game's own feel) */
 const acroU = () => ((pro.cfg.reel || !freeRoam()) && world.city && city.col ? city.col.S : 1);      // a race is always flown at real scale: the boards compare like with like
 /* open-circuit voltage of a LiPo cell by state of charge (a usual discharge curve at rest) */
-function acroVoc(soc) { const P = [[0, 3.27], [0.05, 3.5], [0.1, 3.6], [0.2, 3.7], [0.4, 3.78], [0.6, 3.87], [0.8, 4.0], [0.9, 4.08], [1, 4.2]], s = clamp(soc, 0, 1); for (let i = 1; i < P.length; i++) if (s <= P[i][0]) { const [a, va] = P[i - 1], [b, vb] = P[i]; return va + (vb - va) * (s - a) / (b - a); } return 4.2; }
+function acroVoc(soc) { const P = ACRO_VOC, s = clamp(soc, 0, 1); for (let i = 1; i < P.length; i++) if (s <= P[i][0]) { const a = P[i - 1][0], va = P[i - 1][1], b = P[i][0], vb = P[i][1]; return va + (vb - va) * (s - a) / (b - a); } return 4.2; }
 /* the motors' speed for an output: an ESC's duty against a loaded prop, a little under linear at the top; vf the pack's voltage against the reference */
 const acroRpm = (c, vf) => vf * c * (1.15 - 0.15 * c);
 const acroVf = () => (pro.cfg.batt ? clamp(acro.volt / (acroQuad().cells * 4.0), 0.3, 1.06) : 1);
@@ -82,7 +84,7 @@ function acroFly(dt) {
   // the battery between two flights: a fresh pack once she has sat still on the ground for four seconds
   if (d.landed && (thr < 0.05 || !acro.armed)) { acro.restT += dt; if (acro.restT > 4 && acro.soc < 0.97) { acroNewPack(); if (C.batt && game.state === 'play') toast('Batterie neuve'); } } else acro.restT = 0;
   // setpoints in degrees per second, as before (stick right / forward / right = negative body rates)
-  const sp = { roll: -proRate(input.roll, 'roll'), pitch: -proRate(input.pitch, 'pitch'), yaw: -proRate(input.yaw, 'yaw') };
+  const sp = _acSp; sp.roll = -proRate(input.roll, 'roll'); sp.pitch = -proRate(input.pitch, 'pitch'); sp.yaw = -proRate(input.yaw, 'yaw');
   const w = acro.w.set(d.pr, d.yawRate, d.rr), n = Math.max(1, Math.ceil(dt * ACRO.HZ - 1e-6)), h = dt / n;
   if (d.landed) {                                                                                       // on the ground: she rests on her feet, or on her back
     acroReset(); w.set(0, 0, 0); acro.turtle = false;
@@ -105,8 +107,15 @@ function acroFly(dt) {
 /* 1/480 s of flight: the flight controller, the mixer, the motors, the pack, the forces and torques */
 function acroStep(h, sp, thr, Tmax, u) {
   const d = drone, C = pro.cfg, Q = acroQuad(), P = acro.pid, w = acro.w, m = Q.m, vf = acroVf();
-  // the stick's setpoint smoothed as Betaflight smooths the radio's frames (here the browser's, one a frame): two first-order steps at 35 Hz
-  const kS = 1 - Math.exp(-2 * Math.PI * 35 * h), kD = 1 - Math.exp(-2 * Math.PI * 100 * h), kR = 1 - Math.exp(-2 * Math.PI * 15 * h);
+  // cache per-step exponential filters & hover inflow speed (h is constant 1/480 except on dt changes)
+  if (_acC.h !== h || _acC.q !== Q) {
+    _acC.h = h; _acC.q = Q;
+    _acC.kS = 1 - Math.exp(-2 * Math.PI * 35 * h); _acC.kD = 1 - Math.exp(-2 * Math.PI * 100 * h);
+    _acC.kR = 1 - Math.exp(-2 * Math.PI * 15 * h); _acC.kN = 1 - Math.exp(-2 * Math.PI * 20 * h);
+    _acC.kUp = 1 - Math.exp(-h / Q.tau); _acC.kDn = 1 - Math.exp(-h / (Q.tau * 1.3));
+    _acC.vh = Math.sqrt(Math.max(0.01, m * G / 4) / (2 * ACRO.RHO * Math.PI * Q.rp * Q.rp));
+  }
+  const kS = _acC.kS, kD = _acC.kD, kR = _acC.kR;
   const tpa = 1 - (C.tpa[0] / 100) * clamp((thr - (C.tpa[1] - 1000) / 1000) / Math.max(0.05, 1 - (C.tpa[1] - 1000) / 1000), 0, 1);
   const out = _acOut;                                                       // no allocation in the 480 Hz loop
   for (const a of PRO.AXES) {
@@ -128,7 +137,7 @@ function acroStep(h, sp, thr, Tmax, u) {
   let yawRotor = 0, cube = 0;
   for (let i = 0; i < 4; i++) {
     const c = acro.armed ? clamp(C.idle + (1 - C.idle) * (mix[i] + t), C.idle, 1) : 0, tgt = acroRpm(c, vf), r0 = acro.r[i]; acro.c[i] = c;
-    let dr = (tgt - r0) * (1 - Math.exp(-h / (tgt >= r0 ? Q.tau : Q.tau * 1.3))); dr = clamp(dr, -Q.slew * h, Q.slew * h); acro.r[i] = r0 + dr;
+    let dr = (tgt - r0) * (tgt >= r0 ? _acC.kUp : _acC.kDn); dr = clamp(dr, -Q.slew * h, Q.slew * h); acro.r[i] = r0 + dr;
     yawRotor += -ACRO.MOT[i][2] * Q.jr * Q.wmax * dr / h; cube += acro.r[i] * acro.r[i] * acro.r[i];
   }
   // the pack
@@ -138,9 +147,9 @@ function acroStep(h, sp, thr, Tmax, u) {
   _acQi.copy(d.quat).invert(); _acB.copy(d.vel).multiplyScalar(u).applyQuaternion(_acQi);
   const vAx = _acB.y, vPl = Math.hypot(_acB.x, _acB.z);
   // vortex ring: sinking along her thrust into her own wake, slowly enough across it
-  const vh = Math.sqrt(Math.max(0.01, m * G / 4) / (2 * ACRO.RHO * Math.PI * Q.rp * Q.rp)), sink = -vAx / vh;
+  const vh = _acC.vh, sink = -vAx / vh;
   const washS = acro.washS = C.wash * clamp((sink - 0.3) / 0.5, 0, 1) * clamp((2.4 - sink) / 0.9, 0, 1) * clamp(1 - vPl / (1.6 * vh), 0, 1);
-  const kN = 1 - Math.exp(-2 * Math.PI * 20 * h), ge = Math.min(1.3, 1 / (1 - Math.pow(Q.rp / (4 * Math.max(acro.agl, Q.rp * 0.6)), 2)));     // ground effect (Cheeseman and Bennett)
+  const kN = _acC.kN, ge = Math.min(1.3, 1 / (1 - Math.pow(Q.rp / (4 * Math.max(acro.agl, Q.rp * 0.6)), 2)));     // ground effect (Cheeseman and Bennett)
   let T = 0; const tq = _acT.set(0, yawRotor, 0);
   for (let i = 0; i < 4; i++) {
     const M = ACRO.MOT[i], r = acro.r[i], vp = Math.max(1, r * Q.vps);

@@ -146,7 +146,7 @@ function districtJobEnd(J, budget) {
   } while (budget === Infinity);
 }
 function districtBuild(i) {
-  if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } districtJobStep(Infinity); }
+  if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } if (dist.job.fin) districtJobStep(Infinity); else districtJobCancel(); }
   districtJobStart(i); districtJobStep(Infinity);
 }
 /* A pack's gzip is undone in a worker: DecompressionStream on the page's own thread held one task 130-170 ms when a neighbour's pack came.

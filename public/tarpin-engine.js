@@ -2413,7 +2413,7 @@ async function loadCityData(which = 'marseille', activate = true) {
   const part = {}; for (const [k, off, len] of head.index) part[k] = raw.slice(4 + hl + off, 4 + hl + off + len);
   const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
   const fit = (max) => (big ? { resizeWidth: max, resizeHeight: max, resizeQuality: 'medium' } : {});
-  const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), max ? fit(max) : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
+  const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), { premultiplyAlpha: 'none', ...(max ? fit(max) : {}) })); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
   head.id = which; const natD = await natureFetch(which);                  // a calanque's vegetation and trails (52-nature.js), beside its pack
   const DD = city.packs[which] = { nature: natD,
     head, dsm: new Uint16Array(part.dsm.buffer), dtm: new Uint16Array(part.dtm.buffer), ids: new Uint16Array(part.ids.buffer), coords: new Int16Array(part.coords.buffer), flags: part.flags,
@@ -2631,7 +2631,7 @@ async function loadFacadePhotos(D) {
   let next = 0; const one = async () => { for (;;) { const i = next++; if (i >= P.pages.length) return; const file = P.pages[i];      // eight at a time: sixty requests at once starve everything else the level is fetching
     try {
       const r = await fetch(P.dir + file); if (!r.ok) throw new Error(r.status);
-      const lite = LITE && P.lod, t = new THREE.Texture(await createImageBitmap(await r.blob(), lite ? { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' } : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true, D); D.photoTex[i] = t;
+      const lite = LITE && P.lod, t = new THREE.Texture(await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', ...(lite ? { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' } : {}) })); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true, D); D.photoTex[i] = t;
     } catch (e) { console.warn('façades photo', file, e.message); }
   } };
   await Promise.all(Array.from({ length: 8 }, one));
@@ -2641,10 +2641,10 @@ async function loadFacadePhotos(D) {
 let _lodT = 0;
 const _lodDist = [], _lodWant = new Set();
 function updateFacadeLod(dt) {
-  _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh) return; _lodT = 0.75;
-  // Avoid mid-race GPU texture upload & mipmap hitches while racing or flying at high speed
-  const S = city.col.S;
-  if (game.state === 'play' && (!freeRoam() || drone.vel.length() * S > 18)) return;
+  _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh || !city.col) return;      // city.col: not while the first district is still being built (buildCityAsync) _lodT = 0.75;
+  // Avoid mid-race GPU texture upload & mipmap hitches on web/lower presets; Desktop Ultra streams freely
+  const S = city.col.S, ultraDesk = DESKTOP && fx.quality === 'ultra';
+  if (!ultraDesk && game.state === 'play' && (!freeRoam() || drone.vel.length() * S > 18)) return;
   const D = city.data, P = D.head.photo; if (!P || !P.lod || !D.photoHi) return;
   const x = (drone.pos.x - city.off.x) * S, z = (drone.pos.z - city.off.z) * S;
   _lodDist.length = 0;
@@ -2660,7 +2660,7 @@ function updateFacadeLod(dt) {
     const i = _lodDist[k][1];
     if (_lodWant.has(i) && !D.photoHi.has(i) && city.photoMesh[i]) {
       D.photoBusy = true; const key = city.key;
-      fetch(P.dir + (LITE ? P.pages[i] : P.hi[i])).then((r) => r.ok ? r.blob() : Promise.reject(new Error(r.status))).then((b) => createImageBitmap(b)).then((bmp) => {
+      fetch(P.dir + (LITE ? P.pages[i] : P.hi[i])).then((r) => r.ok ? r.blob() : Promise.reject(new Error(r.status))).then((b) => createImageBitmap(b, { premultiplyAlpha: 'none' })).then((bmp) => {
         if (city.key !== key || city.data !== D) { bmp.close(); return; }
         const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true);
         return new Promise((ok) => texSendLater(t, ok)).then(() => {                // sent to the card in bands first (20-districts.js): whole, a page held its frame ~200 ms
@@ -2894,6 +2894,22 @@ function addLod(G, fine, coarse, T, hg, dist) {
 /* buildCity runs the generator at once (the city one opens); a neighbour district runs it a slice a frame (districtJob, 20-districts.js),
    with the city of the moment put aside around each slice. The yields sit between the big loops, never inside the helpers. */
 function buildCity(D, opt = {}) { const g = buildCityGen(D, opt); while (!g.next().done) { /* all at once */ } }
+/* the first district of a level, behind the loading screen, in slices of `budget` ms (no long task of 5-7 s); a hidden tab gets no frames: timers there */
+function buildCityAsync(D, opt = {}, budget = 14) {
+  return new Promise((resolve, reject) => {
+    const g = buildCityGen(D, opt), later = (f) => (document.hidden ? setTimeout(f, 0) : requestAnimationFrame(f));
+    const step = () => {
+      const t0 = performance.now();
+      try {
+        while (performance.now() - t0 < budget) {
+          if (g.next().done) { resolve(); return; }
+        }
+      } catch (e) { reject(e); return; }
+      later(step);
+    };
+    later(step);
+  });
+}
 function* buildCityGen(D, opt = {}) {
   amb.night.length = 0;
   const Hd = cityHead(D.head, opt.S || D.head.S), S = Hd.S, n = Hd.n, cg = Hd.cs / S, hg = Hd.half / S, G = city.group, z0 = Hd.zmin - Hd.alt0, cuts = opt.cuts || null;
@@ -3447,7 +3463,7 @@ async function enterCity(which = 'marseille', first = 0) {
   districtsLeave(); const d1 = first > 0 && DISTRICTS[which] && DISTRICTS[which][first] ? DISTRICTS[which][first] : null, D = await loadCityData(d1 ? d1.id : which);
   if (world.isScan) leaveScan();
   clearWorld(); recClear(); world.group.visible = false; world.isScan = false; world.city = true; world.name = D.head.name;
-  if (city.key !== D.head.id + ':S' + D.head.S) buildCity(D);
+  if (city.key !== D.head.id + ':S' + D.head.S) await buildCityAsync(D);
   city.off.set(d1 ? d1.off[0] : 0, 0, d1 ? d1.off[1] : 0); city.group.position.copy(city.off); world.cityId = which;
   const C = city.col, lim = C.hg - 1.5, top = cityTop(D);                     // a hill with a basilica on it needs a higher ceiling
   const bx = D.head.box, x0 = bx ? Math.max(-lim, bx[0] + 1.5) : -lim, z0 = bx ? Math.max(-lim, bx[1] + 1.5) : -lim, x1 = bx ? Math.min(lim, bx[2] - 1.5) : lim, z1 = bx ? Math.min(lim, bx[3] - 1.5) : lim;   // the playable rectangle: where the square holds real data
@@ -6321,7 +6337,7 @@ function districtJobEnd(J, budget) {
   } while (budget === Infinity);
 }
 function districtBuild(i) {
-  if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } districtJobStep(Infinity); }
+  if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } if (dist.job.fin) districtJobStep(Infinity); else districtJobCancel(); }
   districtJobStart(i); districtJobStep(Infinity);
 }
 /* A pack's gzip is undone in a worker: DecompressionStream on the page's own thread held one task 130-170 ms when a neighbour's pack came.
@@ -8201,6 +8217,15 @@ function ventPush(dt) {
   vent.lee += (vent.leeT - vent.lee) * Math.min(1, dt * 3);
   const agl = (p.y - world.groundAt(p.x, p.z)) * S; vent.k = P.wind * vent.gust * vent.lee * clamp(0.65 + agl / 110, 0.65, 1.3);
   const a = VENT.A * vent.k * 1; d.vel.x += W.x * a * dt; d.vel.z += W.y * a * dt;
+  // Calanques ridge lift: wind deflected upward along steep limestone walls (rewards low cliff-hugging lines)
+  if (typeof natureOn === 'function' && city.data && natureOn(city.data.head) && agl > 1 && agl < 38) {
+    const g0 = world.groundAt(p.x - W.x * 10 / S, p.z - W.y * 10 / S), g1 = world.groundAt(p.x + W.x * 10 / S, p.z + W.y * 10 / S);
+    const slope = (g1 - g0) * S / 20;
+    if (slope > 0.35) {
+      const lift = clamp((slope - 0.35) * 1.4, 0, 1.2) * (1 - agl / 38) * P.wind * vent.gust;
+      d.vel.y += lift * dt;
+    }
+  }
 }
 /* per frame: the gusts (a slow swell, a burst now and then), the trees that follow them, and the line of the display */
 function ventFrame(dt) {
@@ -10392,6 +10417,7 @@ function iaFrame(dt) {
       const o = i * stride + bi * IA_RS, p = o + stride;
       let k = f - i; if (Math.hypot(a[p] - a[o], a[p + 1] - a[o + 1], a[p + 2] - a[o + 2]) > 0.6) k = k < 0.5 ? 0 : 1;
       b.pos.set(lerp(a[o], a[p], k), lerp(a[o + 1], a[p + 1], k), lerp(a[o + 2], a[p + 2], k));
+      if (k === 0 || k === 1) b.vel.set(0, 0, 0); else b.vel.set((a[p] - a[o]) * REC_HZ, (a[p + 1] - a[o + 1]) * REC_HZ, (a[p + 2] - a[o + 2]) * REC_HZ);       // for the Doppler of their sound (53-son.js)
       b.quat.copy(_iaQ1.set(a[o + 3], a[o + 4], a[o + 5], a[o + 6])).slerp(_iaQ2.set(a[p + 3], a[p + 4], a[p + 5], a[p + 6]), k);
       b.thrust = lerp(a[o + 7], a[p + 7], k) * 27;
       const fl = a[k < 0.5 ? o + 8 : p + 8];
@@ -11766,7 +11792,7 @@ const VIE = { n: LITE ? 140 : 460, near: 260, far: 320, top: 220 };
 // where people walk most: level axes of Marseille global (game units, as LIEUX), radius (game units), weight
 const VIE_HOT = [[-83, 76, 95, 1], [-20, 40, 70, 1], [10, 23, 60, 1], [40, 60, 40, 0.8], [97, 123, 40, 1], [151, 91, 45, 0.9], [-231, -49, 55, 0.8], [111, 326, 45, 0.8],
   [-59, 1052, 140, 1], [-330, 50, 50, 0.7], [-560, 357, 35, 0.8], [-175, 1490, 90, 0.8], [-283, -32, 35, 0.6], [28.9, -122, 35, 0.7]];
-const vie = { key: '', g: null, legs: null, body: null, head: null, net: null, ppl: [], shown: 0 };
+const vie = { key: '', g: null, legs: null, body: null, head: null, net: null, ppl: [], shown: 0, acc: 0 };
 const _vm = new THREE.Matrix4(), _vq = new THREE.Quaternion(), _ve = new THREE.Euler(), _vp = new V3(), _vs = new V3(), _vc = new THREE.Color(), _vOpt = [], _vW = [], _v0 = new THREE.Matrix4().makeScale(0, 0, 0);
 const VIE_TOPS = [0xc23b31, 0x1f3f77, 0xf1efe8, 0x2b2b2b, 0x6d8f3a, 0xe0a526, 0x3a7ca5, 0x8a3b6b, 0xd9d4c5, 0x9b2226, 0x4f6d7a, 0xe76f51, 0x264653, 0xf4a261, 0xffffff, 0x5c4d7d];
 const VIE_LEGS = [0x2c3e57, 0x1d1f24, 0x3c4a63, 0x6b5a45, 0xd8cfbd, 0x2f2f33, 0x47506b, 0x8c7b62];
@@ -11809,7 +11835,7 @@ function vieBuild() {
   const body = mergeGeometries([new THREE.BoxGeometry(0.4, 0.6, 0.23).translate(0, 1.16, 0), new THREE.BoxGeometry(0.1, 0.58, 0.12).translate(-0.26, 1.15, 0), new THREE.BoxGeometry(0.1, 0.58, 0.12).translate(0.26, 1.15, 0)]).scale(u, u, u);
   const head = new THREE.SphereGeometry(0.12, 8, 6).translate(0, 1.6, 0).scale(u, u, u), mat = () => new THREE.MeshStandardMaterial({ roughness: 0.85 });
   V.legs = new THREE.InstancedMesh(legs, mat(), n); V.body = new THREE.InstancedMesh(body, mat(), n); V.head = new THREE.InstancedMesh(head, mat(), n);
-  V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ e: 0, dir: 1, s: 0, lat: 0.3 + Math.random() * 0.7, on: false, wait: 0, nx: -1, ndir: 1, xing: -1, x: 0, z: 0, yaw: null, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
+  V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ e: 0, dir: 1, s: 0, lat: 0.3 + Math.random() * 0.7, on: false, vis: false, wait: 0, nx: -1, ndir: 1, xing: -1, x: 0, z: 0, yaw: null, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
     V.legs.setColorAt(i, _vc.set(VIE_LEGS[(Math.random() * VIE_LEGS.length) | 0])); V.body.setColorAt(i, _vc.set(VIE_TOPS[(Math.random() * VIE_TOPS.length) | 0])); V.head.setColorAt(i, _vc.set(VIE_SKIN[(Math.random() * VIE_SKIN.length) | 0])); }
   for (const m of [V.legs, V.body, V.head]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.instanceColor.needsUpdate = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); m.userData.noAO = true; V.g.add(m); }
 }
@@ -11830,12 +11856,18 @@ function vieUpdate(dt) {
   if (!V.net || V.netFor !== N) { V.net = vieNetBuild(trafic.data, N); V.netFor = N; for (const p of V.ppl) p.on = false; }
   if (!V.g) { vieBuild(); V.first = true; }
   const W = V.net, S = N.S, u = 1 / S, cam = camera.position, gc = traficGround(traficDi(cam.x, cam.z)), high = gc && (cam.y - gc[0].groundAt(cam.x - gc[1].x, cam.z - gc[1].z) - gc[1].y) * S > VIE.top;
-  V.g.visible = !high; if (!V.g.visible) return;
-  const step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', far2 = (VIE.far * u) ** 2, night = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].night > 0.5, t = performance.now() * 0.001;
+  if (high) { V.g.visible = false; return; }
+  // 30 Hz walker simulation & GPU matrix upload (smooth at 1.3 m/s, cuts CPU/VRAM bandwidth in half)
+  V.acc += Math.min(dt, 0.1);
+  if (!V.first && V.acc < 0.032) return;
+  const step = Math.min(V.acc, 0.1); V.acc = 0;
+  const moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', far2 = (VIE.far * u) ** 2, night = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].night > 0.5, t = performance.now() * 0.001;
+  const hide = (i, p) => { if (!p.vis) return false; p.vis = false; V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); return true; };
+  let shown = 0, dirty = false;
   for (let i = 0; i < V.ppl.length; i++) {
-    const p = V.ppl[i]; if (night && p.night) { if (p.on) vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
-    if (!p.on) { if (V.first || (moving && Math.random() < step * 2)) viePlace(V, p, V.first); if (!p.on) { V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; } }
-    let e = W.E[p.e]; const g = traficGround(e.di); if (!g) { vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    const p = V.ppl[i]; if (night && p.night) { if (p.on) vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
+    if (!p.on) { if (V.first || (moving && Math.random() < step * 2)) viePlace(V, p, V.first); if (!p.on) { if (hide(i, p)) dirty = true; continue; } }
+    let e = W.E[p.e]; const g = traficGround(e.di); if (!g) { vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
     let walking = moving;
     if (moving) {
       if (p.wait > 0) {                                                        // at the kerb, waiting to cross
@@ -11854,27 +11886,29 @@ function vieUpdate(dt) {
     }
     const room = e.kind === 1 ? 0.3 : e.room, edge = Math.min(p.s, e.len - p.s), lat = p.lat * room * p.dir * Math.min(1, edge / 1.5);   // to the right of the way it walks, less near the ends of a line
     vieAt(V, e, p.s, lat, _tfA); const x = _tfA.x, z = _tfA.z, dx = x - cam.x, dz = z - cam.z;
-    if (dx * dx + dz * dz > far2) { vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    if (dx * dx + dz * dz > far2) { vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
     const want = Math.atan2(_tfA.tx * p.dir, _tfA.tz * p.dir); if (p.yaw === null) p.yaw = want; let dy = want - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, step * 8);
     p.x = x; p.z = z; const y = g[0].groundAt(x - g[1].x, z - g[1].z) + g[1].y, w = walking ? t * p.v * 5.2 + p.ph : p.ph, bob = walking ? Math.abs(Math.sin(w)) * 0.035 * u : 0;
     _vq.setFromEuler(_ve.set(0, p.yaw, walking ? Math.sin(w) * 0.035 : 0)); _vs.set(1, p.h, 1);
     _vm.compose(_vp.set(x, y, z), _vq, _vs); V.legs.setMatrixAt(i, _vm); _vm.compose(_vp.set(x, y + bob, z), _vq, _vs); V.body.setMatrixAt(i, _vm); V.head.setMatrixAt(i, _vm);
+    p.vis = true; shown++; dirty = true;
   }
-  V.first = false;
-  for (const m of [V.legs, V.body, V.head]) m.instanceMatrix.needsUpdate = true;
+  V.first = false; V.shown = shown; V.g.visible = shown > 0;
+  if (dirty) for (const m of [V.legs, V.body, V.head]) m.instanceMatrix.needsUpdate = true;
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vie, vieSafe }); });
 
 /* ---- sails in the bay: level frame, metres */
-const VOILES = { n: LITE ? 12 : 30, motor: 0.2, box: [-9000, -3500, -1200, 9500], near: [250, 2600], far: 3600 };          // box: the frame metres they may sail in; near: where one is put round the camera
-const voiles = { key: '', g: null, hull: null, sail: null, wake: null, boats: [], t: 0 };
+const VOILES = { n: LITE ? 12 : 30, motor: 0.2, box: [-9000, -3500, 2000, 13800], near: [250, 2600], far: 3600 };          // box: the frame metres they may sail in (covers bay, Marseilleveyre, Jarre & Riou)
+const voiles = { key: '', g: null, hull: null, sail: null, wake: null, boats: [], t: 0, spawnT: 0, shown: 0 };
+const _voOff = [[0, 0], [120, 0], [-120, 0], [0, 120], [0, -120]];
 function voilesSea(x, z) {                                                     // open water, 250 m off the mainland and 120 m off the islands
   if (x < VOILES.box[0] || x > VOILES.box[2] || z < VOILES.box[1] || z > VOILES.box[3]) return false;
   const P = SEA_COAST; let inside = false; for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) { const xi = P[i] * 100, zi = P[i + 1] * 100, xj = P[j] * 100, zj = P[j + 1] * 100;
     if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
     const ex = xj - xi, ez = zj - zi, L = ex * ex + ez * ez || 1, q = clamp(((x - xi) * ex + (z - zi) * ez) / L, 0, 1); if (Math.hypot(x - xi - ex * q, z - zi - ez * q) < 250) return false; }
   if (inside) return false;
-  if (iles.grids) for (const m of iles.grids.children) { const at = m.userData.at; if (!at) continue; for (const [dx, dz] of [[0, 0], [120, 0], [-120, 0], [0, 120], [0, -120]]) if (at(x + dx, z + dz) > -1) return false; }
+  if (iles.grids) for (const m of iles.grids.children) { const at = m.userData.at; if (!at) continue; for (let k = 0; k < 5; k++) if (at(x + _voOff[k][0], z + _voOff[k][1]) > -1) return false; }
   else if (x > -8300 && x < -3900 && z > 400 && z < 5050) return false;
   return true;
 }
@@ -11886,9 +11920,9 @@ function voilesBuild() {
   V.hull = new THREE.InstancedMesh(hull, new THREE.MeshStandardMaterial({ roughness: 0.4 }), n); V.sail = new THREE.InstancedMesh(sail, new THREE.MeshStandardMaterial({ color: 0xf6f3ea, roughness: 0.7, side: THREE.DoubleSide }), n);
   const wc = newCanvas(32, 128), w = wc.getContext('2d'), gr = w.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); w.fillStyle = gr; w.beginPath(); w.moveTo(14, 0); w.lineTo(18, 0); w.lineTo(32, 128); w.lineTo(0, 128); w.fill();
   const wake = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5); V.wake = new THREE.InstancedMesh(wake, new THREE.MeshBasicMaterial({ map: toTex(wc, true, false), transparent: true, depthWrite: false, fog: true }), n);
-  V.boats = []; for (let i = 0; i < n; i++) { const motor = i < n * VOILES.motor; V.boats.push({ x: 0, z: 0, yaw: 0, motor, len: motor ? 8 + Math.random() * 6 : 9 + Math.random() * 7, v: motor ? 7 + Math.random() * 5 : 2.2 + Math.random() * 1.6, on: false, chk: 0, ph: Math.random() * 6.28 });
+  V.boats = []; for (let i = 0; i < n; i++) { const motor = i < n * VOILES.motor; V.boats.push({ x: 0, z: 0, yaw: 0, motor, len: motor ? 8 + Math.random() * 6 : 9 + Math.random() * 7, v: motor ? 7 + Math.random() * 5 : 2.2 + Math.random() * 1.6, on: false, vis: false, chk: 0, ph: Math.random() * 6.28 });
     V.hull.setColorAt(i, _vc.set(motor ? [0xffffff, 0xf0f0f0, 0x1d2f4f][i % 3] : [0xffffff, 0xf4f1e8, 0x1d2f4f, 0xffffff, 0x8f1d1d][i % 5])); }
-  for (const m of [V.hull, V.sail, V.wake]) { m.frustumCulled = false; m.castShadow = false; m.receiveShadow = m !== V.wake; m.userData.noAO = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); V.g.add(m); } V.hull.instanceColor.needsUpdate = true; V.wake.renderOrder = 2;
+  for (const m of [V.hull, V.sail, V.wake]) { m.frustumCulled = false; m.castShadow = false; m.receiveShadow = m !== V.wake; m.userData.noAO = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); V.g.add(m); } V.hull.instanceColor.needsUpdate = true; V.wake.renderOrder = 2; V.shown = 0;
 }
 function voilesUpdate(dt) {
   const V = voiles, key = world.cityId === 'global' && city.data ? 'global' : '';
@@ -11896,22 +11930,42 @@ function voilesUpdate(dt) {
   if (!V.g) voilesBuild();
   const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), sea = (-0.45 - city.data.head.alt0) / S + city.off.y, W = amb.uni.uWindDir.value, P = amb.on ? AMBIANCES[amb.id] : null, wind = P ? P.wind : 0.3, t = (V.t += step);
   const night = P && P.night > 0.5, storm = P && P.storm, cx = camera.position.x * S, cz = camera.position.z * S;
+  // Early-out inland when the bay is outside spawn reach (prevents 360+ polygon/island checks every frame over Vélodrome/Longchamp)
+  const nearSea = cx <= VOILES.box[2] + VOILES.near[1] && cx >= VOILES.box[0] - VOILES.near[1] && cz >= VOILES.box[1] - VOILES.near[1] && cz <= VOILES.box[3] + VOILES.near[1];
+  let spawnBudget = 0;
+  if (nearSea && !storm) {
+    V.spawnT -= step;
+    if (V.spawnT <= 0) { V.spawnT = 0.25; spawnBudget = 4; }
+  }
+  const wa = Math.atan2(W.x, W.y);
+  let shown = 0, dirty = false;
   for (let i = 0; i < V.boats.length; i++) {
     const b = V.boats[i];
     if (b.on && Math.hypot(b.x - cx, b.z - cz) > VOILES.far) b.on = false;                       // left far behind: it sails again somewhere round the camera
-    if (!b.on) { for (let k = 0; k < 12; k++) { const r = VOILES.near[0] + Math.random() * (VOILES.near[1] - VOILES.near[0]), a = Math.random() * 6.28, x = cx + r * Math.cos(a), z = cz + r * Math.sin(a); if (!voilesSea(x, z)) continue;
-        const wa = Math.atan2(W.x, W.y); b.x = x; b.z = z; b.yaw = b.motor ? Math.random() * 6.28 : wa + (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.8); b.on = true; b.chk = 0; break; } }
-    if (!b.on || storm || (night && !b.motor)) { V.hull.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _v0); V.wake.setMatrixAt(i, _v0); continue; }       // nobody sails in a storm, nor at night
+    if (!b.on && spawnBudget > 0 && !(night && !b.motor)) {
+      spawnBudget--;
+      for (let k = 0; k < 6; k++) {
+        const r = VOILES.near[0] + Math.random() * (VOILES.near[1] - VOILES.near[0]), a = Math.random() * 6.28, x = cx + r * Math.cos(a), z = cz + r * Math.sin(a);
+        if (!voilesSea(x, z)) continue;
+        b.x = x; b.z = z; b.yaw = b.motor ? Math.random() * 6.28 : wa + (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.8); b.on = true; b.chk = 0; break;
+      }
+    }
+    if (!b.on || storm || (night && !b.motor)) {
+      if (b.vis) { b.vis = false; V.hull.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _v0); V.wake.setMatrixAt(i, _v0); dirty = true; }
+      continue;
+    }       // nobody sails in a storm, nor at night
     const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), v = b.motor ? b.v : b.v * (0.6 + 0.6 * Math.min(1.5, wind));
     b.x += fx * v * step; b.z += fz * v * step;
     if ((b.chk -= step) <= 0) { b.chk = 1; if (!voilesSea(b.x + fx * 120, b.z + fz * 120)) { b.yaw += Math.PI + (Math.random() - 0.5) * 0.8; if (!voilesSea(b.x, b.z)) b.on = false; } }       // about, away from the coast
-    const heel = b.motor ? 0 : clamp(wind, 0.2, 1.4) * 0.22 * Math.sign(Math.sin(b.yaw - Math.atan2(W.x, W.y)) || 1), roll = Math.sin(t * 1.3 + b.ph) * 0.03, pitch = Math.sin(t * 0.9 + b.ph * 2) * 0.02;
+    const heel = b.motor ? 0 : clamp(wind, 0.2, 1.4) * 0.22 * Math.sign(Math.sin(b.yaw - wa) || 1), roll = Math.sin(t * 1.3 + b.ph) * 0.03, pitch = Math.sin(t * 0.9 + b.ph * 2) * 0.02;
     _vq.setFromEuler(_ve.set(pitch, b.yaw - Math.PI / 2, heel + roll, 'YXZ')); const L = b.len * u;
     _vm.compose(_vp.set(b.x * u, sea, b.z * u), _vq, _vs.set(L, L, L)); V.hull.setMatrixAt(i, _vm);
     if (b.motor) { V.sail.setMatrixAt(i, _v0); _vq.setFromEuler(_ve.set(0, b.yaw + Math.PI, 0)); _vm.compose(_vp.set((b.x - fx * b.len * 0.45) * u, sea + 0.06 * u, (b.z - fz * b.len * 0.45) * u), _vq, _vs.set(b.len * 0.7 * u, 1, b.len * 4 * u)); V.wake.setMatrixAt(i, _vm); }
     else { V.wake.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _vm); }
+    b.vis = true; shown++; dirty = true;
   }
-  for (const m of [V.hull, V.sail, V.wake]) m.instanceMatrix.needsUpdate = true;
+  V.shown = shown; V.g.visible = shown > 0;
+  if (dirty) for (const m of [V.hull, V.sail, V.wake]) m.instanceMatrix.needsUpdate = true;
 }
 
 /* === 44-meteo.js === */
@@ -12030,13 +12084,15 @@ const acro = {
   soc: 1, volt: 25.2, amp: 0, mah: 0, restT: 0, cost: 0,
   pid: { i: { roll: 0, pitch: 0, yaw: 0 }, dl: { roll: 0, pitch: 0, yaw: 0 }, gPrev: { roll: 0, pitch: 0, yaw: 0 }, s1: { roll: 0, pitch: 0, yaw: 0 }, s2: { roll: 0, pitch: 0, yaw: 0 }, sPrev: { roll: 0, pitch: 0, yaw: 0 }, relax: { roll: 0, pitch: 0, yaw: 0 }, sum: { roll: 0, pitch: 0, yaw: 0 } },
 };
-const _acOut = { roll: 0, pitch: 0, yaw: 0 }, _acMix = [0, 0, 0, 0];
+const _acOut = { roll: 0, pitch: 0, yaw: 0 }, _acSp = { roll: 0, pitch: 0, yaw: 0 }, _acMix = [0, 0, 0, 0];
 const _acQ = new THREE.Quaternion(), _acQi = new THREE.Quaternion(), _acV = new V3(), _acW = new V3(), _acB = new V3(), _acT = new V3(), _acF = new V3();
+const ACRO_VOC = [[0, 3.27], [0.05, 3.5], [0.1, 3.6], [0.2, 3.7], [0.4, 3.78], [0.6, 3.87], [0.8, 4.0], [0.9, 4.08], [1, 4.2]];
+const _acC = { h: 0, q: null, kS: 0, kD: 0, kR: 0, kN: 0, kUp: 0, kDn: 0, vh: 1 };
 const acroQuad = () => ACRO.QUADS[pro.cfg.quad] || ACRO.QUADS['5'];
 /* metres in a game unit for the flight: the city's 4 in real scale, otherwise 1 (the game's own feel) */
 const acroU = () => ((pro.cfg.reel || !freeRoam()) && world.city && city.col ? city.col.S : 1);      // a race is always flown at real scale: the boards compare like with like
 /* open-circuit voltage of a LiPo cell by state of charge (a usual discharge curve at rest) */
-function acroVoc(soc) { const P = [[0, 3.27], [0.05, 3.5], [0.1, 3.6], [0.2, 3.7], [0.4, 3.78], [0.6, 3.87], [0.8, 4.0], [0.9, 4.08], [1, 4.2]], s = clamp(soc, 0, 1); for (let i = 1; i < P.length; i++) if (s <= P[i][0]) { const [a, va] = P[i - 1], [b, vb] = P[i]; return va + (vb - va) * (s - a) / (b - a); } return 4.2; }
+function acroVoc(soc) { const P = ACRO_VOC, s = clamp(soc, 0, 1); for (let i = 1; i < P.length; i++) if (s <= P[i][0]) { const a = P[i - 1][0], va = P[i - 1][1], b = P[i][0], vb = P[i][1]; return va + (vb - va) * (s - a) / (b - a); } return 4.2; }
 /* the motors' speed for an output: an ESC's duty against a loaded prop, a little under linear at the top; vf the pack's voltage against the reference */
 const acroRpm = (c, vf) => vf * c * (1.15 - 0.15 * c);
 const acroVf = () => (pro.cfg.batt ? clamp(acro.volt / (acroQuad().cells * 4.0), 0.3, 1.06) : 1);
@@ -12066,7 +12122,7 @@ function acroFly(dt) {
   // the battery between two flights: a fresh pack once she has sat still on the ground for four seconds
   if (d.landed && (thr < 0.05 || !acro.armed)) { acro.restT += dt; if (acro.restT > 4 && acro.soc < 0.97) { acroNewPack(); if (C.batt && game.state === 'play') toast('Batterie neuve'); } } else acro.restT = 0;
   // setpoints in degrees per second, as before (stick right / forward / right = negative body rates)
-  const sp = { roll: -proRate(input.roll, 'roll'), pitch: -proRate(input.pitch, 'pitch'), yaw: -proRate(input.yaw, 'yaw') };
+  const sp = _acSp; sp.roll = -proRate(input.roll, 'roll'); sp.pitch = -proRate(input.pitch, 'pitch'); sp.yaw = -proRate(input.yaw, 'yaw');
   const w = acro.w.set(d.pr, d.yawRate, d.rr), n = Math.max(1, Math.ceil(dt * ACRO.HZ - 1e-6)), h = dt / n;
   if (d.landed) {                                                                                       // on the ground: she rests on her feet, or on her back
     acroReset(); w.set(0, 0, 0); acro.turtle = false;
@@ -12089,8 +12145,15 @@ function acroFly(dt) {
 /* 1/480 s of flight: the flight controller, the mixer, the motors, the pack, the forces and torques */
 function acroStep(h, sp, thr, Tmax, u) {
   const d = drone, C = pro.cfg, Q = acroQuad(), P = acro.pid, w = acro.w, m = Q.m, vf = acroVf();
-  // the stick's setpoint smoothed as Betaflight smooths the radio's frames (here the browser's, one a frame): two first-order steps at 35 Hz
-  const kS = 1 - Math.exp(-2 * Math.PI * 35 * h), kD = 1 - Math.exp(-2 * Math.PI * 100 * h), kR = 1 - Math.exp(-2 * Math.PI * 15 * h);
+  // cache per-step exponential filters & hover inflow speed (h is constant 1/480 except on dt changes)
+  if (_acC.h !== h || _acC.q !== Q) {
+    _acC.h = h; _acC.q = Q;
+    _acC.kS = 1 - Math.exp(-2 * Math.PI * 35 * h); _acC.kD = 1 - Math.exp(-2 * Math.PI * 100 * h);
+    _acC.kR = 1 - Math.exp(-2 * Math.PI * 15 * h); _acC.kN = 1 - Math.exp(-2 * Math.PI * 20 * h);
+    _acC.kUp = 1 - Math.exp(-h / Q.tau); _acC.kDn = 1 - Math.exp(-h / (Q.tau * 1.3));
+    _acC.vh = Math.sqrt(Math.max(0.01, m * G / 4) / (2 * ACRO.RHO * Math.PI * Q.rp * Q.rp));
+  }
+  const kS = _acC.kS, kD = _acC.kD, kR = _acC.kR;
   const tpa = 1 - (C.tpa[0] / 100) * clamp((thr - (C.tpa[1] - 1000) / 1000) / Math.max(0.05, 1 - (C.tpa[1] - 1000) / 1000), 0, 1);
   const out = _acOut;                                                       // no allocation in the 480 Hz loop
   for (const a of PRO.AXES) {
@@ -12112,7 +12175,7 @@ function acroStep(h, sp, thr, Tmax, u) {
   let yawRotor = 0, cube = 0;
   for (let i = 0; i < 4; i++) {
     const c = acro.armed ? clamp(C.idle + (1 - C.idle) * (mix[i] + t), C.idle, 1) : 0, tgt = acroRpm(c, vf), r0 = acro.r[i]; acro.c[i] = c;
-    let dr = (tgt - r0) * (1 - Math.exp(-h / (tgt >= r0 ? Q.tau : Q.tau * 1.3))); dr = clamp(dr, -Q.slew * h, Q.slew * h); acro.r[i] = r0 + dr;
+    let dr = (tgt - r0) * (tgt >= r0 ? _acC.kUp : _acC.kDn); dr = clamp(dr, -Q.slew * h, Q.slew * h); acro.r[i] = r0 + dr;
     yawRotor += -ACRO.MOT[i][2] * Q.jr * Q.wmax * dr / h; cube += acro.r[i] * acro.r[i] * acro.r[i];
   }
   // the pack
@@ -12122,9 +12185,9 @@ function acroStep(h, sp, thr, Tmax, u) {
   _acQi.copy(d.quat).invert(); _acB.copy(d.vel).multiplyScalar(u).applyQuaternion(_acQi);
   const vAx = _acB.y, vPl = Math.hypot(_acB.x, _acB.z);
   // vortex ring: sinking along her thrust into her own wake, slowly enough across it
-  const vh = Math.sqrt(Math.max(0.01, m * G / 4) / (2 * ACRO.RHO * Math.PI * Q.rp * Q.rp)), sink = -vAx / vh;
+  const vh = _acC.vh, sink = -vAx / vh;
   const washS = acro.washS = C.wash * clamp((sink - 0.3) / 0.5, 0, 1) * clamp((2.4 - sink) / 0.9, 0, 1) * clamp(1 - vPl / (1.6 * vh), 0, 1);
-  const kN = 1 - Math.exp(-2 * Math.PI * 20 * h), ge = Math.min(1.3, 1 / (1 - Math.pow(Q.rp / (4 * Math.max(acro.agl, Q.rp * 0.6)), 2)));     // ground effect (Cheeseman and Bennett)
+  const kN = _acC.kN, ge = Math.min(1.3, 1 / (1 - Math.pow(Q.rp / (4 * Math.max(acro.agl, Q.rp * 0.6)), 2)));     // ground effect (Cheeseman and Bennett)
   let T = 0; const tq = _acT.set(0, yawRotor, 0);
   for (let i = 0; i < 4; i++) {
     const M = ACRO.MOT[i], r = acro.r[i], vp = Math.max(1, r * Q.vps);
@@ -13495,7 +13558,7 @@ if (navigator.webdriver) window.__ed = { edit, editToScreen, editOpen, editVoler
    The way a run was flown (chrono.flight): 'assist' | 'mouse' | 'manual' | 'acro' | 'trott', the most assisted mode used during the run;
    sent with the run to the scores server (apiExtras, commSendRun) and shown as a badge on the boards. */
 const CHRONO = { DT: 0.25, MAX: 2600, SHOW: 1.8, RANK: { assist: 0, mouse: 1, manual: 2, acro: 3 } };
-const chrono = { ref: null, kind: '', green: 0, pb: null, pbOn: store.get('tarpin-fantome-record') !== '0', rec: [], recT: 0, key: '', mesh: null, t: 0, flight: 'assist', last: null };
+const chrono = { ref: null, kind: '', green: 0, streak: 0, pb: null, pbIdx: 0, pbOn: store.get('tarpin-fantome-record') !== '0', rec: [], recT: 0, key: '', mesh: null, mats: null, t: 0, flight: 'assist', last: null, bestSec: null, prevGateT: 0 };
 const chronoFmt = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
 const chronoMode = () => (isCar() ? 'trott' : CHRONO.RANK[settings.mode] === undefined ? 'assist' : settings.mode);
 /* the gates' times when a whole course of `total` seconds is flown at an even pace: by distance from the start through every gate */
@@ -13520,27 +13583,65 @@ function chronoRef() {
   return [null, ''];
 }
 const chronoPbKey = () => bestKey() + '-fantome';
+const chronoSecKey = () => bestKey() + '-secteurs';
+/* compact v2 ghost format: flat quantized ints [t_cs, x_cm, y_cm, z_cm, qx_m, qy_m, qz_m, qw_m] (~55% smaller in localStorage), backwards-compatible with v1 arrays */
+function chronoDecodePb(raw) {
+  if (!raw) return null;
+  if (raw.v === 2 && Array.isArray(raw.d) && raw.d.length >= 16 && raw.d.length % 8 === 0) {
+    const out = [], d = raw.d;
+    for (let i = 0; i < d.length; i += 8) out.push([d[i] / 100, d[i + 1] / 100, d[i + 2] / 100, d[i + 3] / 100, d[i + 4] / 1000, d[i + 5] / 1000, d[i + 6] / 1000, d[i + 7] / 1000]);
+    return out;
+  }
+  if (Array.isArray(raw) && raw.length > 1 && raw.every((r) => Array.isArray(r) && r.length === 8)) return raw;
+  return null;
+}
+function chronoEncodePb(frames) {
+  const d = new Array(frames.length * 8);
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i], o = i * 8;
+    d[o] = Math.round(f[0] * 100); d[o + 1] = Math.round(f[1] * 100); d[o + 2] = Math.round(f[2] * 100); d[o + 3] = Math.round(f[3] * 100);
+    d[o + 4] = Math.round(f[4] * 1000); d[o + 5] = Math.round(f[5] * 1000); d[o + 6] = Math.round(f[6] * 1000); d[o + 7] = Math.round(f[7] * 1000);
+  }
+  return { v: 2, d };
+}
 function chronoReset() {                                                   // from resetRun: a new run
-  [chrono.ref, chrono.kind] = chronoRef(); chrono.rec = []; chrono.recT = 0; chrono.flight = chronoMode(); chrono.last = null; chrono.green = 0;
-  chrono.key = chronoPbKey(); chrono.pb = null;
-  if (!freeRoam() && world.gates.length) try { const f = JSON.parse(store.get(chrono.key) || 'null'); if (Array.isArray(f) && f.length > 1 && f.every((r) => Array.isArray(r) && r.length === 8)) chrono.pb = f; } catch { /* none */ }
+  [chrono.ref, chrono.kind] = chronoRef(); chrono.rec = []; chrono.recT = 0; chrono.flight = chronoMode(); chrono.last = null; chrono.green = 0; chrono.streak = 0; chrono.pbIdx = 0; chrono.prevGateT = 0;
+  chrono.key = chronoPbKey(); chrono.pb = null; chrono.bestSec = null;
+  if (!freeRoam() && world.gates.length) {
+    try { chrono.pb = chronoDecodePb(JSON.parse(store.get(chrono.key) || 'null')); } catch { /* none */ }
+    try { const s = JSON.parse(store.get(chronoSecKey()) || 'null'); if (Array.isArray(s) && s.length === world.gates.length) chrono.bestSec = s; } catch { /* none */ }
+  }
   chronoHide();
 }
 /* a gate just passed (game.next already counts it): the big delta. quiet: no tone (the daily challenge sounds its own, against the AI) */
 function chronoGate(quiet) {
   succGate(world.gates[game.next - 1]);                                  // the named gates with an achievement (51-succes.js)
-  const ref = chrono.ref, i = game.next - 1; if (!ref || typeof ref[i] !== 'number') return null;
-  const d = game.time - ref[i]; chrono.last = d; if (d <= 0 && chrono.kind === 'record') chrono.green++;
-  const sub = chrono.kind === 'record' ? 'record' : chrono.kind === 'lien' ? 'temps à battre' : 'IA';
-  chronoShow(d, sub);
-  if (rec.on && game.state === 'play') rec.events.push([rec.t, '@delta', [d, sub]]);       // seen again in « Vue pilote » (06-replay.js)
-  if (!quiet && audio.ctx) { if (d <= 0) blip(740, 0.12, 'triangle', 0.12, 1080, 0, 0.45); else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45); }
+  const i = game.next - 1, secT = game.time - chrono.prevGateT; chrono.prevGateT = game.time;
+  let bestSec = false;
+  if (!freeRoam() && world.gates.length && secT > 0.05) {
+    if (!chrono.bestSec || chrono.bestSec.length !== world.gates.length) chrono.bestSec = new Array(world.gates.length).fill(0);
+    const prevBest = chrono.bestSec[i];
+    if (prevBest > 0 && secT < prevBest - 0.005) { bestSec = true; chrono.bestSec[i] = +secT.toFixed(3); try { store.set(chronoSecKey(), JSON.stringify(chrono.bestSec)); } catch { /* ignore */ } }
+    else if (!prevBest) { chrono.bestSec[i] = +secT.toFixed(3); try { store.set(chronoSecKey(), JSON.stringify(chrono.bestSec)); } catch { /* ignore */ } }
+  }
+  const ref = chrono.ref; if (!ref || typeof ref[i] !== 'number') return null;
+  const d = game.time - ref[i]; chrono.last = d;
+  if (d <= 0) { if (chrono.kind === 'record') chrono.green++; chrono.streak++; } else chrono.streak = 0;
+  const sub = bestSec ? 'meilleur secteur' : chrono.kind === 'record' ? 'record' : chrono.kind === 'lien' ? 'temps à battre' : 'IA';
+  chronoShow(d, sub, bestSec);
+  if (rec.on && game.state === 'play') rec.events.push([rec.t, '@delta', [d, sub, bestSec]]);       // seen again in « Vue pilote » (06-replay.js)
+  if (!quiet && audio.ctx) {
+    if (bestSec) { blip(880, 0.1, 'triangle', 0.13, 1320, 0, 0.45); blip(1320, 0.12, 'sine', 0.08, 1760, 0.06, 0.4); }
+    else if (d <= 0) { const k = Math.min(6, chrono.streak - 1), semi = Math.pow(2, k / 12); blip(740 * semi, 0.12, 'triangle', 0.12, 1080 * semi, 0, 0.45); }
+    else blip(320, 0.14, 'triangle', 0.1, 240, 0, 0.45);
+  }
   return d;
 }
-function chronoShow(d, sub) {
+function chronoShow(d, sub, bestSec) {
   const el = $('chrono-delta'); if (!el) return;
-  el.firstChild.textContent = chronoFmt(d); el.lastChild.textContent = sub === 'record' ? 'sur votre record' : sub === 'IA' ? 'sur l’IA' : sub ? 'sur le ' + sub : '';
-  el.className = 'on ' + (d <= 0 ? 'good' : 'bad'); chrono.t = CHRONO.SHOW;
+  el.firstChild.textContent = chronoFmt(d);
+  el.lastChild.textContent = sub === 'meilleur secteur' ? 'meilleur secteur !' : sub === 'record' ? 'sur votre record' : sub === 'IA' ? 'sur l’IA' : sub ? 'sur le ' + sub : '';
+  el.className = 'on ' + (bestSec ? 'best-sec' : d <= 0 ? 'good' : 'bad'); chrono.t = CHRONO.SHOW;
 }
 function chronoHide() { const el = $('chrono-delta'); if (el) el.className = ''; chrono.t = 0; }
 /* the record's ghost, green: the daily's own is blue and gold */
@@ -13553,8 +13654,9 @@ function chronoMesh() {
   const cv = newCanvas(256, 64), c = cv.getContext('2d');
   c.fillStyle = 'rgba(11,26,42,0.85)'; c.fillRect(4, 8, 248, 48); c.strokeStyle = '#86dba8'; c.lineWidth = 3; c.strokeRect(4, 8, 248, 48);
   c.fillStyle = '#86dba8'; c.font = '700 24px "Share Tech Mono", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('VOTRE RECORD', 128, 33);
-  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: toTex(cv, true, false), transparent: true, depthTest: false })); label.scale.set(0.95, 0.24, 1); label.position.y = 0.36; g.add(label);
-  g.userData.noAO = true; g.visible = false; scene.add(g); chrono.mesh = g; return g;
+  const labelMat = new THREE.SpriteMaterial({ map: toTex(cv, true, false), transparent: true, depthTest: false });
+  const label = new THREE.Sprite(labelMat); label.scale.set(0.95, 0.24, 1); label.position.y = 0.36; g.add(label);
+  g.userData.noAO = true; g.visible = false; scene.add(g); chrono.mesh = g; chrono.mats = { body, ring, label: labelMat }; return g;
 }
 const _chQ = new THREE.Quaternion(), _chQ2 = new THREE.Quaternion();
 function chronoFrame(dt) {                                                 // from viralFrame, every frame
@@ -13569,17 +13671,27 @@ function chronoFrame(dt) {                                                 // fr
   }
   const F = chrono.pb, show = racing && chrono.pbOn && F && game.time <= F[F.length - 1][0] + 2;
   if (!show) { if (chrono.mesh) chrono.mesh.visible = false; return; }
-  const mesh = chronoMesh(), t = game.time; let i = 0;
+  const mesh = chronoMesh(), t = game.time;
+  let i = chrono.pbIdx;
+  if (i >= F.length - 1 || F[i][0] > t) i = 0;
   while (i < F.length - 2 && F[i + 1][0] < t) i++;
+  chrono.pbIdx = i;
   const a = F[i], b = F[i + 1], k = clamp((t - a[0]) / Math.max(0.01, b[0] - a[0]), 0, 1);
   mesh.position.set(lerp(a[1], b[1], k), lerp(a[2], b[2], k), lerp(a[3], b[3], k));
-  _chQ.set(a[4], a[5], a[6], a[7]); _chQ2.set(b[4], b[5], b[6], b[7]); mesh.quaternion.slerpQuaternions(_chQ, _chQ2, k); mesh.visible = true;
+  _chQ.set(a[4], a[5], a[6], a[7]); _chQ2.set(b[4], b[5], b[6], b[7]); mesh.quaternion.slerpQuaternions(_chQ, _chQ2, k);
+  // Proximity fade so the PB ghost never obscures your apex sightline within 4 m
+  if (chrono.mats) {
+    const scale = world.city && city.col ? city.col.S : 1, distM = mesh.position.distanceTo(drone.pos) * scale;
+    const vis = clamp((distM - 1.2) / 3.5, 0.08, 1);
+    chrono.mats.body.opacity = 0.5 * vis; chrono.mats.ring.opacity = 0.7 * vis; chrono.mats.label.opacity = vis;
+  }
+  mesh.visible = true;
 }
 /* a run just became the record: its ghost is kept beside it (after the record itself, under the same key) */
 function chronoSavePb() {
   if (chrono.rec.length < 4) return;
   const p = drone.pos, q = drone.quat; chrono.rec.push([+game.time.toFixed(2), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)]);
-  try { store.set(chronoPbKey(), JSON.stringify(chrono.rec)); } catch { /* the device is full: the record stands without its ghost */ }
+  try { store.set(chronoPbKey(), JSON.stringify(chronoEncodePb(chrono.rec))); } catch { /* the device is full: the record stands without its ghost */ }
 }
 function chronoSetPb(on) {
   chrono.pbOn = !!on; store.set('tarpin-fantome-record', on ? '1' : '0');
@@ -13598,13 +13710,26 @@ chronoSetPb(chrono.pbOn);
 const SUCC_IDS = ['brevet', 'premier-parcours', 'premier-sprint', 'corniche-ia-fort', 'grand-tour-ia-fort', 'sprints-ia-fort', 'medaille-or', 'record-battu',
   'chrono-vert', 'defi-du-jour', 'rivaux-battus', 'parcours-publie', 'circuit-perso', 'acro-backflip', 'mistral-reel', 'sous-le-viaduc', 'porte-kiosque',
   'porte-orient', 'sommet-cma', 'livraison'];
+const SUCC_NAMES = {
+  brevet: 'Brevet du Vieux-Port', 'premier-parcours': 'Tarpin loin', 'premier-sprint': 'Une minute chrono',
+  'corniche-ia-fort': 'Roi de la Corniche', 'grand-tour-ia-fort': 'Plus fort que la machine', 'sprints-ia-fort': 'Sprinteur',
+  'medaille-or': 'Médaille d\'or', 'record-battu': 'Encore mieux', 'chrono-vert': 'Tout au vert', 'defi-du-jour': 'Défi relevé',
+  'rivaux-battus': 'Devant tout le monde', 'parcours-publie': 'Bâtisseur', 'circuit-perso': 'Fait maison', 'acro-backflip': 'Salto arrière',
+  'mistral-reel': 'Contre le mistral', 'sous-le-viaduc': 'Sous les arches', 'porte-kiosque': 'Le Kiosque',
+  'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !',
+};
 const succ_ = { sent: new Set(), kept: (() => { try { return new Set(JSON.parse(store.get('tarpin-succes') || '[]')); } catch { return new Set(); } })(),
   flip: 0, flipT: 0, mistralT: 0 };
 function succ(id) {
   if (!SUCC_IDS.includes(id) || succ_.sent.has(id)) return; succ_.sent.add(id);
-  if (!succ_.kept.has(id)) { succ_.kept.add(id); store.set('tarpin-succes', JSON.stringify([...succ_.kept])); }
+  const fresh = !succ_.kept.has(id);
+  if (fresh) {
+    succ_.kept.add(id); store.set('tarpin-succes', JSON.stringify([...succ_.kept]));
+    if (typeof toast === 'function') toast('Succès · ' + (SUCC_NAMES[id] || id));
+    if (typeof audio !== 'undefined' && audio.ctx && typeof blip === 'function') { blip(660, 0.09, 'triangle', 0.1, 880, 0, 0.4); blip(990, 0.14, 'triangle', 0.11, 1320, 0.08, 0.45); }
+  }
   try { window.tarpinDesktop?.achievement?.(id)?.catch?.(() => {}); } catch { /* not the desktop app, or no Steam */ }
-  window.dispatchEvent(new CustomEvent('tarpin:succes', { detail: { id } }));
+  window.dispatchEvent(new CustomEvent('tarpin:succes', { detail: { id, fresh, name: SUCC_NAMES[id] || id } }));
 }
 /* a gate just passed (from chronoGate): the named gates that have their own achievement */
 function succGate(g) {
@@ -13662,7 +13787,7 @@ function succFrame(dt) {                                                   // fr
 const NATURE = { ids: new Set(['global-cal1', 'global-cal2', 'global-ile1']), rock: new Set(['global-cal0', 'global-cal1', 'global-cal2', 'global-ile1']), ground: [0.36, 0.355, 0.34],      // rock: the districts whose ground and far relief are darkened (limestone in June light)
   tan: Math.tan(50 * Math.PI / 180), TILE: 64, reach: { ultra: 260, high: 200, medium: 140, low: 90 }, liteReach: 90, perFrame: 3,
   BANNER: 'Cœur du Parc national des Calanques : vol possible ici dans le jeu seulement — en vrai, les drones y sont interdits sous 1 000 m.' };
-const nature = { parc: null, parcLoad: null, inCore: false, shown: -1e9, t: 0, sets: [], geo: null, mats: null, msgT: -1e9 };
+const nature = { parc: null, parcBox: null, parcLoad: null, inCore: false, shown: -1e9, t: 0, frameT: 0, lastX: 1e9, lastZ: 1e9, sets: [], geo: null, mats: null, msgT: -1e9 };
 function natureOn(Hd) { return !!Hd && NATURE.ids.has(Hd.id); }
 
 /* ---- cliffs */
@@ -13700,12 +13825,12 @@ function natureClosest(p, a, b, c, out) {
   const den = 1 / (va + vb + vc); out.copy(a).addScaledVector(_nab, vb * den).addScaledVector(_nac, vc * den); return true;
 }
 const _nOut = new V3(), _nD = new V3(), _nDv = new V3();
-function natureTri(p, r, a, b, c, onHit) {
+function natureTri(p, r, a, b, c, onHit, under) {
   _nN.subVectors(b, a).cross(_nD.subVectors(c, a)).normalize(); if (_nN.y < 0) _nN.negate();              // the face's normal, out of the rock (up the slope)
   const s = _nD.subVectors(p, a).dot(_nN); if (s >= r || s < -2) return;
   const inside = natureClosest(p, a, b, c, _nOut); _nD.subVectors(p, _nOut); const d2 = _nD.lengthSq();
   if (s >= 0) { if (d2 >= r * r) return; const d = Math.sqrt(d2); if (d > 1e-6) _nD.multiplyScalar(1 / d); else _nD.copy(_nN); p.addScaledVector(_nD, r - d); onHit(_nD); }
-  else if (inside) { p.addScaledVector(_nN, r - s); onHit(_nN); }                                          // behind the face: inside the rock, out the way it faces
+  else if (inside || (under && d2 < r * r && s > -r * 2.5)) { p.addScaledVector(_nN, r - s); onHit(_nN); }   // behind the face, or past a shared ridge at speed with the centre under the rock's surface: out of the rock (not when skimming over a crest)
 }
 function natureCollide(C, it, p, r, onHit) {
   if (p.y - r > it.y1 || p.y + r < it.y0) return;
@@ -13714,18 +13839,43 @@ function natureCollide(C, it, p, r, onHit) {
   const ra = Math.max(it.r0, Math.floor((p.z - r + hg) / cg - 0.5)), rb = Math.min(it.r1, Math.floor((p.z + r + hg) / cg - 0.5));
   for (let rr = ra; rr <= rb; rr++) for (let c = ca; c <= cb; c++) { const i = rr * n + c; if (!m[i]) continue;
     _nA.set(X(c), g[i], X(rr)); _nB.set(X(c + 1), g[i + 1], X(rr)); _nC.set(X(c), g[i + n], X(rr + 1)); const D = _nDv.set(X(c + 1), g[i + n + 1], X(rr + 1));
-    natureTri(p, r, _nA, D, _nB, onHit); natureTri(p, r, _nA, _nC, D, onHit); }
+    const u = clamp((p.x - _nA.x) / cg, 0, 1), v = clamp((p.z - _nA.z) / cg, 0, 1), under = p.y < (g[i] * (1 - u) + g[i + 1] * u) * (1 - v) + (g[i + n] * (1 - u) + g[i + n + 1] * u) * v;   // the centre in the rock (a height field: under its surface)
+    natureTri(p, r, _nA, D, _nB, onHit, under); natureTri(p, r, _nA, _nC, D, onHit, under); }
 }
 
 /* ---- the park's core */
 function natureParc() {
-  if (!nature.parcLoad) nature.parcLoad = fetch('levels/global/parc-coeur.json').then((r) => r.ok ? r.json() : null).then((j) => { nature.parc = j && j.rings; return nature.parc; }).catch(() => null);
+  if (!nature.parcLoad) nature.parcLoad = fetch('levels/global/parc-coeur.json').then((r) => r.ok ? r.json() : null).then((j) => {
+    const R = j && j.rings;
+    if (R && R.length) {
+      let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+      for (const ring of R) {
+        let rx0 = 1e9, rx1 = -1e9, rz0 = 1e9, rz1 = -1e9;
+        for (const pt of ring.p) {
+          if (pt[0] < rx0) rx0 = pt[0]; if (pt[0] > rx1) rx1 = pt[0];
+          if (pt[1] < rz0) rz0 = pt[1]; if (pt[1] > rz1) rz1 = pt[1];
+        }
+        ring.box = [rx0, rx1, rz0, rz1];
+        if (rx0 < x0) x0 = rx0; if (rx1 > x1) x1 = rx1; if (rz0 < z0) z0 = rz0; if (rz1 > z1) z1 = rz1;
+      }
+      nature.parcBox = [x0, x1, z0, z1];
+    }
+    nature.parc = R;
+    return nature.parc;
+  }).catch(() => null);
   return nature.parcLoad;
 }
 /* x, z in metres of the frame of Marseille global (x east, z south of the first district's centre): inside the core (holes are not) */
 function natureCore(xm, zm) {
-  const R = nature.parc; if (!R) return false; let inn = false;
-  for (const ring of R) { const P = ring.p; let o = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > zm) !== (b[1] > zm) && xm < (b[0] - a[0]) * (zm - a[1]) / (b[1] - a[1]) + a[0]) o = !o; } if (o) inn = !inn; }
+  const R = nature.parc, B = nature.parcBox; if (!R || !B) return false;
+  if (xm < B[0] || xm > B[1] || zm < B[2] || zm > B[3]) return false;
+  let inn = false;
+  for (const ring of R) {
+    const rb = ring.box; if (rb && (xm < rb[0] || xm > rb[1] || zm < rb[2] || zm > rb[3])) continue;
+    const P = ring.p; let o = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > zm) !== (b[1] > zm) && xm < (b[0] - a[0]) * (zm - a[1]) / (b[1] - a[1]) + a[0]) o = !o; }
+    if (o) inn = !inn;
+  }
   return inn;
 }
 function natureGlobal() { return world.city && /^global/.test(world.cityId || '') && city.col; }
@@ -13767,7 +13917,7 @@ function natureMats() {
   for (let i = 0; i < q.count; i++) { const k = 0.7 + rn() * 0.5; q.setXYZ(i, q.getX(i) * k, q.getY(i) * (0.55 + rn() * 0.25), q.getZ(i) * k); } crown.computeVertexNormals();
   const trunk = new THREE.CylinderGeometry(0.5, 1, 1, 5); trunk.translate(0, 0.5, 0);
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), pine = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); ambSway(pine, 0.6);
-  const bark = flat(0x5b4a3c, 0.95), trail = new THREE.MeshStandardMaterial({ color: 0xcdc1b2, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, transparent: true, opacity: 0.78, depthWrite: false });
+  const bark = flat(0x5b4a3c, 0.95), trail = new THREE.MeshStandardMaterial({ color: 0xcdc1b2, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, transparent: true, opacity: 0.78, depthWrite: false });
   for (const o of [bush, crown, trunk, mat, pine, bark, trail]) o.userData.shared = true;          // shared by every district: cityGroupFree never frees them (a freed one would be sent and compiled again in flight)
   return (nature.mats = { bush, crown, trunk, mat, pine, bark, trail });
 }
@@ -13785,7 +13935,7 @@ function* natureBuildGen(D, Hd, G, groundAt, S, hg) {
   if (sent && sent.w) { const P = [], I = []; let v = 0;
     for (const w of sent.w) { const half = (w[0] === 1 ? 1.5 : 0.7) / S; for (let k = 1; k + 3 < w.length; k += 2) {
       const ax = w[k] / S, az = w[k + 1] / S, bx = w[k + 2] / S, bz = w[k + 3] / S, L = Math.hypot(bx - ax, bz - az); if (L < 1e-4) continue; const nx = -(bz - az) / L * half, nz = (bx - ax) / L * half, steps = Math.max(1, Math.ceil(L * S / 3));
-      for (let s = 0; s <= steps; s++) { const x = ax + (bx - ax) * s / steps, z = az + (bz - az) * s / steps; P.push(x + nx, groundAt(x + nx, z + nz) + 0.06 / S, z + nz, x - nx, groundAt(x - nx, z - nz) + 0.06 / S, z - nz); if (s) I.push(v - 2, v - 1, v, v - 1, v + 1, v); v += 2; } } }
+      for (let s = 0; s <= steps; s++) { const x = ax + (bx - ax) * s / steps, z = az + (bz - az) * s / steps; P.push(x + nx, groundAt(x + nx, z + nz) + 0.14 / S, z + nz, x - nx, groundAt(x - nx, z - nz) + 0.14 / S, z - nz); if (s) I.push(v - 2, v - 1, v, v - 1, v + 1, v); v += 2; } } }
     if (I.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals(); const m = new THREE.Mesh(g, M.trail); m.name = 'sentiers'; m.renderOrder = 1; m.receiveShadow = true; out.add(m); }
     nature.lastTrails = { ways: sent.w.length, tris: I.length / 3 }; }
   yield;
@@ -13821,16 +13971,36 @@ function natureTile(set, t) {
   g.matrixAutoUpdate = false; g.userData.shared = true; return g;
 }
 /* each frame (from updateTrafic's caller): the tiles of every built nature district within reach of the camera are made, the far ones freed */
+const _nWantT = [], _nWantD = [];
 function natureFrame(dt) {
   natureBanner(dt);
-  if (!world.city) return; const reach = (LITE ? NATURE.liteReach : NATURE.reach[fx.quality] || 200), cam = camera.position; let made = 0;
+  if (!world.city || !nature.sets.length) return;
+  const cam = camera.position;
+  nature.frameT -= dt;
+  const moved2 = (cam.x - nature.lastX) * (cam.x - nature.lastX) + (cam.z - nature.lastZ) * (cam.z - nature.lastZ);
+  if (nature.frameT > 0 && moved2 < 4) return;                             // throttle tile scan (~8 Hz or when camera moves > 8 m in city)
+  nature.frameT = 0.12; nature.lastX = cam.x; nature.lastZ = cam.z;
+  const reach = (LITE ? NATURE.liteReach : NATURE.reach[fx.quality] || 200); let made = 0;
   for (const set of nature.sets) { if (!set.group.parent || !set.group.parent.parent) continue;        // a neighbour still being built, or set aside
-    const S = set.S, R = reach / S, Rout = R * 1.25, gp = set.group.parent ? set.group.parent.position : _npp.set(0, 0, 0), lx = cam.x - gp.x, lz = cam.z - gp.z, T = set.T, nt = set.nt;
+    const S = set.S, R = reach / S, Rout = R * 1.35, gp = set.group.parent ? set.group.parent.position : _npp.set(0, 0, 0), lx = cam.x - gp.x, lz = cam.z - gp.z, T = set.T, nt = set.nt;
     for (const [t, g] of set.live) { const cx = -set.hg + ((t % nt) + 0.5) * T, cz = -set.hg + (((t / nt) | 0) + 0.5) * T; if (Math.hypot(cx - lx, cz - lz) > Rout + T * 0.71) { set.group.remove(g); g.children.forEach((m) => m.dispose()); set.live.delete(t); } }
     const c0 = Math.max(0, Math.floor((lx - R + set.hg) / T)), c1 = Math.min(nt - 1, Math.floor((lx + R + set.hg) / T)), r0 = Math.max(0, Math.floor((lz - R + set.hg) / T)), r1 = Math.min(nt - 1, Math.floor((lz + R + set.hg) / T));
-    const want = []; for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const t = r * nt + c; if (set.live.has(t) || set.start[t] === set.start[t + 1]) continue; const d = Math.hypot(-set.hg + (c + 0.5) * T - lx, -set.hg + (r + 0.5) * T - lz); if (d < R + T * 0.71) want.push([d, t]); }
-    want.sort((a, b) => a[0] - b[0]);
-    for (const [, t] of want) { if (made >= NATURE.perFrame) break; const g = natureTile(set, t); set.group.add(g); g.updateMatrixWorld(true); set.live.set(t, g); made++; }
+    _nWantT.length = 0; _nWantD.length = 0;
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const t = r * nt + c; if (set.live.has(t) || set.start[t] === set.start[t + 1]) continue;
+      const d = Math.hypot(-set.hg + (c + 0.5) * T - lx, -set.hg + (r + 0.5) * T - lz);
+      if (d < R + T * 0.71) { _nWantT.push(t); _nWantD.push(d); }
+    }
+    // pick the closest NATURE.perFrame tiles without sorting/allocating tuples
+    let rem = _nWantT.length;
+    while (made < NATURE.perFrame && rem > 0) {
+      let bi = 0, bd = _nWantD[0];
+      for (let k = 1; k < rem; k++) if (_nWantD[k] < bd) { bd = _nWantD[k]; bi = k; }
+      const t = _nWantT[bi];
+      rem--; _nWantT[bi] = _nWantT[rem]; _nWantD[bi] = _nWantD[rem];
+      const g = natureTile(set, t); set.group.add(g); g.updateMatrixWorld(true); set.live.set(t, g); made++;
+    }
+    if (rem > 0) nature.frameT = 0;                                        // more tiles still pending: build next batch on next frame
   }
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { nature, NATURE, natureCore, natureCoreWorld, natureGround, natureCollide, natureFrame, natureTile, natureParc }); });
@@ -13863,7 +14033,7 @@ const SON = {
   K: 1.0,                                                 // the motors' overall level (at « Volume moteur » 1)
 };
 const son = { vol: (() => { const v = parseFloat(store.get('tarpin-volume-moteur')); return v >= 0 && v <= 1 ? v : 0.5; })(),
-  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, load: 1, w: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
+  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
 
 function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, LITE): one low-pass, no compressor of its own
   const g = (v = 0) => { const n = ctx.createGain(); n.gain.value = v; return n; };
@@ -13909,12 +14079,15 @@ function sonApply(G, S, t) {
   sonSet(G, 8, G.lp1.frequency, fc, t, 0.05); if (G.lp2) sonSet(G, 9, G.lp2.frequency, fc * 1.15, t, 0.05);
   sonSet(G, 10, G.lvl.gain, level, t, 0.06);
   sonSet(G, 11, G.send.gain, fpv ? 0.12 : 0.5, t, 0.2);
-  sonSet(G, 12, G.wash.gain, on && !hi ? vol * S.loud * p * p * 0.05 : 0, t, 0.06); sonSet(G, 13, G.washBp.frequency, (260 + 900 * p) * rate, t, 0.05);
-  // the air: speed against the « full » speed, load in g over a level 1.3, turn rate over 1.2 rad/s; the whistle needs speed
-  const s = on ? Math.min(1.4, S.sp / SON.VMAX) : 0, gx = Math.min(1, Math.max(0, (S.load - 1.3) / 2.5)), tw = Math.min(1, Math.max(0, (S.w - 1.2) / 4.5));
+  const washS = S.wash > 0 ? S.wash : 0;
+  sonSet(G, 12, G.wash.gain, on && !hi ? vol * S.loud * (p * p * 0.05 + washS * 0.14) : 0, t, 0.05);
+  sonSet(G, 13, G.washBp.frequency, (260 + 900 * p + washS * 340) * rate, t, 0.05);
+  // the air: speed against the « full » speed (scaled to city or office), load in g over a level 1.3, turn rate over 1.2 rad/s, plus proximity whoosh
+  const vmax = S.vmax > 0 ? S.vmax : SON.VMAX;
+  const s = on ? Math.min(1.4, S.sp / vmax) : 0, gx = Math.min(1, Math.max(0, (S.load - 1.3) / 2.5)), tw = Math.min(1, Math.max(0, (S.w - 1.2) / 4.5)), prox = on && S.prox > 0 ? S.prox : 0;
   const airK = (hi ? 0.55 : 1) * (fpv ? 1 : 0.45 + 0.75 * Math.min(1, S.loud)), x = Math.min(1, s * 1.3) * Math.max(tw, gx);
-  sonSet(G, 14, G.rush.gain, airK * 0.13 * s * s, t, 0.12); sonSet(G, 15, G.rushBp.frequency, 280 + 820 * Math.min(1, s), t, 0.12);
-  sonSet(G, 16, G.rumble.gain, airK * 0.22 * Math.pow(s, 1.5) * (1 + 0.9 * gx), t, 0.12); sonSet(G, 17, G.rumLp.frequency, 90 + 120 * Math.min(1, s), t, 0.2);
+  sonSet(G, 14, G.rush.gain, airK * 0.13 * s * s * (1 + 0.55 * prox), t, 0.1); sonSet(G, 15, G.rushBp.frequency, 280 + 820 * Math.min(1, s) + 260 * prox * Math.min(1, s), t, 0.1);
+  sonSet(G, 16, G.rumble.gain, airK * 0.22 * Math.pow(s, 1.5) * (1 + 0.9 * gx + 0.35 * prox), t, 0.12); sonSet(G, 17, G.rumLp.frequency, 90 + 120 * Math.min(1, s), t, 0.2);
   sonSet(G, 18, G.whistle.gain, airK * 0.11 * x * x, t, 0.1); sonSet(G, 19, G.whBp.frequency, 620 + 760 * x, t, 0.1);
   // the rivals
   if (!G.riv) { if (!on || !(S.riv[0].on || S.riv[1].on || S.riv[2].on)) return; G.riv = G.mkRiv(); }
@@ -13934,11 +14107,21 @@ function sonRead(S, power, loud, high, rate) {
   const d = drone, on = loud > 0, ac = settings.mode === 'acro' && !high;
   S.p = power; S.loud = loud; S.high = high; S.rate = rate; S.vol = son.vol;
   S.fpv = game.state === 'replay' ? !!rp.onboard : viewOf() === 'fpv';
+  const scale = world.city && city.col ? city.col.S : 1;
+  S.vmax = world.city ? 36 / scale : 14;
   S.sp = on ? d.vel.length() : 0; S.load = on && !high ? d.thrust / G : 1; S.w = on && !high ? Math.hypot(d.pr, d.rr, d.yawRate) : 0;
+  S.wash = on && ac ? clamp(acro.washS, 0, 1) : 0;
+  let prox = 0;
+  if (on && !high && !d.landed && S.sp > S.vmax * 0.25) {
+    const aglM = Math.max(0, (d.pos.y - (typeof groundUnder === 'function' ? groundUnder(d.pos) : world.groundAt(d.pos.x, d.pos.z))) * scale);
+    if (aglM < 6) prox = Math.max(prox, 1 - aglM / 6);
+    if (world.city && typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) prox = 1;
+  }
+  S.prox = prox;
   if (ac) for (let i = 0; i < 4; i++) S.m[i] = acro.r[i];
   else { const MOT = ACRO.MOT, k = 0.012; for (let i = 0; i < 4; i++) S.m[i] = power * clamp(1 + k * (MOT[i][0] * d.rr - MOT[i][1] * d.pr) + 0.004 * MOT[i][2] * d.yawRate, 0.9, 1.1); }
-  // the rivals, against the camera: distance, pan, Doppler (the speed of sound in game units: 343 m/s over the metres a unit)
-  const bots = game.state === 'play' && typeof ia !== 'undefined' && ia.bots ? ia.bots : null, c = 343 / (world.city && city.col ? city.col.S : 1);
+  // the rivals, against the camera: distance, pan, Doppler (active in both play and replay)
+  const bots = (game.state === 'play' || game.state === 'replay') && typeof ia !== 'undefined' && ia.bots ? ia.bots : null, c = 343 / scale;
   _sonR.setFromMatrixColumn(camera.matrixWorld, 0);
   for (let i = 0; i < 3; i++) {
     const R = S.riv[i], b = bots && bots[i];
