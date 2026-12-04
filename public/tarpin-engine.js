@@ -6972,7 +6972,34 @@ const LOAD_TIPS = [
   ['Circuit', 'En vol libre, X pose une porte où vous êtes : votre circuit, puis un lien pour défier vos amis.'],
   ['Vue', 'C passe de la vue FPV à la vue suivie ; R ramène à la dernière porte.'],
   ['Ciel', 'L change d’heure et de météo en vol : heure dorée, nuit, orage…'],
+  ...(DESKTOP ? [] : [
+    ['Fluidité', 'Gardez la fenêtre du jeu au premier plan : cachée ou en arrière-plan, elle ralentit.'],
+    ['Fluidité', 'Fermez les onglets lourds : chacun prend de la mémoire au jeu.'],
+    ['Fluidité', 'Le jeu est plus fluide dans Chrome ou Edge, accélération matérielle activée.'],
+  ]),
 ];
+/* « Conseils pour la fluidité » in the menu's Réglages, and once per device a toast when the browser or the renderer will hold the game back */
+const PERF_BROWSER = (() => { const u = navigator.userAgent; return /Firefox\//.test(u) ? 'firefox' : (/Safari\//.test(u) && !/Chrome|Chromium|Edg\//.test(u)) ? 'safari' : 'chromium'; })();
+function perfTips() {
+  const list = $('perf-tips-list'), al = $('perf-tips-alert'); if (!list) return;
+  const tips = DESKTOP ? [
+    ['Qualité « Auto »', 'l’image passe en « Haute », essaie « Ultra » si la machine suit, et redescend d’elle-même si le jeu ralentit.'],
+    ['Plein écran', 'F11 ou Alt+Entrée : rien d’autre à dessiner que le jeu.'],
+    ['Autres logiciels', 'un navigateur ou un logiciel lourd ouvert à côté prend de la mémoire et de la carte graphique au jeu.'],
+  ] : [
+    ['Fenêtre au premier plan', 'le jeu ralentit dès qu’elle est cachée ou en arrière-plan.'],
+    ['Peu d’onglets ouverts', 'un seul onglet lourd ouvert à côté suffit à prendre de la mémoire au jeu.'],
+    ['Accélération matérielle activée', PERF_BROWSER === 'chromium' ? 'vérifiez dans chrome://settings/system (edge://settings/system dans Edge).' : PERF_BROWSER === 'firefox' ? 'vérifiez dans Paramètres › Général › Performances.' : 'elle est toujours active dans Safari.'],
+    ['Qualité « Auto »', 'la qualité de l’image passe en « Haute » et redescend d’elle-même si le jeu ralentit.'],
+    ['Chrome ou Edge', 'le jeu y est testé et plus fluide ; les radios USB, « Filmer » avec le son et l’export 4K n’y marchent que là.'],
+  ];
+  list.textContent = ''; for (const [k, t] of tips) { const li = document.createElement('li'); li.innerHTML = '<b></b> : '; li.firstChild.textContent = k; li.append(t); list.appendChild(li); }
+  const msg = IS_SOFTWARE_GL ? 'La carte graphique n’est pas utilisée : le jeu est dessiné par le processeur, très lentement. Activez l’accélération matérielle du navigateur, puis relancez-le.'
+    : !DESKTOP && PERF_BROWSER !== 'chromium' ? (PERF_BROWSER === 'firefox' ? 'Vous jouez dans Firefox' : 'Vous jouez dans Safari') + ' : le jeu y tourne, mais il est plus fluide dans Chrome ou Edge.' : '';
+  al.hidden = !msg; al.textContent = msg;
+  if (msg && !navigator.webdriver && !store.get('tarpin-conseil-fluidite')) { store.set('tarpin-conseil-fluidite', '1'); setTimeout(() => toast(msg.split(' : ')[0] + ' : voir Réglages › Conseils pour la fluidité'), 2500); }
+}
+queueMicrotask(perfTips);
 function loadTip() {
   const el = $('ld-tip'); if (!el) return; const [k, t] = LOAD_TIPS[loadUi.tip++ % LOAD_TIPS.length];
   el.textContent = ''; const b = document.createElement('b'); b.textContent = k; el.append(b, t);
