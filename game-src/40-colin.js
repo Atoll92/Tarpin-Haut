@@ -12,30 +12,44 @@
 const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673, hoteldieu: 24714, prefecture: 24689 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] }, 'global-cal0': { village: 'montredon' }, 'global-cal1': { village: 'goudes', semaphore: 916 } };
 function colinExtras(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
-  for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinFrac(G, S, b); }
+  let n0 = G.children.length; const weld = () => { colinWeld(G, n0); n0 = G.children.length; };                      // what a builder just added: its still parts welded by material
+  for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinFrac(G, S, b); weld(); } }
   if (C.tower) {                                                                                                         // the CMA CGM tower in its own district: the tallest building there, the glass bodies set round its outline
     let best = null; for (const b of Bs) { const h = (b.eave - b.base) * S; if (h > 125 && (!best || h > (best.eave - best.base) * S)) best = b; }
     if (best) { const R = best.rings[0]; let len = 0, th = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length], d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d > len) { len = d; th = Math.atan2(q[1] - p[1], q[0] - p[0]); } }
       const ca = Math.cos(th), sa = Math.sin(th); for (const p of R) { const u = p[0] * ca + p[1] * sa, v = -p[0] * sa + p[1] * ca; x0 = Math.min(x0, u); x1 = Math.max(x1, u); z0 = Math.min(z0, v); z1 = Math.max(z1, v); }
       const um = (x0 + x1) / 2, vm = (z0 + z1) / 2, hl = (x1 - x0) / 2 * S, hw = (z1 - z0) / 2 * S, g = towerModel((best.eave - best.base) * S + 1.5, 0.985);      // the model: 36 m over its two bodies (X, set along the long side, as seen from the sea), 30 m deep (Z)
       g.scale.set(Math.max(1, hl * 2.2 / 36) / S, 1 / S, Math.max(1, hw * 2.2 / 30) / S); g.position.set(um * ca - vm * sa, best.base, um * sa + vm * ca); g.rotation.y = -th; G.add(g); farTower.real = true; if (farTower.g) farTower.g.visible = false; } }
-  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); if ((D.head.landmarks.open || []).includes(C.radieuse)) colinUnite(G, S, b, segs); } }
-  if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinNDMont(G, S, b, segs); }
-  if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); }
-  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); }
-  if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); }
-  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) colinVictor(G, S, b, segs); }
-  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) colinBorely(G, S, b); }
-  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) colinCallelongue(G, S, b, i); }
-  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) colinBourse(G, S, b, segs); }
-  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); }
-  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); }
-  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); }
-  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) colinHotelDieu(G, S, b, segs); }
-  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) colinPrefecture(G, S, b, segs); }
-  if (C.village) colinVillage(G, S, Bs, C.village);
-  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) colinSemaphore(G, S, b, segs); }
-  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); }
+  n0 = G.children.length;
+  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); weld(); if ((D.head.landmarks.open || []).includes(C.radieuse)) colinUnite(G, S, b, segs); } } n0 = G.children.length;      // the Unité's body is not welded: the painted sides of its loggias overlap other parts at the same depth, and the pattern of that flicker would change
+  if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinNDMont(G, S, b, segs); } weld();
+  if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); } weld();
+  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); } weld();
+  if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); } weld();
+  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) colinVictor(G, S, b, segs); } weld();
+  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) colinBorely(G, S, b); } weld();
+  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) { colinCallelongue(G, S, b, i); weld(); } }
+  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) colinBourse(G, S, b, segs); } weld();
+  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); } weld();
+  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); } weld();
+  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); } weld();
+  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) colinHotelDieu(G, S, b, segs); } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
+  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) colinPrefecture(G, S, b, segs); } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
+  if (C.village) colinVillage(G, S, Bs, C.village); n0 = G.children.length;
+  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) colinSemaphore(G, S, b, segs); } n0 = G.children.length;
+  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); } weld();
+}
+/* The builders below hang a hundred small parts on the city, some straight on it, some in groups of their own (one a wall for the
+   arcades of the Vieille Charité); none of them moves afterwards. What one builder added is put under one group, set at the place of the
+   first piece so that the welded vertices stay small numbers, and the parts that share a material become one mesh (compactGroup,
+   13-monuments.js: same triangles, same materials, same shadows). Instanced, transparent and multi-material parts stay where they were. */
+function colinWeld(G, n0) {
+  const log = window.__weldLog, t0 = log ? performance.now() : 0;
+  const L = G.children.slice(n0).filter((o) => o.isGroup || (o.isMesh && !o.isInstancedMesh && !o.children.length && !Array.isArray(o.material) && !o.material.transparent && !o.userData.keep));
+  if (L.length) { const w = new THREE.Group(); w.name = 'colinWeld'; w.position.copy(L[0].position); G.add(w);
+    for (const o of L) { o.position.sub(w.position); w.add(o); }
+    compactGroup(w); }
+  if (log) log.push({ g: G, colin: performance.now() - t0 });
 }
 function colinInside(R, x, z) { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if ((R[i][1] > z) !== (R[j][1] > z) && x < (R[j][0] - R[i][0]) * (z - R[i][1]) / (R[j][1] - R[i][1]) + R[i][0]) c = !c; return c; }
 function colinFrac(G, S, b) {
