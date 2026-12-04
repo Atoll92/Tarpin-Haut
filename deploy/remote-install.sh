@@ -9,6 +9,10 @@
 # (+ their links in sites-enabled), /etc/nginx/tarpin-haut/, /etc/letsencrypt/renewal-hooks/deploy/tarpin-haut-nginx.sh. nginx is
 # reloaded only after `nginx -t` passes; if it does not, the previous files are put back.
 #   IPV6     auto (default): listen on [::] only if another enabled site already does (on [::]:80 and on [::]:443 each); 1: always; 0: never
+#   PRECOMP  auto (default): write <file>.gz beside the game's big text files and nature.bin and let nginx send them (gzip_static), when
+#            this nginx has that module; <file>.br as well when a brotli_static module is already loaded and the `brotli` tool is
+#            installed (nothing is ever installed here). 0: none, and those left by an earlier deploy are removed.
+#   BROTLI_Q brotli's quality for those files (default 11: the smallest, about a minute of one core for trafic.json on this box)
 set -euo pipefail
 
 DOMAIN=${DOMAIN:-46-62-226-166.sslip.io}
@@ -16,6 +20,8 @@ PORT=${PORT:-3100}
 CERTBOT=${CERTBOT:-0}
 EMAIL=${EMAIL:-}
 IPV6=${IPV6:-auto}
+PRECOMP=${PRECOMP:-auto}
+BROTLI_Q=${BROTLI_Q:-11}
 BASE=/opt/tarpin-haut
 APP=$BASE/app
 NODE=$BASE/node/bin
@@ -25,6 +31,8 @@ ENVF=$BASE/tarpin.env
 [ -x "$NODE/node" ] && id tarpin >/dev/null 2>&1 || { echo "Lancez d'abord : sudo bash $APP/deploy/setup-server.sh"; exit 1; }
 [[ "$DOMAIN" =~ ^[a-z0-9.-]+$ ]] || { echo "DOMAIN invalide : $DOMAIN"; exit 1; }
 [[ "$PORT" =~ ^[0-9]+$ ]] || { echo "PORT invalide : $PORT"; exit 1; }
+[[ "$PRECOMP" =~ ^(auto|0)$ ]] || { echo "PRECOMP auto | 0"; exit 1; }
+[[ "$BROTLI_Q" =~ ^([0-9]|1[01])$ ]] || { echo "BROTLI_Q 0 à 11"; exit 1; }
 
 echo "== fichiers et dépendances"
 for d in "$BASE" "$APP"; do [ -L "$d" ] && { echo "$d est un lien symbolique : arrêt"; exit 1; }; done
@@ -107,6 +115,48 @@ echo "service : $(curl -fsS "http://127.0.0.1:$PORT/api/health")"
 
 echo "== nginx ($DOMAIN)"
 command -v nginx >/dev/null || { echo "nginx absent : rien d'autre à faire ici"; exit 1; }
+
+# Files compressed once here instead of by nginx at every request (the #GZS and #BRS lines of tarpin-haut.locations.inc).
+# Only with what this box already has: gzip_static compiled into nginx; for brotli, a brotli_static module compiled in or loaded
+# (load_module) and the `brotli` command. deploy.sh's rsync removes every .gz and .br (they are not in the repository), so each
+# deploy writes them again from the files just copied: none can be older than its file. Each is written under a hidden name
+# (never served: « /\. » answers 404) and moved into place, with its file's date; one that is not smaller is not kept.
+gzs=0; brs=0
+if [ "$PRECOMP" = auto ]; then
+  nginx_v=$(nginx -V 2>&1 || true); nginx_t=$(nginx -T 2>/dev/null || true)
+  grep -q -- '--with-http_gzip_static_module' <<<"$nginx_v" && gzs=1
+  if command -v brotli >/dev/null 2>&1 && { grep -Eq -- '--add-module=[^ ]*brotli' <<<"$nginx_v" \
+       || grep -Eq '^[[:space:]]*load_module[^;]*ngx_http_brotli_static_module' <<<"$nginx_t"; }; then brs=1; fi
+fi
+echo "== fichiers précompressés : gzip_static $([ $gzs = 1 ] && echo oui || echo "non (module absent ou PRECOMP=0)"), brotli_static $([ $brs = 1 ] && echo oui || echo non)"
+precomp_list() {   # what nginx would otherwise compress on the fly (gzip_min_length 1024), and nature.bin
+  find "$APP/dist" "$APP/levels" "$APP/vendor" -type f -size +1023c \
+    \( -name '*.js' -o -name '*.mjs' -o -name '*.css' -o -name '*.html' -o -name '*.json' -o -name '*.svg' -o -name 'nature.bin' \) -print0
+}
+precomp_one() {   # $1 the file, $2 gz | br
+  local f=$1 ext=$2 tmp
+  tmp="$(dirname "$f")/.tarpin-precomp.$$"
+  if [ "$ext" = gz ]; then nice -n 10 gzip -9 -n -c "$f" > "$tmp"; else nice -n 10 brotli -q "$BROTLI_Q" -c "$f" > "$tmp"; fi || { rm -f "$tmp"; return 1; }
+  if [ "$(wc -c < "$tmp")" -lt "$(wc -c < "$f")" ]; then
+    chmod 644 "$tmp"; touch -r "$f" "$tmp"; mv -f "$tmp" "$f.$ext"
+  else rm -f "$tmp" "$f.$ext"; fi
+}
+# first what an earlier deploy left that no longer applies: a module gone, PRECOMP=0, a file that is no longer there
+find "$APP/dist" "$APP/levels" "$APP/vendor" -type f -name '.tarpin-precomp.*' -delete
+while IFS= read -r -d '' z; do
+  case "$z" in *.gz) on=$gzs;; *) on=$brs;; esac
+  if [ $on != 1 ] || [ ! -f "${z%.*}" ]; then rm -f "$z"; fi
+done < <(find "$APP/dist" "$APP/levels" "$APP/vendor" -type f \( -name '*.gz' -o -name '*.br' \) -print0)
+if [ $gzs = 1 ] || [ $brs = 1 ]; then
+  n=0; before=0; after=0
+  while IFS= read -r -d '' f; do
+    if [ $gzs = 1 ]; then precomp_one "$f" gz || { echo "gzip a échoué sur $f : envoyé sans fichier précompressé"; rm -f "$f.gz"; }; fi
+    if [ $brs = 1 ]; then precomp_one "$f" br || { echo "brotli a échoué sur $f : envoyé sans fichier .br"; rm -f "$f.br"; }; fi
+    n=$((n + 1)); before=$((before + $(wc -c < "$f")))
+    if [ -f "$f.gz" ]; then after=$((after + $(wc -c < "$f.gz"))); else after=$((after + $(wc -c < "$f"))); fi
+  done < <(precomp_list)
+  echo "$n fichiers : $((before / 1024)) Ko -> $((after / 1024)) Ko en gzip"
+fi
 if grep -RlE "server_name[^;]*[[:space:]]$DOMAIN[[:space:];]" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null | grep -v tarpin-haut; then
   echo "un autre site nginx sert déjà $DOMAIN : arrêt"; exit 1
 fi
@@ -135,7 +185,9 @@ render() {   # $1: tls | http
        -e "$([ $v6_80 = 1 ] && echo 's/^#V6_80//' || echo '/^#V6_80/d')" \
        -e "$([ $v6_443 = 1 ] && echo 's/^#V6_443//' || echo '/^#V6_443/d')" > "$tmp/site"
   cp "$APP/deploy/nginx/tarpin-haut-commun.conf.tpl" "$tmp/common"
-  sed -e "s|__APP__|$APP|g; s|__PORT__|$PORT|g" "$APP/deploy/nginx/tarpin-haut.locations.inc" > "$tmp/inc"
+  sed -e "s|__APP__|$APP|g; s|__PORT__|$PORT|g" \
+      -e "$([ $gzs = 1 ] && echo 's/^#GZS//' || echo '/^#GZS/d')" \
+      -e "$([ $brs = 1 ] && echo 's/^#BRS//' || echo '/^#BRS/d')" "$APP/deploy/nginx/tarpin-haut.locations.inc" > "$tmp/inc"
   [ -f "$CONF" ] && { keep_conf=$tmp/keep_conf; cp -p "$CONF" "$keep_conf"; }
   [ -f "$COMMON" ] && { keep_common=$tmp/keep_common; cp -p "$COMMON" "$keep_common"; }
   [ -f /etc/nginx/tarpin-haut/locations.inc ] && { keep_inc=$tmp/keep_inc; cp -p /etc/nginx/tarpin-haut/locations.inc "$keep_inc"; }
