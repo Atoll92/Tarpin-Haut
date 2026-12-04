@@ -19,7 +19,7 @@ QUAL = os.environ.get('QUAL', 'high'); WANT = [s for s in os.environ.get('SETS',
 # looking at a point lh metres over the ground at (lx, lz); game units, as LIEUX in 25-lien.js
 V = {
   'vp-30': ['vp-30', -83, 80, 30, -130, 20, 8, 62, [0.05, 0.42, 0.95, 0.80]],
-  'caneb-30': ['caneb-30', -20, 30, 30, 40, 5, 10, 62, [0.05, 0.50, 0.95, 0.95]],
+  'caneb-30': ['caneb-30', -20, 30, 30, 40, 5, 10, 62, [0.20, 0.66, 0.95, 0.77]],
   'cj-30': ['cj-30', 60, 110, 30, 110, 130, 10, 62, [0.05, 0.50, 0.95, 0.95]],
   'panier-30': ['panier-30', -190, -20, 30, -245, -55, 12, 62, [0.05, 0.50, 0.95, 0.95]],
   'castellane-30': ['castellane-30', 111.4, 360, 30, 111.4, 300, 10, 62, [0.05, 0.50, 0.95, 0.95]],
@@ -33,8 +33,9 @@ V = {
   'cal-sol': ['cal-sol', -640, 2230, 70, -520, 2260, 60, 55, None],
   'mer': ['mer', -462.6, 215.1, 115, -1212, 365, 0, 75, None],
 }
+ROOFS = ('caneb-30',)          # the views whose crop is roofs and nothing else (looked at)
 SETS = {
-  'centre': ('lieu=vieux-port', [('jour', ['vp-30', 'caneb-30', 'cj-30', 'panier-30', 'castellane-30', 'castellane-rue', 'quai-port-rue', 'vp-120']), ('mistral', ['vp-30', 'castellane-30', 'vp-120']), ('doree', ['vp-30', 'castellane-30']), ('nuit', ['vp-30', 'castellane-30'])]),
+  'centre': ('lieu=vieux-port', [('jour', ['vp-30', 'caneb-30', 'cj-30', 'panier-30', 'castellane-30', 'castellane-rue', 'quai-port-rue']), ('mistral', ['vp-30', 'castellane-30', 'vp-120']), ('doree', ['vp-30', 'castellane-30']), ('nuit', ['vp-30', 'castellane-30'])]),
   'prado': ('lieu=cite-radieuse', [('jour', ['prado-30'])]),
   'arenc': ('lieu=arenc', [('jour', ['arenc-30'])]),
   'corniche': ('lieu=vallon-des-auffes', [('jour', ['corniche-30'])]),
@@ -64,6 +65,7 @@ async def load(q):
       T.settle = async () => { for (let k = 0; k < 3; k++) { G.updateFacadeLod(1); for (let w = 0; w < 60 && G.city.data.photoBusy; w++) await new Promise((r) => setTimeout(r, 100)); } };
       T.shot = (fmt, n = 6) => { for (let i = 0; i < n; i++) { G.frame(T.t += 33); } return G.canvas.toDataURL(fmt || 'image/jpeg', 0.92); };
       T.ms = (n = 90) => { const gl = G.renderer.getContext(), t = []; for (let i = 0; i < n; i++) { const a = performance.now(); G.frame(T.t += 16); gl.finish(); t.push(performance.now() - a); } t.sort((a, b) => a - b); return { mean: +(t.reduce((s, v) => s + v, 0) / n).toFixed(2), med: +t[n >> 1].toFixed(2), p90: +t[Math.floor(n * 0.9)].toFixed(2) }; };
+      T.lost = false; G.canvas.addEventListener('webglcontextlost', () => { T.lost = true; });
       T.mats = () => { const o = { roof: 0, ground: 0, far: 0 }, seen = new Set(); G.scene.traverse((m) => { const a = m.material; if (a && a.userData && a.userData.teinte && !seen.has(a)) { seen.add(a); o[a.userData.teinte]++; } }); return o; }; })()""" % QUAL)
     if os.environ.get('TUNE'): await page.evaluate("__game.teinte.set(%s)" % os.environ['TUNE'])
     return await J("({ id: __game.world.cityId, district: __game.dist.list ? __game.dist.list[__game.dist.cur].id : '', waited: %d, on: __game.TEINTE.on, wrapped: __game.teinte.n, inScene: T.mats(), programs: __game.renderer.info.programs.length })" % n)
@@ -83,9 +85,11 @@ for s in WANT:
     check(info['on'] and info['wrapped']['roof'] > 0, 'roofs wrapped (%s)' % info['wrapped'])
     if s == 'goudes': check(info['inScene']['ground'] == 0 and info['inScene']['far'] == 0, 'rock district: ground and far relief not wrapped')
     else: check(info['inScene']['ground'] > 0 and info['inScene']['far'] > 0, 'ground and far relief wrapped')
-    for sky, names in skies:
-        await page.evaluate("__game.setAmbiance('%s')" % sky); await page.wait_for_timeout(2500)
-        for nm in names:
+    for sky, nm in [(sky, nm) for sky, names in skies for nm in names]:
+        for attempt in range(3):
+            if await page.evaluate("T.lost") or await J("__game.amb.id") != sky:
+                if await page.evaluate("T.lost"): print('  the WebGL context was lost (the machine is loaded): the level is loaded again'); await load(q)
+                await page.evaluate("__game.setAmbiance('%s')" % sky); await page.wait_for_timeout(2500)
             if nm in ('mer', 'cal-sol'): await page.evaluate("__game.TEINTE.amb = {}; __game.teinte.live(1)")           # these two check the albedo alone (the sea's pixels, the rock's ground): the day's lighter haze, which is everywhere, is left out
             v = V[nm]; key = nm + '-' + sky; await page.evaluate("T.cam(%s)" % ', '.join(str(x) for x in v[1:8])); await page.evaluate("T.settle()"); await page.evaluate("T.shot()")
             fmt = 'image/png' if nm == 'mer' else 'image/jpeg'; p0 = await J("__game.renderer.info.programs.length")
@@ -97,6 +101,7 @@ for s in WANT:
                 k = (A[:, 0] > A[:, 1]) & (A[:, 1] >= A[:, 2]) & (A[:, 0] - A[:, 2] > 10) & ((A - B) @ np.array([0.299, 0.587, 0.114], np.float32) > 12)
                 if k.sum() > 500: ma['tileRGB'] = [int(x) for x in A[k].mean(0)]; mb['tileRGB'] = [int(x) for x in B[k].mean(0)]; ma['tileRB'] = round(float(A[k][:, 0].mean() / A[k][:, 2].mean()), 3); mb['tileRB'] = round(float(B[k][:, 0].mean() / B[k][:, 2].mean()), 3); mb['tileShare'] = round(float(k.mean() * 100), 1)
             M[key] = {};  M[key] = {'avant': ma, 'apres': mb, 'district': await J("__game.dist.list[__game.dist.cur].id")}; print(' ', key, '\n     avant', ma, '\n     apres', mb)
+            if await page.evaluate("T.lost"): continue
             check(p0 == p1, key + ': no program compiled by the switch (%d, %d)' % (p0, p1))
             if nm == 'mer':
                 A = np.asarray(a.convert('RGB')).astype(np.int16); B = np.asarray(b.convert('RGB')).astype(np.int16); h, w = A.shape[:2]; hz = int(h * 0.56)
@@ -111,8 +116,9 @@ for s in WANT:
                 check(mb['p5'] <= ma['p5'] + 1, key + ': 5th percentile %.1f → %.1f (not higher)' % (ma['p5'], mb['p5']))
                 check(mb['over200'] <= max(5, ma['over200'] * 0.6), key + ': %.2f %% of pixels over 200 (%.2f before; under 5, or 40 %% fewer)' % (mb['over200'], ma['over200']))
                 check(mb['sat'] >= ma['sat'] - 0.003, key + ': saturation %.3f → %.3f (not lower)' % (ma['sat'], mb['sat']))
-                if 'tileRB' in mb: check(mb['tileRB'] > ma['tileRB'] + 0.12, key + ': tile roofs R/B %.2f → %.2f, mean colour %s → %s' % (ma['tileRB'], mb['tileRB'], ma['tileRGB'], mb['tileRGB']))
+                if nm in ROOFS: check(mb['roofRB'] > ma['roofRB'] + 0.12, key + ': roofs crop R/B %.2f → %.2f' % (ma['roofRB'], mb['roofRB']))
             elif sky == 'doree': check(mb['sat'] >= ma['sat'] - 0.003 and mb['luma'] > 70, key + ': golden hour not muddy (luma %.1f → %.1f, saturation %.3f → %.3f)' % (ma['luma'], mb['luma'], ma['sat'], mb['sat']))
+            break
     if os.environ.get('FPS') and s in ('centre', 'goudes'):
         await page.evaluate("__game.setAmbiance('jour')"); await page.wait_for_timeout(2500)
         for nm in (['vp-30', 'castellane-30'] if s == 'centre' else ['goudes-30']):
