@@ -40,10 +40,65 @@ Démarrage (`?lieu=vieux-port`, chargement compris) : 16 tâches longues, 10,3 s
 - **D, C.** Un quartier voisin construit n'entre pas tout de suite dans la scène : `compileAsync` en arrière-plan, puis une texture par image (`renderer.initTexture`), puis le groupe est ajouté (`districtStage`). Un passage de frontière vers un voisin pas encore prêt le montre aussitôt ; un saut (`districtGoto`) l'attend, puis repart d'un fondu au noir (`fx.fade = 0`).
 - **B.** `buildCity` est devenu le générateur `buildCityGen` (des `yield` entre les grandes boucles : hauteurs des toits, sol, murs par paquets de 128 bâtiments, pages de façades, toits, arbres, mobilier, relief lointain, collisions). Un voisin se construit par tranches de 6 ms par image (`districtJobStart` / `districtJobStep`, `DIST_BUDGET`), la ville du moment mise de côté autour de chaque tranche (`cityState` / `citySet`). `buildCity` (la ville qu'on ouvre, `districtBuild` lors d'un saut) le fait tourner d'un trait.
 
+## Un voisin construit et montré sans tâche longue (4 décembre 2026)
+
+Objectif : aucune tâche de plus de 50 ms en vol quand un quartier voisin se construit et apparaît. Mesuré sur le Mac du propriétaire (M1 Pro, `GL=gpu`), avec les tests d'autres agents qui tournaient en même temps : la charge moyenne est notée pour chaque mesure.
+
+**La traversée** (`cross.py`) : de la Pointe Rouge vers Montredon (global-cal0), puis retour. Tâches longues après 1,5 s de vol, référence `integration` 8374d4c contre cette branche :
+
+| | référence (charge 5 → 14) | après (charge 16 → 4) |
+|---|---|---|
+| tâches longues | 40 (12 de plus de 100 ms), 3,95 s en tout | 11 (aucune de plus de 100 ms), 0,68 s |
+| pire tâche | 229 ms | 89 ms |
+| tranches de construction | 50 à 178 ms | 53 à 62 ms |
+| envoi des textures | 69 à 229 ms d'un bloc | bandes de 50 à 81 ms |
+| `districtFar` au changement de quartier | 52 à 86 ms | sorti du changement de quartier |
+
+Après la dernière passe (segments de construction, 4 décembre, 1 h, charge 25 à 90) : le plus long segment entre deux `yield` est de 36 ms pour global-cal1 (c'était 86 ms), 25 ms pour cal0 et 22 ms pour s4. Une tranche dure au plus le budget (6 ms) plus un segment. Le plus long qui reste est `natureCliffs` (52-nature.js).
+
+**Global-cal1.** Avant : des tranches de 174 ms et des pointes de 190 à 250 ms, même sans la nature. Ces pointes venaient :
+- de `farSea` ;
+- du front des bords de toits ;
+- des centiles par bâtiment ;
+- de la fin de `buildCityGen` (sol le plus bas, sol des falaises, collisions des monuments) ;
+- des passes du relief lointain ;
+- de la fin d'une construction (murs, relief lointain, compilation), d'un bloc.
+
+Tout cela est maintenant découpé. Dans la traversée prolongée jusqu'à cal1 (machine chargée, 4 → 30), la pire tranche était de 84 ms, avant la dernière passe.
+
+**Le vol de référence** (`bench.sh`), même soirée. Cette branche (charge 259 → 8) contre la référence 8374d4c (charge 8 → 11) :
+
+| | référence | après |
+|---|---|---|
+| tâches longues | 64, 8,3 s | 10, 1,9 s |
+| pire tâche | 837 ms | 385 ms |
+| images de plus de 100 ms | 25 | 7 |
+| `frame()` moyenne / 95e centile | 7,2 / 11,8 ms | 4,5 / 8,5 ms |
+| textures sur la carte à la fin | 2,5 Go | 2,5 Go |
+
+Hors démarrage, les tâches longues de la nouvelle mesure tombent toutes autour de la téléportation à Arenc, un saut fait sous un fondu au noir : un envoi de 300 ms pendant ce saut, des compilations. Il en reste une seule en vol : 60 ms, `districtFar` 35 ms et `updateBus` 21 ms.
+
+**La mémoire JS** monte et descend de 700 Mo à 1,9 Go pendant le vol, dans les deux constructions (ramasse-miettes). Fin de vol : 742 Mo après, 702 Mo pour la référence. La hausse de 696 à 924 Mo vue une fois tenait au moment du ramassage, pas à une fuite.
+
+**Ce qui a été fait :**
+- Le gzip d'un pack est décompressé dans un worker (`cityGunzip`).
+- Les grandes images partent par bandes de 128 lignes, deux bandes et 5 ms par image au plus (`texBands` : appels GL directs, mipmaps à la fin). Cela vaut pour les textures d'un voisin, ses masques de rues et de peinture, et les pages de façades chargées en vol (`texSendLater`).
+- `buildCityGen` est découpé finement :
+  - les passes sur toute la grille ;
+  - le sol, les toits, les arbres, le mobilier, les monuments, les collisions ;
+  - `addTiledGen`, `cityNormalsGen` (les mêmes normales que three.js, au bit près), `farSeaGen` ;
+  - les normales du relief lointain, calculées une fois à la construction.
+- La fin d'une construction est étalée sur les images suivantes (`districtJobEnd`).
+- Le serveur de test sert les packs en binaire. Avant, l'inspecteur les décodait en texte, environ 180 ms par pack, un coût que le joueur n'a jamais.
+
+**LITE et global-cal1** (51,6 Mo de grilles de collision, 14 s pour `districtGoto`). Proposition, pas encore faite : garder `gnd`, `roof` et `ids` au pas de 3 m sous LITE, environ 11 Mo. Pour cela, chaque lecteur de ces grilles doit prendre le pas plus grossier : `groundAt`, `natureGround`, `natureCliffs`, `cityCell`, `citySurf`, `cityCollide`, `10-monde`, l'IA. Il faudrait aussi construire par tranches derrière le fondu au noir.
+
 ## Ce qui reste
 
-- Envois de textures encore de 150 à 250 ms d'un bloc (`texSubImage2D`) : les pages de façades en pleine résolution chargées en vol (`updateFacadeLod`) et un voisin montré avant d'être prêt. Pistes : `createImageBitmap` avec `premultiplyAlpha: 'none'` et `colorSpaceConversion: 'none'` pour éviter une conversion au moment de l'envoi, pages plus petites, textures compressées (KTX2 / Basis).
-- Les morceaux de `buildCityGen` qui restent d'un bloc : un grand `computeVertexNormals` (toits, sol) et les `addTiled` qui le suivent ; les aides appelées d'un trait (monuments, `colinExtras`, `farSea`). Les couper demande de passer un générateur dans ces fonctions.
+- Envois de textures pendant un saut (300 ms à l'arrivée à Arenc, sous le fondu) : le quartier montré d'un coup.
+- Le premier dessin d'un voisin envoie ses géométries (`bufferData`, 20 à 40 ms trois fois de suite) : three.js n'offre pas de moyen public de les envoyer à l'avance.
+- `natureCliffs` (36 ms d'un bloc dans cal1) ; `updateBus` / `tramDistrict` (20 à 80 ms quand un quartier change) ; des compilations de shaders tardives (`getProgramInfoLog`, 30 à 100 ms).
+- Les tranches sont comptées en cellules et en objets, pas en millisecondes : sur une machine trois fois plus lente, elles durent trois fois plus longtemps.
 - Le démarrage : le premier quartier est construit d'un bloc (5 à 7 s de tâche longue derrière l'écran de chargement) ; on pourrait le construire par tranches derrière la barre de progression.
 - Les modules qui gardent un état global pendant la construction (vélodrome, MUCEM, fête…) le font comme avant : entre deux tranches, rien de ce qu'ils posent n'est encore relié à la ville affichée, mais ce n'est pas vérifié module par module.
 - Non vérifié : un vrai joueur au clavier ou à la manette, un vrai écran Retina en « ultra », Windows, l'application de bureau.
