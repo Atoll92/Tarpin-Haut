@@ -678,3 +678,51 @@ a.link{text-decoration:none}
 .perf-tips li{margin:3px 0}
 .perf-tips li b{color:var(--gate)}
 #perf-tips-alert{margin:4px 0;padding:6px 8px;border-left:3px solid var(--gate);background:rgba(255,190,60,.08)}
+/* feu de garrigue (56-feu.js): the menu's « Missions (expérimental) » block, the exercise's screen (the Parc's line is shown in it, the banner of 52-nature.js is hidden meanwhile), the choice of a scenario, the result */
+#missions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0}
+#missions[hidden]{display:none}
+#missions>span{font-family:var(--font-osd);font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.7}
+#missions>button{font-family:var(--font-display);font-weight:800;font-size:17px;text-transform:uppercase;letter-spacing:.03em;padding:7px 12px;border-radius:4px;border:1px solid #ff8a3a;background:#2a1508;color:#ffb37a;cursor:pointer}
+#missions>button:hover{background:#ff8a3a;color:#1a0d04}
+#menu:is(.m-pause,.m-done)>#missions{display:none!important}
+body.feug-on #reticle,body.feug-on #lockbox{display:none!important}
+#feug-hud{position:fixed;inset:0;z-index:8;pointer-events:none;font-family:var(--font-osd)}
+#feug-hud[hidden],#feug-quit[hidden],#feug-choix[hidden],#feug-fin[hidden],#fg-msg[hidden],#fg-parc[hidden]{display:none}
+.fg-top{position:absolute;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 46px);transform:translateX(-50%);display:flex;gap:6px 14px;align-items:baseline;flex-wrap:wrap;justify-content:center;max-width:min(94vw,900px);padding:7px 14px;border-radius:5px;background:rgba(14,10,8,.72);border:1px solid rgba(255,138,58,.55);color:#f4e9dc;font-size:13px;letter-spacing:.04em}
+.fg-top em{font-style:normal;text-transform:uppercase;color:#ffb37a;font-size:11px;letter-spacing:.1em}
+.fg-top b{font-family:var(--font-display);font-size:24px;font-weight:800;color:#8fe3a2;line-height:1}
+#fg-ha{color:#ffb37a} #fg-mais.hot{color:#ff8a3a;font-weight:700} #fg-t{font-variant-numeric:tabular-nums;opacity:.85}
+#fg-parc{margin:0;padding:4px 12px;border-radius:4px;background:rgba(14,10,8,.6);color:#e9e2d8;font-size:11.5px;text-align:center;max-width:min(92vw,820px)}
+body.feug-on #nature-parc,body.feug-on #btn-replay{display:none!important}
+.fg-bas{position:absolute;left:50%;bottom:max(46px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;width:max-content;max-width:92vw}
+#fg-msg{margin:0;padding:6px 12px;border-radius:4px;background:rgba(14,10,8,.72);color:#fff;font-size:13px;text-align:center;max-width:90vw}
+.fg-tank{display:flex;flex-direction:column;align-items:center;gap:4px;color:#dff3ff;font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-shadow:0 1px 3px #000}
+.fg-jauge{width:min(46vw,260px);height:12px;border-radius:7px;border:1px solid rgba(159,225,255,.8);background:rgba(8,20,30,.6);overflow:hidden}
+.fg-jauge i{display:block;height:100%;width:100%;background:repeating-linear-gradient(90deg,#6fd0ff 0 calc(100%/12 - 2px),transparent calc(100%/12 - 2px) calc(100%/12));background-size:calc(min(46vw,260px)) 100%;transition:width .12s linear}
+.fg-jauge.vide{border-color:#ff5a4a;animation:fgvide .7s steps(2) infinite} .fg-jauge.plein{box-shadow:0 0 10px #6fd0ff}
+@keyframes fgvide{50%{background:rgba(255,90,74,.45)}}
+#feug-quit{position:fixed;right:max(14px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));z-index:43;font-family:var(--font-display);font-weight:800;font-size:20px;text-transform:uppercase;padding:9px 14px;border-radius:4px;border:1px solid #ff8a3a;background:#2a1508;color:#ffb37a;cursor:pointer}
+#feug-choix,#feug-fin{position:fixed;inset:0;z-index:60;display:grid;place-items:center;background:rgba(8,6,5,.66);padding:14px;overflow:auto}
+.fg-card{width:min(560px,100%);max-height:100%;overflow:auto;background:#17110d;border:1px solid #ff8a3a;border-radius:8px;padding:18px 20px;color:#f4e9dc;font-family:var(--font-body,inherit);box-shadow:0 12px 50px rgba(0,0,0,.6)}
+.fg-card h2{margin:0 0 6px;font-family:var(--font-display);font-weight:800;font-size:34px;line-height:1;text-transform:uppercase;color:#ff8a3a}
+.fg-card h2 small{font-size:12px;font-family:var(--font-osd);letter-spacing:.1em;color:#ffb37a;vertical-align:middle}
+.fg-lede{margin:6px 0 12px;font-size:14px;line-height:1.45;opacity:.9}
+.fg-note{margin:10px 0 0;font-size:11.5px;line-height:1.4;opacity:.65}
+.fg-kick{margin:0 0 2px;font-family:var(--font-osd);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#ffb37a}
+#fgc-liste{display:grid;gap:8px}
+.fgc-b{display:grid;gap:2px;text-align:left;padding:10px 12px;border-radius:5px;border:1px solid rgba(255,138,58,.5);background:#22170f;color:inherit;cursor:pointer;font:inherit}
+.fgc-b:hover{border-color:#ff8a3a;background:#2e1d11}
+.fgc-b b{font-family:var(--font-display);font-size:21px;font-weight:800;text-transform:uppercase;color:#ffb37a}
+.fgc-b span{font-size:13px;opacity:.9} .fgc-b em{font-style:normal;font-size:11.5px;font-family:var(--font-osd);opacity:.7}
+.fg-btn{font-family:var(--font-display);font-weight:800;font-size:17px;text-transform:uppercase;padding:8px 13px;border-radius:4px;border:1px solid rgba(255,138,58,.6);background:#22170f;color:#ffb37a;cursor:pointer;margin-top:10px}
+.fg-btn:hover,.fg-btn.hot{background:#ff8a3a;color:#1a0d04;border-color:#ff8a3a}
+.fg-btns{display:flex;gap:8px;flex-wrap:wrap}
+#fgf-etoiles{margin:0;font-size:30px;letter-spacing:.12em;color:#ffd23a;line-height:1.1}
+#fgf-gros{margin:4px 0 10px;font-family:var(--font-display);font-weight:800;font-size:clamp(24px,5vw,34px);line-height:1.05;color:#fff}
+#fgf-carte{display:block;width:min(320px,100%);aspect-ratio:1;border-radius:5px;border:1px solid rgba(255,255,255,.25);image-rendering:pixelated;float:right;margin:0 0 8px 14px;max-width:46%}
+.fg-leg{margin:0 0 8px;font-size:11.5px;font-family:var(--font-osd);opacity:.85;line-height:1.9}
+.fg-leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 8px;vertical-align:-1px} .fg-leg i:first-child{margin-left:0}
+.fg-leg .k1{background:#161311;border:1px solid #777}.fg-leg .k2{background:#e8843a}.fg-leg .k3{background:#26506c}.fg-leg .k4{background:#faf4e6}
+#fgf-detail{margin:0 0 6px;font-size:13.5px;line-height:1.45} #fgf-rec{margin:0;font-size:12.5px;color:#ffd23a;font-family:var(--font-osd)}
+@media (max-width:560px){#fgf-carte{float:none;max-width:100%;margin:0 0 8px}}
+
