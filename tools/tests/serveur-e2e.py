@@ -10,6 +10,7 @@
    server's verdict is printed, then the boards. GL=gpu uses the machine's GPU, HEADED=1 shows the window."""
 import asyncio, json, os, pathlib, secrets, shutil, subprocess, sys, tempfile, time, urllib.request
 from playwright.async_api import async_playwright
+from slot import take_slot
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OWN = 'BASE' not in os.environ
@@ -186,6 +187,7 @@ async def official_run(page, course, n_gates):
     check('an official course’s run is sent once', len(runs) == 1 and body.get('courseId') == course, (len(runs), body.get('courseId')))
 
 async def main():
+    slot = take_slot()                 # the queue shared with run.py (slot.py), before the server takes its port
     srv = start_server() if OWN else None
     try:
         await run()
