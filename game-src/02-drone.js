@@ -39,6 +39,8 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyX') circDrop();
   else if (e.code === 'KeyV' && game.state === 'play') livAgain();
   else if (e.code === 'Backspace' && game.state === 'play' && freeRoam()) circUndo();
+  else if (e.code === 'Backspace' && game.state === 'play' && relanceOk()) respawnDrone(true);      // in a race the old R: back to the last gate (61-relance.js)
+  else if (e.code === 'KeyR' && relanceOk()) relanceRun('R', e.timeStamp);      // in a race: the instant restart before gate 1
   else if (e.code === 'KeyR' && game.state === 'play') respawnDrone(true);
   else if (e.code === 'Escape' || e.code === 'KeyP') { if (game.state === 'play') openMenu('pause'); else if (game.state === 'paused') resumeGame(); }
 });
@@ -92,6 +94,7 @@ function touchSync() {
   set($('tb-hop'), car); set($('tb-boost'), car); set($('tb-fire'), fire); if (!fire) touchBtn.fire = false;
   if (T.classList.contains('air') === car) T.classList.toggle('air', !car);
   const f = $('tb-fire'), word = bag ? 'Lancer' : 'Tirer'; if (fire && f.textContent !== word) { f.textContent = word; f.setAttribute('aria-label', word); }
+  relanceUi();
   if (car) { const b = $('tb-boost'), empty = !(drone.gauge > 0.01); if (b.classList.contains('empty') !== empty) b.classList.toggle('empty', empty); }
 }
 window.addEventListener('pointerdown', (e) => {
@@ -124,9 +127,11 @@ function readInput(dt) {
       // Cross confirms, Circle goes back, Square resets to the last gate, Triangle changes the view, Options pauses
       if (game.state === 'play') {
         if (hit(2)) respawnDrone(true);
+        if (hit(8) && relanceOk()) relanceRun('pad');                  // Back / Share: the instant restart of a race (61-relance.js)
         if (hit(3)) toggleCam();
         if (hit(9)) openMenu('pause');
       } else if (game.state === 'paused') { if (hit(9) || hit(1) || hit(0)) resumeGame(); }
+      else if (game.state === 'finished' && hit(8) && relanceOk()) relanceRun('pad');
       else if (hit(0) && !$('menu').hidden && document.activeElement?.tagName !== 'SELECT') $('btn-play').click();
       padPrev = b; break;
     }
