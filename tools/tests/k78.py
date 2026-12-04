@@ -10,26 +10,31 @@
 #   PART=shots            stills without (the objects hidden on the same page) and with them, same cameras: k78-<view>-<sky>-{sans,avec}.jpg
 #                         (30 m and 8 m over the roofs; jour, doree, the Panier by nuit) and the draw calls and triangles of each.
 #                         VIEWS=panier,prado and SKY=jour,doree choose.
-#   PART=perf             three roof views of the centre, the objects shown and hidden in turn on the same page (three rounds): a frame drawn
-#                         and waited for (gl.finish, 120 frames), draw calls, triangles; then, at the Pointe Rouge, the neighbours' builds
-#                         (dist.built and city.toits[id]: ms, slices, worst) with the objects and with ?toits=0; then districts dropped
-#                         (a jump to the centre): TOIT.live against the meshes left in the scene, renderer.info.memory.
+#   PART=prog             the objects hidden since the load, then shown over the Panier: no shader program may appear (compiled with the district).
+#   PART=perf             (SKIP=frames: only the second half) three roof views of the centre, the objects shown and hidden in turn on the same page (three rounds): a frame drawn
+#                         and waited for (gl.finish, 120 frames), draw calls, triangles; then a neighbour's build in slices (FROM=lieu=cite-radieuse,
+#                         TO=global-sud: dist.built and city.toits[id]: ms, slices, worst) with the objects and with ?toits=0, twice; then the
+#                         districts dropped (a jump to FAR=global-n1): TOIT.live against the meshes left in the scene, renderer.info.memory.
 # Run: GL=gpu .venv/bin/python tools/tests/run.py tools/tests/k78.py
 import json, os, base64, math, random, pathlib, gzip, struct, io
 PART = os.environ.get('PART', 'check')
-async def J(js):
-    v = await page.evaluate("(async () => JSON.stringify(await (" + js + ")))()"); return json.loads(v) if v else None
+import functools, builtins
+print = functools.partial(builtins.print, flush=True)                              # a run that is killed still leaves what it had found
+async def J(js, sec=120):                                                  # never waits for ever on a promise of the page that does not settle
+    try: v = await asyncio.wait_for(page.evaluate("(async () => JSON.stringify(await (" + js + ")))()"), sec)
+    except asyncio.TimeoutError: print('TIMEOUT after %d s in' % sec, js[:140]); raise
+    return json.loads(v) if v else None
 async def ready():
     for n in range(200):
         await page.wait_for_timeout(2000)
         if await page.evaluate("!!(window.__game && __game.world.city && __game.city.col && __game.city.data) && !__game.depart.busy && document.getElementById('loading').hidden !== false"): return n
-async def open_(q, sky='jour', quality='high'):
-    await page.evaluate("localStorage.clear()"); await page.goto('http://game.test/index.html?' + q); await ready()
-    await page.evaluate("""(() => { const G = __game, V = G.drone.pos.constructor; G.setPlay('libre'); G.startGame(); G.QUALITY.high.samples = 0; G.settings.weather = true; G.setQuality('%s', true); G.setAmbiance('%s'); window.T = { t: 1e7 }; G.settings.cam = 'chase';
+async def open_(q, sky='jour', quality='high', force=True):      # force=False: the quality and the sky the page chose (setQuality makes every program compile again)
+    await page.evaluate("localStorage.clear()"); await page.goto('http://game.test/index.html?' + q, timeout=180000); await ready()
+    await page.evaluate("""(() => { const G = __game, V = G.drone.pos.constructor; G.setPlay('libre'); G.startGame(); G.QUALITY.high.samples = 0; G.settings.weather = true; %s window.T = { t: 1e7 }; G.settings.cam = 'chase';
       const S = () => G.city.col.S;
       T.gy = (x, z) => { try { const y = G.citySurf(x, z); return Number.isFinite(y) ? y : 0; } catch { return 0; } };
       T.over = (x, z) => { let m = -1e9; for (const [dx, dz] of [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]]) m = Math.max(m, T.gy(x + dx, z + dz)); return m; };
-      T.cam = (x, z, h, lx, lz, lh, fov) => { const d = G.drone, L = new V(lx, T.gy(lx, lz) + lh / S(), lz), P = new V(x, T.over(x, z) + h / S(), z); G.cine.on = true; G.cine.puppet = true; G.cine.pos.copy(P); G.cine.look.copy(L); G.cine.fov = fov || 60; d.pos.copy(L); d.pos.y += 60; d.state = 'fly'; d.landed = false; d.group.visible = false; };
+      T.cam = (x, z, h, lx, lz, lh, fov, top) => { const d = G.drone, L = new V(lx, T.gy(lx, lz) + lh / S(), lz), P = new V(x, (top ? Math.max(T.over(x, z), T.gy(lx, lz)) : T.over(x, z)) + h / S(), z); /* top: over the roof looked at when that is the higher one (a tower block seen from beside it) */ G.cine.on = true; G.cine.puppet = true; G.cine.pos.copy(P); G.cine.look.copy(L); G.cine.fov = fov || 60; d.pos.copy(L); d.pos.y += 60; d.state = 'fly'; d.landed = false; d.group.visible = false; };
       T.frames = (n) => { for (let i = 0; i < n; i++) { T.t += 33; G.frame(T.t); } };
       T.shot = async (n = 8) => { for (let k = 0; k < 3; k++) { G.updateFacadeLod(1); for (let w = 0; w < 60 && G.city.data.photoBusy; w++) await new Promise((r) => setTimeout(r, 100)); } T.frames(n); const I = G.renderer.info; I.autoReset = false; I.reset(); T.frames(1); const r = { calls: I.render.calls, tris: I.render.triangles }; I.autoReset = true; return { r, img: G.canvas.toDataURL('image/jpeg', 0.9) }; };
       T.groups = () => { const a = []; G.scene.traverse((o) => { if (o.name === 'toits') a.push(o); }); return a; };
@@ -52,7 +57,7 @@ async def open_(q, sky='jour', quality='high'):
       /* where to look near a place: the 40 m cell with the most objects of a kind within R metres (the same place whenever the data is the same) */
       T.best = (x, z, R, kind) => { const r = T.rd || (T.rd = T.read()), P = kind === 'box' ? r.wb : r.ws, Sc = S(), cell = 40 / Sc, m = new Map(); let bk = null, bn = 0;
         for (let i = 0; i < P.length; i += 2) { if (Math.hypot(P[i] - x, P[i + 1] - z) * Sc > R) continue; const k = Math.floor(P[i] / cell) + ',' + Math.floor(P[i + 1] / cell), e = m.get(k) || [0, 0, 0]; e[0]++; e[1] += P[i]; e[2] += P[i + 1]; m.set(k, e); if (e[0] > bn) { bn = e[0]; bk = e; } }
-        return bk ? [bk[1] / bk[0], bk[2] / bk[0], bn] : [x, z, 0]; }; })()""" % (quality, sky))
+        return bk ? [bk[1] / bk[0], bk[2] / bk[0], bn] : [x, z, 0]; }; })()""" % ("G.setQuality('%s', true); G.setAmbiance('%s');" % (quality, sky) if force else ''))
     await page.wait_for_timeout(1500)
 def save(name, d): open('/home/claude/test/%s.jpg' % name, 'wb').write(base64.b64decode(d.split(',')[1]))
 ok = True
@@ -96,37 +101,59 @@ if PART == 'shots':
             for pl, (x, z) in places.items():
                 if only and pl not in only.split(','): continue
                 if sky == 'nuit' and pl != 'panier': continue
-                bx, bz, bn = await J("T.best(%f, %f, %d, '%s')" % (x, z, 160, 'box' if pl == 'prado' else 'stack')); print('view', pl, 'looks at', round(bx, 1), round(bz, 1), 'where', bn, 'objects stand within 40 m')
+                bx, bz, bn = await J("T.best(%f, %f, %d, '%s')" % (x, z, 400 if pl == 'pointe-rouge' else 160, 'box' if pl == 'prado' else 'stack')); print('view', pl, 'looks at', round(bx, 1), round(bz, 1), 'where', bn, 'objects stand within 40 m')
                 for v in views(bx, bz):
-                    await page.evaluate("T.cam(%f, %f, %f, %f, %f, %f, %f)" % tuple(v[1:])); await page.evaluate("T.shot(6)")
+                    await page.evaluate("T.cam(%f, %f, %f, %f, %f, %f, %f, %d)" % (*v[1:], pl == 'prado')); await page.evaluate("T.shot(6)")
                     for tag, on in (('sans', 'false'), ('avec', 'true')):      # the same page, the same camera: the objects hidden, then shown
                         await page.evaluate("T.show(%s)" % on); d = await J("T.shot()")
                         save('k78-%s-%s-%s-%s' % (pl, v[0], sky, tag), d['img']); print('shot', pl, v[0], sky, tag, d['r'])
 
 if PART == 'perf':
-    await open_('lieu=panier')
-    for rnd in range(3):
+    if os.environ.get('SKIP') != 'frames': await open_('lieu=panier')
+    for rnd in range(0 if os.environ.get('SKIP') == 'frames' else 3):
         for pl in ('panier', 'vieux-port', 'castellane'):
             v = views(*PLACES[pl])[0]; await page.evaluate("T.cam(%f, %f, %f, %f, %f, %f, %f)" % tuple(v[1:])); await page.evaluate("T.frames(30)")
             a = await J("(T.show(true), T.frames(10), T.time())"); b = await J("(T.show(false), T.frames(10), T.time())"); await page.evaluate("T.show(true)")
             print('frame', rnd, pl, 'with', a, 'without', b, '| calls +%d, tris +%d, mean %+.2f ms, p50 %+.2f ms' % (a['calls'] - b['calls'], a['tris'] - b['tris'], a['mean'] - b['mean'], a['p50'] - b['p50']))
-    print('centre record', await J("__game.city.toits"))
+    if os.environ.get('SKIP') != 'frames': print('centre record', await J("__game.city.toits"))
+    # a neighbour built in slices, with the objects and with ?toits=0, in turn: from the Cité radieuse (global-s3) the craft is held just short of
+    # Prado · Vélodrome (global-sud, the outer district with the most objects) until the game has built it; then a jump to Arenc: both are dropped
+    FROM, TO, FAR = os.environ.get('FROM', 'lieu=cite-radieuse'), os.environ.get('TO', 'global-sud'), os.environ.get('FAR', 'global-n1')
     for extra in ('', '&toits=0', '', '&toits=0'):
-        await open_('lieu=pointe-rouge' + extra); seen = {}
-        for k in range(45):
-            b = await J("__game.dist.built")
-            if b and b['id'] not in seen: seen[b['id']] = b
-            await page.wait_for_timeout(1000)
-        print('neighbours built at the Pointe Rouge', 'without' if extra else 'with', list(seen.values())); print('   toits', await J("__game.city.toits || null"))
+        await open_(FROM + extra); built = None
+        hold = """(() => { const G = __game, L = G.dist.list, t = L.find((d) => d.id === '%s'), d = G.drone, b = t.box; if (!window.HOLD) { const x = Math.min(Math.max(d.pos.x, b[0]), b[2]), z = Math.min(Math.max(d.pos.z, b[1]), b[3]), l = Math.hypot(d.pos.x - x, d.pos.z - z) || 1; window.HOLD = [x + (d.pos.x - x) / l * 8, z + (d.pos.z - z) / l * 8]; }
+          d.pos.x = HOLD[0]; d.pos.z = HOLD[1]; d.pos.y = Math.max(G.world.groundAt(d.pos.x, d.pos.z), 0) + 40 / G.city.col.S; d.vel.set(0, 0, 0); d.state = 'fly'; d.landed = false; return G.dist.built; })()""" % TO
+        for k in range(240):
+            b = await J(hold, 30); await page.wait_for_timeout(500)
+            if k % 40 == 39: print('   holding', k, await J("({ pos: [+__game.drone.pos.x.toFixed(1), +__game.drone.pos.z.toFixed(1)], state: __game.game.state, here: __game.dist.list.filter((d) => d.state || d.loading).map((d) => d.id), job: !!__game.dist.job })", 30))
+            if b and b.get('id') == TO: built = b; break
+        print('neighbour', TO, 'without the objects' if extra else 'with the objects', built, '| toitGen', (await J("__game.city.toits || {}")).get(TO))
         if not extra:
-            m0 = await J("({ live: __game.TOIT.live, meshes: T.meshes(), groups: T.groups().length, mem: __game.renderer.info.memory })")
-            await page.evaluate("__game.districtGoto(-83, 75.8)")
-            for k in range(60):
+            if not built: ok = False; print('   FAIL: the neighbour was not built')
+            await page.wait_for_timeout(3000)
+            m0 = await J("({ live: __game.TOIT.live, meshes: T.meshes(), groups: T.groups().length, mem: __game.renderer.info.memory, here: __game.dist.list.filter((d) => d.state).map((d) => d.id) })")
+            await J("(__game.districtGoto(__game.dist.list.findIndex((d) => d.id === '%s')), 1)" % FAR, 30)      # not awaited: its promise waits for the district to be staged
+            for k in range(120):
                 await page.wait_for_timeout(1500)
-                if await page.evaluate("__game.dist.list[__game.dist.cur].id === 'global' && !__game.depart.busy"): break
-            await page.evaluate("for (let i = 0; i < 40; i++) __game.districtUpdate(1)"); await page.wait_for_timeout(3000)
-            m1 = await J("({ live: __game.TOIT.live, meshes: T.meshes(), groups: T.groups().length, mem: __game.renderer.info.memory, here: __game.dist.list.filter((d) => d.state).map((d) => d.id) })")
-            print('   before the jump', m0); print('   after the jump to the centre', m1)
-            if m1['live'] != m1['meshes']: ok = False; print('   FAIL: instanced meshes alive that are no longer in the scene')
+                if await page.evaluate("__game.dist.list[__game.dist.cur].id === '%s' && !__game.depart.busy" % FAR): break
+            for k in range(20):
+                await page.evaluate("(() => { const d = __game.drone; d.state = 'fly'; d.landed = false; d.vel.set(0, 0, 0); d.pos.y = Math.max(__game.world.groundAt(d.pos.x, d.pos.z), 0) + 10; })()"); await page.wait_for_timeout(500)
+            m1 = await J("({ live: __game.TOIT.live, meshes: T.meshes(), groups: T.groups().length, mem: __game.renderer.info.memory, here: __game.dist.list.filter((d) => d.state).map((d) => d.id), cur: __game.dist.list[__game.dist.cur].id })")
+            print('   before the jump', m0); print('   after the jump to', FAR, m1)
+            if m1['live'] != m1['meshes'] or TO in m1['here'] or m1['cur'] != FAR: ok = False; print('   FAIL: instanced meshes alive that are no longer in the scene, or the district was not dropped')
+if PART == 'prog':
+    # do the objects bring a shader compile the first time they are seen? The page as it loads (no forced quality: that alone makes every program
+    # compile again), the craft itself carried over the Panier's roofs in chase view (hidden, its lamp is one light less, another program for
+    # every material), the objects hidden until the view has been drawn, then shown: the programs of their material before and after
+    await open_('lieu=panier', force=False)
+    r = await J("""(() => { const G = __game, R = G.renderer, keys = () => [...(R.properties.get(G.TOIT.mat).programs || new Map()).keys()], k0 = keys();
+      T.show(false); const d = G.drone, put = () => { d.pos.set(-244.6, G.citySurf(-244.6, -26.1) + 5, -26.1); d.vel.set(0, 0, 0); d.state = 'fly'; d.landed = false; };
+      for (let i = 0; i < 60; i++) { put(); T.frames(1); } const k1 = keys(), n1 = R.info.programs.length;
+      T.show(true); const a = performance.now(); put(); T.frames(1); const first = performance.now() - a; for (let i = 0; i < 20; i++) { put(); T.frames(1); } const k2 = keys();
+      const diff = (x, y) => { const A = x.split(','), B = y.split(','), o = []; for (let i = 0; i < Math.max(A.length, B.length); i++) if (A[i] !== B[i]) o.push([i, (A[i] || '').slice(0, 24), (B[i] || '').slice(0, 24)]); return o.slice(0, 8); };
+      return { quality: G.fx.quality, stacks: (G.city.toits.global || {}).stacks, shown: T.groups().reduce((s, g) => s + g.children.filter((m) => m.visible).length, 0), droneSeen: d.group.visible,
+        atLoad: k0.length, hidden: k1.length, shownAfter: k2.length, all: [n1, R.info.programs.length], first: +first.toFixed(1), newKeys: k2.filter((k) => !k1.includes(k)).map((k) => k1.map((o) => diff(o, k))) }; })()""")
+    print('programs', r)
+    if r['shownAfter'] != r['hidden'] or not r['shown']: ok = False; print('   FAIL: the objects\' material got a program at first sight (or nothing was shown)')
 print('LOGS', [l[:300] for l in logs if 'ERR_FAILED' not in l and 'ReadPixels' not in l][:8])
 print('PASS' if ok else 'FAIL')
