@@ -154,7 +154,9 @@ if PART in ('all', 'hopital'):
     await wait("!!(window.__game && __game.world.city && __game.city.col) && !__game.depart.busy && document.getElementById('loading').hidden !== false && __game.game.state === 'menu'", 240)
     r = await J("__tarpin.missions.secours({ variante: 'hopital' })"); await page.wait_for_timeout(1000)
     await page.evaluate("(() => { const G = __game; G.setQuality('high', true); G.setAmbiance('%s'); G.settings.cam = 'chase'; })()" % SKY)
-    s = await J(STATE); check("__tarpin.missions.secours('hopital') starts with one hiker", r and s['on'] and s['n'] == 1, s)
+    s = await J(STATE); check("__tarpin.missions.secours('hopital') starts with one hiker", r and s['on'] and s['n'] == 1, [r, s, await J("document.getElementById('toast').textContent")])
+    if not (r and s['on']): print('  console', logs[-6:])
+    if not (r and s['on']): r = await J("__tarpin.missions.secours({ variante: 'hopital' })"); await page.wait_for_timeout(1000); print('  second try', r)
     # nobody brought back: no record, the card says the rescue team takes over; Échap on the card gives the pause sheet alone, and back
     await page.evaluate(PUT % (-439.75, 30, 2383.35)); await page.wait_for_timeout(600); await page.evaluate("__game.sec.etat = 0"); await page.wait_for_timeout(900)
     lost = await J("({ over: __game.sec.over, t: document.getElementById('sec-fin-t').textContent, r: document.getElementById('sec-fin-r').hidden, rec: localStorage.getItem('tarpin-secours'), shown: !document.getElementById('sec-fin').hidden })")
@@ -178,7 +180,7 @@ if PART in ('all', 'hopital'):
     # the corridor flown in real time at the urgent speed: an autopilot in the page turns the craft towards the pointer (0.35 rad/s at most) and keeps
     # it 14 units over the roofs ahead; ArrowUp is held. The districts must be built before the craft reaches them (secAhead), or it slows (sec.cap)
     e0 = 100
-    await page.evaluate("""(() => { const G = __game; window.__ap = { on: true, slow: 0, n: 0, minK: 9, lt: [], c0: G.game.crashes, t0: performance.now(), sh0: G.sec.shake, seen: [], unb: 0 };
+    await page.evaluate("""(() => { const G = __game; window.__ap = { on: true, slow: 0, n: 0, minK: 9, lt: [], c0: G.game.crashes, t0: performance.now(), sh0: G.sec.shake, shL: G.sec.shake, shStart: 0, shTurn: 0, shStraight: 0, lost: 0, eL: 100, seen: [], unb: 0 };
       try { new PerformanceObserver((l) => { for (const e of l.getEntries()) __ap.lt.push(Math.round(e.duration)); }).observe({ entryTypes: ['longtask'] }); } catch (e) {}
       G.sec.etat = 100; __ap.last = performance.now();
       const step = () => { const d = G.drone, S = G.sec, A = __ap; if (!A.on) return; requestAnimationFrame(step); const now = performance.now(), dt = Math.min(0.1, (now - A.last) / 1000); A.last = now;
@@ -187,6 +189,7 @@ if PART in ('all', 'hopital'):
         const ax = S.aim.x - d.pos.x, az = S.aim.z - d.pos.z; let e = Math.atan2(-ax, -az) - d.yaw; e = Math.atan2(Math.sin(e), Math.cos(e)); d.yaw += Math.max(-0.28 * dt, Math.min(0.28 * dt, e));
         const fx = -Math.sin(d.yaw), fz = -Math.cos(d.yaw); let top = -1e9; for (const m of [0, 10, 20, 35, 50, 70]) for (const o of [-6, 0, 6]) { const s = G.secSurf(d.pos.x + fx * m - fz * o, d.pos.z + fz * m + fx * o); if (s !== null) top = Math.max(top, s); else if (m === 10 && o === 0 && G.secDistAt(d.pos.x + fx * m, d.pos.z + fz * m) >= 0) A.unb++; }
         if (top > -1e8) { const want = top + 16; d.pos.y = want > d.pos.y ? Math.min(want, d.pos.y + 14 * dt) : Math.max(want, d.pos.y - 5 * dt); d.vel.y = 0; }
+        const sh = S.shake - A.shL; A.shL = S.shake; if (now - A.t0 < 4000) A.shStart += sh; else if (Math.abs(e) > 0.02) A.shTurn += sh; else A.shStraight += sh; A.lost += Math.max(0, A.eL - S.etat); if (S.etat < 60) S.etat = 100; A.eL = S.etat;
         A.n++; if (S.kNow < S.kWant - 0.05) A.slow++; A.minK = Math.min(A.minK, S.kNow); const id = G.dist.list[G.dist.cur].id; if (!A.seen.includes(id)) A.seen.push(id);
       }; requestAnimationFrame(step); })()""")
     await page.keyboard.down('ArrowUp'); arrived = False
@@ -196,8 +199,8 @@ if PART in ('all', 'hopital'):
         if st['over'] or st['phase'] != 'porte': break
         if st['far'] < 14: arrived = True; break
     await page.keyboard.up('ArrowUp')
-    ap = await J("(() => { const A = __ap, G = __game; A.on = false; const lt = A.lt.filter((x) => x > 50); return { s: +((performance.now() - A.t0) / 1000).toFixed(1), mission_s: +G.sec.t.toFixed(1), crashes: G.game.crashes - A.c0, slowed_ticks: A.slow, ticks: A.n, minK: +A.minK.toFixed(2), unbuilt_10_ahead: A.unb, crash_at: A.hitAt || null, long_tasks_over_50: lt.length, worst_ms: Math.max(0, ...lt), shake: +(G.sec.shake - A.sh0).toFixed(1), etat: +G.sec.etat.toFixed(1), seen: A.seen }; })()")
-    print('  corridor flown (the gauge put back to 100 before it)', ap)
+    ap = await J("(() => { const A = __ap, G = __game; A.on = false; const lt = A.lt.filter((x) => x > 50); return { s: +((performance.now() - A.t0) / 1000).toFixed(1), mission_s: +G.sec.t.toFixed(1), crashes: G.game.crashes - A.c0, slowed_ticks: A.slow, ticks: A.n, minK: +A.minK.toFixed(2), unbuilt_10_ahead: A.unb, crash_at: A.hitAt || null, long_tasks_over_50: lt.length, worst_ms: Math.max(0, ...lt), shake: +(G.sec.shake - A.sh0).toFixed(1), shake_first_4s: +A.shStart.toFixed(1), shake_turning: +A.shTurn.toFixed(1), shake_straight: +A.shStraight.toFixed(1), gauge_lost_in_all: +A.lost.toFixed(1), seen: A.seen }; })()")
+    print('  corridor flown (the gauge is put back to 100 whenever it falls under 60, so that the leg is flown to its end)', ap)
     check('the corridor flown in real time at the urgent speed: arrives over the hospital, no crash, never against a district not built', arrived and ap['crashes'] == 0 and ap['unbuilt_10_ahead'] == 0, ap)
     await page.evaluate("__game.drone.vel.set(0, 0, 0)"); await page.wait_for_timeout(1500)
     ok = await wait("!!__game.sec.pad && __game.sec.pad.visible", 60); pad = await J("(() => { const G = __game, P = G.sec.pad; if (!P) return null; const [x, z] = G.secHosp().pad, C = G.city.col, o = G.city.off, i = Math.floor((z - o.z + C.hg) / C.cg) * C.n + Math.floor((x - o.x + C.hg) / C.cg); return { y: P.position.y, y_m: +(P.position.y * 4).toFixed(1), roof: G.citySurf(x, z), ground: G.world.groundAt(x, z), building: C.ids[i], d: G.dist.list[G.dist.cur].id, etat: G.sec.etat }; })()")

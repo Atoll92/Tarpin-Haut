@@ -17,7 +17,7 @@
    All top-level names: sec… / SEC… */
 const SEC = { BASE: [-447.25, 2382.75], AMBU: [-451.0, 2383.3, 0.22], SPAWN: [-439.75, 2383.35], DROP_R: 1.3, LINE: 1.15, H0: 1.25, H1: 4.2, HOLD: 4.2, VHOV: 0.62, K: 1.8, KURG: 2.4, V0: 5.6, ACRO_V: 9.1,
   SWING: 32, SWING_RATE: 0.35, SWING_MAX: 14,                              // past 32° of swing the gauge loses 0.35 point a second a degree (14 at most): one full-stick launch or stop costs a few points, a craft thrown about tens
-  AHEAD: 350, SLOW: 70, STOP: 22,                                          // units: the districts on the way are asked for 1 400 m ahead; the craft slows 280 m before one that is not built, and creeps 90 m before it
+  AHEAD: 350, SLOW: 70, STOP: 22, ROOM: 14,                                          // units: the districts on the way are asked for 1 400 m ahead; the craft slows 280 m before one that is not built, and creeps 90 m before it
   WAY: [[-235, 2050], [-290, 1985], [-300, 1700], [-150, 1340], [40, 1060], [250, 862]],            // the corridor from the calanques to the Prado: the districts only touch through Montredon
   /* the hospital roofs, in the order of preference: `district` is the district that must be in the map (DISTRICTS.global), `pad` the centre of the
      helipad in units of Marseille global (its height is the roof's own, read when the district is built), `via` more corridor points after SEC.WAY,
@@ -63,20 +63,22 @@ function secSurf(x, z) { const s = iaSurf(x, z); return s > -1e8 ? s : null; }
 function secRects() { return sec.rects || (sec.rects = (dist.list || []).flatMap((d, i) => [d.box, ...(d.boxes || [])].map((b) => [b[0], b[1], b[2], b[3], i]))); }
 function secDistAt(x, z) { const R = secRects(); for (let i = 0; i < R.length; i++) { const r = R[i]; if (x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3]) return r[4]; } return -1; }
 function secBuilt(i) { return i === dist.cur || !!dist.list[i].state; }
-function secClear(ax, az, bx, bz) {                                        // the straight line stays over the map (the districts' rectangles): beyond them are walls
-  const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 10));
-  for (let s = 0; s <= n; s++) if (secDistAt(ax + (bx - ax) * s / n, az + (bz - az) * s / n) < 0) return false;
+function secClear(ax, az, bx, bz, m = 0) {                                 // the straight line stays over the map (the districts' rectangles): beyond them are walls. m: room wanted on both sides of it
+  const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(len / 10)), ox = m && len ? -(bz - az) / len * m : 0, oz = m && len ? (bx - ax) / len * m : 0;
+  for (let s = 0; s <= n; s++) { const x = ax + (bx - ax) * s / n, z = az + (bz - az) * s / n; if (secDistAt(x, z) < 0 || (m && s > 0 && s < n && (secDistAt(x + ox, z + oz) < 0 || secDistAt(x - ox, z - oz) < 0))) return false; }
   return true;
 }
 function secWay() { const h = secHosp(); return sec.variant === 'hopital' && h.via.length ? (sec.way || (sec.way = SEC.WAY.concat(h.via))) : SEC.WAY; }
 /* where the pointer leads: the target itself when a straight line reaches it, else the point of the corridor furthest along the way to it that
    can be reached straight (the corridor runs from the calanques to the Prado: its far end is the one nearer the target) */
 function secAim() {
-  const p = drone.pos, T = sec.tgt, W = secWay(); let bx = T.x, bz = T.z, bi = -1;
-  if (!secClear(p.x, p.z, T.x, T.z)) { const n = W.length - 1, up = Math.hypot(T.x - W[n][0], T.z - W[n][1]) < Math.hypot(T.x - W[0][0], T.z - W[0][1]);
-    for (let j = 0; j <= n && bi < 0; j++) { const i = up ? n - j : j, w = W[i]; if (Math.hypot(w[0] - p.x, w[1] - p.z) > 25 && secClear(p.x, p.z, w[0], w[1])) { bi = i; bx = w[0]; bz = w[1]; } }
-    if (bi < 0) for (let i = 0; i <= n; i++) if (Math.hypot(W[i][0] - p.x, W[i][1] - p.z) <= 25) { bi = i; bx = W[i][0]; bz = W[i][1]; } }      // right at a point of the corridor with the next one not in sight yet: on to that point itself
-  const via = bi >= 0; sec.aim.set(bx, via ? Math.max(p.y, (secSurf(bx, bz) || 0) + 8) : T.y, bz); sec.via = via; sec.viaI = bi;
+  const p = drone.pos, T = sec.tgt, W = secWay(), n = W.length - 1, up = Math.hypot(T.x - W[n][0], T.z - W[n][1]) < Math.hypot(T.x - W[0][0], T.z - W[0][1]); let bi = -1;
+  const via = (m) => { for (let j = 0; j <= n; j++) { const i = up ? n - j : j, w = W[i]; if (Math.hypot(w[0] - p.x, w[1] - p.z) > 25 && secClear(p.x, p.z, w[0], w[1], m)) return i; } return -1; };
+  if (!secClear(p.x, p.z, T.x, T.z, SEC.ROOM)) {                           // in this order: a way with room on both sides, the straight line without, the point of the corridor the craft is at, a way without room
+    bi = via(SEC.ROOM);
+    if (bi < 0 && !secClear(p.x, p.z, T.x, T.z)) { for (let i = 0; i <= n && bi < 0; i++) if (Math.hypot(W[i][0] - p.x, W[i][1] - p.z) <= 25) bi = i; if (bi < 0) bi = via(0); }
+  }
+  const v = bi >= 0, bx = v ? W[bi][0] : T.x, bz = v ? W[bi][1] : T.z; sec.aim.set(bx, v ? Math.max(p.y, (secSurf(bx, bz) || 0) + 8) : T.y, bz); sec.via = v; sec.viaI = bi;
 }
 /* the districts the way crosses are fetched and built in the order the craft will meet them, SEC.AHEAD units ahead (the game's own rule,
    dist.near = 600 m from a border, is 7 s at the urgent speed and builds whatever is near, not what is next): the first one not built is
@@ -265,10 +267,13 @@ async function secStart(opt) {
     if (world.cityId !== 'global' || !dist.list || dist.list[dist.cur].id !== 'global-cal1') return secFail(went === false ? 'le départ de Callelongue a été refusé (un autre chargement est en cours). Réessaie.' : 'Callelongue n\'a pas pu se charger.');
     sec.variant = variant; sec.fix = Array.isArray(o.sites) ? o.sites : null; sec.rects = null; sec.way = null; sec.hosp = null;
     await secWarm();                                                       // before sec.on: secFrame leaves a mission it finds in the menu
-    if (game.state !== 'menu' || world.cityId !== 'global' || dist.list[dist.cur].id !== 'global-cal1') return secFail('le départ a changé pendant la préparation.');
+    for (let n = 0; depart.busy && n < 240; n++) await new Promise((r) => setTimeout(r, 250));      // another start applied meanwhile (a place link still settling): ours again
+    if (!depart.at || Math.hypot(depart.at.x - SEC.SPAWN[0], depart.at.z - SEC.SPAWN[1]) > 6) await departApply({ x: SEC.SPAWN[0], z: SEC.SPAWN[1] });
+    if (depart.busy || game.state !== 'menu' || world.cityId !== 'global' || dist.list[dist.cur].id !== 'global-cal1') return secFail('le départ a changé pendant la préparation. Réessaie.');
     sec.on = true;
     document.body.classList.add('sec-on'); secUi();
     startGame();                                                           // → resetRun → secReset: the run itself
+    if (game.state !== 'play') { sec.on = false; document.body.classList.remove('sec-on'); return secFail('le décollage a été refusé. Réessaie.'); }
     secEvent('start', { variant });
     return true;
   } catch (e) { console.error(e); sec.on = false; document.body.classList.remove('sec-on'); secFree(); return secFail('la mission n\'a pas pu démarrer.'); } finally { sec.busy = false; }
