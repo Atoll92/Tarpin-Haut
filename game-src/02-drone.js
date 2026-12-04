@@ -39,7 +39,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyX') circDrop();
   else if (e.code === 'KeyV' && game.state === 'play') livAgain();
   else if (e.code === 'Backspace' && game.state === 'play' && freeRoam()) circUndo();
-  else if (e.code === 'Backspace' && game.state === 'play' && relanceOk()) respawnDrone(true);      // in a race the old R: back to the last gate (61-relance.js)
+  else if (e.code === 'Backspace' && game.state === 'play' && relanceOk()) respawnDrone(true);      // in a race the old R: back to the last gate (67-relance.js)
   else if (e.code === 'KeyR' && relanceOk()) relanceRun('R', e.timeStamp);      // in a race: the instant restart before gate 1
   else if (e.code === 'KeyR' && game.state === 'play') respawnDrone(true);
   else if (e.code === 'Escape' || e.code === 'KeyP') { if (game.state === 'play') openMenu('pause'); else if (game.state === 'paused') resumeGame(); }
@@ -127,7 +127,7 @@ function readInput(dt) {
       // Cross confirms, Circle goes back, Square resets to the last gate, Triangle changes the view, Options pauses
       if (game.state === 'play') {
         if (hit(2)) respawnDrone(true);
-        if (hit(8) && relanceOk()) relanceRun('pad');                  // Back / Share: the instant restart of a race (61-relance.js)
+        if (hit(8) && relanceOk()) relanceRun('pad');                  // Back / Share: the instant restart of a race (67-relance.js)
         if (hit(3)) toggleCam();
         if (hit(9)) openMenu('pause');
       } else if (game.state === 'paused') { if (hit(9) || hit(1) || hit(0)) resumeGame(); }

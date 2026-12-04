@@ -1605,7 +1605,7 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-                {/* the hidden fourth medal (game-src/62-tarpin-fort.js): its time only once gold is held on this course */}
+                {/* the hidden fourth medal (game-src/68-tarpin-fort.js): its time only once gold is held on this course */}
                 {live?.fort ? (
                   <div data-tarpin-fort={live.fortHeld ? 'obtenue' : 'revelee'} className="flex items-center justify-between rounded border border-[#ff5cbe]/60 bg-[#1e1220] px-3 py-2 font-osd text-xs uppercase tracking-wider tabular-nums">
                     <span className="text-[#ff5cbe]">Médaille Tarpin Fort · {formatRaceTime(live.fort)}</span>

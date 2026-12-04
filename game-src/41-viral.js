@@ -701,7 +701,7 @@ window.__tarpin = {
       // every official course (the two big ones and the sprints): the record on this device, the AI's best, the gold medal
       courses: OFFICIAL_COURSES.map((c) => { let best = 0; try { const r = JSON.parse(store.get(officialCourseBestKey(c.id, 'quad')) || 'null'); if (r && r.time > 0) best = r.time; } catch { /* none */ }
         const rev = typeof tfortRevealed === 'function' && tfortRevealed(c), held = rev && typeof tfortKept === 'function' ? tfortKept()[c.id] || 0 : 0;
-        return { id: c.id, best, ai: officialAiBestSec(c), gold: c.medals.quad.or, fort: rev ? c.medals.quad.fort || null : null, fortHeld: held, gates: c.gates.length, km: c.km, sprint: !!c.sprint }; }),      // fort: the hidden medal, null until gold is held (62-tarpin-fort.js)
+        return { id: c.id, best, ai: officialAiBestSec(c), gold: c.medals.quad.or, fort: rev ? c.medals.quad.fort || null : null, fortHeld: held, gates: c.gates.length, km: c.km, sprint: !!c.sprint }; }),      // fort: the hidden medal, null until gold is held (68-tarpin-fort.js)
       iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
       iaRank: rankPair ? rankPair[0] : 1,
       iaTotal: rankPair ? rankPair[1] : 1,

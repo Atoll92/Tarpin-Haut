@@ -19,7 +19,7 @@ const GRAND_TOUR = {
   spawnFallbackY: -3.2,
   aiBestSec: 365,
   medals: {
-    quad: { or: 360, argent: 435, bronze: 540, fort: 334 },        // fort: the hidden Tarpin Fort (62-tarpin-fort.js), min(0.90 × the strong rival's 415.7 s, 0.93 × gold)
+    quad: { or: 360, argent: 435, bronze: 540, fort: 334 },        // fort: the hidden Tarpin Fort (68-tarpin-fort.js), min(0.90 × the strong rival's 415.7 s, 0.93 × gold)
   },
   gates: [
     [-90.04, -2.65, 91.33, -1.831, "L'Ombrière"],
@@ -105,7 +105,7 @@ const CORNICHE_TOUR = {
 /* Three sprints of about a minute (3 December 2026, after an outside review: « short tracks for the time trial »), each in one or two
    districts, designed and checked with tools/tests/k69.py (every hoop clear, every leg straight in clear air, trees included) and raced by
    the AI rivals with tools/tests/k65.py at every level without a crash. Medals from the strong rival's time (AI_STRONG_SEC of
-   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45; the hidden Tarpin Fort (62-tarpin-fort.js) min(T × 0.90, gold × 0.93). */
+   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45; the hidden Tarpin Fort (68-tarpin-fort.js) min(T × 0.90, gold × 0.93). */
 const SPRINT_BONNE_MERE = {
   id: 'sprint-bonne-mere',
   title: 'Sprint · Descente de la Bonne Mère',

@@ -10,7 +10,7 @@
 #   daily:   the daily challenge on the sprint with a made-up ghost: R puts its clock and ghost back to the start.
 #   fort:    nothing saved: no Tarpin Fort anywhere; a silver run, then a gold run reveals it (result screen's next medal, the medal bar,
 #            getState().courses), then a run under it wins it (medal, `tarpin-fort` kept, achievement `tarpin-fort` fired).
-#   stills:  SKY (default doree) pictures of the sprint, k82-*.jpg, from the start and before gates 2, 3, 5, 6, 7.
+#   stills:  SKY (default doree) pictures of the sprint, k87-*.jpg, from the start and before gates 2, 3, 5, 6, 7.
 import json, os, statistics
 PART = os.environ.get('PART', 'all'); RUNS = int(os.environ.get('RUNS', '10')); SKY = os.environ.get('SKY', 'doree')
 CID = 'sprint-goudes-callelongue'
@@ -21,7 +21,7 @@ def check(ok, what):
     if not ok: fails.append(what)
 await page.evaluate("localStorage.clear()")
 async def start(rivals=0):
-    await page.evaluate("(a) => { window.__k82 = __tarpin.startDefaultRace({ courseId: a[0], withRivals: a[1], startNow: true }).then(() => 'ok', (e) => String(e)); }", [CID, rivals])
+    await page.evaluate("(a) => { window.__k87 = __tarpin.startDefaultRace({ courseId: a[0], withRivals: a[1], startNow: true }).then(() => 'ok', (e) => String(e)); }", [CID, rivals])
     for n in range(150):
         await page.wait_for_timeout(1000)
         if await page.evaluate("__game.world.cityId === 'global' && !!__game.world.city && !__game.depart.busy && __game.game.state === 'play' && __game.world.gates.length === 7 && __game.dist.list[__game.dist.cur].id === 'global-cal1'"): break
@@ -108,7 +108,7 @@ if PART in ('all', 'relance'):
 if PART in ('all', 'daily'):
     await page.evaluate("__game.openMenu('menu')"); await page.wait_for_timeout(300)
     await page.evaluate("""() => { const s = [-613, -3.2, 2288]; const gh = []; for (let i = 0; i <= 40; i++) gh.push([i * 0.5, s[0] + i * 1.2, s[1] + 1 + i * 0.05, s[2] + i * 0.7, 0, 0, 0, 1]);
-      window.__k82d = __tarpin.startDailyChallenge({ challenge: { date: '2026-12-04', number: 4, mode: 'race', courseId: 'sprint-goudes-callelongue', level: 'global', durationSec: 74, title: 'test', rivals: 0 }, ghost: gh, ghostPilot: 'Fantôme test' }, { rivals: 0 }).then(() => 'ok', (e) => String(e)); }""")
+      window.__k87d = __tarpin.startDailyChallenge({ challenge: { date: '2026-12-04', number: 4, mode: 'race', courseId: 'sprint-goudes-callelongue', level: 'global', durationSec: 74, title: 'test', rivals: 0 }, ghost: gh, ghostPilot: 'Fantôme test' }, { rivals: 0 }).then(() => 'ok', (e) => String(e)); }""")
     for n in range(120):
         await page.wait_for_timeout(1000)
         if await page.evaluate("__game.game.state === 'play' && __game.viral.daily.active && __game.world.gates.length === 7 && !__game.depart.busy"): break
@@ -125,7 +125,7 @@ if PART in ('all', 'fort'):
     await page.evaluate("__game.openMenu('menu')"); await page.wait_for_timeout(300)
     await page.evaluate("() => { for (const k of Object.keys(localStorage)) if (k.includes('sprint-goudes-callelongue') || k === 'tarpin-fort' || k === 'tarpin-succes') localStorage.removeItem(k); }")
     m = await J("(() => __game.officialCourseById('" + CID + "').medals.quad)()"); print('medals', m)
-    ev = await page.evaluate("() => { window.__k82ev = []; window.addEventListener('tarpin:succes', (e) => window.__k82ev.push(e.detail.id)); window.addEventListener('tarpin:tarpin-fort', (e) => window.__k82ev.push('fort:' + e.detail.time)); return 1; }")
+    ev = await page.evaluate("() => { window.__k87ev = []; window.addEventListener('tarpin:succes', (e) => window.__k87ev.push(e.detail.id)); window.addEventListener('tarpin:tarpin-fort', (e) => window.__k87ev.push('fort:' + e.detail.time)); return 1; }")
     async def run(t):
         await page.evaluate("__game.openMenu('menu')"); await page.wait_for_timeout(300)
         await start(0); return await J(FINISH, {'t': t})
@@ -136,22 +136,22 @@ if PART in ('all', 'fort'):
     check(r['cls'] == 'medal-or' and 'Tarpin Fort' in r['detail'] and r['fortBar'], 'gold: the result gives Tarpin Fort as the next medal and the bar shows it')
     row = await J("(() => (__tarpin.getState().courses || []).find((x) => x.id === '" + CID + "'))()"); print('row', row)
     check(row['fort'] == m['fort'] and not row['fortHeld'], 'getState: Tarpin Fort revealed, not yet won')
-    await page.screenshot(path='/home/claude/test/k82-or.png')
+    await page.screenshot(path='/home/claude/test/k87-or.png')
     r = await run(m['fort'] - 0.4); print('fort run', r)
-    kept = await page.evaluate("localStorage.getItem('tarpin-fort')"); evs = await page.evaluate("window.__k82ev")
+    kept = await page.evaluate("localStorage.getItem('tarpin-fort')"); evs = await page.evaluate("window.__k87ev")
     print('kept', kept, 'events', evs)
     check(r['cls'] == 'medal-fort' and 'Tarpin Fort' in r['medal'], 'under it: the Tarpin Fort medal')
     check(kept and CID in kept and 'tarpin-fort' in evs, 'kept on the device and the achievement fired')
     row = await J("(() => (__tarpin.getState().courses || []).find((x) => x.id === '" + CID + "'))()"); check(row['fortHeld'] and row['fortHeld'] < m['fort'], 'getState: Tarpin Fort won')
-    await page.screenshot(path='/home/claude/test/k82-fort.png')
+    await page.screenshot(path='/home/claude/test/k87-fort.png')
 
 if PART == 'stills':
     await start(0)
     await page.evaluate("(sky) => { const G = __game; G.setAmbiance(sky); G.settings.cam = 'chase'; }", SKY); await page.wait_for_timeout(2500)
-    await page.screenshot(path='/home/claude/test/k82-start.jpg', type='jpeg', quality=88)
+    await page.screenshot(path='/home/claude/test/k87-start.jpg', type='jpeg', quality=88)
     for k in [2, 3, 5, 6, 7]:
         await page.evaluate("""(k) => { const G = __game, g = G.world.gates[k - 1], p = k > 1 ? G.world.gates[k - 2].pos : G.world.spawn.pos, dir = g.pos.clone().sub(p).normalize();
           G.drone.pos.copy(g.pos).addScaledVector(dir, -4); G.drone.vel.set(0, 0, 0); G.drone.landed = false; G.drone.yaw = Math.atan2(-dir.x, -dir.z); G.game.prev.copy(G.drone.pos); G.game.next = k - 1; G.paintGates(k - 1); }""", k)
         await page.wait_for_timeout(2200)
-        await page.screenshot(path=f'/home/claude/test/k82-g{k}.jpg', type='jpeg', quality=88)
+        await page.screenshot(path=f'/home/claude/test/k87-g{k}.jpg', type='jpeg', quality=88)
 print('FAIL' if fails else 'PASS', fails)

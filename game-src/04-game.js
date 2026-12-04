@@ -351,7 +351,7 @@ const game = { state: 'menu', next: 0, time: 0, running: false, caught: 0, crash
 const fmt = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`; };
 const bestKey = () => (circIsOn() ? circRecKey(circ.cur) : world.city && world.cityId === 'global' && !world.isScan ? officialCourseBestKey(activeOfficialCourse().id, settings.craft) : `drone-bureau-record-${world.isScan ? 'scan-' + scan.name : world.city ? (world.cityId === 'marseille' ? 'marseille-italie' : 'ville-' + world.cityId) : LEVEL_BUREAU.id}-${settings.craft}`);      // one record per level, official course, and craft
 function loadBest() { try { const b = JSON.parse(store.get(bestKey()) || 'null'); return b && b.time > 0 && Array.isArray(b.splits) ? b : null; } catch { return null; } }
-const MEDAL_NAME = { fort: 'Médaille Tarpin Fort', or: 'Médaille d\'or', argent: 'Médaille d\'argent', bronze: 'Médaille de bronze' };      // fort: the hidden fourth one (62-tarpin-fort.js)
+const MEDAL_NAME = { fort: 'Médaille Tarpin Fort', or: 'Médaille d\'or', argent: 'Médaille d\'argent', bronze: 'Médaille de bronze' };      // fort: the hidden fourth one (68-tarpin-fort.js)
 function activeMedals() {
   if (world.isScan || circIsOn()) return null;
   if (world.city) return world.cityId === 'global' && !isCar() ? activeOfficialCourse().medals[settings.craft] || null : null;
@@ -429,7 +429,7 @@ function finishRun() {
   sfx.finish(); if (game.record && best) fanfare(); recPush(); rec.on = false; openMenu('finished');
   const medal = $('res-medal').textContent; iaResult(); if (medal && $('res-medal').textContent !== medal) $('res-medal').textContent = medal + ' · ' + $('res-medal').textContent;      // the rivals' verdict after the medal, not instead of it
   succFinish(false);                                                     // achievements of the Steam edition (51-succes.js)
-  tfortFinish();                                                         // the hidden fourth medal (62-tarpin-fort.js)
+  tfortFinish();                                                         // the hidden fourth medal (68-tarpin-fort.js)
 }
 /* a new record: three rising notes over the finish */
 function fanfare() { if (!audio.ctx) return; blip(523.25, 0.14, 'triangle', 0.18, 659.25, 0, 0.5); setTimeout(() => blip(783.99, 0.16, 'triangle', 0.18, 1046.5, 0, 0.55), 120); setTimeout(() => blip(1046.5, 0.32, 'triangle', 0.2, 1318.5, 0, 0.6), 250); }
@@ -525,7 +525,7 @@ function setDogAsleep(on) {
   $('btn-dog').setAttribute('aria-pressed', String(on)); $('btn-dog').textContent = on ? 'Chien : il dort, quoi qu\'il arrive' : 'Chien : il se réveille et vous chasse';
 }
 /* The key list in the menu follows the craft and the mode. Letters are given for AZERTY, then QWERTY. */
-const backWord = () => (freeRoam() ? 'revenir au départ' : tuto.on ? 'revenir à la dernière porte' : 'recommencer la course (Retour arrière : la dernière porte)');      // R in a race: the instant restart (61-relance.js)
+const backWord = () => (freeRoam() ? 'revenir au départ' : tuto.on ? 'revenir à la dernière porte' : 'recommencer la course (Retour arrière : la dernière porte)');      // R in a race: the instant restart (67-relance.js)
 function renderKeys() {
   const rows = isCar() ? [
     ['Flèches', 'Accélérer, freiner (puis reculer), tourner. Jusqu\'à 90 km/h en ville'], ['Z Q S D', 'Font la même chose (W A S D)'], ['Espace', 'Saut ; maintenu, il monte plus haut : de quoi passer une voiture'], ['Espace + virage', 'Dérapage. Guidon dans le virage : plus d\'angle, ça charge plus vite (bleu, jaune, rose). Trop : tête-à-queue. Relâchez : mini-turbo'], ['Frein + virage', 'À vive allure, l\'arrière décroche : dérapage au frein'], ['Espace en l\'air', 'Figure : tailwhip, 360 avec une flèche, backflip avec le frein. À finir avant de retomber'], ['A / E', 'Wheelie (Q / E) : A penché en arrière avec les gaz lève la roue avant ; on le tient aux gaz, on le rattrape au frein ou avec E. E penché en avant avec le frein lève la roue arrière. Dans la bande verte, les points doublent ; la chute les efface'], ['Maj', 'Turbo, tant que la jauge en a'], ['B', 'Sonnette'], ['C · R', 'Vue, ' + backWord()],

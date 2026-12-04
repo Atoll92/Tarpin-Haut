@@ -6,7 +6,7 @@
    records), plus the camera put behind the craft at once, so that the first frame of the new run already shows the start.
    Where it does not apply (free roam, the tutorial, a delivery, a mission, the fire exercise) R keeps its old meaning: back to the last gate,
    or to the start. In a race the old meaning moved to Backspace (and the pad's Square, as before).
-   relance.last: { how, ms (handler), frame (key to the end of the first frame drawn after it), at } for tools/tests/k82.py. */
+   relance.last: { how, ms (handler), frame (key to the end of the first frame drawn after it), at } for tools/tests/k87.py. */
 const relance = { n: 0, t0: 0, how: '', last: null, slow: false };
 function relanceOk() {
   if (game.state !== 'play' && game.state !== 'finished') return false;
