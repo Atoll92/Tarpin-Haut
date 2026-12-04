@@ -6,15 +6,21 @@
 /* A hand-built monument is a hundred small parts; drawn one by one they cost the processor far more than they are worth.
    The parts that never move and share a material are welded into one mesh (same look, same shadows): a monument is then a handful of draw calls.
    Left alone: instanced meshes, transparent or multi-material parts, anything with children or marked userData.keep. */
-const STATIC_MONUMENTS = new Set(['reformes', 'aix', 'mobiles', 'major', 'escalier', 'tour', 'pharo', 'mucem', 'villamed', 'passerelle', 'david', 'lcwing']);
+const STATIC_MONUMENTS = new Set(['reformes', 'aix', 'mobiles', 'major', 'escalier', 'tour', 'pharo', 'mucem', 'villamed', 'passerelle', 'david', 'lcwing', 'longchamp']);
+/* Also left alone: a part mirrored by its scale (baked into the vertices its triangles would wind the other way).
+   window.__weldLog (an array the tests set before the level loads; never in play) receives what each call welded, so that a test can draw
+   the same frame with the parts apart and welded and compare the two pictures (tools/tests/kp-monuments.py). */
 function compactGroup(g) {
+  const log = window.__weldLog, t0 = log ? performance.now() : 0; let mir = 0;
   g.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(g.matrixWorld).invert(), B = new Map(), m4 = new THREE.Matrix4();
-  g.traverse((o) => { if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || o.children.length || o.userData.keep || o.material.transparent || !o.visible || !o.geometry.attributes.position) return;
+  g.traverse((o) => { if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || o.children.length || o.userData.keep || o.material.transparent || !o.visible || !o.geometry.attributes.position) return; if (m4.multiplyMatrices(inv, o.matrixWorld).determinant() <= 0) { mir++; return; }
     const k = [o.material.uuid, +o.castShadow, +o.receiveShadow, +!!o.userData.noAO, o.renderOrder, Object.keys(o.geometry.attributes).sort().join()].join('|'), L = B.get(k); if (L) L.push(o); else B.set(k, [o]); });
   for (const L of B.values()) { if (L.length < 2) continue;
     const geos = L.map((o) => { const q = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); q.applyMatrix4(m4.multiplyMatrices(inv, o.matrixWorld)); return q; }), merged = mergeGeometries(geos, false); if (!merged) continue;
     const o0 = L[0], m = new THREE.Mesh(merged, o0.material); m.castShadow = o0.castShadow; m.receiveShadow = o0.receiveShadow; m.renderOrder = o0.renderOrder; if (o0.userData.noAO) m.userData.noAO = true;
-    for (const o of L) o.parent.remove(o); for (const q of geos) q.dispose(); g.add(m); }
+    if (log) log.push({ g, m, parts: L.map((o) => [o, o.parent]), geos });
+    for (const o of L) o.parent.remove(o); if (!log) for (const q of geos) q.dispose(); g.add(m); }
+  if (log) log.push({ g, ms: performance.now() - t0, mir });
 }
 function buildMonuments(D, G, groundAt, segs, spheres, S) {
   const LM = D.head.landmarks, list = LM && LM.models; if (!list) return;
@@ -163,7 +169,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       capsule(M, 0, 0, 0, 0, -0.3, 0.75, 9.9); capsule(M, 0, 0, 0, 0, 0, 1.4, 6.2); capsule(M, 0, 0, 0, 0, 1.4, 6.9 * k, 4.6);
       capsule(M, 0, 0, 0, 0, 6.9 * k, y0c, 2.5); capsule(M, 0, 0, 0, 0, y0c, yc, 1.1); capsule(M, 0, 0, 0, 0, yc, H, 1.45);
       const [bx0, bz0] = world(M, 0, 0);
-      g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g);
+      compactGroup(g); g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g);                  // its still parts welded (the railing, the veils and the water stay as they are)
     } else if (M.type === 'mobiles') {
       // Monument des Mobiles: a stone pedestal, the armed figure of France on top, bronze soldiers at its foot
       const k = H / 14, sm = std(0xd2c8b4), bronze = std(0x3f4f47, 0.5, 0.6);
