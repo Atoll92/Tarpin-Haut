@@ -68,7 +68,8 @@ function loisAdd(g, x, z, alt, r) {                                             
 }
 const LOIS_BUDGET = 3;                                                          // ms a frame for the builds, all subjects together (one at a time)
 function loisRun(k, mk) {                                                       // builds subject k (mk gives its object, or a generator that returns it); true when it is there
-  const L = lois; if (L.busy || dist.job || !freeRoam()) return false;      // nothing new while a district is built or during a timed race (what is built goes on) L.busy = true; let J = L.jobs[k]; const t0 = performance.now(), log = () => { if (L.blog.length < 200) L.blog.push(k + ' ' + (performance.now() - t0).toFixed(1)); };      // each slice timed, read by k80
+  const L = lois; if (L.busy || dist.job || !freeRoam()) return false;      // nothing new while a district is built or during a timed race (what is built goes on)
+  L.busy = true; let J = L.jobs[k]; const t0 = performance.now(), log = () => { if (L.blog.length < 200) L.blog.push(k + ' ' + (performance.now() - t0).toFixed(1)); };      // each slice timed, read by k80
   if (!J) { const r = mk(); if (!r || typeof r.next !== 'function') { L[k] = r; log(); return true; } J = L.jobs[k] = r; }
   let st; do st = J.next(); while (!st.done && performance.now() - t0 < LOIS_BUDGET); log(); if (!st.done) return false;
   L.jobs[k] = null; L[k] = st.value; return true;
