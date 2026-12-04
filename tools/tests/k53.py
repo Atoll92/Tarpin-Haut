@@ -88,6 +88,7 @@ if os.environ.get('DESK', '1') == '1':
 
 if os.environ.get('PHONE', '1') == '1':
     br = page.context.browser
+    await page.goto('about:blank')          # the computer's page stops drawing: a phone has the GPU to itself (with the city still flying there, the phone's first build, sliced on its frames, crawled past 40 s)
     for (w, h, n) in [(390, 844, 'phone-port'), (844, 390, 'phone-land')]:
         ctx = await br.new_context(viewport={'width': w, 'height': h}, is_mobile=True, has_touch=True, device_scale_factor=2)
         pg = await ctx.new_page(); await pg.route('**/*', serve)
