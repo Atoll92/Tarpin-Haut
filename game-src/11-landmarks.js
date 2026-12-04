@@ -2,7 +2,8 @@
    What a footprint pushed up to its eaves cannot say: the boats of the Vieux-Port (one per berth the aerial photo shows taken,
    along the pontoons of OpenStreetMap), the mirror canopy of the quai des Belges, and Notre-Dame de la Garde on its hill.
    Sizes are real metres divided by the level's scale S; positions come from the pack. */
-function buildLandmarks(D, G, groundAt, segs, spheres, S) {
+function buildLandmarks(D, G, groundAt, segs, spheres, S) { for (const _ of buildLandmarksGen(D, G, groundAt, segs, spheres, S)) { /* all at once */ } }
+function* buildLandmarksGen(D, G, groundAt, segs, spheres, S) {
   const L = D.head.landmarks; if (!L) return;
   const std = (color, rough = 0.8, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new V3(), p = new V3(), eu = new THREE.Euler(), c3 = new THREE.Color();
@@ -31,6 +32,7 @@ function buildLandmarks(D, G, groundAt, segs, spheres, S) {
       spheres.push([x, y + 0.1 * len, z, 0.2 * len]);
     }
     for (const m of [hulls, decks, cabins, masts, booms, glass]) { m.castShadow = true; m.receiveShadow = true; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; G.add(m); }
+    yield;
   }
   // ---- the Ombrière: a mirror on eight slender posts, open underneath
   city.mirror = null;
@@ -44,6 +46,7 @@ function buildLandmarks(D, G, groundAt, segs, spheres, S) {
     // the underside is a real mirror, as on the quay: the scene is drawn once more from below the plane, only when the canopy is near and seen from under
     const mirror = new Reflector(new THREE.ShapeGeometry(new THREE.Shape(O.ring.map(([x, z]) => new THREE.Vector2(x / S, z / S)))), { textureWidth: 1024, textureHeight: 1024, color: 0xc4ccd2, multisample: 0, clipBias: 0.003 });
     mirror.rotation.x = Math.PI / 2; mirror.position.y = ty - 0.3 / S - 0.004; mirror.userData.noAO = true; G.add(mirror); city.mirror = { mesh: mirror, x: cx, z: cz, y: mirror.position.y };
+    yield;
   }
   // ---- Notre-Dame de la Garde: striped tower, gilded statue, nave, dome and apse, on the terrace the LiDAR gives
   if (L.ndg) {
