@@ -54,10 +54,15 @@ function districtFar() {
   // what a district draws itself: its whole square for a level's first district (its margins carry the context photo), its rectangles of real data for the others
   const drawn = (H, ox, oz) => { const g = H.half / H.S; return (H.district ? [H.box, ...(H.boxes || [])].filter(Boolean) : [[-g, -g, g, g]]).map((b) => [b[0] + ox, b[1] + oz, b[2] + ox, b[3] + oz]); };
   const holes = dist.list ? dist.list.flatMap((d, i) => i !== dist.cur && d.state ? drawn(d.state.data.head, d.off[0] - o.x, d.off[1] - o.z) : []) : [], own = city.data.head.district ? drawn(city.data.head, 0, 0) : null;
-  for (let r = 0; r < m - 1; r++) for (let c = 0; c < m - 1; c++) {
-    const a = r * m + c, x0 = pos[a * 3], z0 = pos[a * 3 + 2], xm = x0 + cc / 2, zm = z0 + cc / 2, inR = (h) => xm > h[0] && xm < h[2] && zm > h[1] && zm < h[3];
-    if ((own ? own.some(inR) : Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0), Math.abs(z0 + cc)) <= hg) || holes.some(inR) || c < B[0] || r < B[1] || c + 1 >= B[2] || r + 1 >= B[3]) continue;      // nor where it has no photograph (farSea)
-    idx[n++] = a; idx[n++] = a + m; idx[n++] = a + 1; idx[n++] = a + 1; idx[n++] = a + m; idx[n++] = a + m + 1;
+  const rects = own ? own.concat(holes) : holes, act = [];                // row by row: the rectangles a row crosses, then the cells (a closure a cell cost 13-16 ms a call)
+  for (let r = Math.max(0, B[1]); r < Math.min(m - 1, B[3] - 1); r++) {
+    const z0 = pos[r * m * 3 + 2], zm = z0 + cc / 2; act.length = 0; for (const h of rects) if (zm > h[1] && zm < h[3]) act.push(h);
+    for (let c = Math.max(0, B[0]); c < Math.min(m - 1, B[2] - 1); c++) {
+      const a = r * m + c, x0 = pos[a * 3], xm = x0 + cc / 2;
+      if (!own && Math.max(Math.abs(x0), Math.abs(x0 + cc), Math.abs(z0), Math.abs(z0 + cc)) <= hg) continue;
+      let cut = false; for (let q = 0; q < act.length; q++) { const h = act[q]; if (xm > h[0] && xm < h[2]) { cut = true; break; } } if (cut) continue;      // nor where it has no photograph (farSea)
+      idx[n++] = a; idx[n++] = a + m; idx[n++] = a + 1; idx[n++] = a + 1; idx[n++] = a + m; idx[n++] = a + m + 1;
+    }
   }
   F.ix.clearUpdateRanges(); F.ix.addUpdateRange(0, n); F.ix.needsUpdate = true; if (geo.index !== F.ix) geo.setIndex(F.ix); geo.setDrawRange(0, n);
   ilesOwnUpdate();                                 // an island a built district draws itself is hidden from the far scenery (42-iles.js)
@@ -112,44 +117,121 @@ function districtJobStart(i) {
   return (dist.job = J);
 }
 function districtJobCancel() {
-  const J = dist.job; if (!J) return; dist.job = null;
+  const J = dist.job; if (!J) return; dist.job = null; if (J.fin) return;      // built already: d.state holds it (districtDrop frees it)
   try { J.gen.return(); } catch { /* already over */ }
   if (J.st.group) natureDrop(J.st.group);
   if (J.st.group) cityGroupFree(J.st.group, [...Object.values(city.mat || {}), J.st.skyMat]);
 }
 function districtJobStep(budget) {
-  const J = dist.job; if (!J) return; const d = J.d, keep = cityState(), t = performance.now(); let done = false;
+  const J = dist.job; if (!J) return; const d = J.d;
+  if (J.fin) { districtJobEnd(J, budget); return; }
+  const keep = cityState(), t = performance.now(); let done = false;
   citySet(J.st);
   try { do { if (J.gen.next().done) { done = true; break; } } while (performance.now() - t < budget); }
   catch (e) { console.error(e); d.failed = true; J.st = cityState(); citySet(keep); districtJobCancel(); return; }
   const sl = performance.now() - t; J.ms += sl; J.mx = Math.max(J.mx || 0, sl); J.n = (J.n || 0) + 1;
   if (!done) { J.st = cityState(); citySet(keep); return; }
-  dist.job = null;
   city.group.position.copy(city.off); applyAmbiance(false);
   d.state = cityState(); districtGhost(d.state, true); world.bounds.max.y = Math.max(world.bounds.max.y, cityTop(d.data)); world.bounds.min.y = Math.min(world.bounds.min.y, d.state.col.gmin - 0.5);      // a neighbour with a higher hill raises the ceiling
-  citySet(keep); applyAmbiance(false); districtWalls(); districtFar(); if (J.i === 0) districtAdopt(d);
-  districtStage(d);
-  dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0), slices: J.n, worst: Math.round(J.mx) };
+  citySet(keep); applyAmbiance(false); J.fin = 1; if (budget === Infinity) districtJobEnd(J, budget);      // the ambiance of the city of the moment back in the same frame
+}
+/* the end of a neighbour's build, a step a frame (each 10 to 40 ms on a large district): the walls and the far relief, then the stage.
+   A swap to it meanwhile (districtSwap) or a jump runs them at once. */
+function districtJobEnd(J, budget) {
+  const d = J.d;
+  do {
+    if (J.fin === 1) { districtWalls(); districtFar(); J.fin = 2; }
+    else { dist.job = null; if (J.i === 0) districtAdopt(d); districtStage(d);
+      dist.built = { id: d.id, ms: Math.round(J.ms), wall: Math.round(performance.now() - J.t0), slices: J.n, worst: Math.round(J.mx) }; return; }
+  } while (budget === Infinity);
 }
 function districtBuild(i) {
   if (dist.job) { if (dist.job.i === i) { districtJobStep(Infinity); return; } districtJobStep(Infinity); }
   districtJobStart(i); districtJobStep(Infinity);
 }
+/* A pack's gzip is undone in a worker: DecompressionStream on the page's own thread held one task 130-170 ms when a neighbour's pack came.
+   Without workers (or if the worker fails) it is done here, as before. */
+let _gzW = null, _gzN = 0; const _gzWait = new Map();
+function cityGunzipHere(gz) { return new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); }
+function cityGunzip(gz) {
+  if (_gzW === false || typeof Worker === 'undefined') return cityGunzipHere(gz);
+  if (!_gzW) {
+    try {
+      const src = "onmessage = async (e) => { const [id, b] = e.data; try { const r = await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); postMessage([id, r], [r]); } catch (err) { postMessage([id, null, String(err)]); } };";
+      const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })); _gzW = new Worker(url); URL.revokeObjectURL(url);
+      _gzW.onmessage = (e) => { const [id, r, err] = e.data, w = _gzWait.get(id); if (!w) return; _gzWait.delete(id); if (r) w.ok(r); else w.no(new Error(err)); };
+      _gzW.onerror = (e) => { e.preventDefault?.(); _gzW.terminate(); _gzW = false; for (const w of _gzWait.values()) cityGunzipHere(w.gz).then(w.ok, w.no); _gzWait.clear(); };
+    } catch { _gzW = false; return cityGunzipHere(gz); }
+  }
+  const id = ++_gzN, whole = gz.byteOffset === 0 && gz.byteLength === gz.buffer.byteLength, b = whole ? gz.buffer : gz.slice().buffer, keep = whole ? gz.slice() : gz;      // a copy stays here in case the worker fails
+  return new Promise((ok, no) => { _gzWait.set(id, { ok, no, gz: keep }); _gzW.postMessage([id, b], [b]); });
+}
+/* A large picture (2048 px and more) is sent to the card in bands of rows, a few a frame (texBands): sent whole, a 4096 × 4096 picture
+   held its frame 130-185 ms in texSubImage2D. The texture's storage is made first (initTexture with source.dataReady false: every mipmap
+   level, no pixels), the rows are copied into it from the ImageBitmap (texSubImage2D with UNPACK_ROW_LENGTH / SKIP_ROWS), and the mipmaps
+   are made after the last band. Pictures and pixels are the same as a whole upload (read back, levels 0 and 3). Plain GL calls, not three's
+   copyTextureToTexture: it asks getParameter five times a call, and each waits for the GPU (up to 220 ms a frame). */
+const TEX_BAND = 128, TEX_BUDGET = 5, TEX_FRAME = 2;      // rows a band (2 MB at 4096 px), ms and bands a frame: more bands a frame filled the GPU's transfer buffer, and a band then waited 30-80 ms for it
+function texBandable(t) { const b = t && t.image; return !IS_SOFTWARE_GL && typeof ImageBitmap !== 'undefined' && b instanceof ImageBitmap && b.width * b.height >= 2048 * 2048 && !t.flipY && t.userData.own && !t.isDataTexture && !t.isCompressedTexture && (t.format === THREE.RGBAFormat || t.format === THREE.RedFormat) && t.type === THREE.UnsignedByteType && !renderer.properties.get(t.source).__version; }
+function texBands(t) {
+  const bmp = t.image, W = bmp.width, H = bmp.height, mip = t.generateMipmaps, gl = renderer.getContext(), fmt = t.format === THREE.RedFormat ? gl.RED : gl.RGBA;
+  t.image = { width: W, height: H }; t.source.dataReady = false; renderer.initTexture(t);         // storage only: no pixels sent
+  const tex = renderer.properties.get(t).__webglTexture; if (!tex) throw new Error('texBands: no texture');
+  let y = 0;
+  const job = {
+    done: false,
+    step() { if (job.done) return true; const h = Math.min(TEX_BAND, H - y), last = y + h >= H;
+      renderer.state.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, t.unpackAlignment);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, W); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
+      try { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, W, h, fmt, gl.UNSIGNED_BYTE, bmp); }
+      finally { gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0); }
+      if (last && mip) gl.generateMipmap(gl.TEXTURE_2D);
+      renderer.state.unbindTexture();
+      y += h; if (last) job.end(); return job.done; },
+    end() { job.done = true; t.source.dataReady = true; try { bmp.close(); } catch { /* gone */ } },
+    finish() { while (!job.done) job.step(); },
+    abort() { if (!job.done) { job.done = true; try { bmp.close(); } catch { /* gone */ } } },      // the district was let go meanwhile
+  };
+  return job;
+}
+/* the same for a picture on its own (a full façade page fetched in flight, updateFacadeLod): done() once the card has it all */
+function texSendLater(t, done) {
+  let j = null; if (texBandable(t)) { try { j = texBands(t); } catch { j = null; } }
+  if (!j) { done(); return; }
+  const step = () => { const t0 = performance.now(); let k = 0; while (!j.done && k++ < TEX_FRAME && performance.now() - t0 < TEX_BUDGET) j.step(); if (j.done) done(); else requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
 /* A neighbour just built is not put in the scene at once: its shaders are compiled in the background (compileAsync), then its textures are
-   sent to the card one a frame (initTexture), and only then is its group added. Each of those took 0.1 to 0.5 s in the frame that first
-   saw it. A swap to a neighbour not yet shown shows it at once (the old way); a jump (districtGoto) waits for it. */
+   sent to the card (initTexture, or in bands for the large ones: TEX_BUDGET ms a frame), and only then is its group added. Each of those took
+   0.1 to 0.5 s in the frame that first saw it. A swap to a neighbour not yet shown shows it at once, the rest of its pictures sent then
+   (the old way); a jump (districtGoto) waits for it. The pack's road and paint masks live in uniforms the traversal does not see: added by hand. */
 function districtStage(d) {
   const st = d.state; if (!st) return; const g = st.group; st.shown = false;
-  st.show = () => { if (d.state !== st || st.shown) return; st.shown = true; scene.add(g); };
+  const tex = new Set(), list = [], jobs = [];
+  st.show = () => { if (d.state !== st || st.shown) return; st.shown = true; for (const j of jobs) j.finish(); scene.add(g); };
   if (IS_SOFTWARE_GL) { st.show(); st.ready = Promise.resolve(); return; }
-  const tex = new Set(); g.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k in m) { const v = m[k]; if (v && v.isTexture && v.image) tex.add(v); } });
-  const list = [...tex];
+  g.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k in m) { const v = m[k]; if (v && v.isTexture && v.image) tex.add(v); } });
+  const D = st.data; for (const t of [D && D.road, D && D.paint]) if (t && t.image) tex.add(t);
+  list.push(...tex);
   st.ready = (renderer.compileAsync ? renderer.compileAsync(g, camera, scene) : Promise.resolve()).catch(() => { /* compiled on first sight then */ }).then(() => new Promise((res) => {
-    const step = () => { if (d.state !== st || st.shown) return res(); const t = list.shift(); if (!t) { st.show(); return res(); } try { renderer.initTexture(t); } catch { /* sent on first sight */ } requestAnimationFrame(step); };
+    let cur = null;
+    const step = () => {
+      if (d.state !== st || st.shown) { if (!st.shown) for (const j of jobs) j.abort(); return res(); }
+      const t0 = performance.now(); let k = 0;
+      do {
+        if (cur) { if (k++ >= TEX_FRAME) break; if (cur.step()) cur = null; continue; }
+        const t = list.shift(); if (!t) { st.show(); return res(); }
+        if (texBandable(t)) { try { cur = texBands(t); jobs.push(cur); } catch { cur = null; } }
+        else { try { renderer.initTexture(t); } catch { /* sent on first sight */ } break; }      // a small picture: one a frame, as before
+      } while (performance.now() - t0 < TEX_BUDGET);
+      requestAnimationFrame(step);
+    };
     requestAnimationFrame(step);
   }));
 }
 function districtSwap(j, quiet) {
+  if (dist.job && dist.job.fin && dist.job.i === j) districtJobStep(Infinity);      // built, not yet staged: staged now (show() below adds it)
   const L = dist.list, A = L[dist.cur], B = L[j]; if (B.state && B.state.show) B.state.show(); A.state = cityState(); A.data = A.state.data; districtGhost(A.state, true);
   citySet(B.state); districtGhost(B.state, false); B.data = B.state.data; B.state = null; dist.cur = j; applyAmbiance(false); districtFar();
   if (!quiet) toast(B.name);
@@ -157,6 +239,7 @@ function districtSwap(j, quiet) {
 /* straight to a district, wherever the craft is (a start picked on the map): fetched and built if need be, then made the active one */
 async function districtGoto(j) {
   const L = dist.list; if (!L || j === dist.cur || !L[j]) return; const d = L[j];
+  if (dist.job && dist.job.fin) districtJobStep(Infinity);                 // a neighbour built, not yet staged
   if (!d.state) {
     while (d.loading) await new Promise((r) => setTimeout(r, 120));
     if (!d.data) { d.loading = true; d.failed = false; try { d.data = await loadCityData(d.id, false); } finally { d.loading = false; } }
