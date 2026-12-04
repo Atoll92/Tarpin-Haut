@@ -81,17 +81,37 @@ function miniImage() {
   if (mini.imgFor !== id) { mini.imgFor = id; mini.img = null; const im = new Image(); im.onload = () => { if (mini.imgFor === id) mini.img = im; }; im.src = MAPS[id].src; }
   return mini.img;
 }
+/* Is the disc on the canvas already the one this frame would draw? Everything miniFrame reads is in the key. Exactly: the canvas (size,
+   pixel ratio), the photograph and its box, the start, the gates (how many, which is next, where: a sum over them), the delivery's mark and
+   its colour, the scale's label. Within a tenth of a device pixel since the last drawing (not since the last frame: it cannot add up):
+   where the craft is, its heading at the rim, the radius shown at the rim. Never the same: indoors (walls and furniture are read from the
+   level), a dog or AI rivals on the map (they move), after the canvas was hidden or resized, after a font came (the N and the label). */
+const MINI_TOL = 0.1;
+function miniSame(css, dpr, px, R, k, yaw, X, Z, outdoors, im) {
+  const E = mini.key || (mini.key = new Float64Array(20)), gates = world.gates, lv = livOn(), lvMark = lv && !!liv.zone && !!liv.order, B = im ? departBox() : null;
+  if (mini.fonts === undefined) { mini.fonts = 0; try { document.fonts.addEventListener('loadingdone', () => { mini.dirty = true; }); } catch { /* no font events: the labels were drawn with what there was */ } }
+  let h = 0; for (let i = 0; i < gates.length; i++) h += (gates[i].pos.x * 1.618 + gates[i].pos.z) * (i + 1);
+  const lab = mini.rad >= 100 ? Math.round(mini.rad / 10) * 10 : +mini.rad.toFixed(0);
+  let same = outdoors && !mini.dirty && mini.im === im && !world.monde && !(typeof ia !== 'undefined' && ia.group.visible && ia.bots.some((b) => b.mesh && b.mesh.visible)), n = 0;
+  const put = (v) => { if (E[n] !== v) { E[n] = v; same = false; } n++; };
+  put(css); put(dpr); put(px); put(world.spawn.pos.x); put(world.spawn.pos.z); put(gates.length); put(game.next); put(h); put(lv ? 1 : 0); put(lvMark ? 1 : 0);
+  put(lvMark ? liv.zoneAt.x : 0); put(lvMark ? liv.zoneAt.z : 0); put(lvMark && liv.state === 'drop' ? 1 : 0); put(lab); put(B ? B[0] : 0); put(B ? B[1] : 0); put(B ? B[2] : 0); put(B ? B[3] : 0); put(im ? im.naturalWidth : 0); put(im ? im.naturalHeight : 0);
+  const D = mini.drawn || (mini.drawn = [NaN, NaN, NaN, NaN]), t = MINI_TOL / dpr;                     // X, Z, yaw, radius as last drawn
+  if (same && Math.abs(X - D[0]) * k < t && Math.abs(Z - D[1]) * k < t && Math.abs(yaw - D[2]) * R < t && Math.abs(mini.rad - D[3]) / mini.rad * R < t) return true;
+  D[0] = X; D[1] = Z; D[2] = yaw; D[3] = mini.rad; mini.im = im; mini.dirty = false; return false;
+}
 function miniFrame(dt) {
   const cv = mini.cv || (mini.cv = $('minimap')), d = drone, on = settings.mini && hudLive() && d.state !== 'held';
-  if (cv.hidden === on) { cv.hidden = !on; mini.snap = true; } if (!on) return;
-  const css = cv.clientWidth || 160, dpr = Math.min(2, window.devicePixelRatio || 1), px = Math.round(css * dpr); if (cv.width !== px) { cv.width = cv.height = px; mini.g = cv.getContext('2d'); }
+  if (cv.hidden === on) { cv.hidden = !on; mini.snap = true; mini.dirty = true; } if (!on) return;
+  const css = cv.clientWidth || 160, dpr = Math.min(2, window.devicePixelRatio || 1), px = Math.round(css * dpr); if (cv.width !== px) { cv.width = cv.height = px; mini.g = cv.getContext('2d'); mini.dirty = true; }
   const g = mini.g || (mini.g = cv.getContext('2d')), R = css / 2, unit = ecranUnit(), outdoors = world.city && !!world.groundAt;
   const want = outdoors ? clamp(170 + ecranAlt() * unit * 2.4, 170, 900) : 7; mini.rad = mini.snap || mini.out !== outdoors ? want : damp(mini.rad, want, 2.5, dt); mini.snap = false; mini.out = outdoors;                      // metres from the centre to the rim: wider from higher up
   const k = (R - 3) / (mini.rad / unit), yaw = d.yaw, X = d.pos.x, Z = d.pos.z, c = Math.cos(yaw), s = Math.sin(yaw);
   const at = (x, z) => { const dx = (x - X) * k, dz = (z - Z) * k; return [dx * c - dz * s, dx * s + dz * c]; };             // level axes -> the disc, the craft's nose up
+  const im = outdoors ? miniImage() : null;
+  if (miniSame(css, dpr, px, R, k, yaw, X, Z, outdoors, im)) return;                     // landed, hovering, in pause: the disc on the canvas is already this one
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, css, css); g.save(); g.beginPath(); g.arc(R, R, R - 2, 0, 6.2832); g.clip(); g.fillStyle = outdoors ? '#16242f' : 'rgba(12,24,34,.72)'; g.fillRect(0, 0, css, css);
   g.translate(R, R); g.save(); g.rotate(yaw); g.scale(k, k); g.translate(-X, -Z);
-  const im = outdoors ? miniImage() : null;
   if (im) { const B = departBox(), bw = B[2] - B[0], bh = B[3] - B[1], m = (R / k) * 1.45, x0 = Math.max(B[0], X - m), z0 = Math.max(B[1], Z - m), x1 = Math.min(B[2], X + m), z1 = Math.min(B[3], Z + m);
     if (x1 > x0 && z1 > z0) { g.imageSmoothingQuality = 'high'; g.drawImage(im, (x0 - B[0]) / bw * im.naturalWidth, (z0 - B[1]) / bh * im.naturalHeight, (x1 - x0) / bw * im.naturalWidth, (z1 - z0) / bh * im.naturalHeight, x0, z0, x1 - x0, z1 - z0); } }
   else if (!outdoors) { const b = world.bounds; g.lineWidth = 2 / k; g.strokeStyle = 'rgba(243,239,228,.8)'; g.strokeRect(b.min.x, b.min.z, b.max.x - b.min.x, b.max.z - b.min.z);

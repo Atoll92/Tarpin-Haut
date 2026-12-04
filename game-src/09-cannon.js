@@ -589,10 +589,10 @@ const _sp = { x: 0, y: 0 };
 function project(p, out) { _a.copy(p).project(camera); out.x = (_a.x * 0.5 + 0.5) * window.innerWidth; out.y = (-_a.y * 0.5 + 0.5) * window.innerHeight; return _a.z < 1; }
 function drawCombatHud(dt) {
   const on = settings.combat && game.state === 'play';
-  hud.cross.hidden = !on;
+  if (hud.cross.hidden === on) hud.cross.hidden = !on;      // written only when it changes (an attribute set again to the same value is still a write)
   if (on) {
     const p = muzzle(_cMuz).addScaledVector(cannonAim(_cAim), 6);
-    if (project(p, _sp)) hud.cross.style.transform = `translate(${_sp.x}px,${_sp.y}px)`;
+    if (project(p, _sp)) hudTf(hud.cross, `translate(${_sp.x}px,${_sp.y}px)`);
     hud.cross.classList.toggle('locked', !!cannon.lock);
   }
   const t = cannon.lock;

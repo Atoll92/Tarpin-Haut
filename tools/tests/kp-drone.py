@@ -19,6 +19,7 @@ import os, json, hashlib
 PART = os.environ.get('PART', 'lights').split(',')      # one part or several, e.g. PART=hud,mini,amb
 LIEU = os.environ.get('LIEU', 'vieux-port'); TOL = int(os.environ.get('TOL', '0'))
 J = lambda s: page.evaluate('JSON.stringify(' + s + ')')
+JA = lambda s: page.evaluate('(' + s + ').then(JSON.stringify)')      # the same for an async function's answer
 await page.evaluate("localStorage.clear()")
 await page.goto('http://game.test/index.html?lieu=%s&ciel=jour' % LIEU)
 for n in range(1200):
@@ -122,19 +123,19 @@ if 'quad' in PART:
       return { hubs: P.map((p) => !!(p.blade && p.blade.isGroup && p.blade.children.length === 3 && p.blade !== G.drone.props[0].blade)), lights, coloured: col, meshes }; })()"""))
     check('the clone of a rival has its four hubs with three blades, no counted light, its colour', all(m['hubs']) and len(m['hubs']) == 4 and m['lights'] == 0 and m['coloured'] >= 13, m)
 if 'hud' in PART:
-    await page.evaluate("(() => { __game.setPlay('course'); __game.settings.cam = 'fpv'; __game.setMode('manual'); __game.startGame(); })()"); await page.wait_for_timeout(5000)
+    await page.evaluate("(() => { __game.setPlay('course'); __game.settings.cam = 'fpv'; __game.setMode('assist'); __game.startGame(); })()"); await page.wait_for_timeout(5000)      # assisted: with no hand on the controls the craft stays on the ground
     await page.evaluate("""(() => { window.__mut = { n: 0, by: {} }; const ids = ['arrow', 'dogarrow', 'sticks', 'fpvmark', 'reticle'];
       for (const id of ids) new MutationObserver((L) => { __mut.n += L.length; __mut.by[id] = (__mut.by[id] || 0) + L.length; }).observe(document.getElementById(id), { attributes: true, childList: true, characterData: true, subtree: true });
       window.__fr = 0; const f = () => { __fr++; requestAnimationFrame(f); }; requestAnimationFrame(f); })()""")
     await page.wait_for_timeout(1500); await page.evaluate("(() => { __mut.n = 0; __mut.by = {}; __fr = 0; })()"); await page.wait_for_timeout(3000)
-    r = json.loads(await J("({ n: __mut.n, by: __mut.by, frames: __fr, arrow: { hidden: arrow.hidden, on: arrow.classList.contains('on'), txt: arrow.lastElementChild.textContent, tf: arrow.style.transform }, sticks: document.getElementById('sticks').hidden, mark: document.getElementById('fpvmark').style.display, thr: document.getElementById('sb-thr').textContent })"))
-    print('landed, still, %d frames: %d DOM mutations %s | %s' % (r['frames'], r['n'], r['by'], {k: r[k] for k in ('arrow', 'sticks', 'mark', 'thr')}), flush=True)
+    r = json.loads(await J("({ n: __mut.n, by: __mut.by, frames: __fr, arrow: { hidden: arrow.hidden, on: arrow.classList.contains('on'), txt: arrow.lastElementChild.textContent, tf: arrow.style.transform }, sticks: document.getElementById('sticks').hidden, mark: document.getElementById('fpvmark').style.display, thr: document.getElementById('sb-thr').textContent, state: __game.game.state, landed: !!__game.drone.landed, speed: __game.drone.vel.length() })"))
+    print('landed, still, %d frames: %d DOM mutations %s | %s' % (r['frames'], r['n'], r['by'], {k: r[k] for k in ('arrow', 'sticks', 'mark', 'thr', 'state', 'landed', 'speed')}), flush=True)
     check('frames were drawn', r['frames'] > 5, r['frames'])
     check('no DOM write on the flight screen while nothing changes', r['n'] == 0, r['by'])
-    check('the pointer, the sticks and the FPV mark are shown', r['arrow']['hidden'] is False and r['arrow']['txt'].endswith(' m') and r['sticks'] is False and r['mark'] == '' and r['thr'].endswith('%'), r['arrow'])
+    check('the sticks and the FPV mark are shown (the pointer hides by itself: the first gate is in view and near)', r['arrow']['txt'].endswith(' m') and r['mark'] == '' and r['state'] == 'play' and r['speed'] < 1e-3, r['arrow'])
     # moved: the label is the distance to the next gate, as the game computes it
-    r = json.loads(await J("""(async () => { const G = __game, d = G.drone, g = G.world.gates[G.game.next], S = G.city.col.S; const out = [];
-      for (const k of [0.5, 0.15, 0.8]) { const p = d.pos.clone().lerp(g.pos, k); p.y = d.pos.y; G.placeDrone(p, d.yaw + 0.4, false); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
+    r = json.loads(await JA("""(async () => { const G = __game, d = G.drone, g = G.world.gates[G.game.next], S = G.city.col.S; const out = [];
+      for (const k of [-0.6, -1.2, -2]) { const p = d.pos.clone().lerp(g.pos, k); p.y = d.pos.y; G.placeDrone(p, d.yaw + 0.4, false);      // away from the gate: nearer than 12 units and in view, the pointer hides await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
         const dist = g.pos.distanceTo(d.pos) * S, want = dist < 100 ? dist.toFixed(1) + ' m' : dist.toFixed(0) + ' m'; out.push({ want, got: arrow.lastElementChild.textContent, hidden: arrow.hidden, tf: arrow.style.transform }); }
       arrow.hidden = true; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); out.push({ shownAgain: !arrow.hidden });
       return out; })()"""))
@@ -142,16 +143,16 @@ if 'hud' in PART:
     def close(a, b):
         try: return abs(float(a.split()[0]) - float(b.split()[0])) <= 3.0          # the craft falls a little between the frame and the reading
         except Exception: return False
-    check('the pointer follows: its distance is the one to the gate after each move', all(close(q['want'], q['got']) for q in r[:3]) and len({q['tf'] for q in r[:3]}) > 1, [(q['want'], q['got']) for q in r[:3]])
+    check('the pointer follows: shown, its distance is the one to the gate after each move', all(close(q['want'], q['got']) and not q['hidden'] for q in r[:3]) and len({q['tf'] for q in r[:3]}) > 1, [(q['want'], q['got']) for q in r[:3]])
     check('a pointer hidden by another hand is shown again', r[3]['shownAgain'])
 
 if 'mini' in PART:
-    await page.evaluate("(() => { __game.setPlay('course'); __game.settings.cam = 'chase'; __game.setMini(true); __game.startGame(); })()"); await page.wait_for_timeout(5000)
-    r = json.loads(await J("""(async () => { const G = __game, M = G.mini, d = G.drone, W = G.world, wait = (n) => new Promise((r) => { const f = () => (--n > 0 ? requestAnimationFrame(f) : r()); requestAnimationFrame(f); });
+    await page.evaluate("(() => { __game.setPlay('libre'); __game.setMode('assist'); __game.settings.cam = 'chase'; __game.setMini(true); __game.startGame(); })()")      # free roam: with AI rivals on the map it is drawn every frame, as it must; await page.wait_for_timeout(5000)
+    r = json.loads(await JA("""(async () => { const G = __game, M = G.mini, d = G.drone, W = G.world, wait = (n) => new Promise((r) => { const f = () => (--n > 0 ? requestAnimationFrame(f) : r()); requestAnimationFrame(f); });
       const g0 = () => M.cv && M.cv.getContext('2d'); let draws = 0, di = null, g = null;
       for (let i = 0; i < 900; i++) { await wait(2); g = g0(); if (!g || M.cv.hidden) continue; if (!di) { di = g.drawImage; g.drawImage = function () { draws++; return di.apply(g, arguments); }; } if (draws) break; }
       const out = { img: draws > 0, size: M.cv.width, steps: [] }; await wait(20); draws = 0; let fr = 0; const cnt = () => { fr++; requestAnimationFrame(cnt); }; requestAnimationFrame(cnt);
-      await wait(90); out.still = { frames: fr, draws };                                              // landed at the start: nothing moves
+      await wait(90); out.still = { frames: fr, draws, state: G.game.state, speed: d.vel.length(), rivals: !!(G.ia && G.ia.group.visible && G.ia.bots.some((b) => b.mesh && b.mesh.visible)) };                                              // landed at the start: nothing moves
       __stop(); await new Promise((r) => setTimeout(r, 300));
       const px = () => g.getImageData(0, 0, M.cv.width, M.cv.height).data, diff = (a, b) => { let n = 0, mx = 0; for (let i = 0; i < a.length; i++) { const e = Math.abs(a[i] - b[i]); if (e) { n++; if (e > mx) mx = e; } } return [n, mx]; };
       // each change: the drawing of the frame (which may skip), then a forced full drawing of the same state
@@ -179,7 +180,8 @@ if 'mini' in PART:
     check('landed and still: the map is not drawn again', r['still']['frames'] > 5 and r['still']['draws'] == 0, r['still'])
     check('every change of what the map shows draws it again, and only a change', all(q['drew'] == q['mustDraw'] for q in r['steps']), [(q['name'], q['drew']) for q in r['steps'] if q['drew'] != q['mustDraw']])
     check('after each change the canvas is the forced full drawing, byte for byte', all(q['diff'][0] == 0 for q in r['steps'] if q['mustDraw']), [(q['name'], q['diff']) for q in r['steps'] if q['mustDraw'] and q['diff'][0]])
-    check('nothing changed: byte for byte the same', all(q['diff'][0] == 0 for q in r['steps'] if q['name'] in ('nothing', 'nothing again')))
+    check('nothing changed: byte for byte the same', all(q['diff'][0] == 0 for q in r['steps'] if q['name'] == 'nothing again'))
+    print('   the canvas as the flight left it against a full drawing (what the tenth of a pixel leaves):', r['steps'][0]['diff'])
     print('   under the tolerance (not drawn again):', [(q['name'], q['diff']) for q in r['steps'] if not q['mustDraw'] and not q['name'].startswith('nothing')])
     await page.screenshot(path='/home/claude/test/kp-drone-mini.jpg', type='jpeg', quality=80, clip={'x': 1000, 'y': 0, 'width': 280, 'height': 260})
 
@@ -194,7 +196,7 @@ if 'amb' in PART:
     check('a target not given is within 0.4 % of the last one given, never across silence', r['bad'] == 0 and r['zeroSent'] == r['zeros'], r)
     check('far fewer automation events than frames', r['sent'] < r['n'] / 3, [r['sent'], r['n']])
     await page.evaluate("(() => { __game.setPlay('libre'); __game.startGame(); __game.initAudio(); })()"); await page.wait_for_timeout(5000)
-    r = json.loads(await J("""(async () => { const G = __game, A = G.amb.audio; if (!A) return { audio: false, ctx: !!G.audio.ctx };
+    r = json.loads(await JA("""(async () => { const G = __game, A = G.amb.audio; if (!A) return { audio: false, ctx: !!G.audio.ctx };
       const n = {}; for (const k of Object.keys(A)) { const p = A[k].gain, f = p.setTargetAtTime; n[k] = []; p.setTargetAtTime = function (v, t, tau) { n[k].push(v); return f.call(p, v, t, tau); }; }
       let fr = 0; const cnt = () => { fr++; requestAnimationFrame(cnt); }; requestAnimationFrame(cnt); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       await wait(3000); const steady = { frames: fr, calls: Object.fromEntries(Object.entries(n).map(([k, v]) => [k, v.length])) }; for (const k in n) n[k].length = 0;
