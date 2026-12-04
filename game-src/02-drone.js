@@ -82,23 +82,36 @@ function bindTouchBtn(el, key) {
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 bindTouchBtn($('tb-hop'), 'hop'); bindTouchBtn($('tb-boost'), 'boost'); bindTouchBtn($('tb-fire'), 'fire');
+/* Tap-only touch actions for keyboard shortcuts otherwise unreachable on a phone (R reset, L next sky, B scooter bell). */
+function bindTouchTap(el, fn) {
+  if (!el) return;
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add('on'); try { navigator.vibrate?.(8); } catch { /* no haptics */ } if (game.state === 'play') fn(); setTimeout(() => el.classList.remove('on'), 140); });
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+bindTouchTap($('tb-reset'), () => { if (typeof relanceOk === 'function' && relanceOk()) relanceRun('touch', performance.now()); else respawnDrone(true); });      // one ↺: the instant restart in a race (67-relance.js), the start or the last gate elsewhere
+bindTouchTap($('tb-sky'), () => { if (!world.city) return; if (typeof feug !== 'undefined' && feug.on) toast("Le ciel de l'exercice est fixé."); else nextAmbiance(true); });
+bindTouchTap($('tb-bell'), () => { if (isCar()) sfx.bell(); });
 /* A finger still down when the menu or the replay hides the controls never sends its release there: let go of everything. */
 function touchRelease() {
   touchAxes.lx = touchAxes.ly = touchAxes.rx = touchAxes.ry = 0; touchBtn.hop = touchBtn.boost = touchBtn.fire = false;
-  for (const el of $('touch').children) { el.classList.remove('on'); const k = el.querySelector('i'); if (k) k.style.transform = ''; }
+  for (const el of $('touch').querySelectorAll('.on')) el.classList.remove('on');
+  for (const el of $('touch').children) { const k = el.querySelector('i'); if (k) k.style.transform = ''; }
 }
 /* Which buttons the craft has: jump and turbo on the scooter, the throw when there is a bag on board or a cannon. */
 function touchSync() {
   if (!touchAxes.active || $('touch').hidden) return;
-  const car = isCar(), bag = livOn() && liv.state === 'drop' && !liv.shot, fire = bag || settings.combat, T = $('touch'), set = (el, show) => { if (el.hidden === show) el.hidden = !show; };
+  const car = isCar(), bag = livOn() && liv.state === 'drop' && !liv.shot, fire = bag || settings.combat, T = $('touch'), set = (el, show) => { if (el && el.hidden === show) el.hidden = !show; };
   set($('tb-hop'), car); set($('tb-boost'), car); set($('tb-fire'), fire); if (!fire) touchBtn.fire = false;
+  set($('tb-sky'), !!world.city && !(typeof feug !== 'undefined' && feug.on));
+  set($('tb-bell'), car);
+  const rs = $('tb-reset'), rsTxt = typeof relanceOk === 'function' && relanceOk() ? '↺ Recommencer' : freeRoam() ? '↺ Départ' : '↺ Porte'; if (rs && rs.textContent !== rsTxt) rs.textContent = rsTxt;
   if (T.classList.contains('air') === car) T.classList.toggle('air', !car);
   const f = $('tb-fire'), word = bag ? 'Lancer' : 'Tirer'; if (fire && f.textContent !== word) { f.textContent = word; f.setAttribute('aria-label', word); }
   relanceUi();
   if (car) { const b = $('tb-boost'), empty = !(drone.gauge > 0.01); if (b.classList.contains('empty') !== empty) b.classList.toggle('empty', empty); }
 }
 window.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'touch' && !touchAxes.active) { touchAxes.active = true; if (game.state === 'play') $('touch').hidden = false; labelSticks(); }
+  if (e.pointerType === 'touch' && !touchAxes.active) { touchAxes.active = true; document.body.classList.add('touch-on'); if (game.state === 'play') $('touch').hidden = false; labelSticks(); }
 }, true);
 
 const dz = (v) => (Math.abs(v) < 0.1 ? 0 : (v - Math.sign(v) * 0.1) / 0.9);

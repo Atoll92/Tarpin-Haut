@@ -20,6 +20,7 @@ import { ipKey, makeLimits, type Buckets, type Limits } from './ratelimit.ts';
 import { makeCircuits } from './circuits.ts';
 import { identityStore, mountIdentity } from './identity.ts';
 import { makeGhosts, unpackGhost } from './fantomes.ts';
+import { hasShareQuery, injectOgHtml, resolveOgMeta } from './og.ts';
 
 export interface AppDeps { cfg: Config; db: DB; game: GameData; limits?: Limits; now?: () => number }
 
@@ -547,6 +548,35 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
     }
   }
   if (cfg.serveApp && fs.existsSync(path.join(cfg.distDir, 'play.html'))) {
+    // Cache raw HTML templates by mtime so shared-link OG injection stays sub-millisecond without reading disk on every hit.
+    const tplCache = new Map<string, { mtime: number; html: string }>();
+    const readTpl = (file: string): string | null => {
+      try {
+        const st = fs.statSync(file);
+        const cur = tplCache.get(file);
+        if (cur && cur.mtime === st.mtimeMs) return cur.html;
+        const html = fs.readFileSync(file, 'utf8');
+        tplCache.set(file, { mtime: st.mtimeMs, html });
+        return html;
+      } catch { return null; }
+    };
+    const serveWithOg = (file: string) => (req: Request, res: Response, next: NextFunction) => {
+      const raw = readTpl(file);
+      if (!raw) return void next();
+      const proto = req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http';
+      const host = req.get('host') || 'localhost';
+      const meta = resolveOgMeta(req.query as Record<string, unknown>, db, `${proto}://${host}`, req.originalUrl);
+      res.setHeader('Cache-Control', 'no-cache');
+      res.type('text/html; charset=utf-8').send(injectOgHtml(raw, meta));
+    };
+    app.get('/play.html', (req, res, next) => {
+      if (!hasShareQuery(req.query as Record<string, unknown>)) return void next();
+      return serveWithOg(path.join(cfg.distDir, 'play.html'))(req, res, next);
+    });
+    app.get('/', (req, res, next) => {
+      if (!hasShareQuery(req.query as Record<string, unknown>)) return void next();
+      return serveWithOg(path.join(cfg.distDir, 'index.html'))(req, res, next);
+    });
     app.use(express.static(cfg.distDir, {
       index: 'index.html',
       setHeaders: (res, file) => {

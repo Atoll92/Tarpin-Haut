@@ -252,6 +252,12 @@ body.rp-filming #replay,body.rp-filming #osd .osd-btns,body.rp-filming #toast{di
   font-family:var(--font-osd);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--paper);text-shadow:0 0 2px #000}
 .tbtn[hidden]{display:none}
 .tbtn.on{background:rgba(255,122,26,.6);border-color:var(--gate);transform:scale(.94)}
+/* pre-flight friend-challenge card (#defi-ami) */
+#defi-ami{position:fixed;inset:0;z-index:48;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(8,14,20,.76);backdrop-filter:blur(4px)}
+#defi-ami[hidden]{display:none}
+.da-box{max-width:440px;width:100%}
+.da-time{margin:10px 0 6px;font-family:var(--font-osd);font-size:24px;color:var(--gate);letter-spacing:.04em}
+.da-sub{margin:0 0 14px;font-size:15px;color:var(--muted)}
 .tbtn.empty{opacity:.4}
 .tbtn.hop{width:78px;height:78px;right:166px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 72px)}
 .tbtn.boost{right:128px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 156px)}
@@ -263,6 +269,20 @@ body.rp-filming #replay,body.rp-filming #osd .osd-btns,body.rp-filming #toast{di
   .tbtn.boost{right:110px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 164px)}
   .tbtn.fire{right:22px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 252px)}
   #touch.air .tbtn.fire{left:56px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 164px)}
+  /* lift scooter turbo & wheelie gauges above the touch sticks on upright phones */
+  body.touch-on #turbo{bottom:auto;top:calc(max(14px,env(safe-area-inset-top)) + 90px);font-size:11.5px;gap:7px}
+  body.touch-on #turbo strong b{font-size:20px}
+  body.touch-on #wh{bottom:auto;top:calc(max(14px,env(safe-area-inset-top)) + 124px);font-size:11.5px}
+}
+/* compact touch pill bar: reset (R), next sky (L), scooter bell (B) — sits between sticks in landscape, above left stick in portrait */
+.touch-bar{position:absolute;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:8px;pointer-events:auto}
+.tpill{font-family:var(--font-osd);font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--paper);
+  background:rgba(12,24,34,.55);border:1px solid rgba(243,239,228,.45);border-radius:999px;padding:7px 11px;touch-action:none;-webkit-tap-highlight-color:transparent}
+.tpill[hidden]{display:none}
+.tpill.on{background:rgba(255,122,26,.65);border-color:var(--gate)}
+@media (max-width:520px){
+  .touch-bar{left:22px;transform:none;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 168px);gap:6px}
+  #touch.air .touch-bar{left:22px;bottom:calc(max(26px,env(safe-area-inset-bottom)) + 238px)}
 }
 
 @media (max-width:520px){

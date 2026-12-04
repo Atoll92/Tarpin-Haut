@@ -904,5 +904,63 @@ describe('the rival’s ghost', () => {
     let last = 0;
     for (let i = 0; i < 25; i++) last = (await call(s, 'GET', '/api/ghost/next?course=' + GT.id, undefined, { 'X-Forwarded-For': '10.5.0.1' })).status;
     assert.equal(last, 429);
+
+describe('dynamic Open Graph metadata for shared links', () => {
+  let s: Awaited<ReturnType<typeof start>>;
+  let distDir: string;
+  before(async () => {
+    distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tarpin-og-'));
+    const stub = (title: string) => `<!doctype html><html><head><title>${title}</title><meta name="description" content="d" /><meta property="og:title" content="${title}" /><meta property="og:description" content="d" /><meta property="og:image" content="./landing/partage.jpg" /><meta name="twitter:card" content="summary_large_image" /></head><body></body></html>`;
+    fs.writeFileSync(path.join(distDir, 'play.html'), stub('Tarpin Haut'));
+    fs.writeFileSync(path.join(distDir, 'index.html'), stub('Landing'));
+    s = await start({ serveApp: true, distDir });
+  });
+  after(async () => { await s.close(); fs.rmSync(distDir, { recursive: true, force: true }); });
+
+  async function html(url: string) {
+    const res = await fetch(s.url + url);
+    return { status: res.status, text: await res.text() };
+  }
+
+  test('?lieu=velodrome&ciel=nuit injects tailored title, description and absolute velodrome.webp image', async () => {
+    const r = await html('/play.html?lieu=velodrome&ciel=nuit');
+    assert.equal(r.status, 200);
+    assert.match(r.text, /<title>Vole au-dessus de Stade Vélodrome de nuit · Tarpin Haut<\/title>/);
+    assert.match(r.text, /property="og:image" content="http:\/\/127\.0\.0\.1:\d+\/landing\/velodrome\.webp"/);
+    assert.match(r.text, /name="twitter:image" content="http:\/\/127\.0\.0\.1:\d+\/landing\/velodrome\.webp"/);
+  });
+
+  test('?mission=secours and ?mission=feu inject mission metadata on /play.html and /', async () => {
+    const r1 = await html('/play.html?mission=secours');
+    assert.match(r1.text, /Mission Secours en calanques · Tarpin Haut/);
+    const r2 = await html('/?mission=feu');
+    assert.match(r2.text, /Mission Feu de garrigue · Tarpin Haut/);
+  });
+
+  test('?circuit= escapes HTML/XSS payloads and formats target time', async () => {
+    const r = await html('/play.html?circuit=a-1.2.3.0_4.5.6.0&t=62.5&nom=%3Cscript%3Ex%3C/script%3E&par=Minot%22%3E');
+    assert.equal(r.status, 200);
+    assert.match(r.text, /Bats les 1:02\.50/);
+    assert.doesNotMatch(r.text, /<script>x<\/script>/);
+    assert.match(r.text, /&lt;script&gt;x&lt;\/script&gt;/);
+  });
+
+  test('?parcours=<slug> uses live DB circuit info and hides moderated/removed circuits', async () => {
+    const pub = await call(s, 'POST', '/api/circuits', {
+      pilotId: 'p-og', deviceKey: key('p-og'), pilotName: 'Minot',
+      niveau: 'global', nom: 'Slalom Vieux-Port', bestSec: 48.25,
+      gates: [[-80, 10, 70, 0], [-90, 12, 50, 0], [-100, 14, 30, 0]],
+    });
+    assert.equal(pub.status, 201, JSON.stringify(pub.json));
+    const slug = pub.json.slug;
+    const r1 = await html(`/play.html?parcours=${slug}`);
+    assert.match(r1.text, /Slalom Vieux-Port/);
+    assert.match(r1.text, /48\.25 s/);
+    assert.match(r1.text, /par Minot/);
+    // once removed by admin, OG must fall back to generic without leaking the removed circuit's name
+    await call(s, 'POST', '/api/admin/circuits/' + pub.json.id, { action: 'retirer', motif: 'Test' }, { Authorization: 'Bearer ' + ADMIN });
+    const r2 = await html(`/play.html?parcours=${slug}`);
+    assert.doesNotMatch(r2.text, /Slalom Vieux-Port/);
+    assert.match(r2.text, /Tarpin Haut — Simulateur FPV/);
   });
 });

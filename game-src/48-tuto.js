@@ -473,10 +473,10 @@ function tutoLoading() {
 }
 
 /* ---- a phone before the whole of Marseille: warn, do not block, and remember a « yes » */
-function tutoLourdOk(level) {
+function tutoLourdOk(level, why) {
   if (!tutoSmall() || (level !== 'global' && level !== 'bb') || (world.city && world.cityId === level) || store.get(TUTO_HEAVY) === 'oui') return Promise.resolve(true);
   return new Promise((resolve) => {
-    const L = tutoEl('tuto-lourd'); tutoEl('tl-t').textContent = TT.heavy.t; tutoEl('tl-p').textContent = TT.heavy.p(level === 'bb' ? 40 : 50);
+    const L = tutoEl('tuto-lourd'); tutoEl('tl-t').textContent = why ? `${TT.heavy.t} · ${why}` : TT.heavy.t; tutoEl('tl-p').textContent = TT.heavy.p(level === 'bb' ? 40 : 50);
     tutoEl('tl-yes').textContent = TT.heavy.yes; tutoEl('tl-no').textContent = TT.heavy.no; L.hidden = false;
     const done = (ok) => { L.hidden = true; tutoEl('tl-yes').onclick = tutoEl('tl-no').onclick = null; if (ok) store.set(TUTO_HEAVY, 'oui'); else toast(TT.heavy.stay); tutoEvent('lourd', { step: ok ? 'oui' : 'non' }); resolve(ok); };
     tutoEl('tl-yes').onclick = () => done(true); tutoEl('tl-no').onclick = () => done(false);
