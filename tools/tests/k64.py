@@ -110,8 +110,9 @@ SETUP = """(() => { const G = __game, V = G.drone.pos.constructor, S = G.city.co
   T.carMeshes = () => { const t = G.trafic; return t.mod || (t.body ? [t.body] : []); };
   T.walkMesh = () => { let m = null; G.scene.traverse((o) => { if (o.isInstancedMesh && o.geometry.type === 'SphereGeometry' && o.count >= 100) m = o; }); return m; };
   T.reset = () => { T.prev = null; T.hist = []; T.k = { frames: 0, overlapPairFrames: 0, overlapPairs: new Set(), jumps: 0, popIn: 0, popOut: 0, uturns: 0, carsSeen: 0, walkersSeen: 0, ovEx: [] }; T.samples = []; T.lastU = {}; };
-  T.cars = () => { const out = [], ms = T.carMeshes(), e = new Float32Array(16); for (const m of ms) { const a = m.instanceMatrix.array; for (let i = 0; i < m.count; i++) { const o = i * 16, sx = Math.hypot(a[o], a[o + 1], a[o + 2]); if (sx < 1e-6) continue;
-      const hx = m === G.trafic.body ? a[o] / sx : a[o] / sx, hz = a[o + 2] / sx; out.push([i, a[o + 12], a[o + 14], hx, hz]); } } return out; };
+  T.cars = () => { const out = [], ms = T.carMeshes(), K = ms.length, pk = G.trafic.mod && ms[0].count < G.trafic.cars.length;      /* pk: each model's mesh holds its own cars only: instance i of model k is car i * K + k */
+    ms.forEach((m, k) => { const a = m.instanceMatrix.array; for (let i = 0; i < m.count; i++) { const o = i * 16, sx = Math.hypot(a[o], a[o + 1], a[o + 2]); if (sx < 1e-6) continue;
+      const hx = a[o] / sx, hz = a[o + 2] / sx; out.push([pk ? i * K + k : i, a[o + 12], a[o + 14], hx, hz]); } }); return out; };
   T.frust = new G.THREE.Frustum(); T.m4 = new G.THREE.Matrix4(); T.v = new V();
   T.inView = (x, y, z) => { G.camera.updateMatrixWorld(); T.m4.multiplyMatrices(G.camera.projectionMatrix, G.camera.matrixWorldInverse); T.frust.setFromProjectionMatrix(T.m4); return T.frust.containsPoint(T.v.set(x, y, z)); };
   T.step = (spot, dump) => { T.t += 33; G.frame(T.t); const k = T.k, cam = G.camera.position, cars = T.cars(), cur = new Map(); k.frames++;
