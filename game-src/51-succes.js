@@ -7,13 +7,26 @@
 const SUCC_IDS = ['brevet', 'premier-parcours', 'premier-sprint', 'corniche-ia-fort', 'grand-tour-ia-fort', 'sprints-ia-fort', 'medaille-or', 'record-battu',
   'chrono-vert', 'defi-du-jour', 'rivaux-battus', 'parcours-publie', 'circuit-perso', 'acro-backflip', 'mistral-reel', 'sous-le-viaduc', 'porte-kiosque',
   'porte-orient', 'sommet-cma', 'livraison'];
+const SUCC_NAMES = {
+  brevet: 'Brevet du Vieux-Port', 'premier-parcours': 'Tarpin loin', 'premier-sprint': 'Une minute chrono',
+  'corniche-ia-fort': 'Roi de la Corniche', 'grand-tour-ia-fort': 'Plus fort que la machine', 'sprints-ia-fort': 'Sprinteur',
+  'medaille-or': 'Médaille d\'or', 'record-battu': 'Encore mieux', 'chrono-vert': 'Tout au vert', 'defi-du-jour': 'Défi relevé',
+  'rivaux-battus': 'Devant tout le monde', 'parcours-publie': 'Bâtisseur', 'circuit-perso': 'Fait maison', 'acro-backflip': 'Salto arrière',
+  'mistral-reel': 'Contre le mistral', 'sous-le-viaduc': 'Sous les arches', 'porte-kiosque': 'Le Kiosque',
+  'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !',
+};
 const succ_ = { sent: new Set(), kept: (() => { try { return new Set(JSON.parse(store.get('tarpin-succes') || '[]')); } catch { return new Set(); } })(),
   flip: 0, flipT: 0, mistralT: 0 };
 function succ(id) {
   if (!SUCC_IDS.includes(id) || succ_.sent.has(id)) return; succ_.sent.add(id);
-  if (!succ_.kept.has(id)) { succ_.kept.add(id); store.set('tarpin-succes', JSON.stringify([...succ_.kept])); }
+  const fresh = !succ_.kept.has(id);
+  if (fresh) {
+    succ_.kept.add(id); store.set('tarpin-succes', JSON.stringify([...succ_.kept]));
+    if (typeof toast === 'function') toast('Succès · ' + (SUCC_NAMES[id] || id));
+    if (typeof audio !== 'undefined' && audio.ctx && typeof blip === 'function') { blip(660, 0.09, 'triangle', 0.1, 880, 0, 0.4); blip(990, 0.14, 'triangle', 0.11, 1320, 0.08, 0.45); }
+  }
   try { window.tarpinDesktop?.achievement?.(id)?.catch?.(() => {}); } catch { /* not the desktop app, or no Steam */ }
-  window.dispatchEvent(new CustomEvent('tarpin:succes', { detail: { id } }));
+  window.dispatchEvent(new CustomEvent('tarpin:succes', { detail: { id, fresh, name: SUCC_NAMES[id] || id } }));
 }
 /* a gate just passed (from chronoGate): the named gates that have their own achievement */
 function succGate(g) {

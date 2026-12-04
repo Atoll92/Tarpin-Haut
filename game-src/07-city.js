@@ -65,7 +65,7 @@ async function loadCityData(which = 'marseille', activate = true) {
   const part = {}; for (const [k, off, len] of head.index) part[k] = raw.slice(4 + hl + off, 4 + hl + off + len);
   const big = which !== 'marseille' && LITE, free = (t) => cityTexOwn(t, which !== 'marseille');       // the big levels' pictures leave main memory once the card has them (the pack is then « spent »)
   const fit = (max) => (big ? { resizeWidth: max, resizeHeight: max, resizeQuality: 'medium' } : {});
-  const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), max ? fit(max) : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
+  const image = async (bytes, max = 0) => { const t = new THREE.Texture(await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }), { premultiplyAlpha: 'none', ...(max ? fit(max) : {}) })); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return free(t); };
   head.id = which; const natD = await natureFetch(which);                  // a calanque's vegetation and trails (52-nature.js), beside its pack
   const DD = city.packs[which] = { nature: natD,
     head, dsm: new Uint16Array(part.dsm.buffer), dtm: new Uint16Array(part.dtm.buffer), ids: new Uint16Array(part.ids.buffer), coords: new Int16Array(part.coords.buffer), flags: part.flags,
@@ -283,7 +283,7 @@ async function loadFacadePhotos(D) {
   let next = 0; const one = async () => { for (;;) { const i = next++; if (i >= P.pages.length) return; const file = P.pages[i];      // eight at a time: sixty requests at once starve everything else the level is fetching
     try {
       const r = await fetch(P.dir + file); if (!r.ok) throw new Error(r.status);
-      const lite = LITE && P.lod, t = new THREE.Texture(await createImageBitmap(await r.blob(), lite ? { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' } : {})); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true, D); D.photoTex[i] = t;
+      const lite = LITE && P.lod, t = new THREE.Texture(await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', ...(lite ? { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' } : {}) })); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true, D); D.photoTex[i] = t;
     } catch (e) { console.warn('façades photo', file, e.message); }
   } };
   await Promise.all(Array.from({ length: 8 }, one));
@@ -294,9 +294,9 @@ let _lodT = 0;
 const _lodDist = [], _lodWant = new Set();
 function updateFacadeLod(dt) {
   _lodT -= dt; if (_lodT > 0 || !world.city || !city.data || !city.photoMesh) return; _lodT = 0.75;
-  // Avoid mid-race GPU texture upload & mipmap hitches while racing or flying at high speed
-  const S = city.col.S;
-  if (game.state === 'play' && (!freeRoam() || drone.vel.length() * S > 18)) return;
+  // Avoid mid-race GPU texture upload & mipmap hitches on web/lower presets; Desktop Ultra streams freely
+  const S = city.col.S, ultraDesk = DESKTOP && fx.quality === 'ultra';
+  if (!ultraDesk && game.state === 'play' && (!freeRoam() || drone.vel.length() * S > 18)) return;
   const D = city.data, P = D.head.photo; if (!P || !P.lod || !D.photoHi) return;
   const x = (drone.pos.x - city.off.x) * S, z = (drone.pos.z - city.off.z) * S;
   _lodDist.length = 0;
@@ -312,7 +312,7 @@ function updateFacadeLod(dt) {
     const i = _lodDist[k][1];
     if (_lodWant.has(i) && !D.photoHi.has(i) && city.photoMesh[i]) {
       D.photoBusy = true; const key = city.key;
-      fetch(P.dir + (LITE ? P.pages[i] : P.hi[i])).then((r) => r.ok ? r.blob() : Promise.reject(new Error(r.status))).then((b) => createImageBitmap(b)).then((bmp) => {
+      fetch(P.dir + (LITE ? P.pages[i] : P.hi[i])).then((r) => r.ok ? r.blob() : Promise.reject(new Error(r.status))).then((b) => createImageBitmap(b, { premultiplyAlpha: 'none' })).then((bmp) => {
         if (city.key !== key || city.data !== D) { bmp.close(); return; }
         const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; cityTexOwn(t, true);
         return new Promise((ok) => texSendLater(t, ok)).then(() => {                // sent to the card in bands first (20-districts.js): whole, a page held its frame ~200 ms
@@ -546,6 +546,21 @@ function addLod(G, fine, coarse, T, hg, dist) {
 /* buildCity runs the generator at once (the city one opens); a neighbour district runs it a slice a frame (districtJob, 20-districts.js),
    with the city of the moment put aside around each slice. The yields sit between the big loops, never inside the helpers. */
 function buildCity(D, opt = {}) { const g = buildCityGen(D, opt); while (!g.next().done) { /* all at once */ } }
+function buildCityAsync(D, opt = {}, budget = 14) {
+  return new Promise((resolve, reject) => {
+    const g = buildCityGen(D, opt);
+    const step = () => {
+      const t0 = performance.now();
+      try {
+        while (performance.now() - t0 < budget) {
+          if (g.next().done) { resolve(); return; }
+        }
+      } catch (e) { reject(e); return; }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
 function* buildCityGen(D, opt = {}) {
   amb.night.length = 0;
   const Hd = cityHead(D.head, opt.S || D.head.S), S = Hd.S, n = Hd.n, cg = Hd.cs / S, hg = Hd.half / S, G = city.group, z0 = Hd.zmin - Hd.alt0, cuts = opt.cuts || null;
@@ -1099,7 +1114,7 @@ async function enterCity(which = 'marseille', first = 0) {
   districtsLeave(); const d1 = first > 0 && DISTRICTS[which] && DISTRICTS[which][first] ? DISTRICTS[which][first] : null, D = await loadCityData(d1 ? d1.id : which);
   if (world.isScan) leaveScan();
   clearWorld(); recClear(); world.group.visible = false; world.isScan = false; world.city = true; world.name = D.head.name;
-  if (city.key !== D.head.id + ':S' + D.head.S) buildCity(D);
+  if (city.key !== D.head.id + ':S' + D.head.S) await buildCityAsync(D);
   city.off.set(d1 ? d1.off[0] : 0, 0, d1 ? d1.off[1] : 0); city.group.position.copy(city.off); world.cityId = which;
   const C = city.col, lim = C.hg - 1.5, top = cityTop(D);                     // a hill with a basilica on it needs a higher ceiling
   const bx = D.head.box, x0 = bx ? Math.max(-lim, bx[0] + 1.5) : -lim, z0 = bx ? Math.max(-lim, bx[1] + 1.5) : -lim, x1 = bx ? Math.min(lim, bx[2] - 1.5) : lim, z1 = bx ? Math.min(lim, bx[3] - 1.5) : lim;   // the playable rectangle: where the square holds real data

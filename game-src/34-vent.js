@@ -15,6 +15,15 @@ function ventPush(dt) {
   vent.lee += (vent.leeT - vent.lee) * Math.min(1, dt * 3);
   const agl = (p.y - world.groundAt(p.x, p.z)) * S; vent.k = P.wind * vent.gust * vent.lee * clamp(0.65 + agl / 110, 0.65, 1.3);
   const a = VENT.A * vent.k * 1; d.vel.x += W.x * a * dt; d.vel.z += W.y * a * dt;
+  // Calanques ridge lift: wind deflected upward along steep limestone walls (rewards low cliff-hugging lines)
+  if (typeof natureOn === 'function' && city.data && natureOn(city.data.head) && agl > 1 && agl < 38) {
+    const g0 = world.groundAt(p.x - W.x * 10 / S, p.z - W.y * 10 / S), g1 = world.groundAt(p.x + W.x * 10 / S, p.z + W.y * 10 / S);
+    const slope = (g1 - g0) * S / 20;
+    if (slope > 0.35) {
+      const lift = clamp((slope - 0.35) * 1.4, 0, 1.2) * (1 - agl / 38) * P.wind * vent.gust;
+      d.vel.y += lift * dt;
+    }
+  }
 }
 /* per frame: the gusts (a slow swell, a burst now and then), the trees that follow them, and the line of the display */
 function ventFrame(dt) {

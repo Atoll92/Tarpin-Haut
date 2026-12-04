@@ -25,7 +25,7 @@ const SON = {
   K: 1.0,                                                 // the motors' overall level (at « Volume moteur » 1)
 };
 const son = { vol: (() => { const v = parseFloat(store.get('tarpin-volume-moteur')); return v >= 0 && v <= 1 ? v : 0.5; })(),
-  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, load: 1, w: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
+  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
 
 function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, LITE): one low-pass, no compressor of its own
   const g = (v = 0) => { const n = ctx.createGain(); n.gain.value = v; return n; };
@@ -71,12 +71,15 @@ function sonApply(G, S, t) {
   sonSet(G, 8, G.lp1.frequency, fc, t, 0.05); if (G.lp2) sonSet(G, 9, G.lp2.frequency, fc * 1.15, t, 0.05);
   sonSet(G, 10, G.lvl.gain, level, t, 0.06);
   sonSet(G, 11, G.send.gain, fpv ? 0.12 : 0.5, t, 0.2);
-  sonSet(G, 12, G.wash.gain, on && !hi ? vol * S.loud * p * p * 0.05 : 0, t, 0.06); sonSet(G, 13, G.washBp.frequency, (260 + 900 * p) * rate, t, 0.05);
-  // the air: speed against the « full » speed, load in g over a level 1.3, turn rate over 1.2 rad/s; the whistle needs speed
-  const s = on ? Math.min(1.4, S.sp / SON.VMAX) : 0, gx = Math.min(1, Math.max(0, (S.load - 1.3) / 2.5)), tw = Math.min(1, Math.max(0, (S.w - 1.2) / 4.5));
+  const washS = S.wash > 0 ? S.wash : 0;
+  sonSet(G, 12, G.wash.gain, on && !hi ? vol * S.loud * (p * p * 0.05 + washS * 0.14) : 0, t, 0.05);
+  sonSet(G, 13, G.washBp.frequency, (260 + 900 * p + washS * 340) * rate, t, 0.05);
+  // the air: speed against the « full » speed (scaled to city or office), load in g over a level 1.3, turn rate over 1.2 rad/s, plus proximity whoosh
+  const vmax = S.vmax > 0 ? S.vmax : SON.VMAX;
+  const s = on ? Math.min(1.4, S.sp / vmax) : 0, gx = Math.min(1, Math.max(0, (S.load - 1.3) / 2.5)), tw = Math.min(1, Math.max(0, (S.w - 1.2) / 4.5)), prox = on && S.prox > 0 ? S.prox : 0;
   const airK = (hi ? 0.55 : 1) * (fpv ? 1 : 0.45 + 0.75 * Math.min(1, S.loud)), x = Math.min(1, s * 1.3) * Math.max(tw, gx);
-  sonSet(G, 14, G.rush.gain, airK * 0.13 * s * s, t, 0.12); sonSet(G, 15, G.rushBp.frequency, 280 + 820 * Math.min(1, s), t, 0.12);
-  sonSet(G, 16, G.rumble.gain, airK * 0.22 * Math.pow(s, 1.5) * (1 + 0.9 * gx), t, 0.12); sonSet(G, 17, G.rumLp.frequency, 90 + 120 * Math.min(1, s), t, 0.2);
+  sonSet(G, 14, G.rush.gain, airK * 0.13 * s * s * (1 + 0.55 * prox), t, 0.1); sonSet(G, 15, G.rushBp.frequency, 280 + 820 * Math.min(1, s) + 260 * prox * Math.min(1, s), t, 0.1);
+  sonSet(G, 16, G.rumble.gain, airK * 0.22 * Math.pow(s, 1.5) * (1 + 0.9 * gx + 0.35 * prox), t, 0.12); sonSet(G, 17, G.rumLp.frequency, 90 + 120 * Math.min(1, s), t, 0.2);
   sonSet(G, 18, G.whistle.gain, airK * 0.11 * x * x, t, 0.1); sonSet(G, 19, G.whBp.frequency, 620 + 760 * x, t, 0.1);
   // the rivals
   if (!G.riv) { if (!on || !(S.riv[0].on || S.riv[1].on || S.riv[2].on)) return; G.riv = G.mkRiv(); }
@@ -96,11 +99,21 @@ function sonRead(S, power, loud, high, rate) {
   const d = drone, on = loud > 0, ac = settings.mode === 'acro' && !high;
   S.p = power; S.loud = loud; S.high = high; S.rate = rate; S.vol = son.vol;
   S.fpv = game.state === 'replay' ? !!rp.onboard : viewOf() === 'fpv';
+  const scale = world.city && city.col ? city.col.S : 1;
+  S.vmax = world.city ? 36 / scale : 14;
   S.sp = on ? d.vel.length() : 0; S.load = on && !high ? d.thrust / G : 1; S.w = on && !high ? Math.hypot(d.pr, d.rr, d.yawRate) : 0;
+  S.wash = on && ac ? clamp(acro.washS, 0, 1) : 0;
+  let prox = 0;
+  if (on && !high && !d.landed && S.sp > S.vmax * 0.25) {
+    const aglM = Math.max(0, (d.pos.y - (typeof groundUnder === 'function' ? groundUnder(d.pos) : world.groundAt(d.pos.x, d.pos.z))) * scale);
+    if (aglM < 6) prox = Math.max(prox, 1 - aglM / 6);
+    if (world.city && typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) prox = 1;
+  }
+  S.prox = prox;
   if (ac) for (let i = 0; i < 4; i++) S.m[i] = acro.r[i];
   else { const MOT = ACRO.MOT, k = 0.012; for (let i = 0; i < 4; i++) S.m[i] = power * clamp(1 + k * (MOT[i][0] * d.rr - MOT[i][1] * d.pr) + 0.004 * MOT[i][2] * d.yawRate, 0.9, 1.1); }
-  // the rivals, against the camera: distance, pan, Doppler (the speed of sound in game units: 343 m/s over the metres a unit)
-  const bots = game.state === 'play' && typeof ia !== 'undefined' && ia.bots ? ia.bots : null, c = 343 / (world.city && city.col ? city.col.S : 1);
+  // the rivals, against the camera: distance, pan, Doppler (active in both play and replay)
+  const bots = (game.state === 'play' || game.state === 'replay') && typeof ia !== 'undefined' && ia.bots ? ia.bots : null, c = 343 / scale;
   _sonR.setFromMatrixColumn(camera.matrixWorld, 0);
   for (let i = 0; i < 3; i++) {
     const R = S.riv[i], b = bots && bots[i];

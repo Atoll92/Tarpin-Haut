@@ -16,7 +16,7 @@ const VIE = { n: LITE ? 140 : 460, near: 260, far: 320, top: 220 };
 // where people walk most: level axes of Marseille global (game units, as LIEUX), radius (game units), weight
 const VIE_HOT = [[-83, 76, 95, 1], [-20, 40, 70, 1], [10, 23, 60, 1], [40, 60, 40, 0.8], [97, 123, 40, 1], [151, 91, 45, 0.9], [-231, -49, 55, 0.8], [111, 326, 45, 0.8],
   [-59, 1052, 140, 1], [-330, 50, 50, 0.7], [-560, 357, 35, 0.8], [-175, 1490, 90, 0.8], [-283, -32, 35, 0.6], [28.9, -122, 35, 0.7]];
-const vie = { key: '', g: null, legs: null, body: null, head: null, net: null, ppl: [], shown: 0 };
+const vie = { key: '', g: null, legs: null, body: null, head: null, net: null, ppl: [], shown: 0, acc: 0 };
 const _vm = new THREE.Matrix4(), _vq = new THREE.Quaternion(), _ve = new THREE.Euler(), _vp = new V3(), _vs = new V3(), _vc = new THREE.Color(), _vOpt = [], _vW = [], _v0 = new THREE.Matrix4().makeScale(0, 0, 0);
 const VIE_TOPS = [0xc23b31, 0x1f3f77, 0xf1efe8, 0x2b2b2b, 0x6d8f3a, 0xe0a526, 0x3a7ca5, 0x8a3b6b, 0xd9d4c5, 0x9b2226, 0x4f6d7a, 0xe76f51, 0x264653, 0xf4a261, 0xffffff, 0x5c4d7d];
 const VIE_LEGS = [0x2c3e57, 0x1d1f24, 0x3c4a63, 0x6b5a45, 0xd8cfbd, 0x2f2f33, 0x47506b, 0x8c7b62];
@@ -59,7 +59,7 @@ function vieBuild() {
   const body = mergeGeometries([new THREE.BoxGeometry(0.4, 0.6, 0.23).translate(0, 1.16, 0), new THREE.BoxGeometry(0.1, 0.58, 0.12).translate(-0.26, 1.15, 0), new THREE.BoxGeometry(0.1, 0.58, 0.12).translate(0.26, 1.15, 0)]).scale(u, u, u);
   const head = new THREE.SphereGeometry(0.12, 8, 6).translate(0, 1.6, 0).scale(u, u, u), mat = () => new THREE.MeshStandardMaterial({ roughness: 0.85 });
   V.legs = new THREE.InstancedMesh(legs, mat(), n); V.body = new THREE.InstancedMesh(body, mat(), n); V.head = new THREE.InstancedMesh(head, mat(), n);
-  V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ e: 0, dir: 1, s: 0, lat: 0.3 + Math.random() * 0.7, on: false, wait: 0, nx: -1, ndir: 1, xing: -1, x: 0, z: 0, yaw: null, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
+  V.ppl = []; for (let i = 0; i < n; i++) { V.ppl.push({ e: 0, dir: 1, s: 0, lat: 0.3 + Math.random() * 0.7, on: false, vis: false, wait: 0, nx: -1, ndir: 1, xing: -1, x: 0, z: 0, yaw: null, v: (1.05 + Math.random() * 0.5), h: 0.92 + Math.random() * 0.16, ph: Math.random() * 6.28, night: Math.random() < 0.5 });
     V.legs.setColorAt(i, _vc.set(VIE_LEGS[(Math.random() * VIE_LEGS.length) | 0])); V.body.setColorAt(i, _vc.set(VIE_TOPS[(Math.random() * VIE_TOPS.length) | 0])); V.head.setColorAt(i, _vc.set(VIE_SKIN[(Math.random() * VIE_SKIN.length) | 0])); }
   for (const m of [V.legs, V.body, V.head]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.instanceColor.needsUpdate = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); m.userData.noAO = true; V.g.add(m); }
 }
@@ -80,12 +80,18 @@ function vieUpdate(dt) {
   if (!V.net || V.netFor !== N) { V.net = vieNetBuild(trafic.data, N); V.netFor = N; for (const p of V.ppl) p.on = false; }
   if (!V.g) { vieBuild(); V.first = true; }
   const W = V.net, S = N.S, u = 1 / S, cam = camera.position, gc = traficGround(traficDi(cam.x, cam.z)), high = gc && (cam.y - gc[0].groundAt(cam.x - gc[1].x, cam.z - gc[1].z) - gc[1].y) * S > VIE.top;
-  V.g.visible = !high; if (!V.g.visible) return;
-  const step = Math.min(dt, 0.1), moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', far2 = (VIE.far * u) ** 2, night = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].night > 0.5, t = performance.now() * 0.001;
+  if (high) { V.g.visible = false; return; }
+  // 30 Hz walker simulation & GPU matrix upload (smooth at 1.3 m/s, cuts CPU/VRAM bandwidth in half)
+  V.acc += Math.min(dt, 0.1);
+  if (!V.first && V.acc < 0.032) return;
+  const step = Math.min(V.acc, 0.1); V.acc = 0;
+  const moving = game.state === 'play' || game.state === 'replay' || game.state === 'menu', far2 = (VIE.far * u) ** 2, night = amb.on && AMBIANCES[amb.id] && AMBIANCES[amb.id].night > 0.5, t = performance.now() * 0.001;
+  const hide = (i, p) => { if (!p.vis) return false; p.vis = false; V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); return true; };
+  let shown = 0, dirty = false;
   for (let i = 0; i < V.ppl.length; i++) {
-    const p = V.ppl[i]; if (night && p.night) { if (p.on) vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
-    if (!p.on) { if (V.first || (moving && Math.random() < step * 2)) viePlace(V, p, V.first); if (!p.on) { V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; } }
-    let e = W.E[p.e]; const g = traficGround(e.di); if (!g) { vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    const p = V.ppl[i]; if (night && p.night) { if (p.on) vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
+    if (!p.on) { if (V.first || (moving && Math.random() < step * 2)) viePlace(V, p, V.first); if (!p.on) { if (hide(i, p)) dirty = true; continue; } }
+    let e = W.E[p.e]; const g = traficGround(e.di); if (!g) { vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
     let walking = moving;
     if (moving) {
       if (p.wait > 0) {                                                        // at the kerb, waiting to cross
@@ -104,27 +110,29 @@ function vieUpdate(dt) {
     }
     const room = e.kind === 1 ? 0.3 : e.room, edge = Math.min(p.s, e.len - p.s), lat = p.lat * room * p.dir * Math.min(1, edge / 1.5);   // to the right of the way it walks, less near the ends of a line
     vieAt(V, e, p.s, lat, _tfA); const x = _tfA.x, z = _tfA.z, dx = x - cam.x, dz = z - cam.z;
-    if (dx * dx + dz * dz > far2) { vieOff(V, p); V.legs.setMatrixAt(i, _v0); V.body.setMatrixAt(i, _v0); V.head.setMatrixAt(i, _v0); continue; }
+    if (dx * dx + dz * dz > far2) { vieOff(V, p); if (hide(i, p)) dirty = true; continue; }
     const want = Math.atan2(_tfA.tx * p.dir, _tfA.tz * p.dir); if (p.yaw === null) p.yaw = want; let dy = want - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * Math.min(1, step * 8);
     p.x = x; p.z = z; const y = g[0].groundAt(x - g[1].x, z - g[1].z) + g[1].y, w = walking ? t * p.v * 5.2 + p.ph : p.ph, bob = walking ? Math.abs(Math.sin(w)) * 0.035 * u : 0;
     _vq.setFromEuler(_ve.set(0, p.yaw, walking ? Math.sin(w) * 0.035 : 0)); _vs.set(1, p.h, 1);
     _vm.compose(_vp.set(x, y, z), _vq, _vs); V.legs.setMatrixAt(i, _vm); _vm.compose(_vp.set(x, y + bob, z), _vq, _vs); V.body.setMatrixAt(i, _vm); V.head.setMatrixAt(i, _vm);
+    p.vis = true; shown++; dirty = true;
   }
-  V.first = false;
-  for (const m of [V.legs, V.body, V.head]) m.instanceMatrix.needsUpdate = true;
+  V.first = false; V.shown = shown; V.g.visible = shown > 0;
+  if (dirty) for (const m of [V.legs, V.body, V.head]) m.instanceMatrix.needsUpdate = true;
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vie, vieSafe }); });
 
 /* ---- sails in the bay: level frame, metres */
-const VOILES = { n: LITE ? 12 : 30, motor: 0.2, box: [-9000, -3500, -1200, 9500], near: [250, 2600], far: 3600 };          // box: the frame metres they may sail in; near: where one is put round the camera
-const voiles = { key: '', g: null, hull: null, sail: null, wake: null, boats: [], t: 0 };
+const VOILES = { n: LITE ? 12 : 30, motor: 0.2, box: [-9000, -3500, 2000, 13800], near: [250, 2600], far: 3600 };          // box: the frame metres they may sail in (covers bay, Marseilleveyre, Jarre & Riou)
+const voiles = { key: '', g: null, hull: null, sail: null, wake: null, boats: [], t: 0, spawnT: 0, shown: 0 };
+const _voOff = [[0, 0], [120, 0], [-120, 0], [0, 120], [0, -120]];
 function voilesSea(x, z) {                                                     // open water, 250 m off the mainland and 120 m off the islands
   if (x < VOILES.box[0] || x > VOILES.box[2] || z < VOILES.box[1] || z > VOILES.box[3]) return false;
   const P = SEA_COAST; let inside = false; for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) { const xi = P[i] * 100, zi = P[i + 1] * 100, xj = P[j] * 100, zj = P[j + 1] * 100;
     if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
     const ex = xj - xi, ez = zj - zi, L = ex * ex + ez * ez || 1, q = clamp(((x - xi) * ex + (z - zi) * ez) / L, 0, 1); if (Math.hypot(x - xi - ex * q, z - zi - ez * q) < 250) return false; }
   if (inside) return false;
-  if (iles.grids) for (const m of iles.grids.children) { const at = m.userData.at; if (!at) continue; for (const [dx, dz] of [[0, 0], [120, 0], [-120, 0], [0, 120], [0, -120]]) if (at(x + dx, z + dz) > -1) return false; }
+  if (iles.grids) for (const m of iles.grids.children) { const at = m.userData.at; if (!at) continue; for (let k = 0; k < 5; k++) if (at(x + _voOff[k][0], z + _voOff[k][1]) > -1) return false; }
   else if (x > -8300 && x < -3900 && z > 400 && z < 5050) return false;
   return true;
 }
@@ -136,9 +144,9 @@ function voilesBuild() {
   V.hull = new THREE.InstancedMesh(hull, new THREE.MeshStandardMaterial({ roughness: 0.4 }), n); V.sail = new THREE.InstancedMesh(sail, new THREE.MeshStandardMaterial({ color: 0xf6f3ea, roughness: 0.7, side: THREE.DoubleSide }), n);
   const wc = newCanvas(32, 128), w = wc.getContext('2d'), gr = w.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); w.fillStyle = gr; w.beginPath(); w.moveTo(14, 0); w.lineTo(18, 0); w.lineTo(32, 128); w.lineTo(0, 128); w.fill();
   const wake = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5); V.wake = new THREE.InstancedMesh(wake, new THREE.MeshBasicMaterial({ map: toTex(wc, true, false), transparent: true, depthWrite: false, fog: true }), n);
-  V.boats = []; for (let i = 0; i < n; i++) { const motor = i < n * VOILES.motor; V.boats.push({ x: 0, z: 0, yaw: 0, motor, len: motor ? 8 + Math.random() * 6 : 9 + Math.random() * 7, v: motor ? 7 + Math.random() * 5 : 2.2 + Math.random() * 1.6, on: false, chk: 0, ph: Math.random() * 6.28 });
+  V.boats = []; for (let i = 0; i < n; i++) { const motor = i < n * VOILES.motor; V.boats.push({ x: 0, z: 0, yaw: 0, motor, len: motor ? 8 + Math.random() * 6 : 9 + Math.random() * 7, v: motor ? 7 + Math.random() * 5 : 2.2 + Math.random() * 1.6, on: false, vis: false, chk: 0, ph: Math.random() * 6.28 });
     V.hull.setColorAt(i, _vc.set(motor ? [0xffffff, 0xf0f0f0, 0x1d2f4f][i % 3] : [0xffffff, 0xf4f1e8, 0x1d2f4f, 0xffffff, 0x8f1d1d][i % 5])); }
-  for (const m of [V.hull, V.sail, V.wake]) { m.frustumCulled = false; m.castShadow = false; m.receiveShadow = m !== V.wake; m.userData.noAO = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); V.g.add(m); } V.hull.instanceColor.needsUpdate = true; V.wake.renderOrder = 2;
+  for (const m of [V.hull, V.sail, V.wake]) { m.frustumCulled = false; m.castShadow = false; m.receiveShadow = m !== V.wake; m.userData.noAO = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, _v0); V.g.add(m); } V.hull.instanceColor.needsUpdate = true; V.wake.renderOrder = 2; V.shown = 0;
 }
 function voilesUpdate(dt) {
   const V = voiles, key = world.cityId === 'global' && city.data ? 'global' : '';
@@ -146,20 +154,40 @@ function voilesUpdate(dt) {
   if (!V.g) voilesBuild();
   const S = city.col.S, u = 1 / S, step = Math.min(dt, 0.1), sea = (-0.45 - city.data.head.alt0) / S + city.off.y, W = amb.uni.uWindDir.value, P = amb.on ? AMBIANCES[amb.id] : null, wind = P ? P.wind : 0.3, t = (V.t += step);
   const night = P && P.night > 0.5, storm = P && P.storm, cx = camera.position.x * S, cz = camera.position.z * S;
+  // Early-out inland when the bay is outside spawn reach (prevents 360+ polygon/island checks every frame over Vélodrome/Longchamp)
+  const nearSea = cx <= VOILES.box[2] + VOILES.near[1] && cx >= VOILES.box[0] - VOILES.near[1] && cz >= VOILES.box[1] - VOILES.near[1] && cz <= VOILES.box[3] + VOILES.near[1];
+  let spawnBudget = 0;
+  if (nearSea && !storm) {
+    V.spawnT -= step;
+    if (V.spawnT <= 0) { V.spawnT = 0.25; spawnBudget = 4; }
+  }
+  const wa = Math.atan2(W.x, W.y);
+  let shown = 0, dirty = false;
   for (let i = 0; i < V.boats.length; i++) {
     const b = V.boats[i];
     if (b.on && Math.hypot(b.x - cx, b.z - cz) > VOILES.far) b.on = false;                       // left far behind: it sails again somewhere round the camera
-    if (!b.on) { for (let k = 0; k < 12; k++) { const r = VOILES.near[0] + Math.random() * (VOILES.near[1] - VOILES.near[0]), a = Math.random() * 6.28, x = cx + r * Math.cos(a), z = cz + r * Math.sin(a); if (!voilesSea(x, z)) continue;
-        const wa = Math.atan2(W.x, W.y); b.x = x; b.z = z; b.yaw = b.motor ? Math.random() * 6.28 : wa + (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.8); b.on = true; b.chk = 0; break; } }
-    if (!b.on || storm || (night && !b.motor)) { V.hull.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _v0); V.wake.setMatrixAt(i, _v0); continue; }       // nobody sails in a storm, nor at night
+    if (!b.on && spawnBudget > 0 && !(night && !b.motor)) {
+      spawnBudget--;
+      for (let k = 0; k < 6; k++) {
+        const r = VOILES.near[0] + Math.random() * (VOILES.near[1] - VOILES.near[0]), a = Math.random() * 6.28, x = cx + r * Math.cos(a), z = cz + r * Math.sin(a);
+        if (!voilesSea(x, z)) continue;
+        b.x = x; b.z = z; b.yaw = b.motor ? Math.random() * 6.28 : wa + (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.8); b.on = true; b.chk = 0; break;
+      }
+    }
+    if (!b.on || storm || (night && !b.motor)) {
+      if (b.vis) { b.vis = false; V.hull.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _v0); V.wake.setMatrixAt(i, _v0); dirty = true; }
+      continue;
+    }       // nobody sails in a storm, nor at night
     const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), v = b.motor ? b.v : b.v * (0.6 + 0.6 * Math.min(1.5, wind));
     b.x += fx * v * step; b.z += fz * v * step;
     if ((b.chk -= step) <= 0) { b.chk = 1; if (!voilesSea(b.x + fx * 120, b.z + fz * 120)) { b.yaw += Math.PI + (Math.random() - 0.5) * 0.8; if (!voilesSea(b.x, b.z)) b.on = false; } }       // about, away from the coast
-    const heel = b.motor ? 0 : clamp(wind, 0.2, 1.4) * 0.22 * Math.sign(Math.sin(b.yaw - Math.atan2(W.x, W.y)) || 1), roll = Math.sin(t * 1.3 + b.ph) * 0.03, pitch = Math.sin(t * 0.9 + b.ph * 2) * 0.02;
+    const heel = b.motor ? 0 : clamp(wind, 0.2, 1.4) * 0.22 * Math.sign(Math.sin(b.yaw - wa) || 1), roll = Math.sin(t * 1.3 + b.ph) * 0.03, pitch = Math.sin(t * 0.9 + b.ph * 2) * 0.02;
     _vq.setFromEuler(_ve.set(pitch, b.yaw - Math.PI / 2, heel + roll, 'YXZ')); const L = b.len * u;
     _vm.compose(_vp.set(b.x * u, sea, b.z * u), _vq, _vs.set(L, L, L)); V.hull.setMatrixAt(i, _vm);
     if (b.motor) { V.sail.setMatrixAt(i, _v0); _vq.setFromEuler(_ve.set(0, b.yaw + Math.PI, 0)); _vm.compose(_vp.set((b.x - fx * b.len * 0.45) * u, sea + 0.06 * u, (b.z - fz * b.len * 0.45) * u), _vq, _vs.set(b.len * 0.7 * u, 1, b.len * 4 * u)); V.wake.setMatrixAt(i, _vm); }
     else { V.wake.setMatrixAt(i, _v0); V.sail.setMatrixAt(i, _vm); }
+    b.vis = true; shown++; dirty = true;
   }
-  for (const m of [V.hull, V.sail, V.wake]) m.instanceMatrix.needsUpdate = true;
+  V.shown = shown; V.g.visible = shown > 0;
+  if (dirty) for (const m of [V.hull, V.sail, V.wake]) m.instanceMatrix.needsUpdate = true;
 }
