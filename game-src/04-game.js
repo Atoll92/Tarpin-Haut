@@ -341,6 +341,7 @@ async function setLevel(id) {
     catch (e) { console.error(e); scanStatus(`Le niveau Marseille n'a pas pu être chargé (${e.message}).`); if (world.city) { leaveCity(); backToOffice(); } }
     finally { if (far) loadEnd(); }
     levelBusy = false;
+    if (typeof lienOfferPending === 'function' && lien.pending) lienOfferPending();
   } else if (world.city || world.isScan) { if (world.isScan) leaveScan(); leaveCity(); backToOffice(); }
 }
 const droneBlob = new THREE.Mesh(new THREE.CircleGeometry(0.15, 20), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.25, depthWrite: false }));
