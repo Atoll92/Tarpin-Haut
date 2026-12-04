@@ -43,6 +43,7 @@ export interface Limits {
   codeMake: Buckets;    // transfer codes made, per pilot and per address
   codeFail: Buckets;    // wrong transfer codes, per address: after 5, an hour's wait for each new try
   codeFailAll: Buckets; // wrong transfer codes, for the whole server
+  ghostIp: Buckets;     // rivals' ghosts asked (GET /api/ghost/next), per address
 }
 
 export function makeLimits(now?: () => number, opt: { newPilotsPerHour?: number; circuitsPerHour?: number } = {}): Limits {
@@ -60,6 +61,7 @@ export function makeLimits(now?: () => number, opt: { newPilotsPerHour?: number;
     codeMake: new Buckets(5, 720_000, now),     // 5 at once, then 5 an hour
     codeFail: new Buckets(5, 3_600_000, now),   // 5 wrong codes, then one an hour: guessing 8 characters out of 31 is pointless
     codeFailAll: new Buckets(200, 18_000, now), // 200 wrong codes, then 200 an hour, all addresses together
+    ghostIp: new Buckets(20, 3000, now),        // 20 at once, then one every 3 s (the game asks once a course, then after each new best)
   };
 }
 

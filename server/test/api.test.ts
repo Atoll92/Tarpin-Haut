@@ -11,6 +11,7 @@ import { applyRetention, importLegacyJson, migrate, openDb, type DB } from '../d
 import { communityCourse, loadGameData, type Course } from '../gamedata.ts';
 import { ipKey, ipPrefix, makeLimits } from '../ratelimit.ts';
 import { acceptName, acceptText } from '../names.ts';
+import { GHOST, mergeGhosts } from '../fantomes.ts';
 import { dailyChallengeFor as themeOfDay } from '../../src/daily.ts';
 
 const game = loadGameData();
@@ -77,7 +78,7 @@ describe('migrations', () => {
   test('migration 3 adds the flight mode to runs, older runs keep NULL', () => {
     const db = openDb(':memory:', 2);
     db.prepare("INSERT INTO runs (pilot_name, board, mode, score, status, created_at) VALUES ('Vieux', 'course:x', 'race', 0, 'ok', '2026-12-01')").run();
-    migrate(db);
+    migrate(db, 3);
     assert.equal(db.pragma('user_version', { simple: true }), 3);
     assert.equal((db.prepare('SELECT flight FROM runs').get() as { flight: string | null }).flight, null);
     db.close();
@@ -761,5 +762,147 @@ describe('community circuits', () => {
     assert.equal(r.json.statut, 'visible');
     assert.equal((await call(s2, 'GET', '/api/circuits?niveau=bb&tri=recent')).json.circuits[0].nom, 'BB express');
     await s2.close();
+  });
+});
+
+/** the game's record ghost of a flight at a steady speed: every quarter second and a last row at the finish, { v: 2, d } (50-chrono.js) */
+function pbOf(course: Course, speed: number, over: { dx?: number; skipGate?: number } = {}) {
+  const f = fly(course, speed);
+  const pts = [course.spawn, ...course.gates.map((g) => g.pos)].filter((_, i) => i !== over.skipGate);
+  const d: number[] = [];
+  const row = (t: number, p: number[]) => d.push(Math.round(t * 100), Math.round((p[0] + (over.dx || 0)) * 100), Math.round(p[1] * 100), Math.round(p[2] * 100), 0, 0, 0, 1000);
+  let t = 0, nx = 0.25;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], dur = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / speed;
+    while (nx <= t + dur) { const u = (nx - t) / dur; row(nx, [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]); nx += 0.25; }
+    t += dur;
+  }
+  row(f.timeSec, pts[pts.length - 1]);
+  return { f, pb: { v: 2, d } };
+}
+
+describe('migrations: the rivals’ ghosts', () => {
+  test('migration 4 adds run_ghosts, gone with the pilot', () => {
+    const db = openDb(':memory:', 3);
+    assert.equal(db.pragma('user_version', { simple: true }), 3);
+    migrate(db);
+    assert.equal(db.pragma('user_version', { simple: true }), 4);
+    db.prepare("INSERT INTO players (id, name, created_at, updated_at) VALUES ('p-m', 'M', 'x', 'x')").run();
+    const r = db.prepare("INSERT INTO runs (player_id, pilot_name, board, mode, score, status, created_at) VALUES ('p-m', 'M', 'course:x', 'race', 0, 'ok', 'x')").run();
+    db.prepare("INSERT INTO run_ghosts (board, player_id, run_id, time_sec, rows, data, created_at) VALUES ('course:x', 'p-m', ?, 10, 8, x'00', 'x')").run(r.lastInsertRowid);
+    db.prepare("DELETE FROM players WHERE id = 'p-m'").run();
+    assert.equal((db.prepare('SELECT count(*) AS n FROM run_ghosts').get() as { n: number }).n, 0);
+    db.close();
+  });
+});
+
+describe('the rival’s ghost', () => {
+  let s: Srv;
+  before(async () => { s = await start(); });
+  after(() => s.close());
+  const key = (id: string) => 'key-' + id + '-0123456789';
+  const runBody = (id: string, f: ReturnType<typeof fly>, over: Record<string, unknown> = {}) => ({ pilotId: id, deviceKey: key(id), pilotName: 'Pilote ' + id.slice(2).toUpperCase(),
+    courseId: GT.id, craft: 'quad', timeSec: f.timeSec, maxKmh: 150, proof: { v: 1, course: GT.id, gates: f.gates, frames: f.frames }, ...over });
+  let ipN = 0;
+  const ip = () => ({ 'X-Forwarded-For': '10.9.0.' + (++ipN) });
+  const send = async (id: string, speed: number, over: Record<string, unknown> = {}, withGhost = true) => {
+    const { f, pb } = pbOf(GT, speed);
+    const r = await call(s, 'POST', '/api/runs', runBody(id, f, withGhost ? { pbGhost: pb, ...over } : over), ip());
+    s.clock.t += 61_000;
+    return r;
+  };
+  const next = (q: string) => call(s, 'GET', '/api/ghost/next?course=' + GT.id + '&' + q, undefined, ip());
+
+  test('a best run keeps its ghost, compressed, once it passed the anti-cheat', async () => {
+    for (const [id, v, fl] of [['p-ga', 9, 'acro'], ['p-gb', 8, 'manual'], ['p-gc', 7.5, 'assist']] as const) {
+      const r = await send(id, v, { flight: fl });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.equal(r.json.fantome, 'garde');
+    }
+    const row = s.db.prepare("SELECT rows, length(data) AS n FROM run_ghosts WHERE player_id = 'p-ga'").get() as { rows: number; n: number };
+    assert.ok(row.rows > 100 && row.n < GHOST.MAX_BYTES && row.n < row.rows * 32 / 3, JSON.stringify(row));
+  });
+
+  test('the ghost is that of the pilot just ahead; the leader has none; a first run gets the slowest', async () => {
+    let r = await next('pilotId=p-gc');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.pilotId, 'p-gb'); assert.equal(r.json.kind, 'rang'); assert.equal(r.json.rank, 2); assert.equal(r.json.pilotName, 'Pilote GB');
+    assert.equal(r.json.flight, 'manual');
+    assert.deepEqual(r.json.ghost, { v: 2, d: pbOf(GT, 8).pb.d.map((v) => v + 0) });     // given back exactly as sent
+    assert.equal(r.json.myBest.rank, 3);
+    r = await next('pilotId=p-gb'); assert.equal(r.json.pilotId, 'p-ga');
+    r = await next('pilotId=p-ga'); assert.equal(r.json.ghost, null); assert.equal(r.json.reason, 'premier');
+    r = await next(''); assert.equal(r.json.pilotId, 'p-gc'); assert.equal(r.json.kind, 'debut');
+    r = await next('time=' + pbOf(GT, 8.2).f.timeSec); assert.equal(r.json.pilotId, 'p-ga');        // a given time, between GA's and GB's
+    r = await next('pilotId=p-gc&flight=acro'); assert.equal(r.json.pilotId, 'p-ga');              // only ghosts flown in acro
+    r = await next('pilotId=p-gc&flight=assist'); assert.equal(r.json.reason, 'premier');          // GC is the only assisted run
+    assert.equal((await call(s, 'GET', '/api/ghost/next?course=nulle-part', undefined, ip())).status, 404);
+  });
+
+  test('a slower run does not replace the ghost; the pilot just ahead without a ghost gives way to the nearest one within reach', async () => {
+    const r = await send('p-gb', 7.8);
+    assert.equal(r.json.fantome, 'pas-meilleur');
+    const e = await send('p-ge', 8.6, {}, false);                    // ranked between GA and GB, no ghost sent (an older game)
+    assert.equal(e.status, 200);
+    assert.equal(e.json.fantome, undefined);
+    const n = await next('pilotId=p-gb');
+    assert.equal(n.json.pilotId, 'p-ga'); assert.equal(n.json.kind, 'proche');
+  });
+
+  test('a ghost that is not the run’s flight is refused, the run stands', async () => {
+    const cases: [string, Record<string, unknown>, RegExp][] = [
+      ['p-gx1', { pbGhost: { v: 2, d: [1, 2, 3] } }, /^ghost-malformed$/],
+      ['p-gx2', { pbGhost: pbOf(GT, 7).pb }, /^ghost-(end|proof)/],              // another flight's ghost
+      ['p-gx3', { pbGhost: pbOf(GT, 7.2, { skipGate: 3 }).pb }, /^ghost-/],
+      ['p-gx4', { pbGhost: pbOf(GT, 7.2, { dx: 4 }).pb }, /^ghost-(gate|proof)/],
+      ['p-gx5', { pbGhost: { v: 2, d: pbOf(GT, 7.2).pb.d.map((v, i) => (i % 8 === 7 ? 3000 : v)) } }, /^ghost-quat/],
+    ];
+    for (const [id, over, re] of cases) {
+      const { f } = pbOf(GT, 7.2);
+      const r = await call(s, 'POST', '/api/runs', runBody(id, f, over), ip());
+      s.clock.t += 61_000;
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.match(r.json.fantome, re, id + ': ' + r.json.fantome);
+      assert.equal(s.db.prepare('SELECT 1 FROM run_ghosts WHERE player_id = ?').get(id), undefined);
+    }
+  });
+
+  test('a run held for review keeps no ghost', async () => {
+    const { f, pb } = pbOf(GT, 7.1);
+    const r = await call(s, 'POST', '/api/runs', { ...runBody('p-gs', f, { pbGhost: pb }), proof: undefined }, ip());
+    assert.equal(r.status, 202);
+    assert.equal(r.json.fantome, 'ghost-run-not-ok');
+  });
+
+  test('export holds one’s ghosts; a merge keeps the faster; deletion takes them', async () => {
+    const ex = await call(s, 'POST', '/api/me/export', { pilotId: 'p-gc', deviceKey: key('p-gc') }, ip());
+    assert.equal(ex.status, 200, JSON.stringify(ex.json));
+    assert.equal(ex.json.fantomes.length, 1);
+    assert.equal(ex.json.fantomes[0].board, 'course:' + GT.id);
+    assert.equal(ex.json.fantomes[0].ghost.v, 2);
+    mergeGhosts(s.db, 'p-gc', 'p-gb');
+    const left = s.db.prepare("SELECT player_id, time_sec FROM run_ghosts WHERE player_id IN ('p-gb', 'p-gc')").all() as { player_id: string; time_sec: number }[];
+    assert.deepEqual(left.map((x) => x.player_id), ['p-gb']);
+    assert.equal(left[0].time_sec, pbOf(GT, 8).f.timeSec);
+    const del = await call(s, 'POST', '/api/me/delete', { pilotId: 'p-ga', deviceKey: key('p-ga') }, ip());
+    assert.equal(del.json.deleted, true);
+    assert.equal(s.db.prepare("SELECT 1 FROM run_ghosts WHERE player_id = 'p-ga'").get(), undefined);
+  });
+
+  test('the daily challenge: a won run keeps its ghost, served as course=daily', async () => {
+    const { f, pb } = pbOf(CORNICHE, 9);
+    const r = await call(s, 'POST', '/api/daily/submit', dailyBody('p-gd', f, { pbGhost: pb }), ip());
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.fantome, 'garde');
+    const n = await call(s, 'GET', '/api/ghost/next?course=daily', undefined, ip());
+    assert.equal(n.json.pilotId, 'p-gd'); assert.equal(n.json.kind, 'debut');
+    const me = await call(s, 'GET', '/api/ghost/next?course=daily&pilotId=p-gd', undefined, ip());
+    assert.equal(me.json.reason, 'premier');
+  });
+
+  test('asking too often is limited per address', async () => {
+    let last = 0;
+    for (let i = 0; i < 25; i++) last = (await call(s, 'GET', '/api/ghost/next?course=' + GT.id, undefined, { 'X-Forwarded-For': '10.5.0.1' })).status;
+    assert.equal(last, 429);
   });
 });

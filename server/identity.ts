@@ -17,6 +17,7 @@ import type { Request, Response, Router } from 'express';
 import { bump, cleanKey, hashKey, type DB } from './db.ts';
 import type { Ctx, PlayerRow } from './app.ts';
 import type { Circuits } from './circuits.ts';
+import { mergeGhosts } from './fantomes.ts';
 
 export type IdentityKind = 'device' | 'steam' | 'email';
 
@@ -165,6 +166,7 @@ export function mountIdentity(api: Router, ctx: Ctx, ids: Identities, circuits: 
       ON CONFLICT(quartier, player_id) DO UPDATE SET km = km + excluded.km, eur = eur + excluded.eur, sard = sard + excluded.sard`).run(dst, src);
     const runs = db.prepare('UPDATE runs SET player_id = ?, pilot_name = ? WHERE player_id = ?').run(dst, d.name, src).changes;
     db.prepare('UPDATE ghosts SET pilot_name = ? WHERE run_id IN (SELECT id FROM runs WHERE player_id = ?)').run(d.name, dst);
+    mergeGhosts(db, src, dst);                                         // the rivals' ghosts: the faster of the two a board (server/fantomes.ts)
     const moved = circuits.mergePilot(src, dst);
     db.prepare('UPDATE pilot_identities SET pilot_id = ? WHERE pilot_id = ?').run(dst, src);
     db.prepare('DELETE FROM players WHERE id = ?').run(src);

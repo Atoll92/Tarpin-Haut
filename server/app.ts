@@ -19,6 +19,7 @@ import { acceptName } from './names.ts';
 import { ipKey, makeLimits, type Buckets, type Limits } from './ratelimit.ts';
 import { makeCircuits } from './circuits.ts';
 import { identityStore, mountIdentity } from './identity.ts';
+import { makeGhosts, unpackGhost } from './fantomes.ts';
 
 export interface AppDeps { cfg: Config; db: DB; game: GameData; limits?: Limits; now?: () => number }
 
@@ -189,6 +190,7 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
 
   const ctx: Ctx = { db, game, cfg, limits, now, iso, limited, pilotFor, courseTop, ipOf, dirty, renameTx };
   const circuits = makeCircuits(ctx);
+  const ghosts = makeGhosts(ctx);                                       // « le fantôme du rival » (server/fantomes.ts)
 
   api.get('/health', (_req, res) => {
     const v = db.pragma('user_version', { simple: true });
@@ -356,9 +358,11 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
       return r;
     })();
     dirty();
+    const fantome = course && body.pbGhost !== undefined ? ghosts.offer({ board: 'daily:' + day, course, playerId: p ? p.id : null, runId: Number(info.lastInsertRowid), timeSec, score,
+      flight: cleanFlight(body.flight), status, proofOk, raw: body.pbGhost, proofGates: proof?.gates, proofFrames: proof?.frames }) : null;
     const st = dailyState(day);
     const out = { isNewRecord, leaderboard: st.leaderboard, ghostPilot: st.ghostPilot, status, score, runId: Number(info.lastInsertRowid), pilotId: p ? p.id : undefined,
-      ...(named.rejected ? { nameRejected: true } : {}) };
+      ...(named.rejected ? { nameRejected: true } : {}), ...(fantome !== null ? { fantome: fantome || 'garde' } : {}) };
     if (status === 'rejected') return void res.status(422).json({ ...out, error: 'Temps refusé par le contrôle', reasons });
     res.status(status === 'suspect' ? 202 : 200).json(status === 'suspect' ? { ...out, reasons } : out);
   });
@@ -400,15 +404,24 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
       status: v.status, reasons: v.reasons.length ? JSON.stringify(v.reasons) : null, proof: v.proofOk ? 1 : 0, created_at: iso() });
     bump(db, 'run-' + v.status);
     if (f.circuitId !== null) circuits.afterRun(f.circuitId, v.status);
+    const fantome = body.pbGhost !== undefined ? ghosts.offer({ board: 'course:' + c.id, course: c, playerId: p.id, runId: Number(r.lastInsertRowid), timeSec: Number.isFinite(timeSec) ? +timeSec.toFixed(2) : null,
+      score: 0, flight: cleanFlight(body.flight, craft), status: v.status, proofOk: v.proofOk, raw: body.pbGhost, proofGates: proof?.gates, proofFrames: proof?.frames }) : null;
     const runs = courseTop('course:' + c.id, 20);
     const rank = v.status === 'ok' ? runs.findIndex((x) => x.pilotId === p.id) + 1 : 0;
-    const out = { status: v.status, runId: Number(r.lastInsertRowid), rank, runs, pilotId: p.id };
+    const out = { status: v.status, runId: Number(r.lastInsertRowid), rank, runs, pilotId: p.id, ...(fantome !== null ? { fantome: fantome || 'garde' } : {}) };
     if (v.status === 'rejected') return void res.status(422).json({ ...out, error: 'Temps refusé par le contrôle', reasons: v.reasons });
     res.status(v.status === 'suspect' ? 202 : 200).json(v.status === 'suspect' ? { ...out, reasons: v.reasons } : out);
   });
 
   /* ---------------------------------------------------------------- community circuits (server/circuits.ts) */
   circuits.mount(api);
+
+  /* ---------------------------------------------------------------- the rival's ghost (server/fantomes.ts): course id, 'c:<id>' or 'daily' (today's race) */
+  ghosts.mount(api, (id) => {
+    if (id === 'daily') { const ch = dailyChallengeFor(db, parisDayKey(new Date(now()))); return ch.mode === 'race' ? 'daily:' + parisDayKey(new Date(now())) : null; }
+    const f = courseFor(id);
+    return f && !f.gone ? 'course:' + f.c.id : null;
+  }, flightFilter);
 
   /* ---------------------------------------------------------------- one pilot on several devices (server/identity.ts) */
   mountIdentity(api, ctx, ids, circuits);
@@ -427,6 +440,8 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
       runs: db.prepare(`SELECT pilot_name, board, course_id, mode, craft, flight, score, time_sec, time_left, gates_passed, won, best_combo, max_kmh, status, reasons, proof, created_at
         FROM runs WHERE player_id = ? ORDER BY id`).all(p.id),
       ghosts: db.prepare('SELECT g.board, g.pilot_name, g.frames, g.created_at FROM ghosts g JOIN runs r ON r.id = g.run_id WHERE r.player_id = ?').all(p.id),
+      fantomes: (db.prepare('SELECT board, time_sec, score, flight, rows, data, created_at FROM run_ghosts WHERE player_id = ? ORDER BY board').all(p.id) as { data: Buffer }[])
+        .map(({ data, ...g }) => ({ ...g, ghost: { v: 2, d: unpackGhost(data) } })),
       quartiers: db.prepare('SELECT quartier, km, eur, sard FROM quartier_tallies WHERE player_id = ?').all(p.id),
       ...circuits.exportFor(p.id),
       kept: `Ces données sont effacées après ${cfg.retentionDays} jours sans vol ; les sauvegardes du serveur les gardent jusqu’à ${cfg.backupKeep} jours de plus.`,

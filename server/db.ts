@@ -184,6 +184,25 @@ const MIGRATIONS: string[] = [
   -- 'assist' | 'mouse' | 'manual' | 'acro' | 'trott' (the most assisted mode used during the run, 50-chrono.js); NULL for older runs
   ALTER TABLE runs ADD COLUMN flight TEXT;
   `,
+  `
+  -- 4 (4 December 2026): « le fantôme du rival » (server/fantomes.ts): each pilot's best run on a board, sampled every quarter second, as the
+  -- game plays a ghost back; public with the pilot's name. data: Int32 column deltas of [t_cs, x_cm, y_cm, z_cm, q×1000 ×4], deflated.
+  -- Gone with the pilot and with its run.
+  CREATE TABLE run_ghosts (
+    board      TEXT NOT NULL,
+    player_id  TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    run_id     INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    time_sec   REAL,
+    score      INTEGER NOT NULL DEFAULT 0,
+    flight     TEXT,
+    rows       INTEGER NOT NULL,
+    data       BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (board, player_id)
+  );
+  CREATE INDEX run_ghosts_run ON run_ghosts(run_id);
+  CREATE INDEX run_ghosts_player ON run_ghosts(player_id);
+  `,
 ];
 
 export function openDb(file: string, upTo?: number): DB {
@@ -303,6 +322,9 @@ export function applyRetention(db: DB, r: Retention, now = Date.now()): Record<s
     out.daily = db.prepare("DELETE FROM runs WHERE board LIKE 'daily:%' AND created_at < ?").run(ago(r.dailyKeepDays)).changes;
     out.dailyDays = db.prepare('DELETE FROM daily WHERE day < ?').run(ago(r.dailyKeepDays).slice(0, 10)).changes;
     out.ghosts = db.prepare("DELETE FROM ghosts WHERE board LIKE 'daily:%' AND created_at < ?").run(ago(30)).changes;   // a day's ghost is only flown that day
+    out.runGhostsDaily = db.prepare("DELETE FROM run_ghosts WHERE board LIKE 'daily:%' AND created_at < ?").run(ago(3)).changes;     // the rivals' ghosts of a day: flown that day only
+    out.runGhostsCircuits = db.prepare(`DELETE FROM run_ghosts WHERE board LIKE 'course:c:%'
+      AND CAST(substr(board, 10) AS INTEGER) NOT IN (SELECT id FROM circuits WHERE statut != 'supprime')`).run().changes;           // a circuit deleted
     out.counters = db.prepare('DELETE FROM counters WHERE day < ?').run(ago(3 * 365).slice(0, 10)).changes;
     out.codes = db.prepare('DELETE FROM transfer_codes WHERE expires_at < ?').run(now).changes;
     out.tombstones = db.prepare('DELETE FROM tombstones WHERE created_at < ?').run(ago(90)).changes;
