@@ -208,7 +208,7 @@ function findLock() {
   cannon.lock = best;
 }
 function fire() {
-  if (feug.on) { feugFire(); return; }                                      // « Feu de garrigue » (56-feu.js): an extinguisher grenade instead, allowed in the Parc's core for the time of the mission
+  if (feug.on) { feugFire(); return; }                                      // « Feu de garrigue » (56-feu.js): a water capsule instead, allowed in the Parc's core for the time of the exercise
   if (natureNoFire()) return;                                               // not in the core of the Parc national (52-nature.js)
   const p = muzzle(_cMuz).clone(), dir = cannonAim(_cAim).clone(), t = cannon.lock;
   const spd = SHELL_SPEED * (world.city ? 1.45 : 1);
@@ -631,7 +631,7 @@ function updateCannon(h) {
       if (ang < 1.35) s.v.copy(cur.lerp(want, turn).normalize().multiplyScalar(s.v.length()));
     }
     s.v.y -= G * h; s.prev.copy(s.p); s.p.addScaledVector(s.v, h); s.m.position.copy(s.p);
-    if (!s.eau) burst(fxSpark, s.p, 2, { speed: 0.2 * ck, life: 0.18, size: [0.022 * ck, 0.005 * ck], c0: [1.9, 1.2, 0.4], c1: [0.7, 0.15, 0], drag: 4 });
+    if (s.eau) feugTrail(s.p); else burst(fxSpark, s.p, 2, { speed: 0.2 * ck, life: 0.18, size: [0.022 * ck, 0.005 * ck], c0: [1.9, 1.2, 0.4], c1: [0.7, 0.15, 0], drag: 4 });
     let hitN = null, at = null;
     for (const t of targets.list) {
       if (!t.alive) continue;

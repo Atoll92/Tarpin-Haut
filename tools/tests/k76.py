@@ -11,8 +11,12 @@
 #               nearest sea) plays each scenario: can it be won, with how many hectares.
 #  PART=perf    per-frame cost of the simulation and of the picture (the module's own timers; frames drawn and waited for with
 #               gl.finish, with the fire shown and hidden).
-#  PART=lite    a light build (?lite=1, as a phone): no menu block, the mission refused, nothing built.
-#  PART=shots   stills: the front by day and by night, the burnt ground, a hit, the scooping, the menu, the choice, the result.
+#  PART=bords   beyond the happy path: nothing exists before an exercise; pause; a crash; the keys L and X; « Recommencer » starts the
+#               same fire again; no replay offered; « Accueil »; three exercises one after the other (geometries, textures, programs,
+#               listeners given back); the scooter; the pilot kilometres away (the district let go); another level.
+#  PART=lite    a light build (?lite=1, a phone's viewport): no menu block, the exercise refused, nothing built.
+#  PART=shots   stills: the take-off of each scenario, the front by day from 20 m and 300 m, by night, the burnt ground, a drop, the
+#               menu, the choice, the result.
 # Run: GL=gpu .venv/bin/python tools/tests/run.py tools/tests/k76.py        (PART=all by default; SCEN=goudes,callelongue,nuit for bot)
 import json, os, base64
 async def J(js):
@@ -31,13 +35,13 @@ async def mission(sc, wait=1200):
     r = await J("__tarpin.missions.feu('%s')" % sc); await page.wait_for_timeout(wait); return r
 async def wait_on(n=60):
     for k in range(n):
-        if await J("__game.feug.on && !!__game.feug.sim"): return True
+        if await J("__game.feug.on && !!__game.feug.sim && __game.game.state === 'play'"): return True
         await page.wait_for_timeout(1000)
     return False
 STATE = """(() => { const G = __game, F = G.feug, s = F.sim, g = F.g; return !s ? { on: F.on } : { on: F.on, over: F.over, t: s.tick / 4, nb: s.nb, burnt: s.burnt, ha: +G.feugHa(s.burnt, g).toFixed(3), touched: s.touched, threat: s.threat, tank: +F.tank.toFixed(2), shots: F.shots, hits: F.hits, state: G.game.state, amb: G.amb.id, combat: G.settings.combat, flames: F.nFlames, chunks: F.chunks.size }; })()"""
 # the drone set looking at the middle of the flames: [to the side of the wind, downwind, above the ground] in units
 VIEW = """(([side, back, up]) => { const G = __game, F = G.feug, s = F.sim, g = F.g, m = g.m; let sx = 0, sz = 0, n = 0; for (let k = 0; k < s.nb; k++) { const i = s.burn[k]; sx += g.x0 + (i % m + .5) * g.cs; sz += g.x0 + ((i / m | 0) + .5) * g.cs; n++; } if (!n) return null;
-  const cx = sx / n + F.off.x, cz = sz / n + F.off.z, W = G.amb.uni.uWindDir.value, px = cx + W.x * back - W.y * side, pz = cz + W.y * back + W.x * side, y = Math.max(G.world.groundAt(px, pz), G.world.groundAt(cx, cz), g.seaY) + up;
+  const cx = sx / n + F.off.x, cz = sz / n + F.off.z, W = { x: F.w0.x, y: F.w0.z }, px = cx + W.x * back - W.y * side, pz = cz + W.y * back + W.x * side, y = Math.max(G.world.groundAt(px, pz), G.world.groundAt(cx, cz), g.seaY) + up;
   G.placeDrone(new G.THREE.Vector3(px, y, pz), Math.atan2(-(cx - px), -(cz - pz)), false); G.drone.vel.set(0, 0, 0); return [+px.toFixed(1), +y.toFixed(1), +pz.toFixed(1), n]; })"""
 async def shot(name, view=None, wait=900):
     if view:
@@ -45,6 +49,18 @@ async def shot(name, view=None, wait=900):
     await page.screenshot(path='/home/claude/test/k76-%s.jpg' % name, type='jpeg', quality=88); print('still', name)
 async def forward(sec, speed=8):
     await page.evaluate("__game.feug.speed = %d" % speed); await page.wait_for_timeout(int(sec * 1000 / speed)); await page.evaluate("__game.feug.speed = 1")
+async def card(n=40):      # the result card comes a few frames after the end (the unfought copy is finished in slices)
+    for k in range(n):
+        if await J("!!__game.feug.result && !document.getElementById('feug-fin').hidden"): return True
+        await page.wait_for_timeout(250)
+    return False
+MEM = "(() => { const r = __game.renderer.info; return { geo: r.memory.geometries, tex: r.memory.textures, prog: r.programs.length, kids: __game.scene.children.length }; })()"
+# does the drone, where it stands, see the fire? the share of burning cells with a clear line (ground and houses) to the drone
+SEES = """(() => { const G = __game, F = G.feug, s = F.sim, g = F.g, m = g.m, d = G.drone.pos, x = d.x - F.off.x, z = d.z - F.off.z, y = d.y - F.off.y + 0.3; let seen = 0, n = 0;
+  const gy = (px, pz) => G.world.groundAt(px + F.off.x, pz + F.off.z) - F.off.y;
+  for (let k = 0; k < s.nb; k += 3) { const i = s.burn[k], tx = g.x0 + (i % m + .5) * g.cs, tz = g.x0 + ((i / m | 0) + .5) * g.cs, ty = g.H[i] + 1.5; let ok = true; n++;
+    for (let q = 1; q < 40 && ok; q++) { const t = q / 40, px = x + (tx - x) * t, pz = z + (tz - z) * t, py = y + (ty - y) * t, j = g.cell(px, pz); if (py < gy(px, pz) + 0.05 || (j >= 0 && g.kind[j] === 5 && py < gy(px, pz) + 2.5)) ok = false; } if (ok) seen++; }
+  const c = g.cell(x, z); return { seen: +(seen / Math.max(1, n)).toFixed(2), n, dist: Math.round(F.near * g.S), kind: c >= 0 ? g.kind[c] : -1 }; })()"""
 
 if PART in ('all', 'sim'):
     print('boot', await boot()); print('mission', await mission('goudes'), await wait_on())
@@ -77,21 +93,26 @@ if PART in ('all', 'sim'):
     check('hectares are cells × 36 m² of real ground', R['cells'] == R['burnt'] and abs(R['ha'] - R['haByHand']) < 1e-9 and R['area'] == 36 and R['cellMetres'] == 6, '%d cells = %.2f ha' % (R['cells'], R['ha']))
     print('unfought fire: %.1f ha in %d steps (%.0f ms of work), %d houses touched, %d embers; a step with %d cells burning: %.3f ms' % (R['ha'], R['ticks'], r['shadowMs'], R['touched'], R['spots'], r['step']['burning'], r['step']['msPerStep']))
     hud = await J("document.getElementById('fg-ha').textContent"); st = await J(STATE); print('hud', hud, st)
-    check('the screen shows the hectares of the cells', hud.startswith(('%.2f' % (st['burnt'] * 36 / 10000)).replace('.', ',')[:3]), hud)
+    check('the screen shows the hectares of the cells', hud.startswith(('%.2f' % (st['burnt'] * 36 / 10000)).replace('.', ',')[:3]) and 'parcourus' in hud, hud)
 
 if PART in ('all', 'play'):
     print('boot by link', await boot('mission=feu&scenario=goudes'), await wait_on())
     st = await J(STATE); w = await J("[__game.amb.uni.uWindDir.value.x, __game.amb.uni.uWindDir.value.y, __game.dist.list[__game.dist.cur].id, __game.natureCoreWorld ? __game.natureCoreWorld(__game.feug.off.x + __game.feug.g.x0 + (__game.feug.sim.burn[0] % __game.feug.g.m) * 1.5, __game.feug.off.z + __game.feug.g.x0 + (__game.feug.sim.burn[0] / __game.feug.g.m | 0) * 1.5) : null, location.search]")
     print('state', st, w)
     check('?mission=feu opens the mission', st.get('on') and st['state'] == 'play' and st['amb'] == 'mistral' and st['combat'] and st['nb'] > 0 and w[2] == 'global-cal1' and 'mission' not in w[4], 'district %s, fire in the core of the Parc: %s' % (w[2], w[3]))
+    see = await J(SEES); ui = await J("({ parc: !document.getElementById('fg-parc').hidden && document.getElementById('fg-parc').textContent, banner: getComputedStyle(document.getElementById('nature-parc')).display, hud: document.getElementById('fg-sauv').textContent, tank: document.getElementById('fg-tank-t').textContent, replay: getComputedStyle(document.getElementById('btn-replay')).display })")
+    print('take-off', see, ui)
+    check('the fire is in sight at take-off', see['seen'] >= 0.5, '%d %% of the burning cells seen from the start, the nearest %d m away' % (see['seen'] * 100, see['dist']))
+    check('the Parc line is in the exercise screen, the banner of the Parc hidden', ui['parc'] and 'Parc national' in ui['parc'] and ui['banner'] == 'none' and 'sauvés' in ui['hud'] and 'capsule' in ui['tank'], str(ui))
     # a grenade by script on the middle of the flames
-    r = await J("""(() => { const G = __game, F = G.feug, s = F.sim, g = F.g, m = g.m, i = s.burn[s.nb >> 1], x = g.x0 + (i % m + .5) * g.cs, z = g.x0 + ((i / m | 0) + .5) * g.cs, nb0 = s.nb; let burning0 = 0; for (let k = 0; k < s.nb; k++) if (s.st[s.burn[k]] === 1) burning0++;
+    r = await J("""(() => { const G = __game, F = G.feug, s = F.sim, g = F.g, m = g.m, front = (i) => { let n = 0; for (let d = 0; d < 8; d++) { const j = i + [1, 1, 0, -1, -1, -1, 0, 1][d] + [0, 1, 1, 1, 0, -1, -1, -1][d] * m; if (!s.st[j] && g.fuel[j]) n++; } return n; }; let i = s.burn[0], bn = -1; for (let k = 0; k < s.nb; k++) { const n = s.st[s.burn[k]] === 1 ? front(s.burn[k]) : -1; if (n > bn) { bn = n; i = s.burn[k]; } }      // a cell of the front: unburnt fuel beside it
+      const x = g.x0 + (i % m + .5) * g.cs, z = g.x0 + ((i / m | 0) + .5) * g.cs, nb0 = s.nb; let burning0 = 0; for (let k = 0; k < s.nb; k++) if (s.st[s.burn[k]] === 1) burning0++;
       const res = G.feugSplash(new G.THREE.Vector3(x + F.off.x, g.H[i] + F.off.y, z + F.off.z)); let out = 0, wet = 0, far = 0; const R = G.FEUG.EXT_R / g.S;
       for (let j = 0; j < g.N; j++) { const dx = g.x0 + (j % m + .5) * g.cs - x, dz = g.x0 + ((j / m | 0) + .5) * g.cs - z, d = Math.hypot(dx, dz); if (s.st[j] === 3) { out++; if (d > R) far++; } if (s.wet[j] > s.tick) { wet++; if (d > R) far++; } }
       let still = 0; for (let k = 0; k < s.nb; k++) { const j = s.burn[k]; if (s.st[j] !== 1) continue; const dx = g.x0 + (j % m + .5) * g.cs - x, dz = g.x0 + ((j / m | 0) + .5) * g.cs - z; if (Math.hypot(dx, dz) <= R) still++; }
       return { res, out, wet, far, still, burning0, cell: i, radiusM: G.FEUG.EXT_R, tex: [F.tex.image.data[i * 4], F.tex.image.data[i * 4 + 1], F.tex.image.data[i * 4 + 2]] }; })()""")
     print('grenade by script', r)
-    check('a grenade puts the cells under it out and wets the rest', r['res'] and r['res']['out'] >= 1 and r['out'] == r['res']['out'] and r['wet'] == r['res']['wet'] and r['far'] == 0 and r['still'] == 0 and r['tex'][1] == 0 and r['tex'][2] == 255, '%d cells out, %d wet, within %d m' % (r['out'], r['wet'], r['radiusM']))
+    check('a capsule puts the cells under it out and wets the rest', r['res'] and r['res']['out'] >= 1 and r['res']['wet'] >= 1 and r['out'] == r['res']['out'] and r['wet'] == r['res']['wet'] and r['far'] == 0 and r['still'] == 0 and r['tex'][1] == 0 and r['tex'][2] == 255, '%d cells out, %d wet, within %d m' % (r['out'], r['wet'], r['radiusM']))
     # wet cells hold: 20 s of fire later none of them burns
     wetk = await J("(() => { const s = __game.feug.sim, a = []; for (let j = 0; j < s.wet.length; j++) if (s.wet[j] > s.tick) a.push(j); window.__wet = a; return a.length; })()")
     await forward(20); held = await J("(() => { const s = __game.feug.sim; let lit = 0; for (const j of window.__wet) if (s.st[j]) lit++; return lit; })()")
@@ -103,7 +124,7 @@ if PART in ('all', 'play'):
     mid = await J("({ shells: __game.cannon.shells.filter((s) => s.eau).length, ring: __game.feug.ring.visible })")
     await page.keyboard.up('f'); await page.wait_for_timeout(2500); a = await J(STATE); last = await J("__game.feug.last")
     print('cannon', b['tank'], '->', a['tank'], 'shots', a['shots'] - b['shots'], 'hits', a['hits'] - b['hits'], mid, last)
-    check('the cannon fires extinguisher grenades in the core of the Parc', a['shots'] > b['shots'] and a['tank'] < b['tank'] and (mid['shells'] > 0 or a['hits'] > b['hits']) and mid['ring'], '%d grenades, %d cells put out' % (a['shots'] - b['shots'], a['hits'] - b['hits']))
+    check('the cannon drops water capsules in the core of the Parc', a['shots'] > b['shots'] and a['tank'] < b['tank'] and (mid['shells'] > 0 or a['hits'] > b['hits']) and mid['ring'], '%d grenades, %d cells put out' % (a['shots'] - b['shots'], a['hits'] - b['hits']))
     await page.keyboard.down('f');
     for k in range(30):
         await J(VIEW + "([0, -1.5, 7])"); await page.wait_for_timeout(150)
@@ -132,7 +153,7 @@ if PART in ('all', 'play'):
     await shot('pause'); await page.evaluate("document.getElementById('feug-quit').click()"); await page.wait_for_timeout(600)
     af = await J("({ on: __game.feug.on, amb: __game.amb.id, wind: [__game.amb.uni.uWindDir.value.x, __game.amb.uni.uWindDir.value.y], combat: __game.settings.combat, grp: !!__game.scene.getObjectByName('feu-de-garrigue'), hud: document.getElementById('feug-hud').hidden, cls: document.body.classList.contains('feug-on'), shells: __game.cannon.shells.length })")
     print('quit', q, before, af)
-    check('« Quitter la mission » gives back the sky, the wind and the cannon', q['quit'] and not af['on'] and af['amb'] == before['amb'] and abs(af['wind'][0] - before['wind'][0]) < 1e-6 and af['combat'] == before['combat'] and not af['grp'] and af['hud'] and not af['cls'])
+    check('« Quitter l\'exercice » gives back the sky, the wind and the cannon', q['quit'] and not af['on'] and af['amb'] == before['amb'] and abs(af['wind'][0] - before['wind'][0]) < 1e-6 and af['combat'] == before['combat'] and not af['grp'] and af['hud'] and not af['cls'])
     # the cannon's rule in the core is back: combat on, a shot asked: no shell
     r = await J("""(async () => { const G = __game; G.resumeGame(); G.settings.combat = true; const d = G.drone, n0 = G.cannon.shells.length, core = G.natureCoreWorld(d.pos.x, d.pos.z); d.landed = false; d.pos.y += 5; G.keys.add('KeyF'); await new Promise((r) => setTimeout(r, 700)); G.keys.delete('KeyF'); const n1 = G.cannon.shells.length; G.settings.combat = false; return { core, n0, n1 }; })()""")
     print('after the mission', r)
@@ -146,9 +167,10 @@ if PART in ('all', 'ends'):
     for k in range(70):
         await forward(8, 16); st = await J(STATE)
         if st['over']: break
-    fin = await J("({ shown: !document.getElementById('feug-fin').hidden, titre: document.getElementById('fgf-titre').textContent, gros: document.getElementById('fgf-gros').textContent, detail: document.getElementById('fgf-detail').textContent, res: __game.feug.result, rec: localStorage.getItem('tarpin-feu-goudes') })")
+    await card(); st = await J(STATE)
+    fin = await J("({ shown: !document.getElementById('feug-fin').hidden, titre: document.getElementById('fgf-titre').textContent, gros: document.getElementById('fgf-gros').textContent, detail: document.getElementById('fgf-detail').textContent, note: document.getElementById('fgf-note').textContent, res: __game.feug.result, rec: localStorage.getItem('tarpin-feu-goudes') })")
     print('end 1', st, fin); await page.wait_for_timeout(400); await shot('fin-village')
-    check('the village reached ends the mission (lost)', st['over'] == 'village' and st['touched'] >= 3 and fin['shown'] and st['state'] == 'paused' and fin['rec'] is None and fin['res']['stars'] == 0, fin['titre'] + ' · ' + fin['gros'])
+    check('the fire at the houses ends the exercise (lost)', st['over'] == 'village' and st['touched'] >= 3 and fin['shown'] and st['state'] == 'paused' and fin['rec'] is None and fin['res']['stars'] == 0 and 'sauvés sur' in fin['gros'] and '112' in fin['note'], fin['titre'] + ' · ' + fin['gros'])
     # 2. « Rejouer », then every flame doused by script until none is left: won
     await page.evaluate("document.getElementById('fgf-rejouer').click()"); await page.wait_for_timeout(2500); print('again', await wait_on(), await J(STATE))
     await forward(20)
@@ -156,10 +178,10 @@ if PART in ('all', 'ends'):
         st = await J("""(() => { const G = __game, F = G.feug, s = F.sim, g = F.g, m = g.m; for (let k = 0; k < s.nb; k++) { const i = s.burn[k]; if (s.st[i] === 1) G.feugDouse(s, g.x0 + (i % m + .5) * g.cs, g.x0 + ((i / m | 0) + .5) * g.cs, 3); } return { nb: s.nb, over: F.over }; })()""")
         await page.wait_for_timeout(400)
         if st['over']: break
-    st = await J(STATE); fin = await J("({ shown: !document.getElementById('feug-fin').hidden, titre: document.getElementById('fgf-titre').textContent, gros: document.getElementById('fgf-gros').textContent, detail: document.getElementById('fgf-detail').textContent, etoiles: document.getElementById('fgf-etoiles').textContent, res: __game.feug.result, rec: JSON.parse(localStorage.getItem('tarpin-feu-goudes') || 'null') })")
+    await card(); st = await J(STATE); fin = await J("({ shown: !document.getElementById('feug-fin').hidden, titre: document.getElementById('fgf-titre').textContent, gros: document.getElementById('fgf-gros').textContent, detail: document.getElementById('fgf-detail').textContent, etoiles: document.getElementById('fgf-etoiles').textContent, res: __game.feug.result, rec: JSON.parse(localStorage.getItem('tarpin-feu-goudes') || 'null') })")
     print('end 2', st, fin); await page.wait_for_timeout(400); await shot('fin-eteint')
     R = fin['res'] or {}
-    check('the fire out ends the mission (won), hectares saved against the unfought fire', st['over'] == 'eteint' and fin['shown'] and R.get('saved', 0) > 1 and abs(R['ha'] - st['burnt'] * 36 / 10000) < 1e-3 and abs(R['haRef'] - R['ha'] - R['saved']) < 2e-3 and R['shadowDone'], fin['gros'] + ' · ' + fin['etoiles'])
+    check('the fire out ends the exercise (won), hectares saved against the unfought fire', st['over'] == 'eteint' and fin['shown'] and 'Feu fixé' in fin['titre'] and R.get('saved', 0) > 1 and abs(R['ha'] - st['burnt'] * 36 / 10000) < 1e-3 and abs(R['haRef'] - R['ha'] - R['saved']) < 2e-3 and R['shadowDone'], fin['gros'] + ' · ' + fin['etoiles'])
     check('the record is kept on the device', fin['rec'] and abs(fin['rec']['ha'] - R['ha']) < 1e-3 and fin['rec']['stars'] == R['stars'], str(fin['rec']))
     # 3. the night scenario left alone: the time is up
     await page.evaluate("document.getElementById('fgf-accueil').click()"); await page.wait_for_timeout(800)
@@ -170,8 +192,8 @@ if PART in ('all', 'ends'):
     for k in range(70):
         await forward(8, 16); st = await J(STATE)
         if st['over']: break
-    fin = await J("({ titre: document.getElementById('fgf-titre').textContent, gros: document.getElementById('fgf-gros').textContent, res: __game.feug.result })"); print('end 3', st, fin); await shot('fin-temps')
-    check('the time up ends the mission', st['over'] in ('temps', 'village') and st['amb'] == 'nuit', '%s · %s' % (st['over'], fin['gros']))
+    await card(); fin = await J("({ titre: document.getElementById('fgf-titre').textContent, gros: document.getElementById('fgf-gros').textContent, res: __game.feug.result })"); print('end 3', st, fin); await shot('fin-temps')
+    check('the time up ends the exercise', st['over'] in ('temps', 'village') and st['amb'] == 'nuit', '%s · %s' % (st['over'], fin['gros']))
 
 BOT = """(async ([speed, maxSec]) => { const G = __game, F = G.feug, g = F.g, m = g.m, s = F.sim, V3 = G.THREE.Vector3, W = G.amb.uni.uWindDir.value, R = G.FEUG.EXT_R / g.S, log = { trips: 0, shots: 0, t: [] };
   const pos = G.drone.pos.clone(); let mode = 'attack', sea = null, cd = 0, last = performance.now();
@@ -187,62 +209,126 @@ BOT = """(async ([speed, maxSec]) => { const G = __game, F = G.feug, g = F.g, m 
     if (mode === 'fill' && d < 3) { const a = now / 1000 * 1.2; pos.x = sea[0] + Math.cos(a) * 2.5; pos.z = sea[1] + Math.sin(a) * 2.5; G.drone.vel.set(-Math.sin(a) * 3, 0, Math.cos(a) * 3); } else G.drone.vel.set(d > 1e-6 ? dx / d * speed : 0, 0, d > 1e-6 ? dz / d * speed : 0);
     G.drone.pos.copy(pos); G.drone.landed = false;
     if (mode === 'attack' && d < 1.5 && cd <= 0 && F.tank >= 1) { F.tank -= 1; F.shots++; cd = G.FEUG.CD; log.shots++; G.feugSplash(new V3(tx, g.H[i] + F.off.y, tz)); } }
-  return { ...log, over: F.over, t: (s.tick - s.t0) / 4, res: F.result }; })"""
+  return { ...log, over: F.over, t: (s.tick - s.t0) / 4 }; })"""
 if PART in ('all', 'bot'):
     print('boot', await boot())
     for sc in os.environ.get('SCEN', 'goudes,callelongue,nuit').split(','):
         print('mission', sc, await mission(sc, 2500), await wait_on())
         fs = int(os.environ.get('BOTSPEED', '4')); await page.evaluate("__game.feug.speed = %d" % fs)
-        r = await J(BOT + "([%f, 600])" % SPEED); res = r.get('res') or {}
+        r = await J(BOT + "([%f, 600])" % SPEED); await card(); res = (await J("__game.feug.result")) or {}
         print('bot', sc, { k: r[k] for k in ('trips', 'shots', 'over', 't') }, { k: res.get(k) for k in ('ha', 'haRef', 'saved', 'stars', 'touched', 'housesRef', 'hits') })
         await page.wait_for_timeout(500); await shot('bot-fin-' + sc)
         check('a scripted pilot at %g units/s puts the fire of « %s » out' % (SPEED, sc), r['over'] == 'eteint', '%s in %ds: %.1f ha burnt, %.1f saved, %d refills' % (r['over'], r['t'], res.get('ha', -1), res.get('saved', -1), r['trips']))
         await page.evaluate("document.getElementById('fgf-accueil').click()"); await page.wait_for_timeout(800)
 
 if PART in ('all', 'perf'):
-    print('boot', await boot()); print('mission', await mission('goudes'), await wait_on())
-    idle = await J("(() => { const G = __game, F = G.feug; G.feugStop(); const t0 = performance.now(); for (let k = 0; k < 100000; k++) G.feugFrame(0.016); return (performance.now() - t0) / 100000; })()")
-    print('feugFrame with no mission: %.6f ms a call' % idle); check('nothing per frame when no mission is on', idle < 0.001, '')
-    print('mission', await mission('goudes', 2500), await wait_on())
-    for label, ff in (('start', 0), ('after 2 min', 120), ('after 4 min', 120)):
-        if ff: await forward(ff, 8)
-        await J(VIEW + "([40, 30, 18])"); await page.wait_for_timeout(500)
-        await page.evaluate("(() => { const F = __game.feug; F.stats = { sim: 0, vis: 0, shadow: 0, n: 0, worst: 0, build: F.stats.build }; })()")
-        for k in range(10): await J(VIEW + "([40, 30, 18])"); await page.wait_for_timeout(300)
-        st = await J(STATE); s = await J("__game.feug.stats"); n = max(1, s['n'])
-        print('%s: %d cells burning, %d flames, %d ground chunks, %.2f ha | a frame: simulation %.3f ms, shadow %.3f ms, picture upkeep %.3f ms (mean of %d frames), worst frame of the module %.2f ms' % (label, st['nb'], st['flames'], st['chunks'], st['ha'], s['sim'] / n, s['shadow'] / n, s['vis'] / n, n, s['worst']))
-        if st['over']: break
-        # frame() arms the next animation frame itself: that is switched off for the loop, or 120 more loops would run afterwards
-        BUSY = "(() => { const G = __game, gl = G.renderer.getContext(), t = [], raf = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; try { for (let i = 0; i < 120; i++) { const a = performance.now(); G.frame(a); gl.finish(); t.push(performance.now() - a); } } finally { window.requestAnimationFrame = raf; } t.sort((a, b) => a - b); return { mean: +(t.reduce((a, b) => a + b, 0) / t.length).toFixed(2), p50: +t[60].toFixed(2), p95: +t[114].toFixed(2) }; })()"
-        for r in range(2):
+    print('boot', await boot())
+    off = await J("(() => { const G = __game, F = G.feug, t0 = performance.now(); for (let k = 0; k < 100000; k++) G.feugFrame(0.016); return { ms: (performance.now() - t0) / 100000, mats: !!F.mats, snd: !!F.snd, key: !!F.onKey, grp: !!G.scene.getObjectByName('feu-de-garrigue'), g: !!F.g }; })()")
+    print('before any exercise', off); check('nothing built, listened to or run per frame when no exercise is on', off['ms'] < 0.001 and not (off['mats'] or off['snd'] or off['key'] or off['grp'] or off['g']), 'feugFrame %.6f ms a call' % off['ms'])
+    await page.evaluate("window.__lt = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__lt.push([Math.round(e.startTime), Math.round(e.duration)]); }).observe({ entryTypes: ['longtask'] })")
+    LT = "(() => { const a = window.__lt.splice(0); return { n: a.length, max: a.reduce((m, e) => Math.max(m, e[1]), 0), sum: a.reduce((m, e) => m + e[1], 0), over100: a.filter((e) => e[1] > 100).length }; })()"
+    # the same 40 s of hovering over the Goudes without the exercise, for the long tasks the machine gives anyway
+    await J("(() => { const G = __game; G.startGame(); const d = G.drone; G.placeDrone(new G.THREE.Vector3(d.pos.x, d.pos.y + 12, d.pos.z), 0, false); return 1; })()"); await page.wait_for_timeout(3000); await J(LT)
+    for k in range(40): await J("(() => { const d = __game.drone; d.vel.set(0, 0, 0); d.pos.y = Math.max(d.pos.y, __game.world.groundAt(d.pos.x, d.pos.z) + 10); return 1; })()"); await page.wait_for_timeout(1000)
+    base = await J(LT); m0 = await J(MEM); print('40 s of free flight without the exercise: long tasks', base, m0)
+    await J("__game.goHome()"); await page.wait_for_timeout(500); await J(LT)
+    print('mission', await mission('goudes', 2500), await wait_on()); await page.wait_for_timeout(1500)
+    op = await J(LT); m1 = await J(MEM); b = await J("__game.feug.stats.build"); print('opening the exercise: long tasks', op, '· grid, first minute of fire, picture and shaders: %.0f ms, under the fade from black' % b, m1)
+    # 60 s in real time, 30 m from the front, a capsule every 2 s
+    await J(VIEW + "([8, 2, 3])"); await page.wait_for_timeout(1200); await J(LT); await page.evaluate("(() => { const F = __game.feug; F.stats = { sim: 0, vis: 0, shadow: 0, n: 0, worst: 0, build: F.stats.build }; })()")
+    for k in range(60):
+        if k % 5 == 0: await J(VIEW + "([8, 2, 3])")
+        if k % 2 == 0: await J("(() => { __game.drone.landed = false; __game.feugFire(); return 1; })()")
+        await page.wait_for_timeout(1000)
+    fl = await J(LT); m2 = await J(MEM); st = await J(STATE); s = await J("__game.feug.stats"); n = max(1, s['n'])
+    print('60 s of the exercise in real time (%d cells burning, %d flames, %d pieces of ground, %d capsules): long tasks' % (st['nb'], st['flames'], st['chunks'], st['shots']), fl, m2)
+    print('   a frame of the module: fire %.3f ms, unfought copy %.3f ms, picture upkeep %.3f ms (mean of %d frames), worst %.2f ms' % (s['sim'] / n, s['shadow'] / n, s['vis'] / n, n, s['worst']))
+    check('no program is compiled in flight', m2['prog'] == m1['prog'], 'programs %d at the start of the exercise, %d after 60 s and %d capsules' % (m1['prog'], m2['prog'], st['shots']))
+    check('the module stays within its frame budget', s['sim'] / n < 0.3 and (s['sim'] + s['shadow'] + s['vis']) / n < 1.5, 'fire %.3f ms a frame (budget 0.3), the whole module %.3f ms' % (s['sim'] / n, (s['sim'] + s['shadow'] + s['vis']) / n))
+    # frames drawn and waited for, the fire shown and hidden in turn; draw calls and triangles the fire adds
+    BUSY = "(() => { const G = __game, gl = G.renderer.getContext(), t = [], raf = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; try { for (let i = 0; i < 120; i++) { const a = performance.now(); G.frame(a); gl.finish(); t.push(performance.now() - a); } } finally { window.requestAnimationFrame = raf; } t.sort((a, b) => a - b); return { mean: +(t.reduce((a, b) => a + b, 0) / t.length).toFixed(2), p50: +t[60].toFixed(2), p95: +t[114].toFixed(2) }; })()"
+    CALLS = "(() => { const G = __game, r = G.renderer.info, raf = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; r.autoReset = false; r.reset(); try { G.frame(performance.now()); } finally { window.requestAnimationFrame = raf; } const o = { calls: r.render.calls, tris: r.render.triangles }; r.autoReset = true; return o; })()"
+    await forward(60, 8)
+    for label, view in (('30 m from the front', [8, 2, 3]), ('in the smoke, 20 m over the flames', [0, 8, 5]), ('300 m away', [60, 50, 25])):
+        for k in range(3): await J(VIEW + "(%s)" % json.dumps(view)); await page.wait_for_timeout(300)
+        st = await J(STATE); on = await J(CALLS); await page.evaluate("__game.feug.grp.visible = false"); offc = await J(CALLS); await page.evaluate("__game.feug.grp.visible = true")
+        print('%s (%d cells burning, %d flames, %d pieces of ground): the fire adds %d draw calls and %d triangles (all passes of a frame: %d and %d with it)' % (label, st['nb'], st['flames'], st['chunks'], on['calls'] - offc['calls'], on['tris'] - offc['tris'], on['calls'], on['tris']))
+        for r in range(3):
             a = await J(BUSY); await page.evaluate("__game.feug.grp.visible = false"); b = await J(BUSY); await page.evaluate("__game.feug.grp.visible = true")
-            print('   frame drawn and waited for (120 frames): fire shown', a, '· fire hidden', b)
-    print('build of the mission (grid, picture): %.0f ms' % s['build'])
-    await J(VIEW + "([0, 8, 5])"); await page.wait_for_timeout(600)
-    a = await J(BUSY); await page.evaluate("__game.feug.grp.visible = false"); b = await J(BUSY); await page.evaluate("__game.feug.grp.visible = true"); print('   in the smoke, 20 m over the flames: fire shown', a, '· hidden', b)
-    info = await J("(() => { const r = __game.renderer.info; return { calls: r.render.calls, tris: r.render.triangles, geo: r.memory.geometries, tex: r.memory.textures }; })()"); print('renderer', info)
+            print('   frame drawn and waited for (120 frames): fire shown', a, '· hidden', b)
+    # the end: every flame doused, the card, then the exercise left
+    await J(LT)
+    for k in range(40):
+        o = await J("(() => { const G = __game, F = G.feug, s = F.sim, g = F.g, m = g.m; for (let k = 0; k < s.nb; k++) { const i = s.burn[k]; if (s.st[i] === 1) G.feugDouse(s, g.x0 + (i % m + .5) * g.cs, g.x0 + ((i / m | 0) + .5) * g.cs, 3); } return F.over; })()"); await page.wait_for_timeout(300)
+        if o: break
+    await card(); en = await J(LT); print('the end and its card: long tasks', en)
+    await page.evaluate("document.getElementById('fgf-accueil').click()"); await page.wait_for_timeout(1500); m3 = await J(MEM); print('after the exercise', m3, '· before it', m0)
+    print('NOTE long tasks are the whole page\'s (the machine was shared with other tests): compare the 60 s of exercise with the 40 s without')
+
+if PART in ('all', 'bords'):
+    print('boot', await boot())
+    z = await J("({ mats: !!__game.feug.mats, snd: !!__game.feug.snd, key: !!__game.feug.onKey, on: __game.feug.on })"); check('nothing exists before an exercise', not (z['mats'] or z['snd'] or z['key'] or z['on']), str(z))
+    print('mission', await mission('goudes', 2000), await wait_on())
+    # pause: the fire waits
+    await page.keyboard.press('Escape'); await page.wait_for_timeout(700); a = await J(STATE); q = await J("({ quit: !document.getElementById('feug-quit').hidden, replay: getComputedStyle(document.getElementById('btn-replay')).display })"); await page.wait_for_timeout(1500); b = await J(STATE)
+    check('the fire waits in the pause, no replay is offered', a['state'] == 'paused' and b['t'] == a['t'] and q['quit'] and q['replay'] == 'none', 'fire at %.2f s then %.2f s' % (a['t'], b['t']))
+    await page.evaluate("document.getElementById('btn-play').click()"); await page.wait_for_timeout(1500); c = await J(STATE); check('it goes on when the flight does', c['state'] == 'play' and c['t'] > b['t'], '')
+    # a crash and its respawn
+    await J("(() => { const G = __game; G.drone.landed = false; G.drone.pos.y += 6; G.crashDrone(); return 1; })()"); await page.wait_for_timeout(3500); d = await J(STATE)
+    check('a crash does not stop the exercise', d['on'] and d['state'] == 'play' and d['t'] > c['t'] and not d['over'], '')
+    # L (another sky) and X (a gate dropped) do nothing
+    g0 = await J("({ amb: __game.amb.id, gates: __game.circ && __game.circ.mine ? __game.circ.mine.gates.length : 0 })"); await J("(() => { __game.drone.landed = false; __game.drone.pos.y += 4; return 1; })()")
+    await page.keyboard.press('l'); await page.keyboard.press('x'); await page.wait_for_timeout(1200); g1 = await J("({ amb: __game.amb.id, gates: __game.circ && __game.circ.mine ? __game.circ.mine.gates.length : 0, wind: [__game.amb.uni.uWindDir.value.x, __game.amb.uni.uWindDir.value.y], w0: __game.feug.w0 })")
+    check('the sky and the wind stay the scenario\'s, no gate is dropped', g1['amb'] == g0['amb'] == 'mistral' and g1['gates'] == g0['gates'] and abs(g1['wind'][0] - g1['w0']['x']) < 1e-6 and g1['w0']['V'] == 1, str(g1))
+    # « Recommencer »: the same fire from its beginning
+    await forward(20); e = await J(STATE); await page.keyboard.press('Escape'); await page.wait_for_timeout(600); await page.evaluate("document.getElementById('btn-restart').click()"); await page.wait_for_timeout(3000); ok = await wait_on(); f = await J(STATE)
+    check('« Recommencer » starts the same fire again', ok and f['state'] == 'play' and f['amb'] == 'mistral' and f['t'] < e['t'] - 10 and f['burnt'] < e['burnt'] and f['tank'] == 12, 'fire at %.1f s and %d cells, then %.1f s and %d cells' % (e['t'], e['burnt'], f['t'], f['burnt']))
+    # « Accueil » from the pause, then three exercises one after the other: what is left behind
+    await page.keyboard.press('Escape'); await page.wait_for_timeout(600); await page.evaluate("document.getElementById('btn-home').click()"); await page.wait_for_timeout(1500); h = await J("({ on: __game.feug.on, cls: document.body.classList.contains('feug-on'), grp: !!__game.scene.getObjectByName('feu-de-garrigue'), state: __game.game.state, key: !!__game.feug.onKey, snd: !!__game.feug.snd, mats: !!__game.feug.mats })"); m1 = await J(MEM)
+    check('« Accueil » leaves the exercise and frees it', not (h['on'] or h['cls'] or h['grp'] or h['key'] or h['snd'] or h['mats']) and h['state'] == 'menu', str(h))
+    mem = []
+    for sc in ('nuit', 'callelongue', 'goudes'):
+        print('mission', sc, await mission(sc, 1500), await wait_on()); await forward(16); await J(VIEW + "([6, 4, 4])"); await J("(() => { for (let k = 0; k < 3; k++) __game.feugSplash(__game.drone.pos.clone()); return 1; })()"); await page.wait_for_timeout(1500)
+        if sc == 'callelongue': print('   straight to the next one, without leaving')
+        else: await J("(() => { __game.feugStop(); __game.goHome(); return 1; })()"); await page.wait_for_timeout(1500); mem.append(await J(MEM))
+    print('after the first exercise', m1, '· after the second', mem[0], '· after the fourth', mem[1]); L = [l for l in logs if 'feu' in l.lower() or 'error' in l.lower()]
+    check('exercises one after the other leave nothing behind', mem[1]['geo'] <= mem[0]['geo'] + 2 and mem[1]['tex'] <= mem[0]['tex'] + 1 and mem[1]['kids'] == mem[0]['kids'] and not L, 'geometries %d then %d, textures %d then %d, programs %d then %d' % (mem[0]['geo'], mem[1]['geo'], mem[0]['tex'], mem[1]['tex'], mem[0]['prog'], mem[1]['prog']))
+    # the scooter taken during an exercise
+    print('mission', await mission('goudes', 1500), await wait_on()); await page.keyboard.press('Escape'); await page.wait_for_timeout(500); await J("__game.setCraft('car')"); await page.wait_for_timeout(1500); k = await J("({ on: __game.feug.on, craft: __game.settings.craft, grp: !!__game.scene.getObjectByName('feu-de-garrigue') })")
+    check('the scooter ends the exercise', not k['on'] and not k['grp'], str(k)); await J("(() => { __game.setCraft('quad'); __game.goHome(); return 1; })()"); await page.wait_for_timeout(800)
+    # kilometres away: the district of the fire is let go, the exercise ends cleanly; back there the garrigue is green and another one opens
+    print('mission', await mission('goudes', 1500), await wait_on()); await forward(12); p0 = await J("[__game.drone.pos.x, __game.drone.pos.y, __game.drone.pos.z]")
+    for k in range(60):
+        await J("(() => { const G = __game, d = G.drone; d.landed = false; d.pos.set(0, 60, 0); d.vel.set(0, 0, 0); return 1; })()"); await page.wait_for_timeout(1000)
+        s = await J("({ on: __game.feug.on, cur: __game.dist.list[__game.dist.cur].id, cal1: !!__game.dist.list.find((d) => d.id === 'global-cal1').state })")
+        if not s['on'] or (s['cur'] != 'global-cal1' and not s['cal1']): break
+    await page.wait_for_timeout(1500); s = await J("({ on: __game.feug.on, cur: __game.dist.list[__game.dist.cur].id, cal1: !!__game.dist.list.find((d) => d.id === 'global-cal1').state, grp: !!__game.scene.getObjectByName('feu-de-garrigue'), state: __game.game.state, combat: __game.settings.combat })"); L = [l for l in logs if 'error' in l.lower()]
+    check('far from the fire, its district let go: the exercise ends without an error', not s['on'] and not s['grp'] and not s['cal1'] and not L, '%s after %d s; logs %s' % (s, k, L[-3:]))
+    await J("__game.goHome()"); print('mission again', await mission('goudes', 3000), await wait_on(90)); t = await J(STATE); check('and opens again afterwards', t.get('on') and t['state'] == 'play' and t['nb'] > 0, str(t.get('nb')))
+    # another level while it is on
+    r = await J("(async () => { try { await __game.setLevel('marseille'); return 'ok'; } catch (e) { return String(e); } })()"); await page.wait_for_timeout(5000)
+    u = await J("({ on: __game.feug.on, cls: document.body.classList.contains('feug-on'), city: __game.world.cityId, grp: !!__game.scene.getObjectByName('feu-de-garrigue'), key: !!__game.feug.onKey })"); L = [l for l in logs if 'error' in l.lower()]
+    check('another level ends the exercise', r == 'ok' and not (u['on'] or u['cls'] or u['grp'] or u['key']) and not L, '%s %s' % (u, L[-3:]))
 
 if PART in ('all', 'shots'):
     print('boot', await boot())
     await page.evaluate("(() => { const m = document.getElementById('menu'); m.scrollTop = 0; const b = document.getElementById('missions'); if (b) b.scrollIntoView({ block: 'center' }); })()"); await page.wait_for_timeout(400); await shot('menu')
-    print('mission', await mission('goudes', 3000), await wait_on()); await shot('depart')
+    for sc in ('nuit', 'callelongue', 'goudes'):
+        print('mission', sc, await mission(sc, 3500), await wait_on()); await page.wait_for_timeout(1200); await shot('depart-' + sc); print('   take-off', await J(SEES))
+        if sc == 'nuit': await forward(60, 8); await shot('front-nuit', [0, 18, 6]); await shot('loin-nuit', [60, 50, 25]); await shot('pres-nuit', [5, 8, 3])
+        if sc == 'callelongue': await forward(60, 8); await shot('front-doree', [40, 6, 10]); await shot('loin-doree', [70, 40, 28])
     await forward(45, 8)
-    await shot('front-jour', [0, 55, 14]); await shot('flanc-jour', [70, 10, 22]); await shot('loin-jour', [160, 120, 60]); await shot('pres-jour', [0, 20, 6]); await shot('sol-brule', [0, -45, 30])
-    # a hit: four grenades on the head of the fire, the picture half a second later
-    await shot('avant-tir', [55, -5, 12])
-    await J("""(() => { const G = __game, F = G.feug, s = F.sim, g = F.g, m = g.m, d = G.drone.pos, best = []; for (let k = 0; k < s.nb; k++) { const i = s.burn[k]; if (s.st[i] !== 1) continue; best.push([Math.hypot(g.x0 + (i % m + .5) * g.cs + F.off.x - d.x, g.x0 + ((i / m | 0) + .5) * g.cs + F.off.z - d.z), i]); } best.sort((a, b) => a[0] - b[0]);
-      for (let q = 0; q < 4; q++) { const i = best[Math.min(best.length - 1, 2 + q * 9)][1]; G.feugSplash(new G.THREE.Vector3(g.x0 + (i % m + .5) * g.cs + F.off.x, g.H[i] + F.off.y + 0.3, g.x0 + ((i / m | 0) + .5) * g.cs + F.off.z)); } return best.length; })()""")
-    await page.wait_for_timeout(450); await page.screenshot(path='/home/claude/test/k76-tir.jpg', type='jpeg', quality=88); await page.wait_for_timeout(1500); await page.screenshot(path='/home/claude/test/k76-apres-tir.jpg', type='jpeg', quality=88); print('still tir')
-    await page.evaluate("document.getElementById('fgf-accueil') && __game.feugStop(); __game.goHome && 0")
-    print('mission', await mission('nuit', 3000), await wait_on()); await forward(60, 8)
-    await shot('front-nuit', [0, 45, 12]); await shot('flanc-nuit', [60, 10, 20]); await shot('loin-nuit', [150, 110, 55]); await shot('pres-nuit', [0, 18, 6])
-    print('mission', await mission('callelongue', 3000), await wait_on()); await forward(60, 8)
-    await shot('front-doree', [0, 50, 14]); await shot('loin-doree', [120, 100, 50])
+    await shot('front-jour-20m', [6, 5, 3]); await shot('front-jour-60m', [14, 8, 6]); await shot('flanc-jour', [45, 5, 12]); await shot('loin-jour-300m', [60, 50, 25]); await shot('dessus-jour', [0, -6, 24]); await shot('sol-brule', [0, -30, 10])
+    # a drop: three capsules from the cannon (one still in flight in the picture), then the steam and the wet ground
+    await shot('avant-largage', [10, -2, 6])
+    for k in range(3): await J("(() => { const G = __game; G.drone.landed = false; G.cannon.tilt = 0.2; G.feugFire(); return G.cannon.shells.length; })()"); await page.wait_for_timeout(260)
+    await page.screenshot(path='/home/claude/test/k76-largage-en-vol.jpg', type='jpeg', quality=88); await page.wait_for_timeout(1300); await page.screenshot(path='/home/claude/test/k76-largage.jpg', type='jpeg', quality=88); await page.wait_for_timeout(1800); await page.screenshot(path='/home/claude/test/k76-apres-largage.jpg', type='jpeg', quality=88); print('still largage', await J("__game.feug.last"))
 
 if PART in ('all', 'lite'):
-    await page.evaluate("localStorage.clear()"); await page.goto('http://game.test/index.html?lite=1'); await page.wait_for_timeout(9000)
-    r = await J("({ hidden: document.getElementById('missions').hidden, open: await __tarpin.missions.feu('goudes'), on: __game.feug.on, mats: !!__game.feug.mats })"); print('lite', r)
-    check('a light build (phones) is not offered the mission and builds nothing', r['hidden'] and r['open'] is False and not r['on'] and not r['mats'], str(r))
+    await page.set_viewport_size({'width': 390, 'height': 844}); await page.evaluate("localStorage.clear()"); await page.goto('http://game.test/index.html?lite=1'); await page.wait_for_timeout(9000)
+    r = await J("({ hidden: document.getElementById('missions').hidden, open: await __tarpin.missions.feu('goudes'), on: __game.feug.on, mats: !!__game.feug.mats, key: !!__game.feug.onKey })"); print('lite', r)
+    check('a light build (a phone) is not offered the exercise and builds nothing', r['hidden'] and r['open'] is False and not r['on'] and not r['mats'] and not r['key'], str(r))
+    await page.set_viewport_size({'width': 1280, 'height': 720})
 
 print('logs', [l for l in logs if 'feu' in l.lower() or 'error' in l.lower()][-10:])
 print('RESULT', 'PASS' if not fails else 'FAIL ' + '; '.join(fails))
