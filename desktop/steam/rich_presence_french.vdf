@@ -1,0 +1,17 @@
+"lang"
+{
+	"Language"	"french"
+	"Tokens"
+	{
+		"#Menu"	"Au menu"
+		"#Libre"	"Vol libre : %lieu%"
+		"#Trott"	"En trottinette : %lieu%"
+		"#Course"	"En course : %course%"
+		"#Defi"	"Défi du jour : %course%"
+		"#Livraison"	"Livraisons : %lieu%"
+		"#Mission"	"Mission : %mission%"
+		"#Tuto"	"Tutoriel : brevet de pilote"
+		"#Editeur"	"Éditeur de parcours"
+		"#Replay"	"Revoit son vol"
+	}
+}

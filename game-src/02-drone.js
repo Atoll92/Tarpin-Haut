@@ -111,6 +111,8 @@ function readInput(dt) {
   try {
     const pad0 = proPad();                                                              // the radio the sticks were assigned on, otherwise the first device with four axes
     for (const gp of pad0 ? [pad0] : []) {
+      const own = typeof mntOwns === 'function' && gp.mapping === 'standard' ? mntOwns() : 0;     // 61-manette.js: 2 a menu or a window has the pad, 1 Select lent the D-pad to the screen's buttons (the sticks still fly)
+      if (own === 2) { padPrev = gp.buttons.map((x) => x.pressed); break; }
       const PR = !car ? proRadio(gp) : null;                                 // a radio with its sticks assigned: the four axes as they are, the gas over its whole travel
       if (PR) { lx = PR.yaw; ly = PR.thr * 2 - 1; rx = PR.roll; ry = PR.pitch; analog = true; pro.thr = PR.thr; pro.radio = true; padPrev = gp.buttons.map((x) => x.pressed); break; }
       // Mode 2, as in Liftoff and other FPV sims: left stick throttle and yaw, right stick pitch and roll.
@@ -119,8 +121,8 @@ function readInput(dt) {
       if (a[0] || a[1] || a[2] || a[3]) { lx = a[0]; ly = -a[1]; rx = a[2]; ry = -a[3]; analog = true; }
       const btn = (i) => gp.buttons[i] || { pressed: false, value: 0 };
       gas = raw ? Math.max(btn(7).value, (A[4] + 1) / 2 || 0) : btn(7).value; brk = raw ? Math.max(btn(6).value, (A[3] + 1) / 2 || 0) : btn(6).value;
-      if (gas < 0.05) gas = 0; if (brk < 0.05) brk = 0; if (gas || brk) analog = true; padHop = btn(0).pressed || btn(1).pressed; padBoost = btn(4).pressed;
-      const b = gp.buttons.map((x) => x.pressed), hit = (i) => b[i] && !padPrev[i];
+      if (gas < 0.05) gas = 0; if (brk < 0.05) brk = 0; if (gas || brk) analog = true; padHop = !own && (btn(0).pressed || btn(1).pressed); padBoost = !own && btn(4).pressed;
+      const b = gp.buttons.map((x) => x.pressed), hit = (i) => !own && b[i] && !padPrev[i];
       // Cross confirms, Circle goes back, Square resets to the last gate, Triangle changes the view, Options pauses
       if (game.state === 'play') {
         if (hit(2)) respawnDrone(true);

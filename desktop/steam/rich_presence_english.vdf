@@ -1,0 +1,17 @@
+"lang"
+{
+	"Language"	"english"
+	"Tokens"
+	{
+		"#Menu"	"In the menu"
+		"#Libre"	"Free flight: %lieu%"
+		"#Trott"	"On the scooter: %lieu%"
+		"#Course"	"Racing: %course%"
+		"#Defi"	"Daily challenge: %course%"
+		"#Livraison"	"Delivering: %lieu%"
+		"#Mission"	"Mission: %mission%"
+		"#Tuto"	"Tutorial: pilot licence"
+		"#Editeur"	"Course editor"
+		"#Replay"	"Watching a replay"
+	}
+}
