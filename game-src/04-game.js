@@ -366,7 +366,7 @@ function resetRun() {
     D.won = false; D.finished = false; D.lastTickStep = -1; D.lastWarnMark = 999; D.recFrames = []; D.recTimer = 0;
   }
   placeDrone(world.spawn.pos, world.spawn.yaw, true); game.prev.copy(drone.pos);
-  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset();
+  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset(); secReset();
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
@@ -687,7 +687,8 @@ function updateHud(dt) {
   }
   const g = world.gates[game.next], unit = world.city ? city.col.S : 1, arrow = $('arrow'), lv = livOn() && liv.zone && liv.order;
   arrow.classList.toggle('to-drop', !!lv && liv.state === 'drop'); arrow.classList.toggle('to-pick', !!lv && liv.state === 'pick');      // names of their own: `pick` is the menu's start button, and the pointer wore its dark box and pin
-  if (lv) pointAt(arrow, liv.zoneAt, `${(liv.zoneAt.distanceTo(d.pos) * unit).toFixed(0)} m`, 3);
+  if (secPoint(arrow, d, unit)) { /* the mission's own target (55-secours.js) */ }
+  else if (lv) pointAt(arrow, liv.zoneAt, `${(liv.zoneAt.distanceTo(d.pos) * unit).toFixed(0)} m`, 3);
   else if (g && !livOn()) { const dist = g.pos.distanceTo(d.pos) * unit; pointAt(arrow, g.pos, dist < 100 ? `${dist.toFixed(1)} m` : `${dist.toFixed(0)} m`, world.city ? 12 : 2.5); } else arrow.hidden = true;
   const hunting = dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump';
   if (hunting) pointAt($('dogarrow'), _t.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z), 'chien'); else $('dogarrow').hidden = true;
@@ -714,7 +715,7 @@ function tick(h) {
   updateDrone(h); checkGate(); updateCannon(h); if (game.state !== 'play') return;
   if (drone.state === 'crash' && drone.t > 0.6 && crashSkip()) respawnDrone();          // a key, a stick or a finger after the crash: off again, without waiting the whole 1.7 s
   iaTick(h);
-  if (!world.city || world.monde) updateDog(h); recTick(h); updateDelivery(h);
+  if (!world.city || world.monde) updateDog(h); recTick(h); updateDelivery(h); secTick(h);
   if (!game.running && !drone.landed && world.gates.length) game.running = true;
   if (drone.state === 'fly' && (game.safeT -= h) <= 0 && (isCar() ? drone.grounded : true) && !pointBlocked(drone.pos.x, drone.pos.y, drone.pos.z)) { game.safeT = 1.5; game.safe.copy(drone.pos); game.safeYaw = drone.yaw; game.hasSafe = true; }
   if (game.running) game.time += h;
@@ -771,7 +772,7 @@ function frame(now) {
   pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
-  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); });
+  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); secFrame(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV

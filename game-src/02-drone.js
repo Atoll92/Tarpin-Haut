@@ -345,7 +345,7 @@ function placeDrone(pos, yaw, onGround) {
 }
 function crashDrone() {
   if (drone.state !== 'fly') return;
-  drone.state = 'crash'; drone.t = 0; drone.thrust = 0; game.crashes++; livKnock(true);
+  drone.state = 'crash'; drone.t = 0; drone.thrust = 0; game.crashes++; livKnock(true); secKnock();
   drone.spin.set(rand(-12, 12), rand(-6, 6), rand(-12, 12));
   sfx.crash(); flashStatic(0.9); showBanner('Crash', 'Signal perdu', 1.4);
 }
@@ -367,7 +367,7 @@ function flyQuad(dt) {
   let tp, tr, vyT = 0;
   if (manual) { const lim = proAngle(); tp = -input.pitch * lim * air; tr = -input.roll * lim * air; }
   else {
-    const VMAX = 5.6, cp = Math.cos(aim.pitch), fwdIn = Math.max(0, input.pitch);
+    const VMAX = 5.6 * secK(), cp = Math.cos(aim.pitch), fwdIn = Math.max(0, input.pitch);
     // tilt = what it takes to hold the wanted speed against drag, plus a correction on the speed error
     const tiltFor = (tv, v) => clamp(Math.atan((0.3 * tv + 0.1 * tv * Math.abs(tv)) / G) + (tv - v) * 0.21, -0.72, 0.72);
     tp = -tiltFor(input.pitch * VMAX * (input.pitch > 0 ? cp : 0.7), vf) * air; tr = -tiltFor(input.roll * VMAX * 0.8, vr) * air;
@@ -387,7 +387,7 @@ function flyQuad(dt) {
   d.thrust = damp(d.thrust, target, 20, dt);
   const sp = d.vel.length();
   d.vel.addScaledVector(_up, d.thrust * dt); d.vel.y -= G * dt;
-  d.vel.addScaledVector(d.vel, -(0.3 + 0.1 * sp) * dt);
+  d.vel.addScaledVector(d.vel, -(0.3 + 0.1 * sp) * secDrag() * dt);      // a mission's craft is quicker (55-secours.js)
 }
 
 /* The scooter: arcade handling, built to cruise. In the streets it tops out at 90 km/h, more on a boost; indoors it is a toy at walking pace.

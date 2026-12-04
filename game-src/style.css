@@ -678,3 +678,37 @@ a.link{text-decoration:none}
 .perf-tips li{margin:3px 0}
 .perf-tips li b{color:var(--gate)}
 #perf-tips-alert{margin:4px 0;padding:6px 8px;border-left:3px solid var(--gate);background:rgba(255,190,60,.08)}
+
+/* missions (expérimental): the block of the home menu that every mission adds its buttons to */
+#missions{display:grid;gap:6px}
+#missions[hidden]{display:none}
+#missions .missions-t{margin:0;font-size:12px;letter-spacing:.12em;text-transform:uppercase;opacity:.75}
+#missions .missions-t small{color:var(--gate);letter-spacing:.04em;text-transform:none;margin-left:6px}
+#missions .mission{display:grid;gap:2px;text-align:left;padding:9px 12px;border:1px solid rgba(255,122,26,.5);border-radius:4px;background:rgba(255,122,26,.08);color:inherit;font:inherit;cursor:pointer}
+#missions .mission:hover{background:rgba(255,122,26,.18)}
+#missions .mission b{font-family:var(--font-display);font-size:19px;text-transform:uppercase;line-height:1}
+#missions .mission span{font-size:12.5px;opacity:.82}
+#missions .mission[hidden]{display:none}
+#menu:is(.m-pause,.m-done)>#missions{display:none}
+/* secours en calanques (55-secours.js) */
+#sec-hud{position:fixed;left:50%;bottom:66px;transform:translateX(-50%);z-index:30;width:min(430px,calc(100vw - 230px));padding:9px 12px 8px;background:rgba(12,24,34,.78);border:1px solid rgba(255,122,26,.55);border-radius:6px;color:var(--paper);display:grid;gap:5px;pointer-events:none;font-size:13px}
+#sec-hud[hidden],#sec-fin[hidden],#sec-quit[hidden],.sec-row[hidden]{display:none}
+.sec-top{display:flex;gap:10px;align-items:baseline;justify-content:space-between}
+.sec-top b{font-family:var(--font-display);font-size:19px;text-transform:uppercase;line-height:1;color:var(--gate)}
+.sec-top span{opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sec-row{display:grid;grid-template-columns:104px 1fr 44px;gap:8px;align-items:center}
+.sec-row em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+.sec-bar{height:9px;background:rgba(255,255,255,.14);border-radius:5px;overflow:hidden}
+.sec-bar i{display:block;height:100%;width:100%;background:#35d07f;transition:width .12s linear}
+.sec-bar i.mid{background:#ffb020}.sec-bar i.bad{background:var(--bad)}
+.sec-bar.t i{background:var(--gate);width:0}
+#sec-tip{margin:0;font-weight:600;text-align:center}
+#sec-quit{position:fixed;right:14px;top:14px;z-index:70;padding:9px 14px;border:1px solid var(--bad);border-radius:4px;background:rgba(12,24,34,.92);color:var(--paper);font:inherit;font-weight:700;cursor:pointer}
+#sec-fin{position:fixed;inset:0;z-index:66;display:grid;place-items:center;background:rgba(0,0,0,.45);padding:16px}
+.sec-fin-in{width:min(480px,100%);background:var(--ink);border:1px solid rgba(255,122,26,.65);border-radius:6px;padding:18px;display:grid;gap:8px;text-align:center;color:var(--paper);box-shadow:0 10px 40px rgba(0,0,0,.55)}
+.sec-fin-in p{margin:0}.sec-fin-in h2{margin:0;font-family:var(--font-display);font-weight:800;font-size:32px;line-height:1;text-transform:uppercase}
+#sec-fin-stars{font-size:44px;line-height:1;color:#ffc21a;letter-spacing:6px}
+#sec-fin-r{color:var(--ok)}
+.sec-fin-b{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:4px}
+#sec-fin-note{font-size:11.5px;opacity:.7}
+@media (max-width:700px){#sec-hud{bottom:auto;top:54px;width:min(360px,calc(100vw - 24px));font-size:12px}.sec-row{grid-template-columns:92px 1fr 40px}}
