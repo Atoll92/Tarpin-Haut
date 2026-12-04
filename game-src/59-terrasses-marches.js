@@ -8,7 +8,7 @@
    than 250 m up) and disposed of beyond 1.3 × reach or when their district is dropped. Two InstancedMeshes a tile: the furniture (a table
    and two chairs; a table for four is the same instance again, turned a quarter) and the parasols (one mesh, its geometry swapped: open by
    day, folded at night, in the storm and in the mistral; same matrices). One material, no texture, no name, no logo. Only the parasols of
-   the tiles within 80 m cast a shadow. No collisions: the craft flies through them.
+   the tiles within 80 m cast a shadow (a market's stalls too). No collisions: the craft flies through them.
    Markets (`TERR_MARCHES`): stalls where OpenStreetMap has a marketplace, on the weekdays and hours OpenStreetMap gives (its
    `opening_hours`, read on 4 December 2026: not the city's own list), by Marseille's calendar (Europe/Paris). Shown under a morning sky
    (« aube », « jour », « mistral », no weather; « heure dorée » too for a market open till the evening), under « Météo réelle » at the real
@@ -56,16 +56,16 @@ function terrGeos(u) {
   const pole = () => [tris(cross(0.011, 0, 2.5, 0, 0), 0.22), B(0.19, 0.07, 0.19, 0, 0.035, 0, 0.14)];
   const e = 0.5, y0 = 2.1, y1 = 2.52, v = 0.16, C = [[-e, -e], [e, -e], [e, e], [-e, e]], can = [], val = [];
   for (let k = 0; k < 4; k++) { const a = C[k], b = C[(k + 1) % 4]; can.push(a[0], y0, a[1], 0, y1, 0, b[0], y0, b[1]); val.push(...quad([a[0], y0 - v, a[1]], [b[0], y0 - v, b[1]], [b[0], y0, b[1]], [a[0], y0, a[1]])); }
-  const open = mergeGeometries([...pole(), tris(can, 1), tris(val, 0.9)], false);
+  const open = mergeGeometries([...pole(), tris(can, 0.74), tris(val, 0.66)], false);                // under 1: the level's light burns a pale cloth to plain white
   const f0 = 0.062, f1 = 0.02, fold = [];
   for (let k = 0; k < 4; k++) { const a = C[k], b = C[(k + 1) % 4], s0 = f0 / e, s1 = f1 / e; fold.push(...quad([a[0] * s0, 1.2, a[1] * s0], [b[0] * s0, 1.2, b[1] * s0], [b[0] * s1, 2.5, b[1] * s1], [a[0] * s1, 2.5, a[1] * s1])); }
-  const closed = mergeGeometries([...pole(), tris(fold, 0.94)], false);
+  const closed = mergeGeometries([...pole(), tris(fold, 0.7)], false);
   // a market stall (not instanced: copied into one mesh a market), front towards -Z: four posts, an awning in six stripes, a trestle table, three crates
   const st = [];
   for (const [px, pz] of [[-1.45, -1.05], [1.45, -1.05], [-1.45, 1.05], [1.45, 1.05]]) st.push(tris(cross(0.025, 0, pz < 0 ? 2.05 : 2.35, px, pz), 0.5));
-  for (let k = 0; k < 6; k++) { const xa = -1.6 + k * 3.2 / 6, xb = xa + 3.2 / 6; st.push(tris(quad([xa, 2.0, -1.3], [xb, 2.0, -1.3], [xb, 2.4, 1.15], [xa, 2.4, 1.15]), k & 1 ? 2 : 0.97)); }      // grey 2: the stall's own colour (see terrMarketMesh)
+  for (let k = 0; k < 6; k++) { const xa = -1.6 + k * 3.2 / 6, xb = xa + 3.2 / 6; st.push(tris(quad([xa, 2.0, -1.3], [xb, 2.0, -1.3], [xb, 2.4, 1.15], [xa, 2.4, 1.15]), k & 1 ? 2 : 0.8)); }      // grey 2: the stall's own colour (see terrMarketMesh)
   st.push(tris(quad([-1.6, 1.82, -1.3], [1.6, 1.82, -1.3], [1.6, 2.0, -1.3], [-1.6, 2.0, -1.3]), 2));
-  st.push(B(2.7, 0.78, 0.85, 0, 0.39, -0.55, 0.82));
+  st.push(B(2.7, 0.78, 0.85, 0, 0.39, -0.55, 0.6));
   for (let k = 0; k < 3; k++) st.push(B(0.78, 0.16, 0.6, -0.9 + k * 0.9, 0.86, -0.55, 3 + k));                                                 // grey 3, 4, 5: what is sold
   const stall = mergeGeometries(st, false);
   for (const g of [furn, open, closed, stall]) g.computeBoundingSphere();
@@ -130,19 +130,19 @@ function terrMarketOpen(M) {
   return id === 'aube' || id === 'jour' || id === 'mistral' || id === 'base' || (id === 'doree' && M.h[1] >= 17);
 }
 function terrMarketFree(m) { if (!m.g) return; m.g.geometry.dispose(); terr.root.remove(m.g); m.g = null; m.col = null; terr.stalls -= m.d.length / 2; }
-const TERR_ETAL = [0xb5302a, 0x1f4f8f, 0x2f6b3f, 0xd08a1e, 0xc24a2a, 0x2a6f7f];
+const TERR_ETAL = [0x9a3a32, 0x27477a, 0x35603f, 0xb5822c, 0xa8523a, 0x2f6470, 0xcfc6b0, 0xcfc6b0];      // faded canvas, two in eight plain ecru
 const TERR_VENTE = { def: [0xd6452b, 0xe0a62a, 0x5d8f3a, 0xe8792a, 0x8a3a6b, 0xcfc23a, 0xb8322a, 0x7fa83a], poisson: [0xc9d3da, 0xb6c4cf, 0xe8a08a, 0xd9dee2, 0x9fb2c0], fleurs: [0xe24a7a, 0xf0c22a, 0xf2f0ea, 0xd83a3a, 0x9a4fc0, 0xf08a2a] };
 function terrMarketMesh(m, col, off) {
   const T = terr, G = T.geo.stall, P = G.attributes.position.array, N = G.attributes.normal.array, C = G.attributes.color.array, nv = P.length / 3, ns = m.d.length / 2;
   const pos = new Float32Array(ns * nv * 3), nor = new Float32Array(ns * nv * 3), colr = new Float32Array(ns * nv * 3), sell = TERR_VENTE[m.M.kind] || TERR_VENTE.def, ax = Math.sin(m.yaw), az = Math.cos(m.yaw);
   for (let s = 0; s < ns; s++) { const x = m.d[s * 2], z = m.d[s * 2 + 1], y = col.groundAt(x - off.x, z - off.z), side = (x - m.x) * az - (z - m.z) * ax, h = terrHash(Math.round(x * 40), Math.round(z * 40));
     // the long side of the stall along the market's axis, its front towards the aisle (the axis)
-    const a = m.yaw + Math.PI / 2 + (side > 0 ? 0 : Math.PI), ca = Math.cos(a), sa = Math.sin(a), o = s * nv * 3; _terC.setHex(m.M.kind === 'poisson' ? 0x2a5f9f : TERR_ETAL[(h * 97 | 0) % TERR_ETAL.length]); const tr = _terC.r, tg = _terC.g, tb = _terC.b;
+    const a = m.yaw + Math.PI / 2 + (side > 0 ? 0 : Math.PI), ca = Math.cos(a), sa = Math.sin(a), o = s * nv * 3; _terC.setHex(m.M.kind === 'poisson' ? 0x2c5388 : TERR_ETAL[(h * 97 | 0) % TERR_ETAL.length]); const tr = _terC.r, tg = _terC.g, tb = _terC.b;
     for (let v = 0; v < nv; v++) { const px = P[v * 3], py = P[v * 3 + 1], pz = P[v * 3 + 2], k = o + v * 3; pos[k] = x - m.x + px * ca + pz * sa; pos[k + 1] = y + py; pos[k + 2] = z - m.z - px * sa + pz * ca;
       nor[k] = N[v * 3] * ca + N[v * 3 + 2] * sa; nor[k + 1] = N[v * 3 + 1]; nor[k + 2] = -N[v * 3] * sa + N[v * 3 + 2] * ca; const c = C[v * 3];
       if (c === 2) { colr[k] = tr; colr[k + 1] = tg; colr[k + 2] = tb; } else if (c >= 3) { _terC.setHex(sell[((h * 131 | 0) + (c - 3) * 3 + s) % sell.length]); colr[k] = _terC.r; colr[k + 1] = _terC.g; colr[k + 2] = _terC.b; } else { colr[k] = colr[k + 1] = colr[k + 2] = c; } } }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(colr, 3)); g.computeBoundingSphere();
-  const mesh = new THREE.Mesh(g, T.mat); mesh.position.set(m.x, off.y, m.z); mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.castShadow = true; mesh.receiveShadow = true; T.root.add(mesh); mesh.updateMatrixWorld(true); m.g = mesh; m.col = col; T.stalls += ns;
+  const mesh = new THREE.Mesh(g, T.mat); mesh.position.set(m.x, off.y, m.z); mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.castShadow = false; mesh.receiveShadow = true; T.root.add(mesh); mesh.updateMatrixWorld(true); m.g = mesh; m.col = col; T.stalls += ns;
 }
 function terrMarkets(reach, cam, night) {
   const T = terr, now = performance.now();
@@ -150,6 +150,7 @@ function terrMarkets(reach, cam, night) {
     for (const m of T.markets) { const on = terrMarketOpen(m.M); if (on === m.on) continue; m.on = on; const k = VIE_HOT.indexOf(m.hot); if (on && k < 0) VIE_HOT.push(m.hot); else if (!on && k >= 0) VIE_HOT.splice(k, 1); } }
   for (const m of T.markets) { const d = Math.hypot(m.x - cam.x, m.z - cam.z) - m.r, col = m.on && d < reach * TERR.out ? terrCol(m.i) : null;
     if (m.g && (!col || col !== m.col)) terrMarketFree(m);
+    if (m.g) { const cast = d < TERR.shadow / city.col.S; if (m.g.castShadow !== cast) m.g.castShadow = cast; }
     if (!m.g && col && d < reach && T.made0 < TERR.perFrame) { const t0 = performance.now(); terrMarketMesh(m, col, T.off); T.made0++; const ms = performance.now() - t0; if (ms > T.ms.tile) T.ms.tile = ms; } }
 }
 function terrLeave() {
