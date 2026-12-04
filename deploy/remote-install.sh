@@ -118,8 +118,8 @@ command -v nginx >/dev/null || { echo "nginx absent : rien d'autre à faire ici"
 
 # Files compressed once here instead of by nginx at every request (the #GZS and #BRS lines of tarpin-haut.locations.inc).
 # Only with what this box already has: gzip_static compiled into nginx; for brotli, a brotli_static module compiled in or loaded
-# (load_module) and the `brotli` command. deploy.sh's rsync removes every .gz and .br (they are not in the repository), so each
-# deploy writes them again from the files just copied: none can be older than its file. Each is written under a hidden name
+# (load_module) and the `brotli` command. deploy.sh's rsync removes every .gz and .br (they are not in the repository) and so does this script
+# just below, so each deploy writes them again from the files just copied: none can be older than its file. Each is written under a hidden name
 # (never served: « /\. » answers 404) and moved into place, with its file's date; one that is not smaller is not kept.
 gzs=0; brs=0
 if [ "$PRECOMP" = auto ]; then
@@ -141,12 +141,9 @@ precomp_one() {   # $1 the file, $2 gz | br
     chmod 644 "$tmp"; touch -r "$f" "$tmp"; mv -f "$tmp" "$f.$ext"
   else rm -f "$tmp" "$f.$ext"; fi
 }
-# first what an earlier deploy left that no longer applies: a module gone, PRECOMP=0, a file that is no longer there
-find "$APP/dist" "$APP/levels" "$APP/vendor" -type f -name '.tarpin-precomp.*' -delete
-while IFS= read -r -d '' z; do
-  case "$z" in *.gz) on=$gzs;; *) on=$brs;; esac
-  if [ $on != 1 ] || [ ! -f "${z%.*}" ]; then rm -f "$z"; fi
-done < <(find "$APP/dist" "$APP/levels" "$APP/vendor" -type f \( -name '*.gz' -o -name '*.br' \) -print0)
+# first everything an earlier deploy, or a hand, left: every .gz and .br of the three trees goes before any is written, whatever its
+# file (the repository holds none; a city.pack.gz left by hand in levels/ would otherwise be sent in place of the pack)
+find "$APP/dist" "$APP/levels" "$APP/vendor" -type f \( -name '.tarpin-precomp.*' -o -name '*.gz' -o -name '*.br' \) -delete
 if [ $gzs = 1 ] || [ $brs = 1 ]; then
   n=0; before=0; after=0
   while IFS= read -r -d '' f; do

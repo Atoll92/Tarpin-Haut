@@ -40,6 +40,8 @@ deploy/deploy.sh root@46.62.226.166 --setup --certbot
 
 Ce que fait le script : vérifie les packs (`tools/check-packs.py`, il refuse de continuer s'ils sont abîmés), construit le jeu (`npm run build`), copie par rsync (seules les différences partent : la première fois ~450 Mo, ensuite quelques Mo), installe les dépendances, le service, le minuteur de sauvegarde, le site nginx, et termine par `https://…/api/health`.
 
+La copie se fait en trois passes, pour que le site reste jouable pendant l'envoi : d'abord tout sauf `dist/` (les quartiers : la passe longue, le site n'est pas touché), puis `dist/` sans ses pages (le nouveau moteur arrive à côté de l'ancien), enfin les pages et `version.json`, après quoi les anciens fichiers sont retirés. Le serveur écrit ensuite une copie compressée (`.gz`, et `.br` seulement si nginx a déjà brotli) à côté des gros fichiers texte et de `nature.bin`, que nginx envoie telle quelle (`gzip_static`) ; `--precomp 0` s'en passe. Le script finit par afficher les en-têtes de quelques adresses (compression, cache) et l'état de turbogazette.fr, et sort en erreur si `/api/health` ne répond pas. **Ne copie jamais de fichiers vers la machine autrement que par `deploy.sh`** (scp, rsync à la main) : une copie compressée de l'ancien fichier resterait à côté du nouveau et c'est elle que les visiteurs recevraient ; et ne laisse aucun `.gz` ni `.br` dans `levels/`, `vendor/` ou `dist/` sur le Mac.
+
 À la fin : **https://46-62-226-166.sslip.io/** (accueil) et **/play.html** (le jeu).
 
 ## 3. Les mises à jour
