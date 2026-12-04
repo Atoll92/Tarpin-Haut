@@ -155,9 +155,9 @@ async function viePrebuild() {
   const frame = () => new Promise((r) => { let done = false; const f = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(f); setTimeout(f, 60); });
   if (!ok()) return;
   if (T.key !== 'global') { T.key = 'global'; traficLeave(); } if (V.key !== 'global') { V.key = 'global'; vieLeave(); }
-  let N = traficNet(city.col.S); if (!N) return; await frame(); if (!ok() || T.key !== 'global') return;
-  N = traficNet(city.col.S); if (!T.g) { traficBuild(); T.first = true; } await frame(); if (!ok() || V.key !== 'global') return;
-  N = traficNet(city.col.S); if (!V.net || V.netFor !== N) { V.net = vieNetBuild(T.data, N); V.netFor = N; for (const p of V.ppl) p.on = false; } await frame(); if (!ok() || V.key !== 'global') return;
+  const had = T.net; let N = traficNet(city.col.S); if (!N) return; if (N !== had) { await frame(); if (!ok() || T.key !== 'global') return; }      // a frame is waited for only after a step that built something
+  if (!T.g) { N = traficNet(city.col.S); if (!N) return; traficBuild(); T.first = true; await frame(); if (!ok() || V.key !== 'global') return; }
+  N = traficNet(city.col.S); if (!N) return; if (!V.net || V.netFor !== N) { V.net = vieNetBuild(T.data, N); V.netFor = N; for (const p of V.ppl) p.on = false; await frame(); if (!ok() || V.key !== 'global') return; }
   if (!V.g) { vieBuild(); V.first = true; }
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { vie, VIE, vieSafe, viePrebuild, viePlace }); });
