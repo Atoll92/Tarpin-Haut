@@ -111,7 +111,7 @@ function secCapWatch() {
 function secPoint(arrow, d, unit) {
   if (!sec.on || sec.over || sec.phase === 'off') return false;
   const m = Math.hypot(sec.tgt.x - d.pos.x, sec.tgt.z - d.pos.z, sec.tgt.y - d.pos.y) * unit, drop = sec.phase === 'porte';
-  arrow.classList.toggle('to-drop', drop); arrow.classList.toggle('to-pick', !drop);
+  hudArrowCls(arrow, drop ? 1 : 2);
   pointAt(arrow, sec.aim, m >= 1000 ? `${(m / 1000).toFixed(1).replace('.', ',')} km` : `${m.toFixed(0)} m`, 3); return true;
 }
 

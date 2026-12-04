@@ -498,7 +498,7 @@ function setCraft(c) {
     depart.home.copy(sp0.pos); depart.homeYaw = sp0.yaw; world.bed.copy(depart.home);
     if (!freeRoam()) { world.spawn.pos.copy(sp0.pos); world.spawn.yaw = sp0.yaw; }
   } else if (world.city && world.gates[0]) world.spawn.yaw = Math.atan2(-(world.gates[0].pos.x - world.spawn.pos.x), -(world.gates[0].pos.z - world.spawn.pos.z));
-  showCraft(); labelView(); labelSticks(); renderKeys();
+  const nl = lightsCount(); showCraft(); lightsWarm(nl); labelView(); labelSticks(); renderKeys();
   if (game.state !== 'play') { resetRun(); openMenu('menu'); }
 }
 function motorPower() { return settings.mode === 'acro' ? clamp((acro.r[0] + acro.r[1] + acro.r[2] + acro.r[3]) / 4, 0, 1) : clamp(drone.thrust / (G * 2.2), 0, 1); }      // acro: the motors' mean speed, as a real quad sounds
@@ -506,7 +506,7 @@ function setPlay(p, quiet) {
   if (p !== 'course') { circOff(); if (typeof viral !== 'undefined' && viral.daily.mode === 'race') { viral.daily.active = false; viral.daily.stress = 0; } }                                     // free roam gives the level its own course back
   settings.play = p === 'course' ? 'course' : 'libre'; store.set('drone-bureau-jeu', settings.play);
   $('play-libre').setAttribute('aria-pressed', String(freeRoam())); $('play-course').setAttribute('aria-pressed', String(!freeRoam()));
-  world.gateGroup.visible = !freeRoam() && !livOn(); syncGateGuides(game.next); lightsOn(); renderKeys();
+  const nl = lightsCount(); world.gateGroup.visible = !freeRoam() && !livOn(); syncGateGuides(game.next); lightsOn(); lightsWarm(nl); renderKeys();
   if (!quiet && game.state !== 'play') { recClear(); resetRun(); openMenu('menu'); departSync(); }
 }
 function setDelivery(on) {
@@ -516,7 +516,7 @@ function setDelivery(on) {
 }
 function setCombat(on) {
   settings.combat = on; store.set('drone-bureau-combat', on ? 'oui' : 'non');
-  lightsOn(); $('btn-combat').setAttribute('aria-pressed', String(on)); $('btn-combat').textContent = on ? 'Combat : activé · cibles Marseille' : 'Combat : désactivé';
+  const nl = lightsCount(); lightsOn(); lightsWarm(nl); $('btn-combat').setAttribute('aria-pressed', String(on)); $('btn-combat').textContent = on ? 'Combat : activé · cibles Marseille' : 'Combat : désactivé';
   if (game.state !== 'play') resetTargets(); renderKeys();
 }
 function setDogAsleep(on) {
@@ -645,12 +645,20 @@ function updatePips() {
 function pointAt(el, pos, label, near = 0) {
   _v.copy(pos).applyMatrix4(camera.matrixWorldInverse);
   const w = window.innerWidth, h = window.innerHeight, t = Math.tan(camera.fov * DEG / 2), front = _v.z < -0.02, sx = front ? _v.x / (-_v.z * t * camera.aspect) : 0, sy = front ? _v.y / (-_v.z * t) : 0, vis = front && Math.abs(sx) < 0.9 && Math.abs(sy) < 0.84;
-  if (vis && _v.length() < near) { el.hidden = true; return; }
-  el.hidden = false; el.classList.toggle('on', vis); el.lastElementChild.textContent = label;
-  if (vis) { el.style.transform = `translate(${(sx * w / 2).toFixed(0)}px,${(-sy * h / 2).toFixed(0)}px)`; el.firstElementChild.style.transform = 'rotate(3.1416rad)'; return; }
+  if (vis && _v.length() < near) { if (!el.hidden) el.hidden = true; return; }
+  if (el.hidden) el.hidden = false; if (el._on !== vis) { el.classList.toggle('on', vis); el._on = vis; } hudTx(el.lastElementChild, label);
+  if (vis) { hudTf(el, `translate(${(sx * w / 2).toFixed(0)}px,${(-sy * h / 2).toFixed(0)}px)`); hudTf(el.firstElementChild, 'rotate(3.1416rad)'); return; }
   const a = front ? Math.atan2(_v.x, _v.y) : Math.atan2(_v.x, -Math.max(_v.z, 0.35 * Math.abs(_v.x), 1e-3)), R = Math.min(w, h) * 0.34;
-  el.style.transform = `translate(${(Math.sin(a) * R).toFixed(0)}px,${(-Math.cos(a) * R).toFixed(0)}px)`; el.firstElementChild.style.transform = `rotate(${a.toFixed(2)}rad)`;
+  hudTf(el, `translate(${(Math.sin(a) * R).toFixed(0)}px,${(-Math.cos(a) * R).toFixed(0)}px)`); hudTf(el.firstElementChild, `rotate(${a.toFixed(2)}rad)`);
 }
+/* What the frame writes on the flight screen is written only when it changes: the same text or transform set again sixty times a second is
+   work for nothing (and a style to look at again). The last value is kept on the element itself (`_tf` transform, `_tx` text, `_on` the
+   pointer's class, `_cl` the delivery/rescue arrow colour, `_dp` display): each of these is written by these functions only, here, in
+   48-tuto.js through pointAt, and in 55-secours.js through hudArrowCls. `hidden` has other writers (the tutorial, this file): it is read
+   from the element, never remembered. */
+const hudTf = (el, v) => { if (el._tf !== v) { el.style.transform = v; el._tf = v; } };
+const hudTx = (el, v) => { if (el._tx !== v) { el.textContent = v; el._tx = v; } };
+const hudArrowCls = (el, cl) => { if (el._cl !== cl) { el.classList.toggle('to-drop', cl === 1); el.classList.toggle('to-pick', cl === 2); el._cl = cl; } };
 const staticCtx = $('static').getContext('2d'), staticImg = staticCtx.createImageData(160, 90);
 function flashStatic(level) { if (!reduceMotion) osd.staticLvl = level; }
 function updateHud(dt) {
@@ -671,28 +679,30 @@ function updateHud(dt) {
       const st = inRp ? rp.sticks.thr : (typeof pro !== 'undefined' && pro.radio && pro.thr !== null ? pro.thr * 2 - 1 : input.throttle);
       const sr = inRp ? rp.sticks.roll : input.roll;
       const sp = inRp ? rp.sticks.pitch : input.pitch;
-      $('sb-l').style.transform = `translate(${(clamp(sy, -1, 1) * R).toFixed(1)}px,${(-clamp(st, -1, 1) * R).toFixed(1)}px)`;
-      $('sb-r').style.transform = `translate(${(clamp(sr, -1, 1) * R).toFixed(1)}px,${(-clamp(sp, -1, 1) * R).toFixed(1)}px)`;
+      hudTf($('sb-l'), `translate(${(clamp(sy, -1, 1) * R).toFixed(1)}px,${(-clamp(st, -1, 1) * R).toFixed(1)}px)`);
+      hudTf($('sb-r'), `translate(${(clamp(sr, -1, 1) * R).toFixed(1)}px,${(-clamp(sp, -1, 1) * R).toFixed(1)}px)`);
       const thrMax = settings.mode === 'acro' ? G * pro.cfg.twr : G * 2.2;
-      $('sb-thr').textContent = `${Math.round(clamp(drone.thrust / thrMax, 0, 1) * 100)} %`;
+      hudTx($('sb-thr'), `${Math.round(clamp(drone.thrust / thrMax, 0, 1) * 100)} %`);
     }
   }
   if (!hudLive()) return;
   if (game.state === 'play') touchSync();
   const d = drone, fpv = (game.state === 'replay' ? rp.onboard : viewOf() === 'fpv') && d.state !== 'held', h = window.innerHeight, w = window.innerWidth;
   const car = isCar();
-  $('reticle').style.display = $('fpvmark').style.display = fpv && !car ? '' : 'none';      // the cannon's cross, and the dot and horizon of the FPV view (they shared an id, and the second sat in the corner of the screen)
+  { const dp = fpv && !car ? '' : 'none', a = $('reticle'), b = $('fpvmark'); if (a._dp !== dp) a.style.display = a._dp = dp; if (b._dp !== dp) b.style.display = b._dp = dp; }      // the cannon's cross, and the dot and horizon of the FPV view (they shared an id, and the second sat in the corner of the screen)
   if (fpv && !car) {                                            // artificial horizon, read from the camera itself
     camera.matrixWorld.extractBasis(_cr, _cu, _cf);
-    $('horizon').style.transform = `rotate(${Math.atan2(_cr.y, _cu.y).toFixed(3)}rad) translateY(${(Math.asin(clamp(-_cf.y, -1, 1)) * h / (camera.fov * DEG)).toFixed(1)}px)`;
+    hudTf($('horizon'), `rotate(${Math.atan2(_cr.y, _cu.y).toFixed(3)}rad) translateY(${(Math.asin(clamp(-_cf.y, -1, 1)) * h / (camera.fov * DEG)).toFixed(1)}px)`);
   }
   const g = world.gates[game.next], unit = world.city ? city.col.S : 1, arrow = $('arrow'), lv = livOn() && liv.zone && liv.order;
-  arrow.classList.toggle('to-drop', !!lv && liv.state === 'drop'); arrow.classList.toggle('to-pick', !!lv && liv.state === 'pick');      // names of their own: `pick` is the menu's start button, and the pointer wore its dark box and pin
-  if (secPoint(arrow, d, unit)) { /* the mission's own target (55-secours.js) */ }
-  else if (lv) pointAt(arrow, liv.zoneAt, `${(liv.zoneAt.distanceTo(d.pos) * unit).toFixed(0)} m`, 3);
-  else if (g && !livOn()) { const dist = g.pos.distanceTo(d.pos) * unit; pointAt(arrow, g.pos, dist < 100 ? `${dist.toFixed(1)} m` : `${dist.toFixed(0)} m`, world.city ? 12 : 2.5); } else arrow.hidden = true;
+  if (secPoint(arrow, d, unit)) { /* the mission's own target and arrow colour (55-secours.js) */ }
+  else {
+    hudArrowCls(arrow, !lv ? 0 : liv.state === 'drop' ? 1 : liv.state === 'pick' ? 2 : 0);      // names of their own: `pick` is the menu's start button, and the pointer wore its dark box and pin
+    if (lv) pointAt(arrow, liv.zoneAt, `${(liv.zoneAt.distanceTo(d.pos) * unit).toFixed(0)} m`, 3);
+    else if (g && !livOn()) { const dist = g.pos.distanceTo(d.pos) * unit; pointAt(arrow, g.pos, dist < 100 ? `${dist.toFixed(1)} m` : `${dist.toFixed(0)} m`, world.city ? 12 : 2.5); } else if (!arrow.hidden) arrow.hidden = true;
+  }
   const hunting = dog.state === 'chase' || dog.state === 'crouch' || dog.state === 'jump';
-  if (hunting) pointAt($('dogarrow'), _t.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z), 'chien'); else $('dogarrow').hidden = true;
+  if (hunting) pointAt($('dogarrow'), _t.set(dog.pos.x, dog.pos.y + 0.4, dog.pos.z), 'chien'); else if (!$('dogarrow').hidden) $('dogarrow').hidden = true;
   if ((osd.t -= dt) > 0) return; osd.t = 0.08;
   const total = world.gates.length, lvOn = livOn();
   const dailyCd = typeof viral !== 'undefined' && viral.daily.active && viral.daily.mode === 'race';
@@ -782,7 +792,7 @@ function frame(now) {
   if (!film) { if (IS_SOFTWARE_GL) afterDraw(frame); else requestAnimationFrame(frame); }
 }
 function ghostDrone(on) {
-  if (drone.ghost === on) return; drone.ghost = on; drone.group.userData.noAO = on; drone.glow.visible = !on;
+  if (drone.ghost === on) return; drone.ghost = on; drone.group.userData.noAO = on; drone.glow.intensity = on ? 0 : DRONE_GLOW;      // put out, not hidden: a hidden light changes the count of lights, and every program with it (lightsCount, 01d-room.js)
   drone.group.traverse((o) => { if (o.isMesh) { o.material.colorWrite = !on; if (!o.material.transparent && o.material !== drone.surf.bladeMat) o.material.depthWrite = !on; } });
 }
 
