@@ -1,0 +1,455 @@
+{
+ "source": "Mapillary",
+ "licence": "CC BY-SA 4.0",
+ "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+ "note": "Façade pages of this district made from these Mapillary pictures (resampled, cut and packed into atlas pages): CC BY-SA 4.0, by the contributors below.",
+ "pages": [
+  "f3.webp"
+ ],
+ "contributors": [
+  {
+   "username": "simon_geovelo",
+   "images": 35,
+   "metres": 360
+  },
+  {
+   "username": "geovelo",
+   "images": 19,
+   "metres": 187
+  }
+ ],
+ "images": [
+  {
+   "id": "1016097012410038",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 13.0,
+   "url": "https://www.mapillary.com/app/?pKey=1016097012410038"
+  },
+  {
+   "id": "1143016316398363",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 6.6,
+   "url": "https://www.mapillary.com/app/?pKey=1143016316398363"
+  },
+  {
+   "id": "1253230765163957",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 8.0,
+   "url": "https://www.mapillary.com/app/?pKey=1253230765163957"
+  },
+  {
+   "id": "1262952611177791",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 4.0,
+   "url": "https://www.mapillary.com/app/?pKey=1262952611177791"
+  },
+  {
+   "id": "126351953417696",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 6.3,
+   "url": "https://www.mapillary.com/app/?pKey=126351953417696"
+  },
+  {
+   "id": "1326425211169014",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 2,
+   "metres": 12.6,
+   "url": "https://www.mapillary.com/app/?pKey=1326425211169014"
+  },
+  {
+   "id": "1334701360272329",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 6.3,
+   "url": "https://www.mapillary.com/app/?pKey=1334701360272329"
+  },
+  {
+   "id": "138014505507167",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 5,
+   "metres": 32.3,
+   "url": "https://www.mapillary.com/app/?pKey=138014505507167"
+  },
+  {
+   "id": "1397775767375672",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 3,
+   "metres": 11.9,
+   "url": "https://www.mapillary.com/app/?pKey=1397775767375672"
+  },
+  {
+   "id": "1445110632585979",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 8.5,
+   "url": "https://www.mapillary.com/app/?pKey=1445110632585979"
+  },
+  {
+   "id": "161445093080165",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 7.5,
+   "url": "https://www.mapillary.com/app/?pKey=161445093080165"
+  },
+  {
+   "id": "163063876251299",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 6.2,
+   "url": "https://www.mapillary.com/app/?pKey=163063876251299"
+  },
+  {
+   "id": "163373669514257",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 3.9,
+   "url": "https://www.mapillary.com/app/?pKey=163373669514257"
+  },
+  {
+   "id": "180807774307540",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 11.2,
+   "url": "https://www.mapillary.com/app/?pKey=180807774307540"
+  },
+  {
+   "id": "181154594279122",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 3,
+   "metres": 11.4,
+   "url": "https://www.mapillary.com/app/?pKey=181154594279122"
+  },
+  {
+   "id": "185107847207133",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 12.1,
+   "url": "https://www.mapillary.com/app/?pKey=185107847207133"
+  },
+  {
+   "id": "2455470834595307",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 10.8,
+   "url": "https://www.mapillary.com/app/?pKey=2455470834595307"
+  },
+  {
+   "id": "250952663769170",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 2.3,
+   "url": "https://www.mapillary.com/app/?pKey=250952663769170"
+  },
+  {
+   "id": "2766843103618114",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 6.1,
+   "url": "https://www.mapillary.com/app/?pKey=2766843103618114"
+  },
+  {
+   "id": "3121957638018359",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 6.1,
+   "url": "https://www.mapillary.com/app/?pKey=3121957638018359"
+  },
+  {
+   "id": "3148533238699942",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 11.2,
+   "url": "https://www.mapillary.com/app/?pKey=3148533238699942"
+  },
+  {
+   "id": "3265394930409902",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 7.5,
+   "url": "https://www.mapillary.com/app/?pKey=3265394930409902"
+  },
+  {
+   "id": "327628959320744",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 5.9,
+   "url": "https://www.mapillary.com/app/?pKey=327628959320744"
+  },
+  {
+   "id": "340734764641777",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 2,
+   "metres": 10.3,
+   "url": "https://www.mapillary.com/app/?pKey=340734764641777"
+  },
+  {
+   "id": "382557556533654",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 3,
+   "metres": 16.6,
+   "url": "https://www.mapillary.com/app/?pKey=382557556533654"
+  },
+  {
+   "id": "390507916169745",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 6.3,
+   "url": "https://www.mapillary.com/app/?pKey=390507916169745"
+  },
+  {
+   "id": "400827462098161",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 3,
+   "metres": 22.8,
+   "url": "https://www.mapillary.com/app/?pKey=400827462098161"
+  },
+  {
+   "id": "416543523726832",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 6.0,
+   "url": "https://www.mapillary.com/app/?pKey=416543523726832"
+  },
+  {
+   "id": "442803720786649",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 15.1,
+   "url": "https://www.mapillary.com/app/?pKey=442803720786649"
+  },
+  {
+   "id": "444130707180159",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 15.2,
+   "url": "https://www.mapillary.com/app/?pKey=444130707180159"
+  },
+  {
+   "id": "453953986424072",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 4,
+   "metres": 27.2,
+   "url": "https://www.mapillary.com/app/?pKey=453953986424072"
+  },
+  {
+   "id": "476851367498726",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 2,
+   "metres": 12.8,
+   "url": "https://www.mapillary.com/app/?pKey=476851367498726"
+  },
+  {
+   "id": "484404173302309",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 3,
+   "metres": 20.8,
+   "url": "https://www.mapillary.com/app/?pKey=484404173302309"
+  },
+  {
+   "id": "491814255968547",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 6.2,
+   "url": "https://www.mapillary.com/app/?pKey=491814255968547"
+  },
+  {
+   "id": "495103461961191",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 5.7,
+   "url": "https://www.mapillary.com/app/?pKey=495103461961191"
+  },
+  {
+   "id": "515993166756297",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 8.0,
+   "url": "https://www.mapillary.com/app/?pKey=515993166756297"
+  },
+  {
+   "id": "526914705397640",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 2,
+   "metres": 11.7,
+   "url": "https://www.mapillary.com/app/?pKey=526914705397640"
+  },
+  {
+   "id": "5280253705400645",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 5.9,
+   "url": "https://www.mapillary.com/app/?pKey=5280253705400645"
+  },
+  {
+   "id": "549908796876157",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 4.0,
+   "url": "https://www.mapillary.com/app/?pKey=549908796876157"
+  },
+  {
+   "id": "551733509645567",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 6.2,
+   "url": "https://www.mapillary.com/app/?pKey=551733509645567"
+  },
+  {
+   "id": "5530087263690691",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 7.5,
+   "url": "https://www.mapillary.com/app/?pKey=5530087263690691"
+  },
+  {
+   "id": "567484508427889",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 12.5,
+   "url": "https://www.mapillary.com/app/?pKey=567484508427889"
+  },
+  {
+   "id": "567908518288951",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 6.5,
+   "url": "https://www.mapillary.com/app/?pKey=567908518288951"
+  },
+  {
+   "id": "587397449602021",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 15.1,
+   "url": "https://www.mapillary.com/app/?pKey=587397449602021"
+  },
+  {
+   "id": "660912791722331",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 8.0,
+   "url": "https://www.mapillary.com/app/?pKey=660912791722331"
+  },
+  {
+   "id": "699813141113272",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 3,
+   "metres": 18.3,
+   "url": "https://www.mapillary.com/app/?pKey=699813141113272"
+  },
+  {
+   "id": "705780797443086",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 13.5,
+   "url": "https://www.mapillary.com/app/?pKey=705780797443086"
+  },
+  {
+   "id": "725108265381415",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 9.9,
+   "url": "https://www.mapillary.com/app/?pKey=725108265381415"
+  },
+  {
+   "id": "755438869070604",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 6.0,
+   "url": "https://www.mapillary.com/app/?pKey=755438869070604"
+  },
+  {
+   "id": "773759780429973",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 6.0,
+   "url": "https://www.mapillary.com/app/?pKey=773759780429973"
+  },
+  {
+   "id": "816675862637933",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 1,
+   "metres": 6.5,
+   "url": "https://www.mapillary.com/app/?pKey=816675862637933"
+  },
+  {
+   "id": "903366284234063",
+   "contributor": "simon_geovelo",
+   "captured": "2022-06-22",
+   "stretches": 2,
+   "metres": 11.8,
+   "url": "https://www.mapillary.com/app/?pKey=903366284234063"
+  },
+  {
+   "id": "968527423868875",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 6.7,
+   "url": "https://www.mapillary.com/app/?pKey=968527423868875"
+  },
+  {
+   "id": "987973021834705",
+   "contributor": "geovelo",
+   "captured": "2022-02-09",
+   "stretches": 1,
+   "metres": 5.8,
+   "url": "https://www.mapillary.com/app/?pKey=987973021834705"
+  }
+ ]
+}

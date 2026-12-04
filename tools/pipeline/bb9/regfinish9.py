@@ -22,7 +22,9 @@ for col, ids in seqs.items():
             r.update(x=r['x0'] + float(mx), y=r['y0'] + float(my), head=r['az0'] + float(mh), smoothed=True); nsm += 1
         continue
     if 'built' in R[ids[0]]:                                                 # fitted on the built side of the skyline only (reg9.py, BUILT=1): that cost has its own scale, 1.4 to 3 for the fits that looked right
-        for k in ids: R[k]['ok'] = bool(R[k]['cost'] < 3.3); R[k]['tilt_use'] = [med[col], 0.0]
+        for k in ids:                                                        # Mapillary's levelled panoramas (search held to 5 m and 8 degrees round their own reconstruction): the
+            lev = R[k].get('levelled')                                       # cost is inflated by clouds taken for skyline, not by a wrong pose (looked at on overlays): up to 4.2, no tilt
+            R[k]['ok'] = bool(R[k]['cost'] < (4.2 if lev else 3.3)); R[k]['tilt_use'] = [0.0, 0.0] if lev else [med[col], 0.0]
         continue
     w = np.array([1.0 if R[k]['cost'] < 3.5 else 0.0 for k in ids])
     for i, k in enumerate(ids):

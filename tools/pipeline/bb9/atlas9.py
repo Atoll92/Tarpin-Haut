@@ -6,9 +6,10 @@ from PIL import Image
 src, dest_dir, pack_path = sys.argv[1], sys.argv[2], sys.argv[3]; SIZE = 4096; PAD = 3; LO = 1024
 D = pickle.load(open(src, 'rb')); chunks = D['chunks']; cells = {}
 for c in chunks: cells.setdefault((int(((c['x0'] + c['x1']) / 2 + 1650) // 400), int(((c['y0'] + c['y1']) / 2 + 1650) // 400)), []).append(c)
-pages = []; info = []
+pages = []; info = []; DENSE = bool(os.environ.get('DENSE')); cur = None; x = y = rowh = 0      # DENSE=1: a page goes on into the next cell (few walls a district: no half-empty pages)
 for key in sorted(cells):
-    L = sorted(cells[key], key=lambda c: -c['tex'].shape[0]); cur = None; x = y = rowh = 0
+    L = sorted(cells[key], key=lambda c: -c['tex'].shape[0])
+    if not DENSE: cur = None; x = y = rowh = 0
     for c in L:
         t = cv2.copyMakeBorder(c['tex'], PAD, PAD, PAD, PAD, cv2.BORDER_REPLICATE); h, w = t.shape[:2]
         if cur is None or (x + w > SIZE and y + rowh + h > SIZE) or (x + w <= SIZE and y + h > SIZE):
