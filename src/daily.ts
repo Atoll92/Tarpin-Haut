@@ -93,6 +93,23 @@ export const DAILY_SPRINTS = [
     gatesCount: 9,
     spot: { x: -500, z: 355, yOffset: 4 },
   },
+  {
+    id: 'sprint-goudes-callelongue',
+    title: 'Sprint · Les Goudes → Callelongue → Maïre',
+    subtitle: 'Du quai des Goudes par le col jusqu’au port de Callelongue, puis au ras de l’eau sous les falaises jusqu’à l’île Maïre et la passe des Croisettes.',
+    level: 'global',
+    lieu: 'goudes',
+    courseId: 'sprint-goudes-callelongue' as const,
+    mode: 'race' as const,
+    rivals: 2,
+    craft: 'quad' as const,
+    ambiance: 'doree',
+    targetScore: 5000,
+    durationSec: 74,
+    km: 2.1,
+    gatesCount: 7,
+    spot: { x: -613, z: 2288, yOffset: 4 },
+  },
 ];
 
 /* the skies of the challenge, in turn (ids of AMB_ORDER in game-src/15-ambiance.js) */

@@ -1,5 +1,5 @@
 /* The official courses as the home screen shows them (the gates themselves are OFFICIAL_COURSES of game-src/32-circuit.js): the two big
-   courses and the three sprints of about a minute (3 December 2026). */
+   courses and the sprints of about a minute (three on 3 December 2026, the calanques one on 4 December). */
 import type { OfficialCourseId } from './types/tarpin';
 
 export interface CourseInfo {
@@ -107,7 +107,21 @@ export const COURSE_INFO: Record<OfficialCourseId, CourseInfo> = {
     sprint: true,
     stages: ['01–03 · Vallon des Auffes, son port & sous le viaduc', '04–06 · Monument de l’Armée d’Orient, Porte de l’Orient & Corniche Kennedy', '07–09 · Plage des Catalans, Jardins du Pharo & Passe du Vieux-Port'],
   },
+  'sprint-goudes-callelongue': {
+    id: 'sprint-goudes-callelongue',
+    title: 'Sprint · Les Goudes → Callelongue → Maïre',
+    short: 'Goudes → Maïre',
+    badge: 'Sprint',
+    kicker: 'Sprint · 7 Portes · 2,1 km · les calanques',
+    desc: 'Du quai des Goudes par-dessus le village et le col jusqu’au port de Callelongue, puis au ras de l’eau le long des falaises de la Croisette jusqu’à l’île Maïre et la passe des Croisettes.',
+    route: 'Les Goudes → Passe des Croisettes',
+    rule: 'le compte à rebours part au décollage du quai des Goudes, réglé sur le meilleur temps de l’IA. Sept portes entre la garrigue et la mer, avant qu’il n’arrive à zéro.',
+    km: 2.1,
+    gates: 7,
+    sprint: true,
+    stages: ['01–02 · Village des Goudes & Col de Callelongue', '03–04 · Port & Calanque de Callelongue', '05–07 · Falaises de la Croisette, Île Maïre & Passe des Croisettes'],
+  },
 };
 
-export const COURSE_ORDER: OfficialCourseId[] = ['corniche-velodrome-cma', 'grand-tour-marseille', 'sprint-bonne-mere', 'sprint-panier-major', 'sprint-auffes-pharo'];
+export const COURSE_ORDER: OfficialCourseId[] = ['corniche-velodrome-cma', 'grand-tour-marseille', 'sprint-bonne-mere', 'sprint-panier-major', 'sprint-auffes-pharo', 'sprint-goudes-callelongue'];
 export const courseInfo = (id?: string | null): CourseInfo => COURSE_INFO[(id && id in COURSE_INFO ? id : 'corniche-velodrome-cma') as OfficialCourseId];

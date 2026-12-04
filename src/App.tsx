@@ -863,7 +863,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setModal('grand-tour')}
-              title="Les circuits officiels : La Corniche, le Grand Tour de Marseille et trois sprints d’une minute, seul ou contre des rivaux IA"
+              title="Les circuits officiels : La Corniche, le Grand Tour de Marseille et quatre sprints d’une minute, seul ou contre des rivaux IA"
               className="flex flex-col items-start rounded border border-[#86dba8]/70 bg-[#142736] px-2.5 py-2 text-left transition hover:border-[#86dba8] hover:bg-[#183246]"
             >
               <span className="flex items-center gap-1.5 font-display text-[19px] font-extrabold uppercase leading-none tracking-wide text-[#86dba8]">
@@ -875,7 +875,7 @@ export default function App() {
                   ? `Record ${formatRaceTime(gameState.cornicheBest)}`
                   : gameState?.grandTourBest
                     ? `Record ${formatRaceTime(gameState.grandTourBest)}`
-                    : 'Corniche · Grand Tour · 3 sprints'}
+                    : 'Corniche · Grand Tour · 4 sprints'}
               </span>
             </button>
             <button
@@ -1544,7 +1544,7 @@ export default function App() {
               </div>
 
               <div className="overflow-y-auto p-5 space-y-4">
-                {/* Official Course Switcher: the two big courses, then the three sprints */}
+                {/* Official Course Switcher: the two big courses, then the sprints */}
                 <div className="grid grid-cols-2 gap-2">
                   {COURSE_ORDER.filter((id) => !COURSE_INFO[id].sprint).map((id) => {
                     const c = COURSE_INFO[id];
@@ -1564,7 +1564,7 @@ export default function App() {
                     );
                   })}
                 </div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {COURSE_ORDER.filter((id) => COURSE_INFO[id].sprint).map((id) => {
                     const c = COURSE_INFO[id];
                     const rec = gameState?.courses?.find((x) => x.id === id)?.best;
@@ -1605,6 +1605,17 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+                {/* the hidden fourth medal (game-src/62-tarpin-fort.js): its time only once gold is held on this course */}
+                {live?.fort ? (
+                  <div data-tarpin-fort={live.fortHeld ? 'obtenue' : 'revelee'} className="flex items-center justify-between rounded border border-[#ff5cbe]/60 bg-[#1e1220] px-3 py-2 font-osd text-xs uppercase tracking-wider tabular-nums">
+                    <span className="text-[#ff5cbe]">Médaille Tarpin Fort · {formatRaceTime(live.fort)}</span>
+                    <span className="text-[#f3efe4]">{live.fortHeld ? `Obtenue · ${formatRaceTime(live.fortHeld)}` : 'Révélée par votre or'}</span>
+                  </div>
+                ) : (
+                  <div data-tarpin-fort="cachee" className="rounded border border-dashed border-[#2b4558] px-3 py-2 font-osd text-[11px] uppercase tracking-wider text-[#5f7684]">
+                    Une médaille cachée attend au-delà de l’or
+                  </div>
+                )}
 
                 <div>
                   <div className="mb-2 font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">

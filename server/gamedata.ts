@@ -91,7 +91,7 @@ export function loadGameData(root = ROOT): GameData {
   const quart = fs.readFileSync(path.join(root, 'game-src', '35-quartier.js'), 'utf8');
   const dists = fs.readFileSync(path.join(root, 'game-src', '20-districts.js'), 'utf8');
   const courses = new Map<string, Course>();
-  for (const name of ['GRAND_TOUR', 'CORNICHE_TOUR', 'SPRINT_BONNE_MERE', 'SPRINT_PANIER', 'SPRINT_AUFFES']) {
+  for (const name of ['GRAND_TOUR', 'CORNICHE_TOUR', 'SPRINT_BONNE_MERE', 'SPRINT_PANIER', 'SPRINT_AUFFES', 'SPRINT_CALANQUES']) {
     const c = buildCourse(literal(circ, name, '{', '}') as RawCourse);
     courses.set(c.id, c);
   }
