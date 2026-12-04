@@ -247,7 +247,13 @@ function mntFrame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - (mnt.last || now)) / 1000)); mnt.last = now;
   const gp = mntPad();
   if (!gp) { if (mnt.own) { mnt.own = 0; mnt.grace = 3; } mnt.hud = false; mntCursorOff(); return; }
-  const scope = mntScopeNow(), own = scope ? (scope === 'hud' ? 1 : 2) : 0, b = gp.buttons.map((x, i) => mntBtn(gp, i));
+  const b = gp.buttons.map((x, i) => mntBtn(gp, i));
+  // perf review: in flight the pad flies the craft and nothing is on top; the scope (querySelectorAll + computed styles) is looked at again
+  // every 200 ms, at once when the game's state changes or a button goes down
+  let scope;
+  if (!mnt.own && !mnt.hud && game.state === mnt.stLast && now - (mnt.scT || 0) < 200 && !b.some((v, i) => v && !mnt.prev[i])) scope = null;
+  else { scope = mntScopeNow(); mnt.scT = now; mnt.stLast = game.state; }
+  const own = scope ? (scope === 'hud' ? 1 : 2) : 0;
   if (own !== mnt.own) {                                             // the pad changes hands: what is held now belongs to the other side
     if (own && !mnt.own) { mnt.prev = b; mnt.axOk = false; } else if (!own) mnt.grace = 3;
     mnt.own = own; if (!own) { mntCursorOff(); mntRing(null); }
@@ -270,7 +276,9 @@ function mntFrame(now) {
     if (scope === 'hud' || scope.id !== 'loading') { const it = mntItems(scope), m = scope !== 'hud' && mnt.mem.get(scope); if (mnt.on) { mntFocus(m && it.includes(m) ? m : mntFirst(scope, it)); woke = any; } }
   }
   if (scope !== 'hud' && scope.id === 'loading') { mnt.prev = b; return; }
-  const items = mntItems(scope); let cur = mntCurrent(scope, items);
+  // the controls are gathered again on a press, a move, a new scope or every 250 ms (not every frame: computed styles of every control)
+  const fresh = any || !mnt.itC || mnt.itC.scope !== scope || now - mnt.itC.t > 250;
+  const items = fresh ? (mnt.itC = { scope, t: now, items: mntItems(scope) }).items : mnt.itC.items; let cur = mntCurrent(scope, items);
   if (mnt.on && !cur && items.length) { cur = mntFirst(scope, items); mntFocus(cur); woke = any; }      // the press that shows the ring does nothing else
   if (mnt.hud && !items.length) { mntHud(false); mnt.prev = b; return; }
   if (mnt.cur) {                                                     // a map's cursor
