@@ -12,7 +12,7 @@
    - Camera: « comme en vol » by default: the pilot's own view with his flight screen (proDrawPilotHud) when the flight ended in FPV, else the
      replay's automatic director, with its slow motion on gates and crashes (the film is then a little longer than 15 s); or always one of them.
      From the replay itself, the 15 seconds that end where the replay stands, with the replay's camera.
-   - Sound: rendered offline in an OfflineAudioContext, from the same recorded state: the motors, the air and the rivals of 53-son.js
+   - Sound: the state of the sound is kept for each image (sonRead) and rendered once the length is known, in an OfflineAudioContext: the motors, the air and the rivals of 53-son.js
      (sonBuild/sonApply on that context, moved image by image with the values the replay gives) and the flight's sound effects logged by the
      recorder (gates, finish, knocks, crash, tricks…), played through blip/thud with `audio` pointed at the offline context for the call.
      Not in it: the ambiance beds (wind, sea, city), the places' music and sounds, the fanfare. Encoded as AAC where the browser can, else Opus.
@@ -67,8 +67,7 @@ function clip15AudioMake(sec) {
     const conv = ctx.createConvolver(); conv.buffer = ir; const wet = ctx.createGain(); wet.gain.value = 0.5; wet.connect(conv); conv.connect(master);
     const nb = ctx.createBuffer(1, sr * 2, sr), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
     const G = sonBuild(ctx, master, wet, nb, false);
-    const S = { ...son.st, m: new Float32Array(4), riv: son.st.riv.map((r) => ({ ...r })) };
-    const A = { ctx, master, wet, nb, G, S, at: 0, n: 0 };
+    const A = { ctx, master, wet, nb, G, at: 0, n: 0 };
     A.P = new Proxy(ctx, { get(t, k) { if (k === 'currentTime') return A.at; const v = Reflect.get(t, k, t); return typeof v === 'function' ? v.bind(t) : v; } });      // what blip and thud read as « now »: the film's time
     return A;
   } catch (e) { console.error(e); return null; }
@@ -136,7 +135,7 @@ async function clip15Make(opt = {}) {
   const comp = Object.assign(document.createElement('canvas'), { width: W, height: H }), g = comp.getContext('2d', { alpha: false });
   const vchunks = []; let err = null;
   const enc = new VideoEncoder({ output: (c, m) => vchunks.push([c, m]), error: (e) => { err = e; } }); enc.configure(cfg);
-  const maxN = Math.ceil((tEnd - t0) * fps * CLIP15.cap) + fps, A = clip15AudioMake(maxN / fps + 1);
+  const maxN = Math.ceil((tEnd - t0) * fps * CLIP15.cap) + fps, sndS = { ...son.st, m: new Float32Array(4), riv: son.st.riv.map((q) => ({ ...q })) }, snd = [], sfxQ = [];      // the sound's state of each image and the effects: rendered once the film's length is known
   const liveVol = audio.master ? audio.master.gain.value : 0; if (audio.master) audio.master.gain.setValueAtTime(0, audio.ctx.currentTime);      // the live sound is silent while the replay is stepped
   const pr = renderer.getPixelRatio(), times = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), uu = H > W ? W / 1080 * 1.1 : 0, ms0 = performance.now();
   renderer.setPixelRatio(1); renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix();
@@ -150,10 +149,8 @@ async function clip15Make(opt = {}) {
       if (rp.pilot && typeof proDrawPilotHud === 'function') proDrawPilotHud(g, W, H, uu);
       clip15Mark(g, W, H);
       const vf = new VideoFrame(comp, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) }); enc.encode(vf, { keyFrame: i % (fps * 2) === 0 }); vf.close(); X.n = i + 1;
-      if (A) {
-        A.at = i / fps; const [p, l, hi, r] = clip15Motor(); sonApply(A.G, sonRead(A.S, p, l, hi, r), A.at);
-        for (let ei = ev0; ei < rp.evI && ei >= 0; ei++) { const e = rec.events[ei]; if (e[1][0] !== '@' && e[0] > rp.t - 0.3) clip15Sfx(A, e[1], e[2]); }
-      }
+      { const [p, l, hi, r] = clip15Motor(), S = sonRead(sndS, p, l, hi, r); snd.push({ ...S, m: Float32Array.from(S.m), riv: S.riv.map((q) => ({ ...q })) });
+        for (let ei = ev0; ei < rp.evI && ei >= 0; ei++) { const e = rec.events[ei]; if (e[1][0] !== '@' && e[0] > rp.t - 0.3) sfxQ.push([i / fps, e[1], e[2]]); } }
       if (i % 3 === 0) { const pc = (rp.t - t0) / Math.max(0.1, tEnd - t0); clip15Ui(true, `Clip en cours… ${Math.min(99, Math.round(pc * 100))} %`, pc); if (i % 6 === 0) pg.drawImage(comp, 0, 0, prev.width, prev.height); }
       while (enc.encodeQueueSize > 3) await wait(4); await wait(0);
       if (rp.t >= tEnd - 0.25 / fps) break;
@@ -173,7 +170,8 @@ async function clip15Make(opt = {}) {
   try {
     await enc.flush(); enc.close(); if (err) throw err;
     let aud = null, msAudio = 0;
-    if (A) { const ta = performance.now(); try { const buf = await A.ctx.startRendering(); aud = await clip15AudioEncode(buf, Math.round(X.n / fps * CLIP15.sr)); } catch (e) { console.warn('clip15 audio', e); aud = null; } msAudio = performance.now() - ta; }
+    const ta = performance.now(), A = clip15AudioMake(X.n / fps + 0.05);
+    if (A) { try { for (let i = 0; i < snd.length; i++) sonApply(A.G, snd[i], i / fps); for (const [at, k, a] of sfxQ) { A.at = at; clip15Sfx(A, k, a); } const buf = await A.ctx.startRendering(); aud = await clip15AudioEncode(buf, Math.round(X.n / fps * CLIP15.sr)); } catch (e) { console.warn('clip15 audio', e); aud = null; } msAudio = performance.now() - ta; }
     const target = new MX.ArrayBufferTarget(), vc = cfg.codec.startsWith('avc') ? 'avc' : 'vp9';
     const muxer = new MX.Muxer({ target, video: { codec: vc, width: W, height: H, frameRate: fps }, audio: aud ? { codec: aud.codec, numberOfChannels: 2, sampleRate: CLIP15.sr } : undefined, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
     const ac = aud ? aud.chunks : []; let i = 0, j = 0;

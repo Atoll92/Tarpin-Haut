@@ -525,14 +525,14 @@ a.link{text-decoration:none}
 @media (max-width:520px){
   .osd-btns{flex-wrap:nowrap;gap:4px}
   .osd-btns button{font-size:11px;padding:5px 6px;letter-spacing:.03em}
-  #btn-clip,#btn-mode{display:none}
+  #btn-mode{display:none}
   .corner.tl{padding-top:calc(max(10px,env(safe-area-inset-top)) + 38px)}
   #style{top:calc(max(14px,env(safe-area-inset-top)) + 40px)}
   #banner{max-width:92vw}
 }
 @media (max-height:500px) and (pointer:coarse){
   .osd-btns button{font-size:11px;padding:5px 7px;letter-spacing:.03em}
-  #btn-clip,#btn-mode{display:none}
+  #btn-mode{display:none}
 }
 
 /* ---------- loading: a tip while the city comes ---------- */
@@ -847,3 +847,15 @@ html.pad-nav input[type=range]:focus{outline-offset:6px}
 #spot-pop small{display:block;margin-top:4px;font-family:var(--font-osd);font-size:clamp(11px,1.2vw,14px);letter-spacing:.14em;text-transform:uppercase;color:#ffd23f;text-shadow:0 1px 0 #000}
 #spot-hint{position:absolute;left:50%;bottom:clamp(86px,13vh,130px);transform:translateX(-50%);max-width:80vw;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s;font-family:var(--font-osd);font-size:clamp(11px,1.15vw,14px);letter-spacing:.06em;color:rgba(255,236,170,.82);text-shadow:0 1px 2px #000}
 #spot-hint.on{opacity:.85}
+/* ---------- « Clip 15 s » (70-clip.js): the film being written, its progress, and on a phone the share sheet's buttons ---------- */
+#clip15{position:fixed;inset:0;z-index:40;display:grid;place-items:center;background:rgba(8,14,20,.86);font-family:var(--font-osd);color:var(--paper);text-transform:uppercase;letter-spacing:.07em}
+#clip15[hidden]{display:none}
+.clip15-in{display:flex;flex-direction:column;align-items:center;gap:12px;padding:18px;max-width:92vw}
+#clip15-prev{width:auto;height:min(46vh,320px);max-width:80vw;border:2px solid rgba(243,239,228,.85);border-radius:8px;background:#000}
+#clip15-txt{margin:0;font-size:18px;text-align:center}
+.clip15-bar{width:min(320px,80vw);height:6px;background:rgba(243,239,228,.2);border-radius:3px;overflow:hidden}
+#clip15-fill{display:block;height:100%;width:0;background:#ffcf5a}
+.clip15-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.clip15-btns button{font:inherit;font-size:15px;padding:8px 14px;border-radius:6px;border:1px solid rgba(243,239,228,.6);background:rgba(243,239,228,.08);color:inherit;cursor:pointer;text-transform:uppercase;letter-spacing:.07em}
+#clip15-share{background:#ffcf5a;color:#14181c;border-color:#ffcf5a}
+body.clip15-on #replay,body.clip15-on #osd{visibility:hidden}

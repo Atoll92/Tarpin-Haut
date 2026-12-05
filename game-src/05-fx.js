@@ -187,7 +187,7 @@ function renderFrame(dt, now) {
   fx.k = damp(fx.k, fpv || (game.state === 'replay' && rp.onboard) ? 0.24 : pursuit ? 0.11 : live ? 0.06 : 0.03, 6, dt);
   fx.blur = damp(fx.blur, fastRatio * (isCar() ? 0.045 : 0.068), 5, dt);
   fx.speed = damp(fx.speed, fastRatio, 6, dt);
-  fx.letter = damp(fx.letter, live ? 0 : 0.085, 4, dt);
+  fx.letter = clip15.x ? 0 : damp(fx.letter, live ? 0 : 0.085, 4, dt);      // no film bars in a « Clip 15 s » (70-clip.js): an upright feed has no room for them
   fx.danger = damp(fx.danger, live && (dog.state === 'crouch' || dog.state === 'jump') ? 1 : live && dog.state === 'chase' ? 0.3 + 0.2 * Math.sin(now * 0.008) : 0, 8, dt);
   fx.fade = Math.min(1, fx.fade + dt * 0.9);
   u.uK.value = fx.k; u.uBlur.value = reduceMotion ? 0 : fx.blur; u.uSpeed.value = reduceMotion ? 0 : fx.speed;

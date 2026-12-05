@@ -20,7 +20,7 @@
       @font-face{font-family:"Barlow";font-style:normal;font-weight:600;font-display:swap;src:url(./landing/fonts/barlow-latin-600-normal.woff2) format("woff2")}
       @font-face{font-family:"Share Tech Mono";font-style:normal;font-weight:400;font-display:swap;src:url(./landing/fonts/share-tech-mono-latin-400-normal.woff2) format("woff2")}
     </style>
-    <link rel="stylesheet" href="./tarpin-engine.css?v=af9fb265a6-202612042354" />
+    <link rel="stylesheet" href="./tarpin-engine.css?v=db47300edb-202612050059" />
     <script type="importmap">
       {
         "imports": {
@@ -30,7 +30,7 @@
       }
     </script>
     <!-- preload:begin (written by scripts/build-game.mjs: do not edit) -->
-    <link rel="modulepreload" href="./tarpin-engine.js?v=af9fb265a6-202612042354" vite-ignore />
+    <link rel="modulepreload" href="./tarpin-engine.js?v=db47300edb-202612050059" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/build/three.module.min.js" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/environments/RoomEnvironment.js" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/geometries/RoundedBoxGeometry.js" vite-ignore />
@@ -72,7 +72,7 @@
           <button type="button" id="btn-cam" title="Changer de vue (C)">Vue FPV</button>
           <button type="button" id="btn-mode" title="Changer de mode (M)">Assisté</button>
           <button type="button" id="btn-photo" title="Enregistrer une photo de la vue (O)">Photo</button>
-          <button type="button" id="btn-clip" title="Enregistrer 12 secondes de vidéo verticale, pour les réseaux (J)">Clip</button>
+          <button type="button" id="btn-clip" title="Clip 15 s : les 15 dernières secondes du vol en vidéo, prête à poster (J)">Clip</button>
           <button type="button" id="btn-snd" title="Couper ou remettre le son (N)">Son</button>
           <button type="button" id="btn-menu" title="Menu (Échap)">Menu</button>
         </div>
@@ -109,6 +109,7 @@
     <div id="toast" role="status"></div>
     <div id="nature-parc" role="status" hidden></div>
 
+    <section id="clip15" hidden aria-live="polite"><div class="clip15-in"><canvas id="clip15-prev" width="180" height="320"></canvas><p id="clip15-txt">Clip en cours…</p><div class="clip15-bar"><i id="clip15-fill"></i></div><div class="clip15-btns"><button type="button" id="clip15-share" hidden>Partager</button><button type="button" id="clip15-save" hidden>Enregistrer</button><button type="button" id="clip15-stop">Annuler (Échap)</button></div></div></section>
     <div id="replay" hidden>
       <div class="rp-tag"><b>Replay</b><span id="rp-cam">Cam 1 · Ouverture</span></div>
       <div class="rp-bar">
@@ -117,6 +118,7 @@
         <select id="rp-camsel" title="Caméra du replay (C) : montage automatique, votre propre vue avec votre écran de vol, ou une caméra gardée tout le vol"></select>
         <button type="button" id="rp-film" hidden title="Filmer le replay directement avec le son (et l'écran de vol + joysticks en Vue pilote) : la vidéo se télécharge automatiquement à la fin">Filmer</button>
         <button type="button" id="rp-4k" hidden title="Pilote Pro : écrire ce replay dans un film MP4, image par image, en 3840 × 2160 si le navigateur le peut (sans le son)">Export 4K</button>
+        <button type="button" id="rp-clip15" title="Clip 15 s : les 15 secondes qui finissent ici, avec cette caméra, en vidéo prête à poster (J)">Clip 15 s</button>
         <div id="rp-line" title="Cliquez pour aller à un moment du vol (flèches gauche et droite : 3 s)"><i id="rp-fill"></i></div>
         <span id="rp-time">0:00 / 0:00</span>
         <button type="button" id="rp-exit" title="Quitter le replay (Échap)">Quitter</button>
@@ -277,6 +279,7 @@
         <button type="button" class="btn primary" id="btn-play">Décoller</button>
         <button type="button" class="btn" id="btn-restart" hidden>Recommencer</button>
         <button type="button" class="btn" id="btn-replay" hidden>Revoir le vol</button>
+        <button type="button" class="btn" id="btn-clip15" hidden title="Les 15 dernières secondes du vol en vidéo, prête pour TikTok, Shorts ou Reddit (J)">Clip 15 s</button>
         <button type="button" class="btn" id="btn-share" hidden title="Un lien qui ouvre le jeu à cet endroit précis">Partager ce lieu</button>
         <button type="button" class="btn" id="btn-share-res" hidden title="Votre temps et un lien vers le même parcours">Partager mon temps</button>
         <button type="button" class="btn btn-sm" id="btn-help" hidden title="Les commandes, au clavier, à la souris, à la manette ou au doigt">Commandes</button>
@@ -314,6 +317,8 @@
       <button type="button" class="toggle" id="btn-street" aria-pressed="true" hidden>Adresse : rue et numéro affichés</button>
       <button type="button" class="toggle" id="btn-mini" aria-pressed="false" title="Une carte ronde en vol, le nez de l'engin en haut (touche I)">Mini-carte : masquée</button>
       <button type="button" class="toggle" id="btn-atterr" aria-pressed="false" title="Une vue vers le bas qui paraît seule quand le drone descend près du sol (touche U)">Caméra d'atterrissage : coupée</button>
+      <button type="button" class="toggle" id="btn-clip-fmt" aria-pressed="true" title="Le format du bouton Clip 15 s (touche J)">Clip 15 s : vertical, pour téléphone</button>
+      <button type="button" class="toggle" id="btn-clip-cam" aria-pressed="true" title="La caméra du bouton Clip 15 s : comme en vol (vue pilote si vous voliez en FPV, sinon le montage automatique), le montage automatique, ou toujours la vue pilote">Clip 15 s : caméra comme en vol</button>
       <div class="seg seg-compact" role="group" aria-label="Qualité d'image" id="qual-seg">
         <button type="button" id="q-auto" aria-pressed="true"><b>Auto</b><span>S'adapte à l'appareil</span></button>
         <button type="button" id="q-ultra" aria-pressed="false" hidden><b>Ultra</b><span>Version de bureau</span></button>

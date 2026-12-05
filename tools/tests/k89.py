@@ -59,8 +59,8 @@ check('moving at the key', sum(x * x for x in after['live']['vel']) ** 0.5 > 0.0
 check('given back paused', after['state'] == 'paused' and after['menu'] and not after['card'], after)
 check('same place and speed', dp < 1e-6 and dv < 1e-6, (dp, dv))
 check('same clock', abs(after['time'] - after['live']['time']) < 1e-6, (after['time'], after['live']['time']))
-check('recorder kept', after['recN'] >= before['recN'] and after['recN'] <= before['recN'] + 1, (before['recN'], after['recN']))
-check('canvas back to the window', after['w'] >= after['inner'][0] * 0.99 and after['w'] != 1080, (after['w'], after['h']))
+check('recorder kept', abs((after['recN'] - 1) / 30 - 0.1 - res['tEnd']) < 0.05, (after['recN'], res['tEnd']))
+check('canvas back to the window', abs(after['w'] / after['h'] - after['inner'][0] / after['inner'][1]) < 0.02 and after['w'] != 1080, (after['w'], after['h']))
 for k, tt in (('first', 0.05), ('last', max(0, dur - 0.1))): still(f, tt, OUTD / f'k89-{k}.jpg')
 still(f, dur / 2, OUTD / 'k89-mid.jpg')
 # flies on
@@ -70,13 +70,14 @@ moved = max(abs(a - b) for a, b in zip(on['pos'], after['pos']))
 check('flies on after Reprendre', on['state'] == 'play' and moved > 0.05 and on['recN'] > after['recN'] + 30, (on['state'], round(moved, 3), on['recN']))
 # from the pause menu: landscape, the director
 await page.evaluate("__game.openMenu('pause')")
-r2 = await J("__game.clip15Make({ fmt: 'h', cam: 'auto', keep: true }).then((r) => r && { ...r, blob: undefined, b64: null, st: __game.game.state })")
+r2 = await page.evaluate("__game.clip15Make({ fmt: 'h', cam: 'auto', keep: true }).then((r) => r && JSON.parse(JSON.stringify({ ...r, blob: undefined, st: __game.game.state })))")
 print('landscape', r2, flush=True)
 check('landscape 1920x1080 director', bool(r2) and r2['w'] == 1920 and r2['h'] == 1080 and r2['view'] == 'auto' and r2['st'] == 'paused', r2 and (r2['w'], r2['h'], r2['view'], r2['st']))
 # from the replay, pilot view, 6 s: the replay is given back where it stood
 await page.evaluate("__game.startReplay(); __game.rp.paused = true; __game.seekReplay(12)"); await page.wait_for_timeout(500)
-r3 = await J("__game.clip15Make({ cam: 'pilot', sec: 6, keep: true }).then((r) => r && { ...r, blob: undefined, st: __game.game.state, rt: __game.rp.t, paused: __game.rp.paused, view: __game.rp.view })")
+r3 = await page.evaluate("__game.clip15Make({ cam: 'pilot', sec: 6, keep: true }).then((r) => r && JSON.parse(JSON.stringify({ ...r, blob: undefined, st: __game.game.state, rt: __game.rp.t, paused: __game.rp.paused, rview: __game.rp.view })))")
 print('from replay', r3, flush=True)
+check('pilot view used', bool(r3) and r3['view'] == 'pilot', r3 and r3['view'])
 check('from replay', bool(r3) and r3['st'] == 'replay' and abs(r3['rt'] - 12) < 0.05 and r3['paused'] and abs(r3['t1'] - 12) < 0.1 and abs(r3['t0'] - 6) < 0.1, r3 and (r3['st'], r3['rt'], r3['t0'], r3['t1']))
 await page.evaluate("__game.stopReplay()")
 logs2 = [l[:300] for l in logs if 'ERR_FAILED' not in l and 'ReadPixels' not in l and 'GPU stall' not in l]
