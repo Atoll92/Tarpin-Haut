@@ -277,6 +277,7 @@ function replayKey(code) {
   else if (code === 'ArrowLeft') seekReplay(rp.t - 3);
   else if (code === 'ArrowRight') seekReplay(rp.t + 3);
   else if (code === 'KeyV') cycleReplaySpeed();
+  else if (code === 'KeyJ') clip15Key();                                              // the 15 s ending here, with the replay's camera (70-clip.js)
   else if (code === 'KeyC' && !rp.film) { const i = RP_CAMS.findIndex((c) => c[0] === rp.view); rpSetCam(RP_CAMS[(i + 1) % RP_CAMS.length][0]); }
 }
 function toggleReplayPause() { rp.paused = !rp.paused; $('rp-play').textContent = rp.paused ? 'Lecture' : 'Pause'; }

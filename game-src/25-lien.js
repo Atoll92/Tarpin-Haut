@@ -144,7 +144,7 @@ function clipFrame(dt) {                                             // straight
   if ((clip.t += dt) >= clip.len) clipStop();
 }
 function clipStop() { if (!clip.on) return; clip.on = false; $('btn-clip').classList.remove('rec'); try { clip.rec.stop(); } catch (e) { console.error(e); } }
-$('btn-clip').addEventListener('click', clipToggle);
+$('btn-clip').addEventListener('click', () => clip15Key());      // « Clip 15 s » (70-clip.js); the live clip above is its fallback where WebCodecs is missing
 
 /* ---- the way back to the page that presents the game, where the support link lives (only where that page exists: not in a copy of the game alone) */
 if (/github\.io$/.test(location.hostname) || location.hostname === 'game.test') $('lnk-soutien').hidden = false;

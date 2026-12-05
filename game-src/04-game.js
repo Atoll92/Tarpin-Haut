@@ -391,7 +391,7 @@ const usesMouse = () => !isCar() && settings.mode === 'mouse';
 function resumeGame() { game.state = 'play'; $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; initAudioSoon(); if (usesMouse()) lockMouse(); }
 function openMenu(kind) {
   game.state = kind === 'pause' ? 'paused' : kind === 'finished' ? 'finished' : 'menu'; game.menuKind = kind;
-  unlockMouse(); renderKeys(); $('btn-replay').hidden = !hasReplay(); $('replay').hidden = true;
+  unlockMouse(); renderKeys(); $('btn-replay').hidden = !hasReplay(); $('btn-clip15').hidden = !hasReplay() || !clip15Can(); $('replay').hidden = true;
   $('menu').hidden = false; $('touch').hidden = true; touchRelease(); setMotorSound(0, 0);
   $('osd').hidden = true;
   $('scanbar').hidden = !world.isScan || world.monde || kind === 'pause'; $('add-label').hidden = !world.isScan || world.monde || kind === 'pause';
@@ -543,7 +543,7 @@ function renderKeys() {
   if (world.city && settings.craft === 'quad') rows.push(['Style', 'En ville le drone marque des points de style : rase-mottes (sol, eau, toits), mur frôlé, passage étroit, plongeon redressé, figure à l\'envers, l\'Ombrière par-dessous. Ils s\'enchaînent tant qu\'on ne casse rien']);
   if (circOk()) rows.push(['X', 'En mode Libre : poser ici une porte de votre circuit (Retour arrière : retirer la dernière). Le menu le fait courir et donne son lien']);
   rows.push(['I · U', isCar() ? 'Mini-carte (I)' : 'Mini-carte (I) · caméra d\'atterrissage (U) : une vue vers le bas qui paraît seule en descente près du sol']);
-  rows.push(['O', 'Photo de la vue' + (world.city ? ', signée du nom de la rue' : '')]); rows.push(['J', 'Clip vidéo vertical de 12 secondes, prêt pour les réseaux']);
+  rows.push(['O', 'Photo de la vue' + (world.city ? ', signée du nom de la rue' : '')]); rows.push(['J', 'Clip 15 s : les 15 dernières secondes en vidéo, prête pour TikTok, Shorts ou Reddit (manette : stick droit enfoncé)']);
   if (settings.delivery && world.city) rows.push(['Livraison', 'S\'arrêter dans la zone orange pour prendre le colis, dans la verte pour le livrer'], ['F · clic gauche', 'Lancer le colis : livré s\'il traverse la colonne verte, bonus selon la distance'], ['K', 'Nouveau service']);
   if (settings.combat) rows.push(['F · clic gauche', 'Tirer : le canon suit la caméra, verrouille la cible la plus proche du viseur'], ['T / G', 'Incliner le canon vers le haut, le bas']);
   if (isCar()) pad.push(['Tactile : Saut · Turbo', 'Les boutons près du stick droit : Saut fait tout ce que fait Espace (maintenu : plus haut ; en virage : dérapage ; en l\'air : figure), Turbo se maintient']);

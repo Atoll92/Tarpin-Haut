@@ -237,8 +237,8 @@ $('proset').addEventListener('keydown', (e) => { if (e.code === 'Escape') { e.st
    the replay is stepped a thirtieth of a second at a time however long each frame takes to draw, and every frame goes through WebCodecs
    into an MP4 (vendor/mp4-muxer, MIT). Written straight to a file the pilot chooses where the browser allows it, otherwise kept in
    memory and downloaded. No sound. A second press stops it and keeps what is done. */
-function proDrawPilotHud(g, W, H) {
-  const u = H / 1080, d = drone, car = isCar(), acro = typeof fosd !== 'undefined' && fosd.on && fosd.cv;
+function proDrawPilotHud(g, W, H, uu = 0) {      // uu: the unit (a 1080p line), given by an upright clip (70-clip.js), else H / 1080
+  const u = uu || H / 1080, d = drone, car = isCar(), acro = typeof fosd !== 'undefined' && fosd.on && fosd.cv;
   const txt = (s, x, y, sz, align = 'left', col = '#f3efe4', font = 'osd') => {
     if (!s) return;
     g.font = font === 'display'

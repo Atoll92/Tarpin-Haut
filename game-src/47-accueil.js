@@ -29,7 +29,7 @@ function bienvSteps(tab) {
   const go = gates ? 'Suivez la flèche orange jusqu\'à la porte et passez-la par le milieu. Le chrono part au décollage.'
     : world.city ? 'Vol libre : allez où vous voulez. Le menu fait partir de votre rue (« Choisir sur la carte ») ou d\'un monument.' : 'Vol libre : allez où vous voulez.';
   const oops = gates ? `Un choc trop fort, c'est le crash : vous repartez de la dernière porte${touch ? '' : ' (une touche pour repartir plus vite)'}.`
-    : touch ? 'Le bouton Photo garde la vue, signée du nom de la rue ; Menu met en pause.' : 'O prend une photo, J filme 12 s à la verticale ; Échap met en pause.';
+    : touch ? 'Photo garde la vue, Clip les 15 dernières secondes en vidéo ; Menu met en pause.' : 'O prend une photo, J garde les 15 dernières secondes en vidéo ; Échap met en pause.';
   return [up, go, oops];
 }
 function bienvFill() {

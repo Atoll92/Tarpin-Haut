@@ -32,7 +32,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyM' && settings.craft === 'quad') nextMode();
   else if (e.code === 'KeyN') toggleSound();
   else if (e.code === 'KeyO') photoAsk();
-  else if (e.code === 'KeyJ') clipToggle();
+  else if (e.code === 'KeyJ') clip15Key();                         // « Clip 15 s »: the last 15 seconds written to a film (70-clip.js)
   else if (e.code === 'KeyB' && isCar() && game.state === 'play') sfx.bell();
   else if (e.code === 'KeyL' && world.city && game.state === 'play') nextAmbiance(true);
   else if (e.code === 'KeyK' && game.state === 'play' && livOn()) { livReset(); toast('Nouveau service : cinq minutes'); }
@@ -126,6 +126,7 @@ function readInput(dt) {
         if (hit(2)) respawnDrone(true);
         if (hit(3)) toggleCam();
         if (hit(9)) openMenu('pause');
+        if (hit(11)) clip15Key();                                        // R3 (the right stick pressed): « Clip 15 s » (70-clip.js)
       } else if (game.state === 'paused') { if (hit(9) || hit(1) || hit(0)) resumeGame(); }
       else if (hit(0) && !$('menu').hidden && document.activeElement?.tagName !== 'SELECT') $('btn-play').click();
       padPrev = b; break;
