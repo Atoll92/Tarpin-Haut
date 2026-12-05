@@ -20,7 +20,7 @@
       @font-face{font-family:"Barlow";font-style:normal;font-weight:600;font-display:swap;src:url(./landing/fonts/barlow-latin-600-normal.woff2) format("woff2")}
       @font-face{font-family:"Share Tech Mono";font-style:normal;font-weight:400;font-display:swap;src:url(./landing/fonts/share-tech-mono-latin-400-normal.woff2) format("woff2")}
     </style>
-    <link rel="stylesheet" href="./tarpin-engine.css?v=af9fb265a6-202612042354" />
+    <link rel="stylesheet" href="./tarpin-engine.css?v=bce4b872e8-202612050037" />
     <script type="importmap">
       {
         "imports": {
@@ -30,7 +30,7 @@
       }
     </script>
     <!-- preload:begin (written by scripts/build-game.mjs: do not edit) -->
-    <link rel="modulepreload" href="./tarpin-engine.js?v=af9fb265a6-202612042354" vite-ignore />
+    <link rel="modulepreload" href="./tarpin-engine.js?v=bce4b872e8-202612050037" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/build/three.module.min.js" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/environments/RoomEnvironment.js" vite-ignore />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/geometries/RoundedBoxGeometry.js" vite-ignore />
@@ -396,6 +396,27 @@
     <button type="button" id="feug-quit" hidden>Quitter l'exercice</button>
     <section id="feug-choix" hidden role="dialog" aria-modal="true" aria-labelledby="fgc-t"><div class="fg-card"><h2 id="fgc-t">Feu de garrigue <small>exercice · mission expérimentale</small></h2><p class="fg-lede">Un feu part dans la garrigue et le vent le pousse. Larguez des capsules d'eau : elles éteignent les flammes et mouillent la végétation autour. Réservoir vide ? Rasez la mer pour écoper. On compte les hectares que vous sauvez.</p><div id="fgc-liste"></div><p class="fg-note" id="fgc-note"></p><button type="button" class="fg-btn" id="fgc-fermer">Fermer</button></div></section>
     <section id="feug-fin" hidden role="dialog" aria-modal="true" aria-labelledby="fgf-titre"><div class="fg-card"><p class="fg-kick" id="fgf-scen"></p><h2 id="fgf-titre"></h2><p id="fgf-etoiles"></p><p id="fgf-gros"></p><canvas id="fgf-carte" width="320" height="320" aria-label="Carte de l'exercice"></canvas><p class="fg-leg"><i class="k2"></i>sauvé (aurait brûlé sans vous) <i class="k1"></i>parcouru par le feu <i class="k3"></i>mer <i class="k4"></i>maisons</p><p id="fgf-detail"></p><p id="fgf-rec"></p><div class="fg-btns"><button type="button" class="fg-btn hot" id="fgf-rejouer">Rejouer</button><button type="button" class="fg-btn" id="fgf-autre">Autre scénario</button><button type="button" class="fg-btn" id="fgf-libre">Voler ici</button><button type="button" class="fg-btn" id="fgf-accueil">Accueil</button></div><p class="fg-note" id="fgf-note"></p></div></section>
+    <!-- Livraison Tarpin Chaud, the arcade delivery mode (71-arcade.js) -->
+    <div id="arc-hud" hidden role="status">
+      <div id="arc-clock">3:00</div>
+      <div class="arc-row"><b id="arc-score">0,00 €</b><span id="arc-mult">×1</span><span id="arc-n"></span></div>
+      <div class="arc-order"><span id="arc-step"></span><b id="arc-from"></b><i aria-hidden="true">→</i><b id="arc-to"></b></div>
+      <div class="arc-bar"><i id="arc-hold"></i></div>
+      <div id="arc-pops" aria-hidden="true"></div>
+    </div>
+    <div id="arc-cd" hidden aria-hidden="true"></div>
+    <section id="arc-fin" hidden role="dialog" aria-modal="true" aria-labelledby="arc-fin-t">
+      <div class="arc-fin-in">
+        <p class="kicker" id="arc-fin-k"></p>
+        <h2 id="arc-fin-t"></h2>
+        <p id="arc-fin-d"></p>
+        <p id="arc-fin-r"></p>
+        <ol id="arc-fin-top"></ol>
+        <p id="arc-fin-s"></p>
+        <div class="arc-fin-b"><button type="button" class="btn primary" id="arc-fin-again">Rejouer</button><button type="button" class="btn" id="arc-fin-quit">Accueil</button></div>
+        <p class="arc-fin-note">Entrée : rejouer · Échap : accueil. Parcours virtuel : ne livrez pas en drone en vrai, le centre de Marseille est réglementé pour les drones.</p>
+      </div>
+    </section>
     <!-- Secours en calanques (55-secours.js) -->
     <div id="sec-hud" hidden role="status">
       <div class="sec-top"><b id="sec-who"></b><span id="sec-what"></span></div>
