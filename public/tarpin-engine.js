@@ -17486,7 +17486,8 @@ function mntTabs(scope, d) {
   const i = tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true' || t.getAttribute('aria-pressed') === 'true');
   const n = tabs[((i < 0 ? 0 : i) + d + tabs.length) % tabs.length], had = tabs.includes(document.activeElement);
   const k = tabs.indexOf(n); n.click();
-  if (had || !mntCurrent(scope, mntItems(scope))) requestAnimationFrame(() => {        // the tabs may have been drawn again by the click: the one now selected, else the same place
+  const cur = mntCurrent(scope, mntItems(scope));
+  if (had || !cur || cur.matches('[aria-label="Fermer"]')) requestAnimationFrame(() => {   // on the close button the ring goes to the tab too        // the tabs may have been drawn again by the click: the one now selected, else the same place
     const G = [...scope.querySelectorAll('[role=tablist], [data-pad-tabs], #bv-tabs')].find(mntVis), T = G ? [...G.querySelectorAll('[role=tab], button')].filter(mntVis) : [];
     const t = T.find((x) => x.getAttribute('aria-selected') === 'true' || x.getAttribute('aria-pressed') === 'true') || T[k] || (mntVis(n) ? n : null); if (t) mntFocus(t);
   });
@@ -17573,7 +17574,8 @@ function mntFrame(now) {
   }
   if (scope !== 'hud' && scope.id === 'loading') { mnt.prev = b; return; }
   // the controls are gathered again on a press, a move, a new scope or every 250 ms (not every frame: computed styles of every control)
-  const fresh = any || !mnt.itC || mnt.itC.scope !== scope || now - mnt.itC.t > 250;
+  const ae = document.activeElement, fresh = any || !mnt.itC || mnt.itC.scope !== scope || now - mnt.itC.t > 250
+    || (scope && scope !== 'hud' && ae && ae !== document.body && !mnt.itC.items.includes(ae) && scope.contains(ae));   // a redraw (the Carnet's tabs) put the focus on a control the list does not hold yet
   const items = fresh ? (mnt.itC = { scope, t: now, items: mntItems(scope) }).items : mnt.itC.items; let cur = mntCurrent(scope, items);
   if (mnt.on && !cur && items.length) { cur = mntFirst(scope, items); mntFocus(cur); woke = any; }      // the press that shows the ring does nothing else
   if (mnt.hud && !items.length) { mntHud(false); mnt.prev = b; return; }
@@ -17759,12 +17761,13 @@ function carnetRender() {
   $('carnet-t').textContent = name ? `Pilote ${name}` : 'Votre carnet';
   $('carnet-sum').textContent = `${cnKm(carnet.km)} km · ${carnetSucc()}/${SUCC_IDS.length} succès · ${CARNET_DISTRICTS().filter((d) => carnet.vus.has(d.id)).length}/${CARNET_DISTRICTS().length} quartiers${carnetBrevet() ? ' · breveté' : ''}`;
   if (!carnet.sections.some((s) => s.id === carnet.tab)) carnet.tab = carnet.sections[0].id;
-  const T = $('carnet-tabs'); T.textContent = '';
+  const T = $('carnet-tabs'), onTab = !!(document.activeElement && T && T.contains(document.activeElement)); T.textContent = '';   // the row is drawn again: a focused tab gives its focus to the new selected one
   for (const s of carnet.sections) {
-    const b = cnEl('button', 'cn-tab', s.title + (s.count ? ` · ${s.count()}` : '')); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.k = s.id;
+    const b = cnEl('button', 'cn-tab', s.title + ((c) => c ? ` · ${c}` : '')(s.count && s.count())); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.k = s.id;
     b.setAttribute('aria-selected', String(s.id === carnet.tab)); b.addEventListener('click', () => { carnet.tab = s.id; carnetRender(); }); T.append(b);
   }
   const body = $('carnet-body'); body.textContent = ''; body.scrollTop = 0;
+  if (onTab) { const t = T.querySelector('.cn-tab[aria-selected="true"]'); if (t) { t.focus({ preventScroll: true }); if (typeof mnt !== 'undefined' && mnt.on && typeof mntFocus === 'function') mntFocus(t, false); } }
   const s = carnet.sections.find((x) => x.id === carnet.tab); try { s.render(body); } catch (e) { body.append(cnEl('p', 'cn-p', 'Cette rubrique n\'a pas pu s\'afficher.')); console.warn('carnet', s.id, e); }
   return S;
 }

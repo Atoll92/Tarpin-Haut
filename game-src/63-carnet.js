@@ -143,12 +143,13 @@ function carnetRender() {
   $('carnet-t').textContent = name ? `Pilote ${name}` : 'Votre carnet';
   $('carnet-sum').textContent = `${cnKm(carnet.km)} km · ${carnetSucc()}/${SUCC_IDS.length} succès · ${CARNET_DISTRICTS().filter((d) => carnet.vus.has(d.id)).length}/${CARNET_DISTRICTS().length} quartiers${carnetBrevet() ? ' · breveté' : ''}`;
   if (!carnet.sections.some((s) => s.id === carnet.tab)) carnet.tab = carnet.sections[0].id;
-  const T = $('carnet-tabs'); T.textContent = '';
+  const T = $('carnet-tabs'), onTab = !!(document.activeElement && T && T.contains(document.activeElement)); T.textContent = '';   // the row is drawn again: a focused tab gives its focus to the new selected one
   for (const s of carnet.sections) {
-    const b = cnEl('button', 'cn-tab', s.title + (s.count ? ` · ${s.count()}` : '')); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.k = s.id;
+    const b = cnEl('button', 'cn-tab', s.title + ((c) => c ? ` · ${c}` : '')(s.count && s.count())); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.k = s.id;
     b.setAttribute('aria-selected', String(s.id === carnet.tab)); b.addEventListener('click', () => { carnet.tab = s.id; carnetRender(); }); T.append(b);
   }
   const body = $('carnet-body'); body.textContent = ''; body.scrollTop = 0;
+  if (onTab) { const t = T.querySelector('.cn-tab[aria-selected="true"]'); if (t) { t.focus({ preventScroll: true }); if (typeof mnt !== 'undefined' && mnt.on && typeof mntFocus === 'function') mntFocus(t, false); } }
   const s = carnet.sections.find((x) => x.id === carnet.tab); try { s.render(body); } catch (e) { body.append(cnEl('p', 'cn-p', 'Cette rubrique n\'a pas pu s\'afficher.')); console.warn('carnet', s.id, e); }
   return S;
 }

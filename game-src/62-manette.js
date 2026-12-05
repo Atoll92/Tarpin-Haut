@@ -190,7 +190,8 @@ function mntTabs(scope, d) {
   const i = tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true' || t.getAttribute('aria-pressed') === 'true');
   const n = tabs[((i < 0 ? 0 : i) + d + tabs.length) % tabs.length], had = tabs.includes(document.activeElement);
   const k = tabs.indexOf(n); n.click();
-  if (had || !mntCurrent(scope, mntItems(scope))) requestAnimationFrame(() => {        // the tabs may have been drawn again by the click: the one now selected, else the same place
+  const cur = mntCurrent(scope, mntItems(scope));
+  if (had || !cur || cur.matches('[aria-label="Fermer"]')) requestAnimationFrame(() => {   // on the close button the ring goes to the tab too        // the tabs may have been drawn again by the click: the one now selected, else the same place
     const G = [...scope.querySelectorAll('[role=tablist], [data-pad-tabs], #bv-tabs')].find(mntVis), T = G ? [...G.querySelectorAll('[role=tab], button')].filter(mntVis) : [];
     const t = T.find((x) => x.getAttribute('aria-selected') === 'true' || x.getAttribute('aria-pressed') === 'true') || T[k] || (mntVis(n) ? n : null); if (t) mntFocus(t);
   });
@@ -277,7 +278,8 @@ function mntFrame(now) {
   }
   if (scope !== 'hud' && scope.id === 'loading') { mnt.prev = b; return; }
   // the controls are gathered again on a press, a move, a new scope or every 250 ms (not every frame: computed styles of every control)
-  const fresh = any || !mnt.itC || mnt.itC.scope !== scope || now - mnt.itC.t > 250;
+  const ae = document.activeElement, fresh = any || !mnt.itC || mnt.itC.scope !== scope || now - mnt.itC.t > 250
+    || (scope && scope !== 'hud' && ae && ae !== document.body && !mnt.itC.items.includes(ae) && scope.contains(ae));   // a redraw (the Carnet's tabs) put the focus on a control the list does not hold yet
   const items = fresh ? (mnt.itC = { scope, t: now, items: mntItems(scope) }).items : mnt.itC.items; let cur = mntCurrent(scope, items);
   if (mnt.on && !cur && items.length) { cur = mntFirst(scope, items); mntFocus(cur); woke = any; }      // the press that shows the ring does nothing else
   if (mnt.hud && !items.length) { mntHud(false); mnt.prev = b; return; }
