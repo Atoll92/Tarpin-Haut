@@ -6,7 +6,7 @@
    which is harmless (Steam keeps an unlocked achievement). */
 const SUCC_IDS = ['brevet', 'premier-parcours', 'premier-sprint', 'corniche-ia-fort', 'grand-tour-ia-fort', 'sprints-ia-fort', 'medaille-or', 'record-battu',
   'chrono-vert', 'defi-du-jour', 'rivaux-battus', 'parcours-publie', 'circuit-perso', 'acro-backflip', 'mistral-reel', 'sous-le-viaduc', 'porte-kiosque',
-  'porte-orient', 'sommet-cma', 'livraison', 'tarpin-fort', 'spots-10', 'spots-tous'];
+  'porte-orient', 'sommet-cma', 'livraison', 'tarpin-fort', 'spots-10', 'spots-tous', 'arcade-150', 'arcade-serie-10'];
 const SUCC_NAMES = {
   brevet: 'Brevet du Vieux-Port', 'premier-parcours': 'Tarpin loin', 'premier-sprint': 'Une minute chrono',
   'corniche-ia-fort': 'Roi de la Corniche', 'grand-tour-ia-fort': 'Plus fort que la machine', 'sprints-ia-fort': 'Sprinteur',
@@ -14,6 +14,7 @@ const SUCC_NAMES = {
   'rivaux-battus': 'Devant tout le monde', 'parcours-publie': 'Bâtisseur', 'circuit-perso': 'Fait maison', 'acro-backflip': 'Salto arrière',
   'mistral-reel': 'Contre le mistral', 'sous-le-viaduc': 'Sous les arches', 'porte-kiosque': 'Le Kiosque',
   'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !', 'tarpin-fort': 'Tarpin Fort', 'spots-10': 'Chasseur de spots', 'spots-tous': 'Légende de Marseille',
+  'arcade-150': 'Tarpin chaud', 'arcade-serie-10': 'Dix à la suite',
 };
 const succ_ = { sent: new Set(), kept: (() => { try { return new Set(JSON.parse(store.get('tarpin-succes') || '[]')); } catch { return new Set(); } })(),
   flip: 0, flipT: 0, mistralT: 0 };

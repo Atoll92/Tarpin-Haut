@@ -9,6 +9,7 @@
 		"#Course"	"Racing: %course%"
 		"#Defi"	"Daily challenge: %course%"
 		"#Livraison"	"Delivering: %lieu%"
+		"#Arcade"	"Tarpin Chaud deliveries (%engin%): %score%"
 		"#Mission"	"Mission: %mission%"
 		"#Tuto"	"Tutorial: pilot licence"
 		"#Editeur"	"Course editor"

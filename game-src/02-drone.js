@@ -372,11 +372,12 @@ function placeDrone(pos, yaw, onGround) {
 }
 function crashDrone() {
   if (drone.state !== 'fly') return;
-  drone.state = 'crash'; drone.t = 0; drone.thrust = 0; game.crashes++; livKnock(true); secKnock();
+  drone.state = 'crash'; drone.t = 0; drone.thrust = 0; game.crashes++; livKnock(true); secKnock(); arcKnock(true);
   drone.spin.set(rand(-12, 12), rand(-6, 6), rand(-12, 12));
   sfx.crash(); flashStatic(0.9); showBanner('Crash', 'Signal perdu', 1.4);
 }
 function respawnDrone(asked) {                // asked: the pilot's own key (back to the start in free roam); otherwise after a crash
+  if (arcOn() && game.hasSafe) { placeDrone(isCar() ? _v.set(game.safe.x, world.groundAt(game.safe.x, game.safe.z), game.safe.z) : game.safe, game.safeYaw, isCar()); game.prev.copy(drone.pos); return; }     // « Livraison Tarpin Chaud » (71-arcade.js): back where the craft last was whole, whatever the key
   if (livOn() && liv.hasSafe) { placeDrone(isCar() ? _v.set(liv.safe.x, world.groundAt(liv.safe.x, liv.safe.z), liv.safe.z) : liv.safe, liv.safeYaw, isCar()); game.prev.copy(drone.pos); return; }     // on a delivery: back where the craft last was whole, not at the start
   if (!asked && !world.gates.length && game.hasSafe) { placeDrone(isCar() ? _v.set(game.safe.x, world.groundAt(game.safe.x, game.safe.z), game.safe.z) : game.safe, game.safeYaw, isCar()); game.prev.copy(drone.pos); return; }     // free roam: a crash puts the craft back where it last was whole, not kilometres away at the start
   const cp = game.next > 0 && world.gates[game.next - 1], nx = world.gates[game.next];

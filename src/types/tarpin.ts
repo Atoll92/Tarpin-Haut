@@ -153,6 +153,13 @@ export interface TarpinBridge {
   openOriginalMenu(): void;
   resumePlay(): void;
   comm?: import('./communaute').CommApi;
+  /** « Livraison Tarpin Chaud », the arcade delivery mode (game-src/71-arcade.js) */
+  arcade?: {
+    start(craft: 'quad' | 'car'): Promise<boolean>;
+    stop(): void;
+    /** the device's best run: s score in cents, n deliveries, best chain, tips in cents, t seconds */
+    best(craft: 'quad' | 'car'): { s: number; n: number; best: number; tips: number; t: number; flight?: string; at?: string } | null;
+  };
 }
 
 declare global {

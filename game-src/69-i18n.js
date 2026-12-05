@@ -274,6 +274,16 @@
     ['État du randonneur', 'Hiker condition'],
     ['Treuil', 'Winch'],
     ['Quitter la mission', 'Exit mission'],
+    // Livraison Tarpin Chaud (71-arcade.js)
+    ['Arcade', 'Arcade'],
+    ['3 minutes · drone ou trottinette', '3 minutes · drone or scooter'],
+    ['Livraison Tarpin Chaud · drone', 'Tarpin Chaud Deliveries · drone'],
+    ['Livraison Tarpin Chaud · trottinette', 'Tarpin Chaud Deliveries · scooter'],
+    ['Retrait', 'Pick-up'],
+    ['Livraison', 'Drop-off'],
+    ['Prêt ?', 'Ready?'],
+    ['Livraison arcade', 'Arcade deliveries'],
+    ['Entrée : rejouer · Échap : accueil. Parcours virtuel : ne livrez pas en drone en vrai, le centre de Marseille est réglementé pour les drones.', 'Enter: play again · Esc: home. A virtual city: do not deliver by drone for real, drones are regulated in central Marseille.'],
 
     // React overlay (App.tsx, Communaute.tsx, Pilotage.tsx, PiloteDonnees.tsx)
     ['Jouer dans Marseille', 'Fly over Marseille'],

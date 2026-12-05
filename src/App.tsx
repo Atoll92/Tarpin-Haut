@@ -29,7 +29,7 @@ import type {
   TarpinState,
 } from './types/tarpin';
 import { fetchJsonSafe, sendSync, submitDaily } from './serveur';
-import { CourseBoard, FlightBadge, FlightFilter, type Flight } from './Pilotage';
+import { ArcadeBoard, CourseBoard, FlightBadge, FlightFilter, type Flight } from './Pilotage';
 import { COURSE_INFO, COURSE_ORDER, courseInfo } from './courses';
 import ServeurOverlay from './ServeurOverlay';
 import PiloteDonnees from './PiloteDonnees';
@@ -1716,6 +1716,38 @@ export default function App() {
                     <Flag className="h-4 w-4" />
                     <span>Course</span>
                   </button>
+                </div>
+
+                {/* « Livraison Tarpin Chaud » (game-src/71-arcade.js): the arcade mode, its two boards */}
+                <div className="space-y-3 rounded border border-[#ff7a1a]/50 bg-[#1a120b] p-3" id="arcade-shell">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-osd text-xs uppercase tracking-wider text-[#ff7a1a]">Arcade</div>
+                      <div className="font-body text-sm font-semibold text-[#f3efe4]">Livraison Tarpin Chaud</div>
+                      <div className="text-[11px] text-[#9fb2bf]">3 minutes, des commandes à enchaîner : chaque livraison rallonge le chrono, sans casse le pourboire grimpe.</div>
+                    </div>
+                    <div className="flex gap-2">
+                      {([['quad', 'Drone'], ['car', 'Trottinette']] as const).map(([craft, label]) => (
+                        <button
+                          key={craft}
+                          type="button"
+                          data-arc={craft}
+                          disabled={!window.__tarpin?.arcade}
+                          onClick={() => {
+                            setModal('none');
+                            void window.__tarpin?.arcade?.start(craft);
+                          }}
+                          className="rounded bg-[#ff7a1a] px-4 py-2 font-osd text-xs font-bold uppercase tracking-wider text-[#091118] hover:brightness-110 disabled:opacity-50"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <ArcadeBoard craft="drone" pilotId={gameState?.pilotId} />
+                    <ArcadeBoard craft="trott" pilotId={gameState?.pilotId} />
+                  </div>
                 </div>
               </div>
             </div>

@@ -368,7 +368,7 @@ function resetRun() {
     D.won = false; D.finished = false; D.lastTickStep = -1; D.lastWarnMark = 999; D.recFrames = []; D.recTimer = 0;
   }
   placeDrone(world.spawn.pos, world.spawn.yaw, true); game.prev.copy(drone.pos);
-  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset(); secReset();
+  dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset(); secReset(); arcReset();
 }
 function startHint() {
   if (!world.gateList.length && !world.city) return ['Vol libre', 'Aucune porte sur ce scan'];
@@ -698,7 +698,7 @@ function updateHud(dt) {
     hudTf($('horizon'), `rotate(${Math.atan2(_cr.y, _cu.y).toFixed(3)}rad) translateY(${(Math.asin(clamp(-_cf.y, -1, 1)) * h / (camera.fov * DEG)).toFixed(1)}px)`);
   }
   const g = world.gates[game.next], unit = world.city ? city.col.S : 1, arrow = $('arrow'), lv = livOn() && liv.zone && liv.order;
-  if (secPoint(arrow, d, unit)) { /* the mission's own target and arrow colour (55-secours.js) */ }
+  if (secPoint(arrow, d, unit) || arcPoint(arrow, d, unit)) { /* the mission's or the arcade's own target and arrow colour (55-secours.js, 71-arcade.js) */ }
   else {
     hudArrowCls(arrow, !lv ? 0 : liv.state === 'drop' ? 1 : liv.state === 'pick' ? 2 : 0);      // names of their own: `pick` is the menu's start button, and the pointer wore its dark box and pin
     if (lv) pointAt(arrow, liv.zoneAt, `${(liv.zoneAt.distanceTo(d.pos) * unit).toFixed(0)} m`, 3);
@@ -713,7 +713,7 @@ function updateHud(dt) {
   timeEl.textContent = lvOn ? mmss(liv.clock) : dailyCd ? fmt(viral.daily.timeLeft) : total ? fmt(game.time) : '';
   timeEl.style.color = dailyCd && viral.daily.timeLeft <= 15 ? '#ff3b3b' : dailyCd && viral.daily.timeLeft <= 35 ? '#ffb020' : '';
   $('pips').style.visibility = lvOn ? 'hidden' : '';
-  $('osd-gates').innerHTML = secOn() ? secOsd() : lvOn ? `Service · <b>${liv.n}</b> livré${liv.n > 1 ? 's' : ''}` : total ? `Porte <b>${Math.min(game.next + 1, total)}</b>/${total}` : car ? 'Balade libre' : 'Vol libre';
+  $('osd-gates').innerHTML = secOn() ? secOsd() : arcOn() ? arcOsd() : lvOn ? `Service · <b>${liv.n}</b> livré${liv.n > 1 ? 's' : ''}` : total ? `Porte <b>${Math.min(game.next + 1, total)}</b>/${total}` : car ? 'Balade libre' : 'Vol libre';
   $('osd-mode').textContent = car ? 'Trottinette' : MODE_LABEL[settings.mode];
   $('osd-alt').textContent = car ? (d.drift ? 'Dérapage' : d.turbo ? 'Turbo' : '') : (world.city ? `Alt ${Math.max(0, (d.pos.y - craftR() - groundUnder(d.pos)) * city.col.S).toFixed(0)} m` : `Alt ${Math.max(0, d.pos.y - craftR()).toFixed(1)} m`);
   $('osd-spd').textContent = car ? `${Math.round(Math.abs(d.vF || 0) * (world.city ? city.col.S : 1) * 3.6)} km/h` : `Vit ${d.vel.length().toFixed(1)} m/s`;
@@ -729,7 +729,7 @@ function tick(h) {
   updateDrone(h); checkGate(); updateCannon(h); if (game.state !== 'play') return;
   if (drone.state === 'crash' && drone.t > 0.6 && crashSkip()) respawnDrone();          // a key, a stick or a finger after the crash: off again, without waiting the whole 1.7 s
   iaTick(h);
-  if (!world.city || world.monde) updateDog(h); recTick(h); updateDelivery(h); secTick(h);
+  if (!world.city || world.monde) updateDog(h); recTick(h); updateDelivery(h); secTick(h); arcTick(h);
   if (!game.running && !drone.landed && world.gates.length) game.running = true;
   if (drone.state === 'fly' && (game.safeT -= h) <= 0 && (isCar() ? drone.grounded : true) && !pointBlocked(drone.pos.x, drone.pos.y, drone.pos.z)) { game.safeT = 1.5; game.safe.copy(drone.pos); game.safeYaw = drone.yaw; game.hasSafe = true; }
   if (game.running) game.time += h;
@@ -787,7 +787,7 @@ function frame(now) {
   pf('craft', () => { if (!world.city || world.monde) animateDog(dt); syncDroneMesh(dt); animateGates(dt, now); });
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
-  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); secFrame(dt); });
+  pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); secFrame(dt); arcFrame(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   spotFrame(dt);                                                         // the spots of free flight (64-spots.js)
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow

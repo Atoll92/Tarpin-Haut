@@ -29,6 +29,22 @@ export interface GameData {
   quartiers: Map<string, string>;
   /** the levels a community circuit may be laid in (CIRC.LEVELS of 32-circuit.js) and where its gates may stand */
   levels: Map<string, LevelBounds>;
+  /** « Livraison Tarpin Chaud » (game-src/71-arcade.js): its places, rules and scoring function, read from the engine's file */
+  arcade: ArcadeData;
+}
+
+/** [id, name, x, z, y] in game units */
+export type ArcadePlace = [string, string, number, number, number, string, string];
+export interface ArcadeRules {
+  T0: number; TMAX: number; CD: number; START: number; PICK: [number, number]; DROP: [number, number]; R: number; HMAX: number; VSLOW: number; HOLD: number;
+  BONUS: [number, number, number, number]; BONUS_MIN: number; DECAY: number; TROTT: number; FARE: [number, number]; PAR: [number, number]; TIP: number;
+  MULT: number; MULT_MAX: number; NEAR: number; V: { quad: [number, number]; car: [number, number] }; MAX_N: number;
+}
+export interface ArcadeCalc { score: number; fares: number; tips: number; bonus: number; best: number; chain: number; legs: number[][] }
+export interface ArcadeData {
+  places: ArcadePlace[];
+  rules: ArcadeRules;
+  calc: (P: ArcadePlace[], R: ArcadeRules, trott: boolean, L: number[][]) => ArcadeCalc;
 }
 
 /** rectangles [x0, z0, x1, z1] in game units (a gate must be inside one of them, with `margin`), and the heights allowed */
@@ -105,7 +121,15 @@ export function loadGameData(root = ROOT): GameData {
     ['marseille', { rects: [[-130, -130, 130, 130]], margin: 0, yMin: -20, yMax: 300, S: 4 }],
     ['bb', { rects: [[-420, -420, 420, 420]], margin: 0, yMin: -20, yMax: 400, S: 4 }],
   ]);
-  const data: GameData = { S: 4, courses, quartiers: new Map(q), levels };
+  const arcSrc = fs.readFileSync(path.join(root, 'game-src', '71-arcade.js'), 'utf8');
+  const calc = (literal(arcSrc, 'ARC_CALC', '[', ']') as unknown[])[0];
+  if (typeof calc !== 'function') throw new Error('ARC_CALC is not a function');
+  // values made in the vm's own realm are copied into this one (assert.deepStrictEqual and instanceof see the difference)
+  const plain = <T>(v: unknown) => JSON.parse(JSON.stringify(v)) as T;
+  const raw = calc as (...a: unknown[]) => unknown;
+  const arcade: ArcadeData = { places: plain(literal(arcSrc, 'ARC_PLACES', '[', ']')), rules: plain(literal(arcSrc, 'ARC_RULES', '{', '}')),
+    calc: (P, R, trott, L) => plain(raw(P, R, trott, L)) };
+  const data: GameData = { S: 4, courses, quartiers: new Map(q), levels, arcade };
   if (root === ROOT) cached = data;
   return data;
 }

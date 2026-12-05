@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------ Steam Rich Presence (desktop build only)
-   What the pilot is doing, for his Steam friends: « En course : La Corniche », « Vol libre : Vieux-Port », « Mission : Feu de garrigue »…
+   What the pilot is doing, for his Steam friends: « En course : La Corniche », « Vol libre : Vieux-Port », « Mission : Feu de garrigue », « Livraison Tarpin Chaud (drone) : 84,20 € »…
    Every two seconds the state is read; when it changed, window.tarpinDesktop.presence({ token, vars, status }) hands it to the desktop app
    (desktop/main.cjs → steamworks.js localplayer.setRichPresence): `steam_display` = token, one key per variable, and `status`, the plain line.
    The tokens and their texts are in desktop/steam/rich_presence_{french,english}.vdf (to upload in Steamworks, Rich Presence localization).
@@ -27,7 +27,8 @@ function presNow() {
   if (st === 'replay') return ['#Replay', {}, 'Revoit son vol'];
   if (st === 'menu' && !(typeof edit !== 'undefined' && edit.open)) return ['#Menu', {}, 'Au menu'];
   let r;
-  if (typeof feug !== 'undefined' && feug.on) r = ['#Mission', { mission: 'Feu de garrigue' }, 'Mission : Feu de garrigue'];
+  if (typeof arc !== 'undefined' && arc.on) { const e = arc.calc ? arcEur(arc.calc.score) : '0,00 €'; r = ['#Arcade', { score: e, engin: arc.craft === 'car' ? 'trottinette' : 'drone' }, `Livraison Tarpin Chaud (${arc.craft === 'car' ? 'trottinette' : 'drone'}) : ${e}`]; }
+  else if (typeof feug !== 'undefined' && feug.on) r = ['#Mission', { mission: 'Feu de garrigue' }, 'Mission : Feu de garrigue'];
   else if (typeof sec !== 'undefined' && sec.on) r = ['#Mission', { mission: 'Secours en calanques' }, 'Mission : Secours en calanques'];
   else if (typeof tuto !== 'undefined' && tuto.on) r = ['#Tuto', {}, 'Tutoriel : brevet de pilote'];
   else if (typeof edit !== 'undefined' && (edit.open || edit.on)) r = ['#Editeur', {}, 'Éditeur de parcours'];
