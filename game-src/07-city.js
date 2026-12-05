@@ -180,14 +180,19 @@ function seaMaterial(col, R, sky, land, S = 4) {
           float glint = pow(ndh, 420.0) * 3.2 + pow(ndh, 48.0) * 0.28;
           gl_FragColor.rgb += uSunCol * glint * uDisc * seaMask * (0.45 + 0.55 * dampFar);
           float foam = smoothstep(0.86, 0.98, seaCrest(wp, uTime) * 0.5 + 0.5 + length(sl) * 0.6) * smoothstep(0.45, 0.9, uWind) * dampFar;
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.85, 0.88, 0.9) * (0.5 + 0.5 * uDisc), foam * 0.55 * seaMask);   // whitecaps when the wind is up
+          // Animated coastal surf band where the open sea meets rocky coasts and jetties
+          float coastRim = smoothstep(0.01, 0.28, gSeaLand) * (1.0 - smoothstep(0.28, 0.82, gSeaLand));
+          float surfWave = sin(uTime * 1.65 - gSeaLand * 14.0 + seaCrest(wp * 0.45, uTime * 0.8) * 2.2) * 0.5 + 0.5;
+          float coastFoam = coastRim * smoothstep(0.32, 0.88, surfWave + 0.25 * uWind) * (0.45 + 0.55 * dampFar);
+          float allFoam = clamp(foam * 0.55 + coastFoam * 0.72, 0.0, 0.85);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.86, 0.90, 0.93) * (0.5 + 0.5 * uDisc), allFoam * seaMask);   // whitecaps & coastal surf
         }
         float s = max(dot(d, uSun), 0.0);
         vec3 c = uHorizon + uSunCol * (pow(s, 5.0) * 0.22 + pow(s, 900.0) * 30.0 + pow(s, 40.0) * 0.5 + pow(s, 6.0) * 0.16) * uDisc;
         c = mix(c, uHorizon * 0.92, smoothstep(0.0, -0.06, d.y)) * 1.15;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, c, smoothstep(0.58, 0.96, length(vSeaL) / uSeaR)); }`);
   };
-  mat.customProgramCacheKey = () => 'open-sea4'; mat.addEventListener('dispose', () => land.dispose());
+  mat.customProgramCacheKey = () => 'open-sea5'; mat.addEventListener('dispose', () => land.dispose());
   return mat;
 }
 /* Where the disc of the sea lies under land: a small picture of the disc, north at the top, white for land. Inside the square of the
@@ -280,9 +285,17 @@ function groundLayers(mat, mask, span, paint, seaY = -1e9, pave = 1) {
         normal = normalize(normal + (viewMatrix * vec4(-sl.x, 0.0, -sl.y, 0.0)).xyz); }`)
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
       if (gSea > 0.01) { vec3 d = normalize(vGW - cameraPosition), Nw = normalize((vec4(normal, 0.0) * viewMatrix).xyz); float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(Nw, -d), 0.0, 1.0), 5.0);
-        vec3 Rf = reflect(d, Nw); gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uHorizon * 1.05, uZenith * 0.95, pow(clamp(Rf.y, 0.0, 1.0), 0.55)) * (1.0 - 0.85 * uNight), f * 0.6 * gSea); }`);
+        vec3 Rf = reflect(d, Nw); gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uHorizon * 1.05, uZenith * 0.95, pow(clamp(Rf.y, 0.0, 1.0), 0.55)) * (1.0 - 0.85 * uNight), f * 0.6 * gSea);
+        // Animated Mediterranean shoreline surf & foam along beaches, rocks and Calanques coves
+        float shoreEdge = clamp(gSea * (1.0 - gSea) * 3.8 + smoothstep(uSeaY - 0.06, uSeaY + 0.14, vGW.y) * (1.0 - smoothstep(uSeaY + 0.14, uSeaY + 0.44, vGW.y)) * gSea, 0.0, 1.0);
+        if (shoreEdge > 0.02) {
+          vec2 shP = vMapUv * uSpan;
+          float sw = sin(uTime * 1.75 - (shP.x + shP.y) * 0.16 + seaCrest(shP * 0.85, uTime * 0.85) * 2.4) * 0.5 + 0.5;
+          float lace = smoothstep(0.26, 0.84, sw + 0.22 * uWind + shoreEdge * 0.25);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.88, 0.92, 0.95) * (1.0 - 0.72 * uNight), shoreEdge * lace * 0.68);
+        } }`);
   };
-  mat.customProgramCacheKey = () => 'ground-layers4' + (paint ? '-p' : '');
+  mat.customProgramCacheKey = () => 'ground-layers5' + (paint ? '-p' : '');
 }
 
 /* Real facades: street-level photos (Panoramax, open licence) projected on the walls the cameras saw, in a few atlas pages kept

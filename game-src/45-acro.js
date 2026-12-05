@@ -81,8 +81,21 @@ function acroFly(dt) {
   const tsw = typeof radioSw === 'function' ? radioSw('turtle') : null, turtleOk = tsw === null ? !!C.turtle : tsw;
   // the height of the props over what is under her, in metres (ground effect)
   acro.agl = typeof ecranAlt === 'function' ? ecranAlt() * u : 99;
-  // the battery between two flights: a fresh pack once she has sat still on the ground for four seconds
-  if (d.landed && (thr < 0.05 || !acro.armed)) { acro.restT += dt; if (acro.restT > 4 && acro.soc < 0.97) { acroNewPack(); if (C.batt && game.state === 'play') toast('Batterie neuve'); } } else acro.restT = 0;
+  // the battery & props between two flights: a fresh pack (and straight props) once she has sat still on the ground for four seconds
+  if (d.landed && (thr < 0.05 || !acro.armed)) {
+    acro.restT += dt;
+    const hadBent = typeof realisme !== 'undefined' && realisme.bent > 0.05;
+    if (acro.restT > 4 && (acro.soc < 0.97 || hadBent)) {
+      const needPack = acro.soc < 0.97;
+      if (needPack) acroNewPack();
+      if (hadBent) realismeRepair();
+      if (game.state === 'play') {
+        if (C.batt && needPack && hadBent) toast('Batterie et hélices neuves');
+        else if (C.batt && needPack) toast('Batterie neuve');
+        else if (hadBent) toast('Hélices neuves');
+      }
+    }
+  } else acro.restT = 0;
   // setpoints in degrees per second, as before (stick right / forward / right = negative body rates)
   const sp = _acSp; sp.roll = -proRate(input.roll, 'roll'); sp.pitch = -proRate(input.pitch, 'pitch'); sp.yaw = -proRate(input.yaw, 'yaw');
   const w = acro.w.set(d.pr, d.yawRate, d.rr), n = Math.max(1, Math.ceil(dt * ACRO.HZ - 1e-6)), h = dt / n;
@@ -151,11 +164,14 @@ function acroStep(h, sp, thr, Tmax, u) {
   const washS = acro.washS = C.wash * clamp((sink - 0.3) / 0.5, 0, 1) * clamp((2.4 - sink) / 0.9, 0, 1) * clamp(1 - vPl / (1.6 * vh), 0, 1);
   const kN = _acC.kN, ge = Math.min(1.3, 1 / (1 - Math.pow(Q.rp / (4 * Math.max(acro.agl, Q.rp * 0.6)), 2)));     // ground effect (Cheeseman and Bennett)
   let T = 0; const tq = _acT.set(0, yawRotor, 0);
+  const bent = typeof realisme !== 'undefined' ? realisme.bent : 0, bentM = bent > 0.02 ? realisme.bentMot : -1;
+  const bentVib = bentM >= 0 ? Math.sin(performance.now() * 0.21) * 0.06 * bent : 0;
   for (let i = 0; i < 4; i++) {
     const M = ACRO.MOT[i], r = acro.r[i], vp = Math.max(1, r * Q.vps);
     let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed)
     k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));                                                                  // translational lift
     if (washS > 0) { if ((acro.wt[i] -= h) <= 0) { acro.wt[i] = 0.02 + Math.random() * 0.05; acro.wh[i] = Math.random(); } acro.wn[i] += (acro.wh[i] - acro.wn[i]) * kN; k *= 1 - washS * (0.1 + 0.45 * acro.wn[i]); } else acro.wn[i] *= 1 - kN;     // gusts of her own wake, a few hundredths of a second each, each prop its own
+    if (i === bentM) k *= 1 - 0.14 * bent + bentVib;                                                                 // progressive bent-prop efficiency loss & flutter (72-realisme.js)
     const Ti = Tmax * r * r * k * Math.min(1.25, ge); T += Ti;
     tq.x += -M[1] * Q.arm * Ti; tq.z += M[0] * Q.arm * Ti; tq.y += -M[2] * Q.kq * Ti;
   }
@@ -186,13 +202,16 @@ function acroHit(n, vn) {
   }
   if (imp > 2.5) { const k = Math.min(15, imp * 1.2); d.pr += rand(-1, 1) * k; d.rr += rand(-1, 1) * k; d.yawRate += rand(-1, 1) * k * 0.4; }
   if (imp > 1.1) { sfx.bump(clamp(imp / 2, 1, 5)); d.shake = Math.max(d.shake, Math.min(1, imp / 8)); }
+  if (typeof realismeBentProp === 'function') realismeBentProp(imp);
 }
 
-/* the FPV camera of acro: a fixed lens (no field of view that breathes with speed), tilted up, shaken only by knocks */
+/* the FPV camera of acro: a fixed lens (no field of view that breathes with speed), tilted up, shaken by knocks and bent-prop / propwash micro-jello */
 function acroCam() {
   const C = pro.cfg, d = drone; setFov(clamp(2 * Math.atan(Math.tan(C.fov * DEG / 2) / (16 / 9)) / DEG, 30, 150));
   camera.quaternion.copy(d.quat).multiply(pro.tiltQ);
   if (d.shake > 0) camera.quaternion.multiply(_q.setFromEuler(_e.set(rand(-1, 1) * d.shake * 0.03, 0, rand(-1, 1) * d.shake * 0.05)));
+  const j = !reduceMotion && typeof realisme !== 'undefined' ? realisme.jello : 0;
+  if (j > 0.02) { const t = performance.now() * 0.17; camera.quaternion.multiply(_q.setFromEuler(_e.set(Math.sin(t * 1.13) * j * 0.0042, 0, Math.sin(t) * j * 0.0065))); }
   camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.03); camPos.copy(camera.position);
   return true;
 }

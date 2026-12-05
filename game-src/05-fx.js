@@ -6,27 +6,72 @@ const LensShader = {
     tDiffuse: { value: null }, uK: { value: 0 }, uCA: { value: 0.001 }, uVig: { value: 0.3 }, uGrain: { value: 0.03 }, uTime: { value: 0 },
     uBlur: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: 1 }, uLetter: { value: 0 }, uDanger: { value: 0 }, uFade: { value: 0 },
     uHi: { value: new THREE.Vector3(1.04, 1.0, 0.95) }, uLo: { value: new THREE.Vector3(-0.012, 0.002, 0.026) }, uSat: { value: 1 }, uCon: { value: 0.14 },
+    uSunPos: { value: new THREE.Vector2(0.5, 0.5) }, uSunVis: { value: 0 }, uRainLens: { value: 0 },
+    uVtxMode: { value: 0 }, uVtxLoss: { value: 0 }, uNdBlur: { value: new THREE.Vector2(0, 0) },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `precision highp float;
-    uniform sampler2D tDiffuse; uniform float uK, uCA, uVig, uGrain, uTime, uBlur, uSpeed, uAspect, uLetter, uDanger, uFade, uSat, uCon; uniform vec3 uHi, uLo; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float uK, uCA, uVig, uGrain, uTime, uBlur, uSpeed, uAspect, uLetter, uDanger, uFade, uSat, uCon;
+    uniform float uSunVis, uRainLens, uVtxMode, uVtxLoss; uniform vec2 uSunPos, uNdBlur; uniform vec3 uHi, uLo; varying vec2 vUv;
     float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     vec2 lens(vec2 uv, float k){ vec2 c = uv - 0.5; c.x *= uAspect; float r2 = dot(c, c), rm = 0.25 * uAspect * uAspect + 0.25; c *= (1.0 + k * r2) / (1.0 + k * rm); c.x /= uAspect; return c + 0.5; }
+    // Procedural rain/spray droplet refraction cell (zero extra textures)
+    vec3 lensDrops(vec2 uv, float t, float scale) {
+      vec2 g = uv * vec2(uAspect, 1.0) * scale;
+      float colId = floor(g.x);
+      float sp = 0.45 + 0.55 * hash(vec2(colId, scale));
+      g.y += t * sp;
+      vec2 id = floor(g);
+      vec2 f = fract(g) - 0.5;
+      float rnd = hash(id + scale * 13.7);
+      if (rnd < 0.46) return vec3(0.0);
+      float ox = (hash(id + 4.1) - 0.5) * 0.44 + sin(t * 2.2 + rnd * 19.0) * 0.04;
+      float oy = (hash(id + 9.3) - 0.5) * 0.34;
+      vec2 dp = f - vec2(ox, oy);
+      dp.y *= 0.72;
+      float r = 0.13 + 0.14 * fract(rnd * 7.3);
+      float d = length(dp);
+      float m = smoothstep(r, r * 0.18, d);
+      return vec3(dp * m * 0.095, m);
+    }
     void main(){
-      vec2 c = vUv - 0.5; vec2 ca = c * vec2(uAspect, 1.0); float r2 = dot(ca, ca) / (0.25 * uAspect * uAspect + 0.25);
+      vec2 uvIn = vUv;
+      float dropSpec = 0.0;
+      if (uRainLens > 0.01) {
+        vec3 d1 = lensDrops(uvIn, uTime * 0.55, 7.0);
+        vec3 d2 = lensDrops(uvIn + vec2(0.37, 0.19), uTime * 0.32, 14.0);
+        vec2 off = (d1.xy + d2.xy * 0.55) * uRainLens;
+        uvIn = clamp(uvIn - off, 0.001, 0.999);
+        dropSpec = clamp((d1.z + d2.z * 0.6) * uRainLens, 0.0, 1.0);
+      }
+      vec2 c = uvIn - 0.5; vec2 ca = c * vec2(uAspect, 1.0); float r2 = dot(ca, ca) / (0.25 * uAspect * uAspect + 0.25);
+      // Physical VTX link UV artifacts: Digital O3 edge macroblocking (mode 1) or Analog 5.8 GHz sync tear (mode 2)
+      if (uVtxMode > 1.5 && uVtxLoss > 0.04) {
+        float row = floor(uvIn.y * 140.0);
+        float rollBand = smoothstep(0.86, 1.0, sin(uvIn.y * 9.0 - uTime * 5.5) * 0.5 + 0.5);
+        float tear = (hash(vec2(row, floor(uTime * 30.0))) - 0.5) * (0.018 + 0.065 * rollBand) * uVtxLoss * uVtxLoss;
+        uvIn.x = fract(uvIn.x + tear);
+      } else if (uVtxMode > 0.5 && uVtxMode < 1.5 && uVtxLoss > 0.08) {
+        float edge = smoothstep(max(0.05, 0.85 - uVtxLoss * 0.82), 1.05, r2);
+        if (edge > 0.02) {
+          float cells = mix(110.0, 26.0, clamp(edge * uVtxLoss, 0.0, 1.0));
+          vec2 blk = (floor(uvIn * vec2(cells * uAspect, cells)) + 0.5) / vec2(cells * uAspect, cells);
+          uvIn = mix(uvIn, blk, smoothstep(0.15, 0.75, edge * uVtxLoss));
+        }
+      }
       vec3 col = vec3(0.0);
       if (uBlur < 0.001 && uCA < 0.0005) {
-        col = texture2D(tDiffuse, lens(vUv, uK)).rgb;
+        col = texture2D(tDiffuse, lens(uvIn, uK)).rgb;
       } else {
         // Fast 3-tap radial speed blur + 1-pass chromatic fringe (5 texture fetches instead of 15)
         vec2 o = c * uCA * (0.45 + r2 * 3.8);
-        vec2 uv0 = lens(vUv, uK);
+        vec2 uv0 = lens(uvIn, uK);
         vec2 uv1 = lens(0.5 + c * (1.0 - uBlur * 0.5 * r2), uK);
         vec2 uv2 = lens(0.5 + c * (1.0 - uBlur * r2), uK);
         vec3 base = vec3(
-          texture2D(tDiffuse, lens(vUv + o, uK)).r,
+          texture2D(tDiffuse, lens(uvIn + o, uK)).r,
           texture2D(tDiffuse, uv0).g,
-          texture2D(tDiffuse, lens(vUv - o, uK)).b
+          texture2D(tDiffuse, lens(uvIn - o, uK)).b
         );
         if (uBlur >= 0.001) {
           col = base * 0.52 + texture2D(tDiffuse, uv1).rgb * 0.30 + texture2D(tDiffuse, uv2).rgb * 0.18;
@@ -34,11 +79,33 @@ const LensShader = {
           col = base;
         }
       }
+      // GoPro ND-filter directional angular motion blur (4 symmetric taps, skipped when off/still)
+      if (dot(uNdBlur, uNdBlur) > 1e-6) {
+        vec3 mb = col * 0.34;
+        mb += texture2D(tDiffuse, lens(clamp(uvIn + uNdBlur * 0.45, 0.001, 0.999), uK)).rgb * 0.20;
+        mb += texture2D(tDiffuse, lens(clamp(uvIn - uNdBlur * 0.45, 0.001, 0.999), uK)).rgb * 0.20;
+        mb += texture2D(tDiffuse, lens(clamp(uvIn + uNdBlur, 0.001, 0.999), uK)).rgb * 0.13;
+        mb += texture2D(tDiffuse, lens(clamp(uvIn - uNdBlur, 0.001, 0.999), uK)).rgb * 0.13;
+        col = mb;
+      }
+      if (dropSpec > 0.01) col += vec3(0.06, 0.075, 0.09) * dropSpec;
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(col, col * uHi, smoothstep(0.45, 1.0, l));                                // the grade of the hour: highlights,
       col += uLo * (1.0 - smoothstep(0.0, 0.55, l));                                      // shadows,
       col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, uSat);                 // saturation
       col = mix(col, col * col * (3.0 - 2.0 * col), uCon);                                // and a little contrast
+      // Optical sun veiling glare & subtle spherical lens ghosts (zero extra texture fetches)
+      if (uSunVis > 0.01) {
+        vec2 ds = (vUv - uSunPos) * vec2(uAspect, 1.0);
+        float sd = length(ds);
+        float veil = exp(-sd * 3.1) * 0.26 + exp(-sd * 11.0) * 0.22;
+        float streak = exp(-abs(ds.y) * 28.0) * exp(-abs(ds.x) * 2.2) * 0.11;
+        vec2 axis = vec2(0.5) - uSunPos;
+        vec2 g1p = vec2(0.5) + axis * 0.55, g2p = vec2(0.5) + axis * 1.15;
+        float g1 = smoothstep(0.11, 0.0, length((vUv - g1p) * vec2(uAspect, 1.0))) * 0.085;
+        float g2 = smoothstep(0.065, 0.0, length((vUv - g2p) * vec2(uAspect, 1.0))) * 0.07;
+        col += (vec3(1.0, 0.88, 0.68) * (veil + streak) + vec3(0.65, 0.85, 1.0) * g1 + vec3(1.0, 0.72, 0.45) * g2) * uSunVis;
+      }
       // Kinetic peripheral speed streaks at high velocity (zero extra texture fetches)
       if (uSpeed > 0.02) {
         float ang = atan(ca.y, ca.x);
@@ -46,6 +113,17 @@ const LensShader = {
         float s2 = pow(max(0.0, sin(ang * 41.0 - floor(uTime * 24.0) * 2.3)), 18.0);
         float edge = smoothstep(0.42, 1.08, r2);
         col += vec3(1.0, 0.94, 0.86) * (s1 * 0.65 + s2 * 0.45) * edge * uSpeed * 0.14;
+      }
+      // Analog 5.8 GHz RF static snow, multipath streaks & chroma fade
+      if (uVtxMode > 1.5 && uVtxLoss > 0.02) {
+        float nSnow = hash(vec2(floor(vUv.x * 380.0), floor(vUv.y * 220.0)) + fract(uTime * 19.3) * 97.0);
+        float streakRow = hash(vec2(floor(vUv.y * 160.0), floor(uTime * 28.0)));
+        float whiteHit = step(1.0 - uVtxLoss * 0.48, nSnow) * (0.35 + 0.65 * step(0.55, streakRow));
+        float gray = dot(col, vec3(0.3, 0.59, 0.11));
+        col = mix(col, vec3(gray), clamp(uVtxLoss * 0.72, 0.0, 0.82));
+        col = mix(col, vec3(0.86, 0.89, 0.92), clamp(whiteHit * uVtxLoss * 0.92, 0.0, 0.88));
+        float hum = sin(vUv.y * 320.0 + uTime * 34.0) * 0.045 * uVtxLoss;
+        col *= 1.0 - hum;
       }
       col *= 1.0 - uVig * smoothstep(0.22, 1.2, r2);
       col = mix(col, col * vec3(1.2, 0.55, 0.45) + vec3(0.1, 0.0, 0.0), uDanger * smoothstep(0.25, 1.0, r2));
@@ -195,6 +273,7 @@ function renderFrame(dt, now) {
   u.uLetter.value = fx.letter; u.uDanger.value = fx.danger; u.uFade.value = fx.fade; u.uTime.value = now * 0.001;
   u.uGrain.value = fpv ? 0.034 : 0.024; u.uVig.value = (fpv ? 0.34 : 0.24) + fx.speed * 0.12;
   if (typeof acroLens === 'function') acroLens(u, fpv);                                          // acro: its own lens and picture (45-acro.js)
+  if (typeof realismeLens === 'function') realismeLens(u, fpv);                                  // VTX link, rain/spray drops, sun flare, ND blur (72-realisme.js)
   if (fx.composer) fx.composer.render(dt); else renderer.render(scene, camera);
 }
 /* Compile the shaders of `obj` as the frame will draw them. A program's key holds the output colour space and tone mapping, which three

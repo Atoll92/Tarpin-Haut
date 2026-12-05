@@ -370,6 +370,7 @@ function placeDrone(pos, yaw, onGround) {
   d.thrust = onGround ? 0 : G; d.state = 'fly'; d.landed = !!onGround; d.grounded = !!onGround; d.airT = onGround ? 0 : 1; d.t = 0; d.autoLift = 0; d.launchCd = 0; d.stall = false;
   aim.yaw = yaw; aim.pitch = 0; mouse.dx = mouse.dy = 0; d.steer = 0; d.slip = 0; d.camYaw = yaw; d.drift = 0; d.driftT = 0; d.tier = 0; d.miniT = 0; d.wheelie = 0; d.wh = 0; d.whV = 0; d.whT = 0; d.whPts = 0; d.whZone = false; d.leanWas = 0; d.hopV = 0; d.turbo = false; d.vF = 0; d.trick = null; d.tricks = 0; d.kickV = 0; d.stumble = 0; d.holdSpent = false; d.miniK = 1; d.driftBy = ''; d.driftPts = 0; d.driftMax = 0; d.driftAge = 0; d.slipDeg = 0; d.near = 0; d.jump = 0; d.launch = 0; d.brakeK = 0; d.braking = 0; d.revT = 0; d.trickPts = 0; d.gy0 = undefined; d.gr0 = 0; d.over = null; d.lastDrift = null;
   input.throttle = input.yaw = input.pitch = input.roll = 0; proPidReset();
+  if (typeof realismeRepair === 'function') realismeRepair();
 }
 function crashDrone() {
   if (drone.state !== 'fly') return;

@@ -52,9 +52,22 @@ function fosdFrame(dt) {
   { const gates = world.gates.length, lv = livOn(), t = lv ? liv.clock : gates ? game.time : fosd.air, lap = gates ? game.time - (game.splits[game.splits.length - 1] || 0) : 0;
     fosdText(g, fosdClock(Math.max(0, t)), cx, 34 * u, 26 * u, 'center');
     fosdText(g, lv ? `SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}` : gates ? `PORTE ${Math.min(game.next + 1, gates)}/${gates}   ${fosdClock(lap)}` : 'VOL LIBRE', cx, 62 * u, 15 * u, 'center'); }
-  // what Betaflight's OSD says in the middle: disarmed, the arming refused for the gas, turtle, a pack at its end
-  { const warn = game.state === 'replay' ? '' : acro.turtle ? 'TURTLE' : acro.block ? 'ARMEMENT : GAZ EN BAS' : !acro.armed ? 'DÉSARMÉ' : batt && fosd.volt < Q.cells * 3.3 ? 'BATTERIE FAIBLE' : '';
-    if (warn) fosdText(g, warn, cx, H * 0.33, 24 * u, 'center', acro.armed ? '#ffd23a' : '#fff'); }
+  // top right (when physical VTX link is active): LQ / RSSI dBm (or O3 bitrate)
+  if (typeof realisme !== 'undefined' && pro.cfg.vtx && pro.cfg.vtx !== 'off' && game.state !== 'replay') {
+    const xR = W - 22 * u, yR = 34 * u, lq = realisme.lq, rssi = realisme.rssi;
+    const col = lq < 45 ? '#ff5a4a' : lq < 72 ? '#ffd23a' : '#fff';
+    if (pro.cfg.vtx === 'o3') {
+      const mbps = Math.max(4, Math.round(50 * (1 - realisme.vtxLoss * 0.88)));
+      fosdText(g, `O3 ${mbps} Mbps  ${rssi} dBm`, xR, yR + u, 15 * u, 'right', col);
+    } else {
+      fosdText(g, `LQ ${lq}%  ${rssi} dBm`, xR, yR + u, 15 * u, 'right', col);
+    }
+  }
+  // what Betaflight's OSD says in the middle: disarmed, the arming refused for the gas, turtle, low VTX signal, bent prop, a pack at its end
+  { const vtxLow = typeof realisme !== 'undefined' && pro.cfg.vtx !== 'off' && realisme.vtxLoss > 0.55;
+    const bentProp = typeof realisme !== 'undefined' && realisme.bent > 0.25;
+    const warn = game.state === 'replay' ? '' : acro.turtle ? 'TURTLE' : acro.block ? 'ARMEMENT : GAZ EN BAS' : !acro.armed ? 'DÉSARMÉ' : vtxLow ? 'SIGNAL FAIBLE' : batt && fosd.volt < Q.cells * 3.3 ? 'BATTERIE FAIBLE' : bentProp ? 'HÉLICE TORDUE' : '';
+    if (warn) fosdText(g, warn, cx, H * 0.33, 24 * u, 'center', vtxLow ? '#ff5a4a' : acro.armed ? '#ffd23a' : '#fff'); }
   // the compass tape: the heading at its middle, a mark every 15 degrees, the four winds named
   { const hd = ((-d.yaw / DEG) % 360 + 360) % 360, y = Math.max(104 * u, H * 0.17), half = 150 * u, pxDeg = half / 67.5, N = { 0: 'N', 90: 'E', 180: 'S', 270: 'O' };
     for (let a = Math.ceil((hd - 67.5) / 15) * 15; a <= hd + 67.5; a += 15) { const x = cx + (a - hd) * pxDeg, n = ((a % 360) + 360) % 360, big = n % 90 === 0;

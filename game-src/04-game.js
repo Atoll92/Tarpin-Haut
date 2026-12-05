@@ -368,6 +368,7 @@ function resetRun() {
     D.won = false; D.finished = false; D.lastTickStep = -1; D.lastWarnMark = 999; D.recFrames = []; D.recTimer = 0;
   }
   placeDrone(world.spawn.pos, world.spawn.yaw, true); game.prev.copy(drone.pos);
+  if (typeof realismeReset === 'function') realismeReset(false);
   dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset(); secReset(); arcReset();
 }
 function startHint() {
@@ -386,6 +387,7 @@ function startGame() {
   if ($('defi-ami')) $('defi-ami').hidden = true;
   $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
   initAudioSoon(); if (usesMouse()) lockMouse(); canvas.focus?.();
+  if (typeof realismeEscChime === 'function' && settings.mode === 'acro' && !isCar()) setTimeout(realismeEscChime, 140);
   const [a, b] = startHint(); showBanner(a, b, 2.4);
   bienvFlight();                                             // the very first flight of this device: the controls and what to do first (47-accueil.js)
 }
@@ -788,6 +790,7 @@ function frame(now) {
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
   pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); secFrame(dt); arcFrame(dt); });
+  if (typeof realismeFrame === 'function') pf('realisme', () => realismeFrame(dt, now));
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   spotFrame(dt);                                                         // the spots of free flight (64-spots.js)
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow

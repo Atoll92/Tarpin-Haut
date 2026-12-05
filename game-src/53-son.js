@@ -25,7 +25,7 @@ const SON = {
   K: 1.0,                                                 // the motors' overall level (at « Volume moteur » 1)
 };
 const son = { vol: (() => { const v = parseFloat(store.get('tarpin-volume-moteur')); return v >= 0 && v <= 1 ? v : 0.5; })(),
-  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, brush: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
+  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, brush: 0, canyon: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
 
 function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, LITE): one low-pass, no compressor of its own
   const g = (v = 0) => { const n = ctx.createGain(); n.gain.value = v; return n; };
@@ -70,10 +70,11 @@ function sonApply(G, S, t) {
     sonSet(G, i, G.osc[i].frequency, Math.max(20, f), t, 0.03);
     sonSet(G, 4 + i, G.mg[i].gain, hi ? SON.TROTT_MIX[i] : 0.25 * (0.75 + 0.25 * Math.min(1.4, m / Math.max(0.05, p))), t, 0.05);
   }
-  const fc = (hi ? 700 + 1100 * p : 520 + 1600 * p) * (fpv ? 1 : 0.68) * Math.min(1, 0.5 + 0.5 * rate);
+  const can = S.canyon > 0 ? S.canyon : 0;
+  const fc = ((hi ? 700 + 1100 * p : 520 + 1600 * p) + can * 190) * (fpv ? 1 : 0.68) * Math.min(1, 0.5 + 0.5 * rate);
   sonSet(G, 8, G.lp1.frequency, fc, t, 0.05); if (G.lp2) sonSet(G, 9, G.lp2.frequency, fc * 1.15, t, 0.05);
   sonSet(G, 10, G.lvl.gain, level, t, 0.06);
-  sonSet(G, 11, G.send.gain, fpv ? 0.12 : 0.5, t, 0.2);
+  sonSet(G, 11, G.send.gain, (fpv ? 0.12 : 0.5) + can * (fpv ? 0.44 : 0.28), t, 0.16);
   const washS = S.wash > 0 ? S.wash : 0;
   sonSet(G, 12, G.wash.gain, on && !hi ? vol * S.loud * (p * p * 0.05 + washS * 0.14) : 0, t, 0.05);
   sonSet(G, 13, G.washBp.frequency, (260 + 900 * p + washS * 340) * rate, t, 0.05);
@@ -118,8 +119,11 @@ function sonRead(S, power, loud, high, rate) {
   }
   S.prox = prox;
   S.brush = typeof canop !== 'undefined' ? canop.snd : 0;
-  if (ac) for (let i = 0; i < 4; i++) S.m[i] = acro.r[i];
-  else { const MOT = ACRO.MOT, k = 0.012; for (let i = 0; i < 4; i++) S.m[i] = power * clamp(1 + k * (MOT[i][0] * d.rr - MOT[i][1] * d.pr) + 0.004 * MOT[i][2] * d.yawRate, 0.9, 1.1); }
+  S.canyon = typeof realisme !== 'undefined' ? realisme.canyon : 0;
+  if (ac) {
+    for (let i = 0; i < 4; i++) S.m[i] = acro.r[i];
+    if (typeof realisme !== 'undefined' && realisme.bent > 0.05 && realisme.bentMot >= 0) S.m[realisme.bentMot] *= 1 + 0.12 * realisme.bent;
+  } else { const MOT = ACRO.MOT, k = 0.012; for (let i = 0; i < 4; i++) S.m[i] = power * clamp(1 + k * (MOT[i][0] * d.rr - MOT[i][1] * d.pr) + 0.004 * MOT[i][2] * d.yawRate, 0.9, 1.1); }
   // the rivals, against the camera: distance, pan, Doppler (active in both play and replay)
   const bots = (game.state === 'play' || game.state === 'replay') && typeof ia !== 'undefined' && ia.bots ? ia.bots : null, c = 343 / scale;
   _sonR.setFromMatrixColumn(camera.matrixWorld, 0);
