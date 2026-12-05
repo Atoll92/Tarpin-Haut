@@ -2,15 +2,15 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<script>/* a link to a place, a level, a circuit or a sky goes straight to the game (links shared before the landing page came back pointed here) */
-if (/[?&](lieu|niveau|circuit|ciel|d|pro)=/.test(location.search)) location.replace('play.html' + location.search + location.hash);</script>
+<script>/* a link to a place, a level, a circuit, a mission or a sky goes straight to the game (links shared before the landing page came back pointed here) */
+if (/[?&](lieu|niveau|circuit|parcours|mission|ciel|d|pro|transfert)=/.test(location.search)) location.replace('play.html' + location.search + location.hash);</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tarpin Haut · Apprenez à piloter un drone au-dessus de Marseille</title>
-<meta name="description" content="Un jeu gratuit dans le navigateur pour apprendre à piloter un drone, du vol assisté au vol manuel, au-dessus d'un Marseille reconstruit rue par rue : Vieux-Port, MUCEM, Corniche, plages, Vélodrome.">
+<title>Tarpin Haut · Simulateur de drone FPV gratuit au-dessus de Marseille et des Calanques</title>
+<meta name="description" content="Le seul simulateur FPV gratuit dans le navigateur, au clavier, à la manette ou avec votre radiocommande USB, au-dessus d'un Marseille 3D reconstruit rue par rue : Vieux-Port, MUCEM, Corniche, Vélodrome et Calanques.">
 <meta name="theme-color" content="#0b1a2a">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Tarpin Haut : apprenez à piloter un drone au-dessus de Marseille">
-<meta property="og:description" content="Gratuit, dans le navigateur, sans installation. 20 km² de Marseille, 50 000 immeubles, du vol assisté au vol manuel.">
+<meta property="og:title" content="Tarpin Haut : simulateur FPV gratuit au-dessus de Marseille et des Calanques">
+<meta property="og:description" content="Gratuit, dans le navigateur, sans installation ni compte. 16 quartiers de Marseille aux Calanques, mode Acro & radio USB, missions secours & incendie, défis quotidiens.">
 <meta property="og:image" content="https://atoll92.github.io/Tarpin-Haut/landing/partage.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b0e12'/%3E%3Cg fill='none' stroke='%23ff7a1a' stroke-width='4'%3E%3Cellipse cx='16' cy='25' rx='11' ry='4'/%3E%3Cellipse cx='48' cy='25' rx='11' ry='4'/%3E%3Cpath d='M16 29v7h32v-7M27 36l4 9h2l4-9'/%3E%3C/g%3E%3C/svg%3E">
@@ -161,6 +161,15 @@ section{padding:clamp(64px,9vw,120px) 0}
 .sources p{max-width:40em;margin-top:18px}
 .sources p+p{color:var(--ecume);font-size:16px}
 
+.missions-bar{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}
+.missions-bar a{display:inline-flex;align-items:center;gap:8px;font:700 17px/1 var(--display);text-transform:uppercase;letter-spacing:.04em;text-decoration:none;color:var(--calcaire);background:var(--encre);border:1px solid rgba(159,196,214,.35);border-radius:4px;padding:11px 15px 9px}
+.missions-bar a:hover{border-color:var(--porte);color:var(--porte)}
+.missions-bar a.hot{border-color:var(--porte);background:rgba(255,122,26,.14);color:#ffd5b5}
+.desktop-box{margin-top:30px;padding:20px 22px;border:1px solid rgba(159,196,214,.3);border-radius:6px;background:var(--encre);display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center;justify-content:space-between}
+.desktop-box h3{font-size:26px;margin-bottom:6px;color:var(--calcaire)}
+.desktop-box p{max-width:38em;font-size:16px;color:var(--ecume);margin:0}
+.desktop-tag{font:400 13px/1 var(--osd);letter-spacing:.08em;text-transform:uppercase;color:var(--porte);border:1px solid rgba(255,122,26,.55);border-radius:3px;padding:8px 12px;white-space:nowrap}
+
 .soutien{background:var(--plaque)}
 .soutien p{max-width:34em;margin-top:18px;font-size:20px}
 .soutien .soutenir{margin-top:28px;background:#fff;border-color:#fff;color:var(--plaque)}
@@ -202,8 +211,8 @@ footer p+p{margin-top:8px}
   <video id="film" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"></video>
   <p class="osd br" aria-hidden="true"><span id="film-lieu">Au large du J4</span><br>Mistral</p>
   <div class="wrap">
-    <h1>Apprenez à piloter un drone au‑dessus de Marseille</h1>
-    <p class="lede">Un jeu de pilotage dans le navigateur. Vous décollez en vol assisté, vous finissez en manuel, et entre les deux vous aurez survolé le Vieux-Port, la Corniche et le Vélodrome, reconstruits rue par rue.</p>
+    <h1>Pilotez un drone FPV au‑dessus de Marseille</h1>
+    <p class="lede">Le seul simulateur FPV gratuit dans le navigateur, du vol assisté au mode Acro avec votre radiocommande USB — au-dessus de Marseille et des Calanques, reconstruits rue par rue.</p>
     <p class="actes"><a class="jouer" href="play.html?lieu=vieux-port&amp;nouveau=1">Jouer maintenant</a><a class="soutenir" href="#soutenir" data-soutien hidden>Soutenir le jeu</a></p>
     <form class="rue" id="rue" role="search" autocomplete="off" action="play.html">
       <label for="rue-q">Ou décollez de chez vous</label>
@@ -212,21 +221,22 @@ footer p+p{margin-top:8px}
         <ul id="rue-res" aria-label="Rues trouvées"></ul>
       </div>
     </form>
-    <p class="note">Gratuit, sans installation ni compte. Mieux sur ordinateur, au clavier, à la souris ou à la manette.</p>
+    <p class="note">Gratuit, sans installation ni compte. Clavier, souris, manette ou radio USB (EdgeTX, OpenTX, DJI) ; jouable aussi sur téléphone.</p>
   </div>
 </header>
 
 <main>
 <section class="piloter" id="piloter">
   <div class="wrap">
-    <h2>Trois façons de tenir les manches</h2>
-    <p class="chapo">On change de mode d'une touche, en plein vol. Un crash ne coûte rien : l'engin repart de là où il volait encore.</p>
+    <h2>Quatre façons de tenir les manches</h2>
+    <p class="chapo">Du premier décollage au vrai vol acrobatique, on change de mode en plein vol. Un crash ne coûte rien : l'engin repart aussitôt.</p>
     <div class="cols">
       <div>
         <ol class="etapes">
           <li><h3>Assisté</h3><p>Le drone tient son altitude et freine seul dès que vous lâchez les touches. Vous apprenez les quatre axes sans vous battre avec la gravité.</p></li>
           <li><h3>Souris</h3><p>Il va où vous regardez. Vous apprenez à tracer une trajectoire, à enchaîner les virages et à passer dans les rues étroites.</p></li>
-          <li><h3>Manuel</h3><p>Gaz directs et inclinaison libre, comme sur une radiocommande de FPV. Les deux manches s'affichent à l'écran pour voir ce que font vos mains.</p></li>
+          <li><h3>Manuel</h3><p>Gaz directs et inclinaison libre jusqu'à 55°. Les deux manches s'affichent à l'écran pour voir ce que font vos mains.</p></li>
+          <li><h3>Acro &amp; radio USB</h3><p>Physique 480 Hz, rates et PID Betaflight, préréglages 5″ / cinewhoop / whoop et branchement direct de votre radiocommande USB — gratuit dans le navigateur.</p></li>
         </ol>
         <p class="regle">Le jeu donne des réflexes, pas une autorisation de vol. Avant de faire voler un vrai drone dehors, consultez les règles de la DGAC.</p>
       </div>
@@ -248,8 +258,16 @@ footer p+p{margin-top:8px}
 
 <section id="marseille">
   <div class="wrap">
-    <h2>Marseille, à sa vraie place</h2>
-    <p class="chiffres"><b>20 km²</b> de ville en sept quartiers d'un seul tenant, <b>50 000 immeubles</b> à leur vraie hauteur et <b>51 000 arbres</b>, relevés au laser par l'IGN. Chaque rue porte son nom, l'adresse survolée s'affiche à l'écran : on apprend la ville en la traversant.</p>
+    <h2>Marseille et les Calanques, à leur vraie place</h2>
+    <p class="chiffres"><b>16 quartiers</b> d'un seul tenant — d'Arenc et la tour CMA CGM jusqu'aux <b>Goudes, Callelongue, Marseilleveyre et l'île de Jarre</b> — avec <b>51 000 immeubles</b> à leur vraie hauteur, <b>51 000 arbres</b>, les trams, bus et Ferry Boat de la RTM, <b>24 300 lampadaires</b> et les parapentes de l'Escalette.</p>
+    <div class="missions-bar" aria-label="Accès rapides missions et Calanques">
+      <a class="hot" href="play.html?mission=secours">Mission · Secours en calanques</a>
+      <a href="play.html?lieu=callelongue">Voler à Callelongue</a>
+      <a href="play.html?lieu=goudes">Les Goudes</a>
+      <a href="play.html?lieu=marseilleveyre">Marseilleveyre</a>
+      <a href="play.html?lieu=mucem">MUCEM · J4</a>
+      <a href="play.html?lieu=grande-roue">Grande Roue · Borély</a>
+    </div>
     <div class="lieux">
       <figure class="grand"><img src="landing/vieux-port.webp" width="1200" height="675" loading="lazy" alt="Le Vieux-Port et ses bateaux vus du ciel, Notre-Dame de la Garde sur sa colline au fond."><span class="plaque">Vieux-Port</span><figcaption>Vingt-six siècles de port, et la Bonne Mère qui surveille le tout.</figcaption><a class="voler" href="play.html?lieu=vieux-port">Y voler</a></figure>
       <figure class="grand"><img src="landing/bonne-mere.webp" width="1200" height="675" loading="lazy" alt="Notre-Dame de la Garde au sommet de sa colline, la ville et la mer derrière."><span class="plaque"><small>6e arrondissement</small>Notre-Dame de la Garde</span><figcaption>La colline monte à 149 mètres : en drone, une longue montée au-dessus des toits.</figcaption><a class="voler" href="play.html?lieu=bonne-mere">Y voler</a></figure>
@@ -267,14 +285,14 @@ footer p+p{margin-top:8px}
     <h2>Ce qu'on y fait</h2>
     <div class="cols">
       <ul class="modes">
-        <li><h3>Vol libre</h3><p>Pas de portes, pas de chrono. Vous choisissez votre point de départ sur la carte et vous allez où vous voulez.</p></li>
-        <li><h3>Course</h3><p>Des portes à passer dans l'ordre, un chrono, un record à battre. Le grand tour va de la Canebière à la Bonne Mère.</p></li>
-        <li><h3>Livraison</h3><p>Un service de cinq minutes : des commandes à prendre devant de vrais restaurants, à déposer à de vraies adresses.</p></li>
-        <li><h3>Deux engins</h3><p>Le drone, et une trottinette électrique pour voir la ville d'en bas.</p></li>
-        <li><h3>Le temps qu'il fait</h3><p>Mistral, heure dorée, orage ou nuit : la lumière change à chaque vol, et la ville avec elle.</p></li>
-        <li><h3>Votre bureau</h3><p>Le premier niveau est une pièce, avec un chien qui n'aime pas les drones. Vous pouvez aussi charger le scan 3D de la vôtre.</p></li>
+        <li><h3>Vol libre &amp; Calanques</h3><p>Pas de chrono : décollez de n'importe quelle rue de la carte et explorez la ville, la mer, les parapentes, la Grande Roue et les falaises jusqu'à Jarre.</p></li>
+        <li><h3>Missions Secours &amp; Incendie</h3><p>Hélitreuillez des randonneurs sur les sentiers des Calanques, ou combattez un feu de garrigue aux côtés des Canadairs.</p></li>
+        <li><h3>Défi du jour &amp; Rivaux IA</h3><p>Un parcours quotidien avec le drone fantôme du meilleur pilote, jusqu'à trois rivaux IA et un classement en ligne sans compte.</p></li>
+        <li><h3>Éditeur de parcours</h3><p>Posez vos portes en vol ou sur la carte, vérifiez votre tracé avec l'IA, publiez-le à la communauté et défiez vos amis avec un lien.</p></li>
+        <li><h3>Livraison &amp; Trottinette</h3><p>Livrez des commandes marseillaises en drone ou traversez les rues en trottinette électrique : dérapages, sauts, wheelies et turbo.</p></li>
+        <li><h3>Replay, Photo &amp; Clip 9:16</h3><p>Rejouez votre vol en montage auto ou vue pilote avec le son, signez vos photos de la plaque de rue et filmez des clips verticaux en 12 s.</p></li>
       </ul>
-      <figure><img src="landing/carte.webp" width="425" height="580" loading="lazy" alt="La carte de départ du jeu : la photo aérienne de Marseille découpée en sept quartiers nommés."><figcaption>La carte de départ : sept quartiers, du Vieux-Port au Prado.</figcaption></figure>
+      <figure><img src="landing/carte.webp" width="425" height="580" loading="lazy" alt="La carte de départ du jeu : la photo aérienne de Marseille découpée en quartiers nommés."><figcaption>La carte de départ : seize quartiers, d'Arenc aux Calanques.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -282,8 +300,16 @@ footer p+p{margin-top:8px}
 <section class="sources" id="donnees">
   <div class="wrap">
     <h2>Fait de données ouvertes</h2>
-    <p>Le relief et les toits viennent du LiDAR HD de l'IGN, le sol de sa photo aérienne, les rues et les arbres d'OpenStreetMap, les adresses de la Base Adresse Nationale. Là où Panoramax a des vues de rue, les façades sont les vraies. Les monuments que ces données ne savent pas décrire, le MUCEM, le Vélodrome ou le David, sont modélisés à la main.</p>
-    <p>Tout tourne dans une seule page web, sans compte ni serveur de jeu : vos records et vos scans restent sur votre appareil.</p>
+    <p>Le relief et les toits viennent du LiDAR HD de l'IGN, le sol de sa photo aérienne, les rues et les arbres d'OpenStreetMap, les adresses de la Base Adresse Nationale, les transports de la RTM. Là où Panoramax a des vues de rue, les façades sont les vraies ; les monuments emblématiques sont modélisés à la main.</p>
+    <p>Tout se joue dans le navigateur, sans compte ni cookie publicitaire. Vos scores, votre défi du jour et vos parcours publiés restent modifiables, exportables et effaçables à tout moment en un clic.</p>
+    <div class="desktop-box" id="desktop">
+      <div>
+        <h3>Édition Desktop &amp; Steam</h3>
+        <p>Le même jeu hors-ligne pour macOS et Windows, avec la qualité <b>Ultra</b> (Retina, ombres 4K, occlusion ambiante en ville, façades haute résolution) et les succès Steam.</p>
+      </div>
+      <a class="soutenir" data-lien-steam href="#" rel="noopener" hidden>Liste de souhaits Steam</a>
+      <span class="desktop-tag" data-steam-soon>En préparation · macOS &amp; Windows</span>
+    </div>
   </div>
 </section>
 
@@ -315,6 +341,10 @@ footer p+p{margin-top:8px}
 const LIEN_SOUTIEN = 'https://buymeacoffee.com/bored_dev_and_his_robots';
 if (/^https:\/\//.test(LIEN_SOUTIEN)) { document.querySelectorAll('[data-lien-soutien]').forEach((a) => { a.href = LIEN_SOUTIEN; a.target = '_blank'; }); document.querySelectorAll('[data-soutien]').forEach((e) => { e.hidden = false; }); }
 
+/* The Steam store page link: once live, replaces the « En préparation » badge with a wishlist button. */
+const LIEN_STEAM = '';
+if (/^https:\/\//.test(LIEN_STEAM)) { document.querySelectorAll('[data-lien-steam]').forEach((a) => { a.href = LIEN_STEAM; a.target = '_blank'; a.hidden = false; }); document.querySelectorAll('[data-steam-soon]').forEach((e) => { e.hidden = true; }); }
+
 /* Visits: a count without cookies, off until COMPTEUR holds the address of a GoatCounter site (https://<name>.goatcounter.com/count). */
 const COMPTEUR = '';
 if (/^https:\/\/[a-z0-9-]+\.goatcounter\.com\/count$/.test(COMPTEUR)) { const s = document.createElement('script'); s.async = true; s.src = 'https://gc.zgo.at/count.js'; s.dataset.goatcounter = COMPTEUR; document.head.append(s); }
@@ -344,10 +374,9 @@ if (/^https:\/\/[a-z0-9-]+\.goatcounter\.com\/count$/.test(COMPTEUR)) { const s 
     const words = v.split(' '), out = [];
     for (const r of rues) { let s = 0, ok = true; for (const w of words) { const i = (' ' + r.k).indexOf(' ' + w); if (i < 0) { if (!r.k.includes(w)) { ok = false; break; } s += 3; } else s += i ? 1 : 0; } if (ok) out.push([s + r.k.length * 0.001, r]); }
     out.sort((a, b) => a[0] - b[0]);
-    if (!out.length) { note('Pas de rue de ce nom sur la carte, qui va de Saint-Charles au Prado. Essayez une rue voisine.'); return; }
+    if (!out.length) { note('Pas de rue de ce nom sur la carte, qui va d’Arenc aux Calanques. Essayez une rue voisine.'); return; }
     for (const [, r] of out.slice(0, 7)) { const li = document.createElement('li'), a = document.createElement('a'), n = document.createElement('span'), d = document.createElement('small'); a.href = 'play.html?niveau=global&d=' + r.x + ',' + r.z; n.textContent = r.n; d.textContent = r.d; a.append(n, d); li.append(a); box.append(li); }
   }
-  if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) form.hidden = true;      // a phone gets the small level for now: no promise of one's own street there
   q.addEventListener('focus', load); q.addEventListener('input', () => { load(); find(); });
   form.addEventListener('submit', (e) => { e.preventDefault(); const a = box.querySelector('a'); if (a) location.href = a.href; });
   q.addEventListener('keydown', (e) => { if (e.key === 'Escape') { q.value = ''; find(); } else if (e.key === 'ArrowDown') { const a = box.querySelector('a'); if (a) { e.preventDefault(); a.focus(); } } });
@@ -367,5 +396,6 @@ banc.querySelectorAll('.axes button').forEach((b) => b.addEventListener('click',
   banc.querySelectorAll('.axes button').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
 }));
 </script>
+<script defer src="./landing-i18n.js"></script>
 </body>
 </html>

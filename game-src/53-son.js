@@ -25,7 +25,7 @@ const SON = {
   K: 1.0,                                                 // the motors' overall level (at « Volume moteur » 1)
 };
 const son = { vol: (() => { const v = parseFloat(store.get('tarpin-volume-moteur')); return v >= 0 && v <= 1 ? v : 0.5; })(),
-  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
+  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, brush: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
 
 function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, LITE): one low-pass, no compressor of its own
   const g = (v = 0) => { const n = ctx.createGain(); n.gain.value = v; return n; };
@@ -46,10 +46,13 @@ function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, L
   const whBp = bq('bandpass', 900, 5), whLp = bq('lowpass', 1900, 0.5), whistle = g(0); n1.connect(whBp); whBp.connect(whLp); whLp.connect(whistle); whistle.connect(dest);
   const rumLp = bq('lowpass', 140, 0.7), gust = g(1), rumble = g(0); src(1.4).connect(rumLp); rumLp.connect(gust); gust.connect(rumble); rumble.connect(dest);
   for (const [f, a] of [[0.53, 0.28], [1.7, 0.16]]) { const l = ctx.createOscillator(); l.frequency.value = f; const lg = g(a); l.connect(lg); lg.connect(gust.gain); l.start(); }
+  // the needles of a crown brushed (65-canopee.js): dry noise through a band round 2 kHz, cut above 5 kHz; its level flickers by frame (crackle).
+  // Built the first time a crown is brushed (a noise source is never silent for the audio thread: it would cost in every level)
+  const mkRs = () => { const rsHp = bq('highpass', 700, 0.6), rsBp = bq('bandpass', 2000, 0.9), rsLp = bq('lowpass', 5200, 0.5), rustle = g(0); src(2.1).connect(rsHp); rsHp.connect(rsBp); rsBp.connect(rsLp); rsLp.connect(rustle); rustle.connect(dest); return { rustle, rsBp }; };
   // the rivals: a voice each, filtered by distance and panned; built the first time a rival is heard (never for a flight without rivals)
   const mkRiv = () => [0, 1, 2].map(() => { const o = ctx.createOscillator(); o.setPeriodicWave(W.motor); o.frequency.value = 150; const lp = bq('lowpass', 800, 0.6), lv = g(0);
     const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null; o.connect(lp); lp.connect(lv); if (pan) { lv.connect(pan); pan.connect(comp); } else lv.connect(comp); o.start(); return { o, lp, lv, pan }; });
-  return { W, osc, mg, lp1, lp2, lvl, send, wash, washBp, rush, rushBp, whistle, whBp, rumble, rumLp, riv: null, mkRiv, wave: 'motor', t0: -1, pSlow: 0, pPrev: 0, dyn: 0, last: new Float32Array(64).fill(NaN) };
+  return { W, osc, mg, lp1, lp2, lvl, send, wash, washBp, rush, rushBp, whistle, whBp, rumble, rumLp, rs: null, mkRs, riv: null, mkRiv, wave: 'motor', t0: -1, pSlow: 0, pPrev: 0, dyn: 0, last: new Float32Array(64).fill(NaN) };
 }
 /* an AudioParam moved only when its value changed by more than a hair (each call is an automation event for the audio thread) */
 function sonSet(G, k, param, v, t, tau) { const L = G.last[k]; if (L === L && Math.abs(v - L) <= 0.004 * Math.abs(L) + 1e-5) return; G.last[k] = v; param.setTargetAtTime(v, t, tau); }
@@ -81,6 +84,10 @@ function sonApply(G, S, t) {
   sonSet(G, 14, G.rush.gain, airK * 0.13 * s * s * (1 + 0.55 * prox), t, 0.1); sonSet(G, 15, G.rushBp.frequency, 280 + 820 * Math.min(1, s) + 260 * prox * Math.min(1, s), t, 0.1);
   sonSet(G, 16, G.rumble.gain, airK * 0.22 * Math.pow(s, 1.5) * (1 + 0.9 * gx + 0.35 * prox), t, 0.12); sonSet(G, 17, G.rumLp.frequency, 90 + 120 * Math.min(1, s), t, 0.2);
   sonSet(G, 18, G.whistle.gain, airK * 0.11 * x * x, t, 0.1); sonSet(G, 19, G.whBp.frequency, 620 + 760 * x, t, 0.1);
+  // a crown brushed: level by frame with a random flicker (dry crackle), brighter with the speed
+  const br = on && S.brush > 0 ? S.brush : 0;
+  if (br > 0 && !G.rs) G.rs = G.mkRs();
+  if (G.rs && (br > 0 || G.last[40] > 0)) { sonSet(G, 40, G.rs.rustle.gain, br > 0 ? 0.16 * br * (0.45 + 1.1 * Math.random()) : 0, t, br > 0 ? 0.012 : 0.08); sonSet(G, 41, G.rs.rsBp.frequency, 1500 + 1500 * Math.min(1, s), t, 0.05); }
   // the rivals
   if (!G.riv) { if (!on || !(S.riv[0].on || S.riv[1].on || S.riv[2].on)) return; G.riv = G.mkRiv(); }
   for (let i = 0; i < 3; i++) {
@@ -110,6 +117,7 @@ function sonRead(S, power, loud, high, rate) {
     if (world.city && typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) prox = 1;
   }
   S.prox = prox;
+  S.brush = typeof canop !== 'undefined' ? canop.snd : 0;
   if (ac) for (let i = 0; i < 4; i++) S.m[i] = acro.r[i];
   else { const MOT = ACRO.MOT, k = 0.012; for (let i = 0; i < 4; i++) S.m[i] = power * clamp(1 + k * (MOT[i][0] * d.rr - MOT[i][1] * d.pr) + 0.004 * MOT[i][2] * d.yawRate, 0.9, 1.1); }
   // the rivals, against the camera: distance, pan, Doppler (active in both play and replay)

@@ -78,7 +78,7 @@ function fosdFrame(dt) {
 /* ---- the mini-map */
 function miniImage() {
   const id = world.cityId; if (!departOk()) return null; if (depart.img && depart.imgFor === id) return depart.img;
-  if (mini.imgFor !== id) { mini.imgFor = id; mini.img = null; const im = new Image(); im.onload = () => { if (mini.imgFor === id) mini.img = im; }; im.src = MAPS[id].src; }
+  if (mini.imgFor !== id) { mini.imgFor = id; mini.img = null; const im = new Image(); if (ASSETS_BASE) im.crossOrigin = 'anonymous'; im.onload = () => { if (mini.imgFor === id) mini.img = im; }; im.src = assetUrl(MAPS[id].src); }
   return mini.img;
 }
 /* Is the disc on the canvas already the one this frame would draw? Everything miniFrame reads is in the key. Exactly: the canvas (size,

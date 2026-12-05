@@ -129,7 +129,38 @@ function createWindow() {
 ipcMain.handle('tarpin:fullscreen', () => { if (win) win.setFullScreen(!win.isFullScreen()); return win ? win.isFullScreen() : false; });
 ipcMain.handle('tarpin:is-fullscreen', () => (win ? win.isFullScreen() : false));
 ipcMain.handle('tarpin:quit', () => app.quit());
-ipcMain.handle('tarpin:steam', () => (steam ? { name: steam.localplayer.getName(), lang: steam.apps.currentGameLanguage?.() } : null));
+ipcMain.handle('tarpin:steam', () => (steam ? { name: steam.localplayer.getName(), lang: steam.apps.currentGameLanguage?.(), deck: !!steam.utils?.isSteamRunningOnSteamDeck?.() } : null));
+/* Steam Rich Presence (game-src/66-presence.js): `steam_display` names a token of desktop/steam/rich_presence_*.vdf, its %variables% are keys of
+   their own; `status` is the plain line. Without Steam, nothing. */
+const PRES_VARS = new Set(['course', 'lieu', 'mission']);
+ipcMain.handle('tarpin:presence', (_e, p) => {
+  if (!steam || !p || typeof p.token !== 'string' || !/^#[A-Za-z]{2,24}$/.test(p.token)) return false;
+  try {
+    const set = (k, v) => steam.localplayer.setRichPresence(k, v == null ? null : String(v).slice(0, 250));
+    for (const k of PRES_VARS) set(k, p.vars && p.vars[k] != null ? p.vars[k] : null);
+    set('status', p.status || null); set('steam_display', p.token);
+    return true;
+  } catch { return false; }
+});
+/* Steam's own keyboard for a text field, when the pad is in hand (Big Picture, Steam Deck): the text, or null */
+ipcMain.handle('tarpin:text-input', async (_e, o) => {
+  if (!steam || !steam.utils?.showGamepadTextInput) return null;
+  try { const v = await steam.utils.showGamepadTextInput(0, 0, String(o?.label || 'Texte').slice(0, 80), Math.max(1, Math.min(500, Number(o?.max) || 120)), String(o?.value || '')); return typeof v === 'string' ? v : null; } catch { return null; }
+});
+
+/* Steam Cloud (preload.cjs copies the progress kept in the page's localStorage into this file; Steam Auto-Cloud syncs the folder `cloud`
+   of userData: Windows %APPDATA%\Tarpin Haut\cloud, macOS ~/Library/Application Support/Tarpin Haut/cloud). Written whole to a
+   temporary file then renamed, so a crash never leaves half a file for Steam to upload. */
+const cloudFile = () => path.join(app.getPath('userData'), 'cloud', 'progression.json');
+function cloudRead() { try { const c = JSON.parse(fs.readFileSync(cloudFile(), 'utf8')); return c && c.v === 1 && c.keys && typeof c.at === 'number' ? c : null; } catch { return null; } }
+function cloudWrite(doc) {
+  if (!doc || doc.v !== 1 || typeof doc.at !== 'number' || !doc.keys || typeof doc.keys !== 'object') return false;
+  const s = JSON.stringify({ v: 1, at: doc.at, app: app.getVersion(), keys: doc.keys }); if (s.length > 8 * 1024 * 1024) return false;      // Steam's quota for the app is set in Steamworks
+  try { const f = cloudFile(); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', s); fs.renameSync(f + '.tmp', f); return true; } catch (e) { console.warn('cloud', e.message); return false; }
+}
+ipcMain.on('tarpin:cloud-load', (e) => { e.returnValue = cloudRead(); });
+ipcMain.handle('tarpin:cloud-save', (_e, doc) => cloudWrite(doc));
+ipcMain.on('tarpin:cloud-save-sync', (e, doc) => { e.returnValue = cloudWrite(doc); });
 ipcMain.handle('tarpin:achievement', (_e, id) => { try { return steam ? steam.achievement.activate(String(id)) : false; } catch { return false; } });
 
 app.whenReady().then(() => {

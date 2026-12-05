@@ -11,7 +11,7 @@ R = float(os.environ.get('R', '2'))
 async def J(js, arg=None): return json.loads(await page.evaluate("async (a) => JSON.stringify(await (" + js + "))", arg))
 fails = []
 await page.evaluate("localStorage.clear()")
-BUILD = """(async (a) => { const G = __game; const q = G.iaHere(a.x, a.z); if (q && q.j >= 0 && !q.col) { await G.districtGoto(q.j); G.iaZones(); } const q2 = G.iaHere(a.x, a.z); return { d: q2 && q2.j >= 0 ? G.dist.list[q2.j].id : 'out', built: !!(q2 && q2.col) }; })(a)"""
+BUILD = """(async (a) => { const G = __game; const q = G.iaHere(a.x, a.z); if (q && q.j >= 0 && !q.col) { await G.districtGoto(q.j); } G.iaZones(); const q2 = G.iaHere(a.x, a.z); return { d: q2 && q2.j >= 0 ? G.dist.list[q2.j].id : 'out', built: !!(q2 && q2.col) }; })(a)"""
 if MODE == 'probe':
     pts = json.loads(os.environ['PTS'])
     await page.evaluate("(p) => { window.__k69 = __tarpin.launchSpot({ level: 'global', x: p[1], z: p[2], startNow: false }); }", pts[0])
@@ -20,7 +20,12 @@ if MODE == 'probe':
         if await page.evaluate("__game.world.cityId === 'global' && !!__game.world.city && !__game.depart.busy"): break
     if os.environ.get('GRID'):                     # GRID='x0,z0,x1,z1,step': the highest surface of each cell (whole units), rows north to south
         x0, z0, x1, z1, st = [float(v) for v in os.environ['GRID'].split(',')]
-        rows = await J("""((a) => { const G = __game, out = []; for (let z = a.z0; z <= a.z1; z += a.st) { const r = []; for (let x = a.x0; x <= a.x1; x += a.st) { let h = -1e9; for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) h = Math.max(h, G.iaSurf(x + (i - 1) * a.st / 3, z + (k - 1) * a.st / 3)); r.push(Math.round(h)); } out.push(r); } return out; })(a)""", {'x0': x0, 'z0': z0, 'x1': x1, 'z1': z1, 'st': st})
+        for n in range(30):                       # the district under the grid's centre built and settled first (launchSpot may swap again)
+            b = await J(BUILD, {'x': (x0 + x1) / 2, 'z': (z0 + z1) / 2})
+            if b['built'] and await page.evaluate("(a) => __game.iaSurf(a[0], a[1]) > -1e8", [(x0 + x1) / 2, (z0 + z1) / 2]): break
+            await page.wait_for_timeout(1000)
+        print('grid in', b)
+        rows = await J("""((a) => { const G = __game, out = []; G.iaZones(); for (let z = a.z0; z <= a.z1; z += a.st) { const r = []; for (let x = a.x0; x <= a.x1; x += a.st) { let h = -1e9; for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) h = Math.max(h, G.iaSurf(x + (i - 1) * a.st / 3, z + (k - 1) * a.st / 3)); r.push(h < -1e8 ? -99 : Math.round(h)); } out.push(r); } return out; })(a)""", {'x0': x0, 'z0': z0, 'x1': x1, 'z1': z1, 'st': st})
         print('      ' + ''.join(f'{int(x0 + i * st):>4d}' for i in range(len(rows[0]))))
         for k, r in enumerate(rows): print(f'{int(z0 + k * st):>5d} ' + ''.join(f'{v:>4d}' for v in r))
         pts = []

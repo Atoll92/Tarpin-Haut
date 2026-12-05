@@ -114,8 +114,8 @@ function chronoFrame(dt) {                                                 // fr
   const racing = game.state === 'play' && !freeRoam() && world.gates.length > 0 && !tuto.on;
   if (racing && game.running) {
     const m = chronoMode(); if (m !== chrono.flight && (m === 'trott' || chrono.flight === 'trott' || CHRONO.RANK[m] < CHRONO.RANK[chrono.flight])) chrono.flight = m;      // the most assisted mode of the run
-    if ((chrono.recT -= dt) <= 0 && chrono.rec.length < CHRONO.MAX) {
-      chrono.recT = CHRONO.DT; const p = drone.pos, q = drone.quat;
+    if (game.time >= chrono.recT && chrono.rec.length < CHRONO.MAX) {          // on race time (as the server's proof samples), whatever the frame rate
+      chrono.recT = game.time + CHRONO.DT; const p = drone.pos, q = drone.quat;
       chrono.rec.push([+game.time.toFixed(2), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)]);
     }
   }

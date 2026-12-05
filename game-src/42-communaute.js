@@ -115,7 +115,8 @@ async function commSendRun(d) {
   if (L && L.courseId === d.courseId && Math.abs(L.timeSec - d.timeSec) < 1.5 && at - L.at < 5000) return;
   comm.lastRun = { courseId: d.courseId, timeSec: d.timeSec, at };
   if (!String(d.courseId).startsWith('c:') && d.craft !== 'quad') return;
-  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, flight: d.flight || chrono.flight, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof });
+  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, flight: d.flight || chrono.flight, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof,
+    ...(typeof rivgExtra === 'function' ? rivgExtra(d.courseId, d.timeSec) : {}) });      // the run's ghost when it may be a new best (61-rival.js)
   if (r.ok) { if (r.data.status === 'suspect') toast('Temps reçu : en attente de vérification'); else if (r.data.rank === 1) toast('Record du parcours !'); else if (r.data.rank > 1) toast(`Temps classé ${r.data.rank}e`); }
   else if (r.reason === 'refus') toast(r.status === 422 ? 'Temps refusé par le contrôle du serveur' : r.message);
   if (r.ok && r.data.pilotId && r.data.pilotId !== viral.sync.pilotId) commAdopt(r.data.pilotId);
@@ -182,14 +183,26 @@ function commRestoreSync(d) {
 {
   const commSlug = new URLSearchParams(location.search).get('parcours');
   if (commSlug && /^[a-z0-9]{6,16}$/.test(commSlug) && commBase()) {
-    let tries = 0;
+    let tries = 0, switching = false;
     const tick = async () => {
       if (++tries > 360) return;
-      if (!world.city || !circOk() || game.state === 'play' || (typeof depart !== 'undefined' && depart.busy) || (typeof dist !== 'undefined' && dist.pending)) { setTimeout(tick, 500); return; }
+      if (!world.city || !circOk() || game.state === 'play' || levelBusy || (typeof depart !== 'undefined' && depart.busy) || (typeof dist !== 'undefined' && dist.pending)) { setTimeout(tick, 500); return; }
       const r = await commGet(commSlug);
       if (!r.ok) { toast(r.message || 'Circuit introuvable'); return; }
-      if (r.data.niveau && r.data.niveau !== world.cityId) { if (tries < 360) setTimeout(tick, 500); return; }
-      if (commRace(r.data)) toast(`Circuit « ${r.data.nom} » de ${r.data.auteur}`);
+      if (r.data.niveau && r.data.niveau !== world.cityId) {
+        if (!switching && ['marseille', 'bb', 'global'].includes(r.data.niveau)) {
+          switching = true;
+          if (typeof tutoLourdOk === 'function' && !(await tutoLourdOk(r.data.niveau, r.data.nom || 'ce circuit'))) return;
+          if (r.data.gates && r.data.gates.length && MAPS[r.data.niveau]) {
+            const g0 = r.data.gates[0];
+            store.set('drone-bureau-depart-' + r.data.niveau, JSON.stringify({ x: +g0[0].toFixed(2), z: +g0[2].toFixed(2) }));
+          }
+          await setLevel(r.data.niveau);
+          setTimeout(tick, 400);
+        } else if (tries < 360) setTimeout(tick, 500);
+        return;
+      }
+      if (commRace(r.data)) { toast(`Circuit « ${r.data.nom} » de ${r.data.auteur}`); if (typeof circShowChallenge === 'function') circShowChallenge(r.data); }
     };
     setTimeout(tick, 1000);
   }

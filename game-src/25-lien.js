@@ -13,14 +13,16 @@ const LIEUX = [                                                      // slug, na
   ['montredon', 'La Madrague de Montredon', -428, 1845], ['mont-rose', 'Le Mont Rose', -490, 1890],
   ['goudes', 'Les Goudes', -608, 2205], ['callelongue', 'Callelongue', -452, 2378],
   ['marseilleveyre', 'Sommet de Marseilleveyre', -76.25, 2075.25], ['calanque-de-marseilleveyre', 'Calanque de Marseilleveyre', -62.75, 2474.25], ['podestat', 'Calanque de Podestat', 177.75, 2421.25], ['escu', 'Calanque de l\'Escu', 295.5, 2381.5],
-  ['jarre', 'Île de Jarre', -242.25, 2764.25], ['jarron', 'Jarron', -353.5, 2722.75]];
+  ['jarre', 'Île de Jarre', -242.25, 2764.25], ['jarron', 'Jarron', -353.5, 2722.75],
+  ['porte-d-aix', 'Porte d’Aix', -83.5, -98], ['semaphore', 'Sémaphore de Callelongue', -386, 2436], ['viaduc-des-auffes', 'Viaduc du Vallon des Auffes', -552, 372]];
 MAPS.global.rues = 'levels/maps/global-rues.json';
 const TELEPHONE_GRAND = false;                                      // true once the whole city has been seen to hold on real phones: links then open it there too
-const lien = { note: '', rues: null, ruesFor: '', ruesFail: false };
+const lien = { note: '', pending: null, rues: null, ruesFor: '', ruesFail: false };
 const plain = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 /* The address of the page says where to start: applied once, before the level played last is opened, then taken out of the address
-   so that a reload does not bring the player back there. A phone gets the small level: the whole city is too heavy to promise. */
+   so that a reload does not bring the player back there. On a phone, an explicit link to a place or circuit in Marseille global opens
+   the light rue d'Italie first and offers to load the requested spot in LITE via tutoLourdOk (unless the player already accepted it). */
 function lienBoot() {
   let q; try { q = new URLSearchParams(location.search); } catch { return; }
   const lieu = LIEUX.find((l) => l[0] === (q.get('lieu') || '').toLowerCase()), d = (q.get('d') || '').split(',').map(Number), ciel = q.get('ciel'); let cc = circDec(q.get('circuit') || '');
@@ -30,11 +32,21 @@ function lienBoot() {
   if (!niv && !ciel) {
     return;
   }
-  if (q.get('nouveau') === '1' && store.get('drone-bureau-niveau')) { strip(); return; }      // « for a first visit only »: a player who already has a level keeps it
+  const isNouveau = q.get('nouveau') === '1';
+  if (isNouveau && store.get('drone-bureau-niveau')) { strip(); return; }      // « for a first visit only »: a player who already has a level keeps it
   if (niv) {
-    if (LITE && !TELEPHONE_GRAND && (niv === 'bb' || niv === 'global') && q.get('grand') !== '1') { lien.note = cc ? "Ce circuit se court dans tout Marseille, trop lourd pour un téléphone : ouvrez son lien sur un ordinateur." : "Sur téléphone, on commence par le quartier de la rue d'Italie. Toute la ville est dans « Niveau » : elle est lourde, mieux vaut un ordinateur."; cc = null; niv = 'marseille'; pt = null; }
+    const t = parseFloat(q.get('t'));
+    const ex = cc ? { nom: q.get('nom') || '', id: q.get('c') || '', auteur: q.get('par') || '', pn: q.get('pn') ? q.get('pn').split('|') : null, pr: q.get('pr') ? q.get('pr').split('_').map(Number) : null, dep: q.get('dep') ? q.get('dep').split(',').map(Number) : null } : null;
+    const heavyOk = store.get('tarpin-telephone-lourd') === 'oui';
+    if (LITE && !TELEPHONE_GRAND && (niv === 'bb' || niv === 'global') && q.get('grand') !== '1' && !heavyOk) {
+      if (!isNouveau) {
+        lien.pending = { niv, pt, cc, ex, t: t > 0 && t < 36000 ? +t.toFixed(2) : 0, label: lieu ? lieu[1] : ex && ex.nom ? ex.nom : cc ? 'ce circuit' : '', ciel: ciel && AMB_ORDER.includes(ciel) ? ciel : '' };
+      } else {
+        lien.note = "Sur téléphone, on commence par le quartier de la rue d'Italie. Toute la ville est dans « Niveau ».";
+      }
+      cc = null; niv = 'marseille'; pt = null;
+    }
     if (cc && CIRC.LEVELS.includes(niv)) {                              // a circuit sent by someone: kept for this level, and raced as soon as it opens
-      const t = parseFloat(q.get('t')); const ex = { nom: q.get('nom') || '', id: q.get('c') || '', auteur: q.get('par') || '', pn: q.get('pn') ? q.get('pn').split('|') : null, pr: q.get('pr') ? q.get('pr').split('_').map(Number) : null, dep: q.get('dep') ? q.get('dep').split(',').map(Number) : null };      // what the editor adds: name, labels, sizes, start, community id
       store.set('drone-bureau-circuit-recu-' + niv, JSON.stringify({ c: circEnc(cc), t: t > 0 && t < 36000 ? +t.toFixed(2) : 0, ...circExtraOf(circExtra(cc, ex)) })); store.set('drone-bureau-circuit-ouvrir', niv); pt = null;
     }
     store.set('drone-bureau-niveau', niv); store.set('drone-bureau-niveau-essai', '');
@@ -42,6 +54,24 @@ function lienBoot() {
   }
   if (ciel && AMB_ORDER.includes(ciel)) amb.once = ciel;
   strip();
+}
+/* On a phone, when a shared link pointed into Marseille global / BB and the player has not yet accepted the heavy level,
+   offer to load the exact requested place or circuit (only its target district is fetched first via districtFirst). */
+async function lienOfferPending() {
+  const p = lien.pending; if (!p) return; lien.pending = null;
+  if (typeof tutoLourdOk !== 'function') return;
+  const ok = await tutoLourdOk(p.niv, p.label);
+  if (!ok) return;
+  if (p.cc && CIRC.LEVELS.includes(p.niv)) {
+    store.set('drone-bureau-circuit-recu-' + p.niv, JSON.stringify({ c: circEnc(p.cc), t: p.t, ...circExtraOf(circExtra(p.cc, p.ex)) }));
+    store.set('drone-bureau-circuit-ouvrir', p.niv);
+  } else if (p.pt && MAPS[p.niv]) {
+    store.set('drone-bureau-depart-' + p.niv, JSON.stringify({ x: +p.pt.x.toFixed(2), z: +p.pt.z.toFixed(2) }));
+    setPlay('libre', true);
+  }
+  if (p.ciel) amb.once = p.ciel;
+  store.set('drone-bureau-niveau', p.niv); store.set('drone-bureau-niveau-essai', '');
+  await setLevel(p.niv);
 }
 /* the address that opens the game where the craft is (in flight or paused), or at the chosen start (in the menu) */
 function lienHere() {

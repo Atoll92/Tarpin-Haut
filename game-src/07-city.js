@@ -846,6 +846,7 @@ function* buildCityGen(D, opt = {}) {
 
   // ---- trees: where the LiDAR saw canopy, sized and tinted from the data
   const T = D.trees, nt = T.length / 8, spheres = [];
+  const canOn = canopOn(Hd), cans = []; let canSets = null;      // the calanques: soft crowns, solid trunks (65-canopee.js)
   // What a tile of trees or street furniture shows depends on how far it is: city.tiers lists each tiled object with the band of distances (metres)
   // in which it is drawn. A tree 600 m away is a 20-triangle crown, not 250 triangles of leaves, core and limbs; a parked car a kilometre off is not drawn at all.
   city.tiers = []; const tw2 = 2 * hg / TILES, tileAt = (x, z) => clamp(Math.floor((z + hg) / tw2), 0, TILES - 1) * TILES + clamp(Math.floor((x + hg) / tw2), 0, TILES - 1);
@@ -894,8 +895,10 @@ function* buildCityGen(D, opt = {}) {
         const a = rnd() * 6.28, len = ry * 1.1; dir.set(Math.cos(a) * 0.55, 1, Math.sin(a) * 0.55).normalize(); qq.setFromUnitVectors(up, dir);
         trunks.setMatrixAt(si * 3 + 1 + b, m4.compose(pp.set(x, cy - ry * 0.75, z).addScaledVector(dir, len / 2), qq, sc.set(tr * 0.55, len, tr * 0.55)));
       }
-      spheres.push([x, cy, z, Math.min(rad, ry) * 0.9]); segs.push([x, z, x, z, gy, cy, 0.3 / S]);
+      if (canOn) { cans.push(x, cy, z, rad * CANOP.GROW, ry * CANOP.GROW, tileOf[i], si); segs.push([x, z, x, z, gy, Math.max(gy + 0.05, cy - ry * CANOP.TRUNK), 0.3 / S]); }
+      else { spheres.push([x, cy, z, Math.min(rad, ry) * 0.9]); segs.push([x, z, x, z, gy, cy, 0.3 / S]); }
     }
+    canSets = sets;
     sets.forEach((st, k) => { if (!st) return; const { crowns, cores, trunks } = st; crowns.castShadow = cores.castShadow = trunks.castShadow = true; crowns.receiveShadow = cores.receiveShadow = true; for (const m of [crowns, cores, trunks]) { m.computeBoundingSphere(); m.computeBoundingBox(); } G.add(crowns, cores, trunks);
       tier(trunks, k, 0, 240); tier(crowns, k, 0, 480); tier(cores, k, 0, 480); });
     fars.forEach((far, k) => { if (!far) return; far.receiveShadow = true; far.computeBoundingSphere(); far.computeBoundingBox(); G.add(far);      // drawn from 200 m of its tile on: nearer trees keep it inside their leaves, like a second core, so nothing shows when a small tile changes hands
@@ -973,7 +976,7 @@ function* buildCityGen(D, opt = {}) {
     amb.gulls = null; buildGulls(G, cs, S); }
   yield* natureBuildGen(D, Hd, G, groundAt, S, hg);                         // the calanques: garrigue, pines, trails (52-nature.js)
   yield* toitGen(D, Hd, G, Bs, ids, roof, ghost, S, n, cg, hg);              // chimney stacks and roof housings (58-toits-cheminees-lidar.js)
-  mute = false; yield; buildLandmarks(D, G, groundAt, segs, spheres, S); yield; buildMonuments(D, G, groundAt, segs, spheres, S); yield; colinExtras(D, G, S, Bs, segs); yield; buildStreetIndex(D, Hd);
+  mute = false; yield; yield* buildLandmarksGen(D, G, groundAt, segs, spheres, S); yield* buildMonumentsGen(D, G, groundAt, segs, spheres, S); yield* colinExtrasGen(D, G, S, Bs, segs); yield; buildStreetIndex(D, Hd);
   yield;
 
   // ---- the city beyond: 2 km of surface model at 8 m, in the haze
@@ -1036,11 +1039,11 @@ function* buildCityGen(D, opt = {}) {
   yield;
   const gAt = cliff ? natureGround(gnd, n, cg, hg, cliff) : groundAt;
   yield;
-  city.col = { n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
+  city.col = { can: canOn ? canopIndex(cans, hg, S, canSets) : null, n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
   city.built = true; city.key = opt.key || Hd.id + ':S' + S; landmarkCollision(D, city.col, S);
   yield;
   // the working lists of this function would live as long as the ground function kept in city.col (same scope): several hundred megabytes of plain arrays. Emptied here.
-  for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0;
+  for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0; cans.length = 0; canSets = null;
   /* The pack's three grids (surface, ground, building numbers: 28 MB for a district the size of the centre) were only read here: let go
      once the city is built, its ceiling kept (cityTop). A build that was cancelled keeps them (nothing below ran). The home level keeps
      them: the world level builds it again at another scale and reads its ground (10-monde.js). */

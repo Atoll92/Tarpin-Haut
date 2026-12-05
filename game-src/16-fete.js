@@ -73,7 +73,7 @@ function musicStream(M, F, pos, d, on, playing) {
   const A = audio.ctx; let S = F.mus; if (!A) return -1;
   const want = on && playing && d < M.R * 1.05;
   if (!S) { if (!want) return -1;
-    const el = new Audio(); el.loop = true; el.preload = 'auto'; el.src = M.url;
+    const el = new Audio(); el.loop = true; el.preload = 'auto'; if (ASSETS_BASE) el.crossOrigin = 'anonymous'; el.src = assetUrl(M.url);
     const lp = A.createBiquadFilter(), pan = A.createStereoPanner ? A.createStereoPanner() : null, gain = A.createGain(); lp.type = 'lowpass'; lp.Q.value = 0.4; gain.gain.value = 0;
     A.createMediaElementSource(el).connect(lp); lp.connect(pan || gain); if (pan) pan.connect(gain); gain.connect(audio.master || A.destination);
     S = F.mus = { el, lp, pan, gain, busy: false, failed: false, want: false }; el.addEventListener('error', () => { S.failed = true; });

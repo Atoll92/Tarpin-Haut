@@ -46,6 +46,8 @@
   <div id="liv" hidden><div class="liv-h"><b id="liv-money">0,00 €</b><span id="liv-n"></span><span id="liv-rec"></span></div><div class="liv-o"><span id="liv-step"></span><b id="liv-name"></b><small id="liv-sub"></small></div><div class="liv-bar"><i id="liv-fill"></i></div></div>
   <div id="banner"></div>
   <div id="chrono-delta" aria-live="polite"><b></b><small></small></div>
+  <div id="spot-pop" aria-live="polite"><i>SPOT</i><b></b><small></small></div>
+  <div id="spot-hint"></div>
 </div>
 
 <div id="toast" role="status"></div>
@@ -73,6 +75,11 @@
   <div class="tbtn hop" id="tb-hop" role="button" aria-label="Saut" hidden>Saut</div>
   <div class="tbtn boost" id="tb-boost" role="button" aria-label="Turbo" hidden>Turbo</div>
   <div class="tbtn fire" id="tb-fire" role="button" aria-label="Lancer" hidden>Lancer</div>
+  <div class="touch-bar" id="touch-bar">
+    <button type="button" class="tpill" id="tb-reset" aria-label="Revenir au départ ou à la dernière porte (R)">↺ Départ</button>
+    <button type="button" class="tpill" id="tb-sky" aria-label="Changer d'ambiance (L)" hidden>Ciel</button>
+    <button type="button" class="tpill" id="tb-bell" aria-label="Sonnette (B)" hidden>♫</button>
+  </div>
 </div>
 
 
@@ -138,6 +145,18 @@
 <section id="tuto-lourd" hidden role="dialog" aria-modal="true" aria-labelledby="tl-t">
   <div class="tl-box"><p class="kicker">Téléphone</p><h2 id="tl-t">Tout Marseille sur téléphone</h2><p id="tl-p"></p><div class="tuto-btns"><button type="button" class="btn primary" id="tl-yes">Charger quand même</button><button type="button" class="btn" id="tl-no">Rester léger</button></div></div>
 </section>
+<section id="defi-ami" hidden role="dialog" aria-modal="true" aria-labelledby="da-t">
+  <div class="tl-box da-box">
+    <p class="kicker" id="da-k">Défi d'un pilote</p>
+    <h2 id="da-t">Circuit partagé</h2>
+    <p class="da-time" id="da-time"></p>
+    <p class="da-sub" id="da-sub"></p>
+    <div class="tuto-btns">
+      <button type="button" class="btn primary" id="da-go">Relever le défi</button>
+      <button type="button" class="btn" id="da-menu">Voir le menu</button>
+    </div>
+  </div>
+</section>
 <section id="proset" hidden aria-label="Réglages de vol : radio et mode acro" role="dialog" aria-modal="true">
   <header><p class="kicker">Radio et mode acro</p><h2>Réglages de vol</h2><p class="pro-note">Pour voler à la radio comme sur un vrai quad. Le mode « Acro » ne remet rien à plat : les manches règlent des vitesses de rotation, les gaz la poussée.</p></header>
   <div id="pro-body"></div>
@@ -183,7 +202,7 @@
     <p id="circ-txt"></p>
     <div class="circ-btns"><button type="button" id="circ-edit" title="La carte du parcours : déplacer, tourner, nommer les portes, tester, vérifier avec l'IA, publier">Éditeur de parcours</button><button type="button" id="circ-run" aria-pressed="false">Courir mon circuit</button><button type="button" id="circ-share" title="Un lien qui ouvre le jeu sur ce circuit, avec votre temps à battre s'il y en a un">Partager le lien</button><button type="button" id="circ-undo">Retirer la dernière porte</button><button type="button" id="circ-clear">Effacer</button><button type="button" id="circ-off">Course du niveau</button></div>
     <div class="circ-btns" id="circ-lib" hidden><input type="text" id="circ-name" maxlength="40" placeholder="Nom du circuit" aria-label="Nom sous lequel garder ce circuit"><button type="button" id="circ-keep" title="Pilote Pro : garder ce circuit sous ce nom, pour en poser un autre">Garder</button><select id="circ-list" aria-label="Circuits gardés"></select><button type="button" id="circ-load" title="Le circuit choisi remplace celui en cours">Reprendre</button><button type="button" id="circ-del">Supprimer</button></div>
-    <div class="circ-btns" id="ia-box"><button type="button" id="ia-n" aria-pressed="false" title="Des drones pilotés par l'IA courent avec vous, chacun avec sa traînée de couleur (en mode Course, en drone)">Rivaux IA : aucun</button><button type="button" id="ia-lvl" hidden title="Vitesse et inclinaison des rivaux">Niveau : moyen</button><button type="button" id="ch-fantome" aria-pressed="true" title="Un drone vert refait votre meilleur vol de ce parcours, au même chrono">Fantôme de mon record : oui</button></div>
+    <div class="circ-btns" id="ia-box"><button type="button" id="ia-n" aria-pressed="false" title="Des drones pilotés par l'IA courent avec vous, chacun avec sa traînée de couleur (en mode Course, en drone)">Rivaux IA : aucun</button><button type="button" id="ia-lvl" hidden title="Vitesse et inclinaison des rivaux">Niveau : moyen</button><button type="button" id="ch-fantome" aria-pressed="true" title="Un drone vert refait votre meilleur vol de ce parcours, au même chrono">Fantôme de mon record : oui</button><button type="button" id="ch-rival" aria-pressed="true" title="Un drone corail refait le meilleur vol du pilote juste devant vous au classement en ligne de ce parcours (son nom et son temps au-dessus)">Fantôme du rival : oui</button></div>
     <p id="ia-txt" hidden></p>
   </div>
 

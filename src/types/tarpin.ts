@@ -1,4 +1,4 @@
-export type OfficialCourseId = 'grand-tour-marseille' | 'corniche-velodrome-cma' | 'sprint-bonne-mere' | 'sprint-panier-major' | 'sprint-auffes-pharo';
+export type OfficialCourseId = 'grand-tour-marseille' | 'corniche-velodrome-cma' | 'sprint-bonne-mere' | 'sprint-panier-major' | 'sprint-auffes-pharo' | 'sprint-goudes-callelongue';
 
 export interface TarpinState {
   state: 'menu' | 'play' | 'paused' | 'replay';
@@ -39,7 +39,7 @@ export interface TarpinState {
   cornicheBest?: number;
   grandTourAiBest?: number;
   cornicheAiBest?: number;
-  courses?: { id: OfficialCourseId; best: number; ai: number; gold: number; gates: number; km: number; sprint: boolean }[];      // every official course (41-viral.js)
+  courses?: { id: OfficialCourseId; best: number; ai: number; gold: number; fort?: number | null; fortHeld?: number; gates: number; km: number; sprint: boolean }[];      // every official course (41-viral.js); fort: the hidden Tarpin Fort medal, null until gold is held there, fortHeld its best time (0: not won)
   iaRivals?: number;
   iaRank?: number;
   iaTotal?: number;
@@ -144,7 +144,8 @@ export interface TarpinBridge {
     countdown?: boolean;
   }): Promise<void>;
   startDailyChallenge(dailyData: DailyResponse, opts?: { rivals?: number }): Promise<void>;
-  startTutorial?(): Promise<void>;                                         // the first-flight tutorial (game-src/48-tuto.js)
+  startTutorial?(): Promise<void>;
+  openCarnet?(tab?: string): void;                                          // « Carnet de vol »: achievements, medals, badge, districts (game-src/63-carnet.js)                                         // the first-flight tutorial (game-src/48-tuto.js)
   stopDailyChallenge(): void;
   finishDailyEarly(): void;
   flushPlayerSync(): void;

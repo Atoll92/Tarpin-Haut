@@ -39,6 +39,8 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyX') circDrop();
   else if (e.code === 'KeyV' && game.state === 'play') livAgain();
   else if (e.code === 'Backspace' && game.state === 'play' && freeRoam()) circUndo();
+  else if (e.code === 'Backspace' && game.state === 'play' && relanceOk()) respawnDrone(true);      // in a race the old R: back to the last gate (67-relance.js)
+  else if (e.code === 'KeyR' && relanceOk()) relanceRun('R', e.timeStamp);      // in a race: the instant restart before gate 1
   else if (e.code === 'KeyR' && game.state === 'play') respawnDrone(true);
   else if (e.code === 'Escape' || e.code === 'KeyP') { if (game.state === 'play') openMenu('pause'); else if (game.state === 'paused') resumeGame(); }
 });
@@ -80,22 +82,36 @@ function bindTouchBtn(el, key) {
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 bindTouchBtn($('tb-hop'), 'hop'); bindTouchBtn($('tb-boost'), 'boost'); bindTouchBtn($('tb-fire'), 'fire');
+/* Tap-only touch actions for keyboard shortcuts otherwise unreachable on a phone (R reset, L next sky, B scooter bell). */
+function bindTouchTap(el, fn) {
+  if (!el) return;
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add('on'); try { navigator.vibrate?.(8); } catch { /* no haptics */ } if (game.state === 'play') fn(); setTimeout(() => el.classList.remove('on'), 140); });
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+bindTouchTap($('tb-reset'), () => { if (typeof relanceOk === 'function' && relanceOk()) relanceRun('touch', performance.now()); else respawnDrone(true); });      // one ↺: the instant restart in a race (67-relance.js), the start or the last gate elsewhere
+bindTouchTap($('tb-sky'), () => { if (!world.city) return; if (typeof feug !== 'undefined' && feug.on) toast("Le ciel de l'exercice est fixé."); else nextAmbiance(true); });
+bindTouchTap($('tb-bell'), () => { if (isCar()) sfx.bell(); });
 /* A finger still down when the menu or the replay hides the controls never sends its release there: let go of everything. */
 function touchRelease() {
   touchAxes.lx = touchAxes.ly = touchAxes.rx = touchAxes.ry = 0; touchBtn.hop = touchBtn.boost = touchBtn.fire = false;
-  for (const el of $('touch').children) { el.classList.remove('on'); const k = el.querySelector('i'); if (k) k.style.transform = ''; }
+  for (const el of $('touch').querySelectorAll('.on')) el.classList.remove('on');
+  for (const el of $('touch').children) { const k = el.querySelector('i'); if (k) k.style.transform = ''; }
 }
 /* Which buttons the craft has: jump and turbo on the scooter, the throw when there is a bag on board or a cannon. */
 function touchSync() {
   if (!touchAxes.active || $('touch').hidden) return;
-  const car = isCar(), bag = livOn() && liv.state === 'drop' && !liv.shot, fire = bag || settings.combat, T = $('touch'), set = (el, show) => { if (el.hidden === show) el.hidden = !show; };
+  const car = isCar(), bag = livOn() && liv.state === 'drop' && !liv.shot, fire = bag || settings.combat, T = $('touch'), set = (el, show) => { if (el && el.hidden === show) el.hidden = !show; };
   set($('tb-hop'), car); set($('tb-boost'), car); set($('tb-fire'), fire); if (!fire) touchBtn.fire = false;
+  set($('tb-sky'), !!world.city && !(typeof feug !== 'undefined' && feug.on));
+  set($('tb-bell'), car);
+  const rs = $('tb-reset'), rsTxt = typeof relanceOk === 'function' && relanceOk() ? '↺ Recommencer' : freeRoam() ? '↺ Départ' : '↺ Porte'; if (rs && rs.textContent !== rsTxt) rs.textContent = rsTxt;
   if (T.classList.contains('air') === car) T.classList.toggle('air', !car);
   const f = $('tb-fire'), word = bag ? 'Lancer' : 'Tirer'; if (fire && f.textContent !== word) { f.textContent = word; f.setAttribute('aria-label', word); }
+  relanceUi();
   if (car) { const b = $('tb-boost'), empty = !(drone.gauge > 0.01); if (b.classList.contains('empty') !== empty) b.classList.toggle('empty', empty); }
 }
 window.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'touch' && !touchAxes.active) { touchAxes.active = true; if (game.state === 'play') $('touch').hidden = false; labelSticks(); }
+  if (e.pointerType === 'touch' && !touchAxes.active) { touchAxes.active = true; document.body.classList.add('touch-on'); if (game.state === 'play') $('touch').hidden = false; labelSticks(); }
 }, true);
 
 const dz = (v) => (Math.abs(v) < 0.1 ? 0 : (v - Math.sign(v) * 0.1) / 0.9);
@@ -111,6 +127,8 @@ function readInput(dt) {
   try {
     const pad0 = proPad();                                                              // the radio the sticks were assigned on, otherwise the first device with four axes
     for (const gp of pad0 ? [pad0] : []) {
+      const own = typeof mntOwns === 'function' && gp.mapping === 'standard' ? mntOwns() : 0;     // 62-manette.js: 2 a menu or a window has the pad, 1 Select lent the D-pad to the screen's buttons (the sticks still fly)
+      if (own === 2) { padPrev = gp.buttons.map((x) => x.pressed); break; }
       const PR = !car ? proRadio(gp) : null;                                 // a radio with its sticks assigned: the four axes as they are, the gas over its whole travel
       if (PR) { lx = PR.yaw; ly = PR.thr * 2 - 1; rx = PR.roll; ry = PR.pitch; analog = true; pro.thr = PR.thr; pro.radio = true; padPrev = gp.buttons.map((x) => x.pressed); break; }
       // Mode 2, as in Liftoff and other FPV sims: left stick throttle and yaw, right stick pitch and roll.
@@ -119,15 +137,17 @@ function readInput(dt) {
       if (a[0] || a[1] || a[2] || a[3]) { lx = a[0]; ly = -a[1]; rx = a[2]; ry = -a[3]; analog = true; }
       const btn = (i) => gp.buttons[i] || { pressed: false, value: 0 };
       gas = raw ? Math.max(btn(7).value, (A[4] + 1) / 2 || 0) : btn(7).value; brk = raw ? Math.max(btn(6).value, (A[3] + 1) / 2 || 0) : btn(6).value;
-      if (gas < 0.05) gas = 0; if (brk < 0.05) brk = 0; if (gas || brk) analog = true; padHop = btn(0).pressed || btn(1).pressed; padBoost = btn(4).pressed;
-      const b = gp.buttons.map((x) => x.pressed), hit = (i) => b[i] && !padPrev[i];
+      if (gas < 0.05) gas = 0; if (brk < 0.05) brk = 0; if (gas || brk) analog = true; padHop = !own && (btn(0).pressed || btn(1).pressed); padBoost = !own && btn(4).pressed;
+      const b = gp.buttons.map((x) => x.pressed), hit = (i) => !own && b[i] && !padPrev[i];
       // Cross confirms, Circle goes back, Square resets to the last gate, Triangle changes the view, Options pauses
       if (game.state === 'play') {
         if (hit(2)) respawnDrone(true);
+        if (hit(8) && relanceOk()) relanceRun('pad');                  // Back / Share: the instant restart of a race (67-relance.js)
         if (hit(3)) toggleCam();
         if (hit(9)) openMenu('pause');
         if (hit(11)) clip15Key();                                        // R3 (the right stick pressed): « Clip 15 s » (70-clip.js)
       } else if (game.state === 'paused') { if (hit(9) || hit(1) || hit(0)) resumeGame(); }
+      else if (game.state === 'finished' && hit(8) && relanceOk()) relanceRun('pad');
       else if (hit(0) && !$('menu').hidden && document.activeElement?.tagName !== 'SELECT') $('btn-play').click();
       padPrev = b; break;
     }
@@ -529,6 +549,7 @@ function updateDrone(dt) {
   const nSub = car ? clamp(Math.ceil(Math.hypot(d.vel.x, d.vel.z) * dt / 0.025), 1, 6) : 1, wasDown = d.grounded;
   d.grounded = false;
   for (let i = 0; i < nSub; i++) { d.pos.addScaledVector(d.vel, dt / nSub); collideSphere(d.pos, craftR(), onHit); }
+  canopStep(dt);                                                                     // the crowns of the calanques: brushed, not hit (65-canopee.js)
   if (car && d.state === 'fly' && world.groundAt) {                                  // it follows the ground over a gentle crest, and takes off from a sharp one
     const gy = groundUnder(d.pos), rate = (gy - (d.gy0 ?? gy)) / dt;
     if (!d.grounded && wasDown && !d.launch && d.pos.y - CAR_R - gy < 0.08 && (d.gr0 || 0) - rate < 2.5 * G * dt + 0.02) { d.pos.y = gy + CAR_R; d.vel.y = Math.min(d.vel.y, rate); d.grounded = true; }

@@ -26,6 +26,28 @@ const pickOf = (arr) => arr[(Math.random() * arr.length) | 0];
 const DESKTOP = (() => { try { return !!window.tarpinDesktop || new URLSearchParams(location.search).get('desktop') === '1'; } catch { return false; } })();
 /* what a link given away points at: the page itself on the web; the public site from the desktop build (its own address, app://, opens nothing elsewhere) */
 const SHARE_BASE = (() => { try { return location.protocol === 'app:' || location.protocol === 'file:' ? 'https://atoll92.github.io/Tarpin-Haut/play.html' : location.href; } catch { return 'https://atoll92.github.io/Tarpin-Haut/play.html'; } })();
+/* Optional CDN origin for heavy static packs (levels/, data/) — e.g. Cloudflare R2 (deploy/LISEZ-MOI.md § 12).
+   Empty by default (same-origin Hetzner); always empty in offline Electron/file builds. */
+const ASSETS_BASE = (() => {
+  try {
+    if (location.protocol === 'app:' || location.protocol === 'file:' || window.tarpinDesktop) return '';
+    const raw = String(window.__TARPIN_ASSETS_BASE || '').trim().replace(/\/+$/, '');
+    return /^https?:\/\/[^/\s]+(\/[^\s?#]*)?$/i.test(raw) ? raw : '';
+  } catch { return ''; }
+})();
+function assetUrl(p) {
+  if (!ASSETS_BASE || typeof p !== 'string') return p;
+  const clean = p.replace(/^\.\//, '');
+  return /^(levels|data)\//.test(clean) ? `${ASSETS_BASE}/${clean}` : p;
+}
+if (ASSETS_BASE) {
+  const _origFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    if (typeof input === 'string') { const u = assetUrl(input); if (u !== input) return _origFetch(u, init); }
+    return _origFetch(input, init);
+  };
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { ASSETS_BASE, assetUrl }); });
 const LITE = (() => { try { const q = new URLSearchParams(location.search).get('lite'); if (q === '1') return true; if (q === '0') return false; } catch { /* no address */ }
   if (DESKTOP) return false;
   const ua = navigator.userAgent || ''; return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua)) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4); })();

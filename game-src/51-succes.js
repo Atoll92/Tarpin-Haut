@@ -6,14 +6,14 @@
    which is harmless (Steam keeps an unlocked achievement). */
 const SUCC_IDS = ['brevet', 'premier-parcours', 'premier-sprint', 'corniche-ia-fort', 'grand-tour-ia-fort', 'sprints-ia-fort', 'medaille-or', 'record-battu',
   'chrono-vert', 'defi-du-jour', 'rivaux-battus', 'parcours-publie', 'circuit-perso', 'acro-backflip', 'mistral-reel', 'sous-le-viaduc', 'porte-kiosque',
-  'porte-orient', 'sommet-cma', 'livraison'];
+  'porte-orient', 'sommet-cma', 'livraison', 'tarpin-fort', 'spots-10', 'spots-tous'];
 const SUCC_NAMES = {
   brevet: 'Brevet du Vieux-Port', 'premier-parcours': 'Tarpin loin', 'premier-sprint': 'Une minute chrono',
   'corniche-ia-fort': 'Roi de la Corniche', 'grand-tour-ia-fort': 'Plus fort que la machine', 'sprints-ia-fort': 'Sprinteur',
   'medaille-or': 'Médaille d\'or', 'record-battu': 'Encore mieux', 'chrono-vert': 'Tout au vert', 'defi-du-jour': 'Défi relevé',
   'rivaux-battus': 'Devant tout le monde', 'parcours-publie': 'Bâtisseur', 'circuit-perso': 'Fait maison', 'acro-backflip': 'Salto arrière',
   'mistral-reel': 'Contre le mistral', 'sous-le-viaduc': 'Sous les arches', 'porte-kiosque': 'Le Kiosque',
-  'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !',
+  'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !', 'tarpin-fort': 'Tarpin Fort', 'spots-10': 'Chasseur de spots', 'spots-tous': 'Légende de Marseille',
 };
 const succ_ = { sent: new Set(), kept: (() => { try { return new Set(JSON.parse(store.get('tarpin-succes') || '[]')); } catch { return new Set(); } })(),
   flip: 0, flipT: 0, mistralT: 0 };
@@ -43,7 +43,7 @@ function succFinish(daily) {
   if (!world.city || world.cityId !== 'global' || isCar() || world.isScan) return;
   const c = activeOfficialCourse(); if (c.gates.length !== world.gates.length) return;
   succ(c.sprint ? 'premier-sprint' : 'premier-parcours');
-  if (medalFor(game.time) === 'or') succ('medaille-or');
+  if (medalFor(game.time) === 'or' || medalFor(game.time) === 'fort') succ('medaille-or');
   const beat = (k) => { try { const r = JSON.parse(store.get(officialCourseBestKey(k.id, 'quad')) || 'null'); return !!r && r.time > 0 && r.time < officialAiBestSec(k); } catch { return false; } };
   if (c.id === CORNICHE_TOUR.id && game.time < officialAiBestSec(c)) succ('corniche-ia-fort');
   if (c.id === GRAND_TOUR.id && game.time < officialAiBestSec(c)) succ('grand-tour-ia-fort');

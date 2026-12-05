@@ -69,3 +69,25 @@ Pour la fiche Steam : jeu en français, configuration conseillée = un GPU dédi
 - **Radios USB** : le lien DJI (port série) et le « Diagnostic USB » (HID) sont autorisés. Electron n'a pas de fenêtre de choix d'appareil : l'appli prend la radio DJI si elle est branchée, sinon un appareil d'un fabricant de radios connu. Pas encore essayé avec une vraie radio.
 - **`deploy/installer.sh` n'a pas été gardé** : il installait Caddy, qui aurait pris les ports 80 et 443 au nginx de ton serveur (turbogazette). Le serveur s'installe avec `deploy/` (nginx, SQLite).
 
+
+## Manette, Steam Cloud et présence enrichie (4 décembre 2026, en vue du « Steam Deck Verified »)
+
+Le jeu se joue maintenant entièrement à la manette : la croix (ou le stick gauche) déplace un cadre jaune sur les boutons du menu, des fenêtres et des cartes, A valide, B revient en arrière, LB / RB changent d'onglet, Start met en pause, le stick droit fait défiler. En vol, Select (« View » sur le Steam Deck) donne la croix aux boutons de l'écran (tutoriel, éditeur, « Quitter la mission »…) pendant que les sticks continuent de piloter. Sur un champ de texte, A ouvre le clavier de Steam quand il est disponible (Big Picture, Steam Deck). Le menu a un bouton « Carnet de vol » : succès, médailles, brevet, quartiers survolés, kilomètres.
+
+### Steam Cloud (à régler une fois dans Steamworks)
+
+Le jeu écrit la progression de l'appareil (records, fantômes, succès, brevet, carnet, quartier, réglages de vol et de son, circuits, parcours de l'éditeur, scores locaux) dans un seul fichier, `cloud/progression.json`, dans le dossier de l'application : `%APPDATA%\Tarpin Haut\cloud\` sur Windows (et donc aussi sur le Steam Deck, qui fait tourner la version Windows), `~/Library/Application Support/Tarpin Haut/cloud/` sur Mac. Restent sur chaque machine : la qualité d'image, la clé d'appareil du serveur de scores, les caches.
+
+Dans Steamworks, page de l'application :
+1. **App Admin → Cloud → Steam Cloud Settings** : cocher « Enable Steam Cloud », mettre un quota de **10 Mo** par utilisateur et **10 fichiers**.
+2. Dans la même page, **Root Paths** (Auto-Cloud) → « Add New Root » : Root `WinAppDataRoaming`, Subdirectory `Tarpin Haut/cloud`, Pattern `*.json`, OS `Windows`, Recursive non.
+3. **Root Overrides** → ajouter : Original Root `WinAppDataRoaming`, OS `MacOS`, New Root `MacAppSupport`, Add/Replace Path `Tarpin Haut/cloud`.
+4. **Save**, puis **Publish** (onglet Publish). Steam télécharge le fichier avant chaque lancement et l'envoie à la fermeture du jeu ; au démarrage le jeu reprend ce fichier s'il est plus récent que la dernière sauvegarde de la machine (une machine qui a déjà des records mais n'a jamais rien sauvegardé garde les siens et prend seulement ce qui lui manque).
+
+### Présence enrichie (ce que vos amis Steam voient)
+
+« Au menu », « Vol libre : Vieux-Port », « En course : La Corniche », « Défi du jour : … », « Livraisons : … », « Mission : Feu de garrigue », « Tutoriel : brevet de pilote », « Éditeur de parcours », « Revoit son vol ». Pour que Steam affiche ces phrases : **App Admin → Community → Rich Presence Localization**, envoyer `desktop/steam/rich_presence_french.vdf` et `desktop/steam/rich_presence_english.vdf`, puis **Publish**. Sans ces fichiers Steam n'affiche que « En train de jouer à Tarpin Haut ».
+
+### Succès
+
+Les 20 succès de `desktop/steam/achievements.json` doivent toujours être créés dans **App Admin → Stats & Achievements** avec exactement ces noms d'API (voir plus haut). Le carnet de vol les montre dans le jeu, débloqués ou non, même hors Steam.

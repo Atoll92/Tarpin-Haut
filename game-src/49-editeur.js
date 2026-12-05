@@ -159,8 +159,8 @@ function editImg() {
   if (edit.imgFor === id && (edit.img || edit.imgFail)) return Promise.resolve(edit.img);
   return new Promise((res) => {
     edit.imgWait.push(res); if (edit.imgFor === id) return; edit.imgFor = id; edit.img = null; edit.imgFail = false;
-    const im = new Image(); const done = (ok) => { if (edit.imgFor !== id) return; edit.img = ok ? im : null; edit.imgFail = !ok; const w = edit.imgWait.splice(0); for (const f of w) f(edit.img); editMapDraw(); };
-    im.onload = () => done(true); im.onerror = () => done(false); im.src = m.src;
+    const im = new Image(); if (ASSETS_BASE) im.crossOrigin = 'anonymous'; const done = (ok) => { if (edit.imgFor !== id) return; edit.img = ok ? im : null; edit.imgFail = !ok; const w = edit.imgWait.splice(0); for (const f of w) f(edit.img); editMapDraw(); };
+    im.onload = () => done(true); im.onerror = () => done(false); im.src = assetUrl(m.src);
   });
 }
 function editFitView(pad = 0.18) {

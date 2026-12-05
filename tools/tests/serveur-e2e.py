@@ -7,7 +7,8 @@
    What it does: the home screen asks the server (not the device) for the boards; a name and a quarter are synced with the device key;
    the Défi du jour (Corniche) is started for real and flown by hand through its 24 gates at 9 game units a second (the craft posed
    frame by frame, cine.puppet, so that the engine's own gate check, race clock and replay sample run); the result form is sent; the
-   server's verdict is printed, then the boards. GL=gpu uses the machine's GPU, HEADED=1 shows the window."""
+   server's verdict is printed, then the boards. Then the rival's ghost: the page's run on the day's course is sent with its ghost, a
+   faster pilot's run and ghost are sent through the API, and the page's next run asks for it and flies with it. GL=gpu uses the machine's GPU, HEADED=1 shows the window."""
 import asyncio, json, os, pathlib, secrets, shutil, subprocess, sys, tempfile, time, urllib.request
 from playwright.async_api import async_playwright
 from slot import take_slot
@@ -173,9 +174,10 @@ async def devices_and_circuits(page):
     check('its author removes it', r['ok'] and r['data']['deleted'])
 
 async def official_run(page, course, n_gates):
-    """the day's course raced again from the launcher, outside the daily challenge: its run goes to POST /api/runs once"""
-    runs = []
+    """the day's course raced again from the launcher, outside the daily challenge: its run goes to POST /api/runs once, with its ghost"""
+    runs, resps = [], []
     page.on('request', lambda q: runs.append(q) if q.url.endswith('/api/runs') and q.method == 'POST' else None)
+    page.on('response', lambda r: resps.append(r) if r.url.endswith('/api/runs') and r.request.method == 'POST' else None)
     await page.evaluate("window.__game.game.state = 'menu'")
     await page.evaluate('(c) => window.__tarpin.startDefaultRace({ courseId: c, withRivals: 0 })', course)
     await page.wait_for_function("(n) => window.__game.world.gates.length === n && window.__game.game.state === 'play'", arg=n_gates, timeout=240000)
@@ -185,6 +187,92 @@ async def official_run(page, course, n_gates):
     await page.wait_for_timeout(8000)
     body = json.loads(runs[0].post_data) if runs else {}
     check('an official course’s run is sent once', len(runs) == 1 and body.get('courseId') == course, (len(runs), body.get('courseId')))
+    pb = body.get('pbGhost') or {}
+    check('a first time on the course carries its ghost (quarter-second rows)', pb.get('v') == 2 and len(pb.get('d', [])) >= 8 * 20, len(pb.get('d', [])) // 8)
+    ans = await resps[0].json() if resps else {}
+    check('the server keeps it', ans.get('fantome') == 'garde', {k: ans.get(k) for k in ('status', 'fantome', 'reasons')})
+
+async def rival_ghost(page, course, n_gates):
+    """a second pilot flies the same course faster (sent through the API, with its proof and ghost); the page's pilot, slower, gets that
+       ghost before the next run and sees it fly, coral, with the other pilot's name and time"""
+    g = await page.evaluate("(() => { const W = window.__game.world; return { spawn: [W.spawn.pos.x, W.spawn.pos.y, W.spawn.pos.z], gates: W.gates.map((x) => [x.pos.x, x.pos.y, x.pos.z]) }; })()")
+    speed = SPEED * 1.25
+    pts = [g['spawn']] + g['gates']
+    gates, frames, d = [], [], []
+    t, n5, n25 = 0.0, 0.5, 0.25
+    for i in range(1, len(pts)):
+        a, b = pts[i - 1], pts[i]
+        dur = sum((b[k] - a[k]) ** 2 for k in range(3)) ** 0.5 / speed
+        while n25 <= t + dur:
+            u = (n25 - t) / dur
+            p = [a[k] + (b[k] - a[k]) * u for k in range(3)]
+            d += [round(n25 * 100)] + [round(v * 100) for v in p] + [0, 0, 0, 1000]
+            if abs(n25 - n5) < 1e-6:
+                frames.append([round(n5, 3)] + [round(v, 3) for v in p])
+                n5 += 0.5
+            n25 += 0.25
+        t += dur
+        gates.append([round(t, 3)] + [round(v, 3) for v in b])
+    T = round(t, 2)
+    d += [round(T * 100)] + [round(v * 100) for v in pts[-1]] + [0, 0, 0, 1000]
+    fast = {'pilotId': 'p-e2e-rapide', 'deviceKey': 'e2e-rapide-appareil-0123456789', 'pilotName': 'Rapide e2e'}
+    await api(page, 'POST', 'players/sync', {**fast, 'km': 0.1}, ip='10.7.7.7')
+    st, j = await api(page, 'POST', 'runs', {**fast, 'courseId': course, 'craft': 'quad', 'flight': 'acro', 'timeSec': T, 'maxKmh': 150,
+                                              'proof': {'v': 1, 'course': course, 'gates': gates, 'frames': frames}, 'pbGhost': {'v': 2, 'd': d}}, ip='10.7.7.7')
+    check('a faster pilot’s run and ghost are taken', st == 200 and j.get('status') == 'ok' and j.get('fantome') == 'garde', {k: (j or {}).get(k) for k in ('status', 'fantome', 'reasons', 'rank')})
+    asked = []
+    page.on('response', lambda r: asked.append(r) if '/api/ghost/next' in r.url else None)
+    await page.evaluate("window.__game.game.state = 'menu'")
+    await page.evaluate('(c) => window.__tarpin.startDefaultRace({ courseId: c, withRivals: 0 })', course)
+    await page.wait_for_function("(n) => window.__game.world.gates.length === n && window.__game.game.state === 'play'", arg=n_gates, timeout=240000)
+    try:
+        await page.wait_for_function("!!(window.__game.rivg && window.__game.rivg.info)", timeout=20000)
+    except Exception:
+        pass
+    info = await page.evaluate("window.__game.rivg.info")
+    check('the slower pilot asked the server for the rival’s ghost', len(asked) >= 1 and asked[0].status == 200, [a.url.split('/api/')[1] for a in asked])
+    check('…and got the faster pilot’s, ranked 1st', bool(info) and info['name'] == 'Rapide e2e' and info['rank'] == 1 and abs(info['t'] - T) < 0.01, info)
+    # half the course on the race clock: the coral ghost flies ahead, on its own path
+    seen = await page.evaluate("""async ([speed]) => {
+      const G = window.__game, { game, drone, world, cine, renderer, rivg } = G;
+      const nextFrame = () => new Promise((res) => { const f0 = renderer.info.render.frame; const w = () => (renderer.info.render.frame > f0 ? res() : setTimeout(w, 4)); w(); });
+      cine.puppet = true; drone.state = 'fly'; drone.landed = false; drone.grounded = false; game.running = true;
+      const out = []; let t = game.time, p = drone.pos.clone();
+      const half = Math.max(2, Math.floor(world.gates.length / 2));
+      for (let i = 0; i < half; i++) {
+        const g = world.gates[i], dir = g.pos.clone().sub(p).normalize(), target = g.pos.clone().addScaledVector(dir, 0.3);
+        const legT = p.distanceTo(target) / speed, steps = Math.max(1, Math.ceil(legT / 0.25)), from = p.clone();
+        for (let k = 1; k <= steps; k++) {
+          game.prev.copy(drone.pos); drone.pos.copy(from).lerp(target, k / steps); drone.state = 'fly'; game.time = t + legT * k / steps; G.checkGate();
+          await nextFrame();
+          if (rivg.mesh) out.push({ t: game.time, vis: rivg.mesh.visible, x: rivg.mesh.position.x, y: rivg.mesh.position.y, z: rivg.mesh.position.z, me: [drone.pos.x, drone.pos.y, drone.pos.z] });
+        }
+        t += legT; p = target.clone();
+      }
+      return { out, label: rivg.label };
+    }""", [SPEED])
+    o = seen['out']
+    vis = [x for x in o if x['vis']]
+    moved = max((abs(a['x'] - b['x']) + abs(a['z'] - b['z']) for a, b in zip(vis, vis[1:])), default=0)
+    rows = [d[i:i + 8] for i in range(0, len(d), 8)]
+
+    def at(tt):          # the rival's place on its own rows at race time tt
+        k = next((i for i in range(len(rows) - 1) if rows[i + 1][0] / 100 >= tt), len(rows) - 2)
+        a, b = rows[k], rows[k + 1]
+        u = max(0, min(1, (tt - a[0] / 100) / max(1e-3, (b[0] - a[0]) / 100)))
+        return [(a[j] + (b[j] - a[j]) * u) / 100 for j in (1, 2, 3)]
+    err = max((sum((x[k] - y) ** 2 for k, y in zip('xyz', at(x['t']))) ** 0.5 for x in vis), default=99)
+    check('the coral ghost flies with the run, on the race clock, where the rival flew', len(vis) > 10 and moved > 0 and err < 0.6,
+          {'frames': len(o), 'shown': len(vis), 'max error (u)': round(err, 3)})
+    check('its label names the rival and the time', seen['label'].startswith('RAPIDE E2E · '), seen['label'])
+    if vis:
+        e = vis[-1]
+        print('rival ahead by', round(sum((e[k] - e['me'][i]) ** 2 for i, k in enumerate('xyz')) ** 0.5, 2), 'units at t =', round(e['t'], 2))
+    await page.screenshot(path=str(OUT / 'serveur-5-fantome-rival.png'))
+    await page.evaluate("window.__game.rivgSet(false)")
+    await page.wait_for_timeout(300)
+    check('the switch hides it', not await page.evaluate("window.__game.rivg.mesh.visible") and await page.evaluate("localStorage.getItem('tarpin-fantome-rival')") == '0')
+    await page.evaluate("window.__game.rivgSet(true)")
 
 async def main():
     slot = take_slot()                 # the queue shared with run.py (slot.py), before the server takes its port
@@ -240,7 +328,7 @@ async def run():
             await page.click('form button[type="submit"]')
         res = await resp.value
         body = await res.json()
-        print('submit:', res.status, {k: body.get(k) for k in ('status', 'score', 'isNewRecord', 'reasons', 'runId')})
+        print('submit:', res.status, {k: body.get(k) for k in ('status', 'score', 'isNewRecord', 'reasons', 'runId', 'fantome')})
         await page.wait_for_timeout(2000)
         await page.screenshot(path=str(OUT / 'serveur-3-resultat.png'))
         board = json.loads(await (await page.request.get(API + 'api/daily')).text())
@@ -248,9 +336,11 @@ async def run():
         quart = json.loads(await (await page.request.get(API + 'api/quartiers')).text())
         print('quarters:', [(q['id'], q['km'], q['pilots']) for q in quart['quartiers'][:3]])
         check('the daily run is taken', res.status == 200 and body.get('status') == 'ok', body.get('reasons'))
+        check('the daily run’s ghost is kept for the rivals', body.get('fantome') == 'garde', body.get('fantome'))
         await devices_and_circuits(page)
         await page.screenshot(path=str(OUT / 'serveur-4-circuit.png'))
         await official_run(page, daily['challenge']['courseId'], n_gates)
+        await rival_ghost(page, daily['challenge']['courseId'], n_gates)
         await b.close()
 
 asyncio.run(main())

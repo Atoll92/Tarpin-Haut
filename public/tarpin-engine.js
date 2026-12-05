@@ -27,6 +27,28 @@ const pickOf = (arr) => arr[(Math.random() * arr.length) | 0];
 const DESKTOP = (() => { try { return !!window.tarpinDesktop || new URLSearchParams(location.search).get('desktop') === '1'; } catch { return false; } })();
 /* what a link given away points at: the page itself on the web; the public site from the desktop build (its own address, app://, opens nothing elsewhere) */
 const SHARE_BASE = (() => { try { return location.protocol === 'app:' || location.protocol === 'file:' ? 'https://atoll92.github.io/Tarpin-Haut/play.html' : location.href; } catch { return 'https://atoll92.github.io/Tarpin-Haut/play.html'; } })();
+/* Optional CDN origin for heavy static packs (levels/, data/) — e.g. Cloudflare R2 (deploy/LISEZ-MOI.md § 12).
+   Empty by default (same-origin Hetzner); always empty in offline Electron/file builds. */
+const ASSETS_BASE = (() => {
+  try {
+    if (location.protocol === 'app:' || location.protocol === 'file:' || window.tarpinDesktop) return '';
+    const raw = String(window.__TARPIN_ASSETS_BASE || '').trim().replace(/\/+$/, '');
+    return /^https?:\/\/[^/\s]+(\/[^\s?#]*)?$/i.test(raw) ? raw : '';
+  } catch { return ''; }
+})();
+function assetUrl(p) {
+  if (!ASSETS_BASE || typeof p !== 'string') return p;
+  const clean = p.replace(/^\.\//, '');
+  return /^(levels|data)\//.test(clean) ? `${ASSETS_BASE}/${clean}` : p;
+}
+if (ASSETS_BASE) {
+  const _origFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    if (typeof input === 'string') { const u = assetUrl(input); if (u !== input) return _origFetch(u, init); }
+    return _origFetch(input, init);
+  };
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { ASSETS_BASE, assetUrl }); });
 const LITE = (() => { try { const q = new URLSearchParams(location.search).get('lite'); if (q === '1') return true; if (q === '0') return false; } catch { /* no address */ }
   if (DESKTOP) return false;
   const ua = navigator.userAgent || ''; return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua)) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4); })();
@@ -1057,6 +1079,8 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyX') circDrop();
   else if (e.code === 'KeyV' && game.state === 'play') livAgain();
   else if (e.code === 'Backspace' && game.state === 'play' && freeRoam()) circUndo();
+  else if (e.code === 'Backspace' && game.state === 'play' && relanceOk()) respawnDrone(true);      // in a race the old R: back to the last gate (67-relance.js)
+  else if (e.code === 'KeyR' && relanceOk()) relanceRun('R', e.timeStamp);      // in a race: the instant restart before gate 1
   else if (e.code === 'KeyR' && game.state === 'play') respawnDrone(true);
   else if (e.code === 'Escape' || e.code === 'KeyP') { if (game.state === 'play') openMenu('pause'); else if (game.state === 'paused') resumeGame(); }
 });
@@ -1098,22 +1122,36 @@ function bindTouchBtn(el, key) {
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 bindTouchBtn($('tb-hop'), 'hop'); bindTouchBtn($('tb-boost'), 'boost'); bindTouchBtn($('tb-fire'), 'fire');
+/* Tap-only touch actions for keyboard shortcuts otherwise unreachable on a phone (R reset, L next sky, B scooter bell). */
+function bindTouchTap(el, fn) {
+  if (!el) return;
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add('on'); try { navigator.vibrate?.(8); } catch { /* no haptics */ } if (game.state === 'play') fn(); setTimeout(() => el.classList.remove('on'), 140); });
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+bindTouchTap($('tb-reset'), () => { if (typeof relanceOk === 'function' && relanceOk()) relanceRun('touch', performance.now()); else respawnDrone(true); });      // one ↺: the instant restart in a race (67-relance.js), the start or the last gate elsewhere
+bindTouchTap($('tb-sky'), () => { if (!world.city) return; if (typeof feug !== 'undefined' && feug.on) toast("Le ciel de l'exercice est fixé."); else nextAmbiance(true); });
+bindTouchTap($('tb-bell'), () => { if (isCar()) sfx.bell(); });
 /* A finger still down when the menu or the replay hides the controls never sends its release there: let go of everything. */
 function touchRelease() {
   touchAxes.lx = touchAxes.ly = touchAxes.rx = touchAxes.ry = 0; touchBtn.hop = touchBtn.boost = touchBtn.fire = false;
-  for (const el of $('touch').children) { el.classList.remove('on'); const k = el.querySelector('i'); if (k) k.style.transform = ''; }
+  for (const el of $('touch').querySelectorAll('.on')) el.classList.remove('on');
+  for (const el of $('touch').children) { const k = el.querySelector('i'); if (k) k.style.transform = ''; }
 }
 /* Which buttons the craft has: jump and turbo on the scooter, the throw when there is a bag on board or a cannon. */
 function touchSync() {
   if (!touchAxes.active || $('touch').hidden) return;
-  const car = isCar(), bag = livOn() && liv.state === 'drop' && !liv.shot, fire = bag || settings.combat, T = $('touch'), set = (el, show) => { if (el.hidden === show) el.hidden = !show; };
+  const car = isCar(), bag = livOn() && liv.state === 'drop' && !liv.shot, fire = bag || settings.combat, T = $('touch'), set = (el, show) => { if (el && el.hidden === show) el.hidden = !show; };
   set($('tb-hop'), car); set($('tb-boost'), car); set($('tb-fire'), fire); if (!fire) touchBtn.fire = false;
+  set($('tb-sky'), !!world.city && !(typeof feug !== 'undefined' && feug.on));
+  set($('tb-bell'), car);
+  const rs = $('tb-reset'), rsTxt = typeof relanceOk === 'function' && relanceOk() ? '↺ Recommencer' : freeRoam() ? '↺ Départ' : '↺ Porte'; if (rs && rs.textContent !== rsTxt) rs.textContent = rsTxt;
   if (T.classList.contains('air') === car) T.classList.toggle('air', !car);
   const f = $('tb-fire'), word = bag ? 'Lancer' : 'Tirer'; if (fire && f.textContent !== word) { f.textContent = word; f.setAttribute('aria-label', word); }
+  relanceUi();
   if (car) { const b = $('tb-boost'), empty = !(drone.gauge > 0.01); if (b.classList.contains('empty') !== empty) b.classList.toggle('empty', empty); }
 }
 window.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'touch' && !touchAxes.active) { touchAxes.active = true; if (game.state === 'play') $('touch').hidden = false; labelSticks(); }
+  if (e.pointerType === 'touch' && !touchAxes.active) { touchAxes.active = true; document.body.classList.add('touch-on'); if (game.state === 'play') $('touch').hidden = false; labelSticks(); }
 }, true);
 
 const dz = (v) => (Math.abs(v) < 0.1 ? 0 : (v - Math.sign(v) * 0.1) / 0.9);
@@ -1129,6 +1167,8 @@ function readInput(dt) {
   try {
     const pad0 = proPad();                                                              // the radio the sticks were assigned on, otherwise the first device with four axes
     for (const gp of pad0 ? [pad0] : []) {
+      const own = typeof mntOwns === 'function' && gp.mapping === 'standard' ? mntOwns() : 0;     // 62-manette.js: 2 a menu or a window has the pad, 1 Select lent the D-pad to the screen's buttons (the sticks still fly)
+      if (own === 2) { padPrev = gp.buttons.map((x) => x.pressed); break; }
       const PR = !car ? proRadio(gp) : null;                                 // a radio with its sticks assigned: the four axes as they are, the gas over its whole travel
       if (PR) { lx = PR.yaw; ly = PR.thr * 2 - 1; rx = PR.roll; ry = PR.pitch; analog = true; pro.thr = PR.thr; pro.radio = true; padPrev = gp.buttons.map((x) => x.pressed); break; }
       // Mode 2, as in Liftoff and other FPV sims: left stick throttle and yaw, right stick pitch and roll.
@@ -1137,14 +1177,16 @@ function readInput(dt) {
       if (a[0] || a[1] || a[2] || a[3]) { lx = a[0]; ly = -a[1]; rx = a[2]; ry = -a[3]; analog = true; }
       const btn = (i) => gp.buttons[i] || { pressed: false, value: 0 };
       gas = raw ? Math.max(btn(7).value, (A[4] + 1) / 2 || 0) : btn(7).value; brk = raw ? Math.max(btn(6).value, (A[3] + 1) / 2 || 0) : btn(6).value;
-      if (gas < 0.05) gas = 0; if (brk < 0.05) brk = 0; if (gas || brk) analog = true; padHop = btn(0).pressed || btn(1).pressed; padBoost = btn(4).pressed;
-      const b = gp.buttons.map((x) => x.pressed), hit = (i) => b[i] && !padPrev[i];
+      if (gas < 0.05) gas = 0; if (brk < 0.05) brk = 0; if (gas || brk) analog = true; padHop = !own && (btn(0).pressed || btn(1).pressed); padBoost = !own && btn(4).pressed;
+      const b = gp.buttons.map((x) => x.pressed), hit = (i) => !own && b[i] && !padPrev[i];
       // Cross confirms, Circle goes back, Square resets to the last gate, Triangle changes the view, Options pauses
       if (game.state === 'play') {
         if (hit(2)) respawnDrone(true);
+        if (hit(8) && relanceOk()) relanceRun('pad');                  // Back / Share: the instant restart of a race (67-relance.js)
         if (hit(3)) toggleCam();
         if (hit(9)) openMenu('pause');
       } else if (game.state === 'paused') { if (hit(9) || hit(1) || hit(0)) resumeGame(); }
+      else if (game.state === 'finished' && hit(8) && relanceOk()) relanceRun('pad');
       else if (hit(0) && !$('menu').hidden && document.activeElement?.tagName !== 'SELECT') $('btn-play').click();
       padPrev = b; break;
     }
@@ -1546,6 +1588,7 @@ function updateDrone(dt) {
   const nSub = car ? clamp(Math.ceil(Math.hypot(d.vel.x, d.vel.z) * dt / 0.025), 1, 6) : 1, wasDown = d.grounded;
   d.grounded = false;
   for (let i = 0; i < nSub; i++) { d.pos.addScaledVector(d.vel, dt / nSub); collideSphere(d.pos, craftR(), onHit); }
+  canopStep(dt);                                                                     // the crowns of the calanques: brushed, not hit (65-canopee.js)
   if (car && d.state === 'fly' && world.groundAt) {                                  // it follows the ground over a gentle crest, and takes off from a sharp one
     const gy = groundUnder(d.pos), rate = (gy - (d.gy0 ?? gy)) / dt;
     if (!d.grounded && wasDown && !d.launch && d.pos.y - CAR_R - gy < 0.08 && (d.gr0 || 0) - rate < 2.5 * G * dt + 0.02) { d.pos.y = gy + CAR_R; d.vel.y = Math.min(d.vel.y, rate); d.grounded = true; }
@@ -3228,6 +3271,7 @@ function* buildCityGen(D, opt = {}) {
 
   // ---- trees: where the LiDAR saw canopy, sized and tinted from the data
   const T = D.trees, nt = T.length / 8, spheres = [];
+  const canOn = canopOn(Hd), cans = []; let canSets = null;      // the calanques: soft crowns, solid trunks (65-canopee.js)
   // What a tile of trees or street furniture shows depends on how far it is: city.tiers lists each tiled object with the band of distances (metres)
   // in which it is drawn. A tree 600 m away is a 20-triangle crown, not 250 triangles of leaves, core and limbs; a parked car a kilometre off is not drawn at all.
   city.tiers = []; const tw2 = 2 * hg / TILES, tileAt = (x, z) => clamp(Math.floor((z + hg) / tw2), 0, TILES - 1) * TILES + clamp(Math.floor((x + hg) / tw2), 0, TILES - 1);
@@ -3276,8 +3320,10 @@ function* buildCityGen(D, opt = {}) {
         const a = rnd() * 6.28, len = ry * 1.1; dir.set(Math.cos(a) * 0.55, 1, Math.sin(a) * 0.55).normalize(); qq.setFromUnitVectors(up, dir);
         trunks.setMatrixAt(si * 3 + 1 + b, m4.compose(pp.set(x, cy - ry * 0.75, z).addScaledVector(dir, len / 2), qq, sc.set(tr * 0.55, len, tr * 0.55)));
       }
-      spheres.push([x, cy, z, Math.min(rad, ry) * 0.9]); segs.push([x, z, x, z, gy, cy, 0.3 / S]);
+      if (canOn) { cans.push(x, cy, z, rad * CANOP.GROW, ry * CANOP.GROW, tileOf[i], si); segs.push([x, z, x, z, gy, Math.max(gy + 0.05, cy - ry * CANOP.TRUNK), 0.3 / S]); }
+      else { spheres.push([x, cy, z, Math.min(rad, ry) * 0.9]); segs.push([x, z, x, z, gy, cy, 0.3 / S]); }
     }
+    canSets = sets;
     sets.forEach((st, k) => { if (!st) return; const { crowns, cores, trunks } = st; crowns.castShadow = cores.castShadow = trunks.castShadow = true; crowns.receiveShadow = cores.receiveShadow = true; for (const m of [crowns, cores, trunks]) { m.computeBoundingSphere(); m.computeBoundingBox(); } G.add(crowns, cores, trunks);
       tier(trunks, k, 0, 240); tier(crowns, k, 0, 480); tier(cores, k, 0, 480); });
     fars.forEach((far, k) => { if (!far) return; far.receiveShadow = true; far.computeBoundingSphere(); far.computeBoundingBox(); G.add(far);      // drawn from 200 m of its tile on: nearer trees keep it inside their leaves, like a second core, so nothing shows when a small tile changes hands
@@ -3355,7 +3401,7 @@ function* buildCityGen(D, opt = {}) {
     amb.gulls = null; buildGulls(G, cs, S); }
   yield* natureBuildGen(D, Hd, G, groundAt, S, hg);                         // the calanques: garrigue, pines, trails (52-nature.js)
   yield* toitGen(D, Hd, G, Bs, ids, roof, ghost, S, n, cg, hg);              // chimney stacks and roof housings (58-toits-cheminees-lidar.js)
-  mute = false; yield; buildLandmarks(D, G, groundAt, segs, spheres, S); yield; buildMonuments(D, G, groundAt, segs, spheres, S); yield; colinExtras(D, G, S, Bs, segs); yield; buildStreetIndex(D, Hd);
+  mute = false; yield; yield* buildLandmarksGen(D, G, groundAt, segs, spheres, S); yield* buildMonumentsGen(D, G, groundAt, segs, spheres, S); yield* colinExtrasGen(D, G, S, Bs, segs); yield; buildStreetIndex(D, Hd);
   yield;
 
   // ---- the city beyond: 2 km of surface model at 8 m, in the haze
@@ -3418,11 +3464,11 @@ function* buildCityGen(D, opt = {}) {
   yield;
   const gAt = cliff ? natureGround(gnd, n, cg, hg, cliff) : groundAt;
   yield;
-  city.col = { n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
+  city.col = { can: canOn ? canopIndex(cans, hg, S, canSets) : null, n, cg, hg, gnd, roof, ids, groundAt: gAt, cliff, CELL, gw, bOff, bIdx, items, stamp: new Uint32Array(items.length), tick: 0, gmin, S, ceil: null, flr: null, ceilBox: null, arche: AR };
   city.built = true; city.key = opt.key || Hd.id + ':S' + S; landmarkCollision(D, city.col, S);
   yield;
   // the working lists of this function would live as long as the ground function kept in city.col (same scope): several hundred megabytes of plain arrays. Emptied here.
-  for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0;
+  for (const k in W) for (const a in W[k]) W[k][a].length = 0; segs.length = 0; spheres.length = 0; cans.length = 0; canSets = null;
   /* The pack's three grids (surface, ground, building numbers: 28 MB for a district the size of the centre) were only read here: let go
      once the city is built, its ceiling kept (cityTop). A build that was cancelled keeps them (nothing below ran). The home level keeps
      them: the world level builds it again at another scale and reads its ground (10-monde.js). */
@@ -4660,7 +4706,8 @@ function mondeSkinClear() { if (city.mondeSkin) { scene.remove(city.mondeSkin); 
    What a footprint pushed up to its eaves cannot say: the boats of the Vieux-Port (one per berth the aerial photo shows taken,
    along the pontoons of OpenStreetMap), the mirror canopy of the quai des Belges, and Notre-Dame de la Garde on its hill.
    Sizes are real metres divided by the level's scale S; positions come from the pack. */
-function buildLandmarks(D, G, groundAt, segs, spheres, S) {
+function buildLandmarks(D, G, groundAt, segs, spheres, S) { for (const _ of buildLandmarksGen(D, G, groundAt, segs, spheres, S)) { /* all at once */ } }
+function* buildLandmarksGen(D, G, groundAt, segs, spheres, S) {
   const L = D.head.landmarks; if (!L) return;
   const std = (color, rough = 0.8, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new V3(), p = new V3(), eu = new THREE.Euler(), c3 = new THREE.Color();
@@ -4689,6 +4736,7 @@ function buildLandmarks(D, G, groundAt, segs, spheres, S) {
       spheres.push([x, y + 0.1 * len, z, 0.2 * len]);
     }
     for (const m of [hulls, decks, cabins, masts, booms, glass]) { m.castShadow = true; m.receiveShadow = true; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; G.add(m); }
+    yield;
   }
   // ---- the Ombrière: a mirror on eight slender posts, open underneath
   city.mirror = null;
@@ -4702,6 +4750,7 @@ function buildLandmarks(D, G, groundAt, segs, spheres, S) {
     // the underside is a real mirror, as on the quay: the scene is drawn once more from below the plane, only when the canopy is near and seen from under
     const mirror = new Reflector(new THREE.ShapeGeometry(new THREE.Shape(O.ring.map(([x, z]) => new THREE.Vector2(x / S, z / S)))), { textureWidth: 1024, textureHeight: 1024, color: 0xc4ccd2, multisample: 0, clipBias: 0.003 });
     mirror.rotation.x = Math.PI / 2; mirror.position.y = ty - 0.3 / S - 0.004; mirror.userData.noAO = true; G.add(mirror); city.mirror = { mesh: mirror, x: cx, z: cz, y: mirror.position.y };
+    yield;
   }
   // ---- Notre-Dame de la Garde: striped tower, gilded statue, nave, dome and apse, on the terrace the LiDAR gives
   if (L.ndg) {
@@ -4818,7 +4867,8 @@ function compactGroup(g) {
     for (const o of L) o.parent.remove(o); if (!log) for (const q of geos) q.dispose(); g.add(m); }
   if (log) log.push({ g, ms: performance.now() - t0, mir });
 }
-function buildMonuments(D, G, groundAt, segs, spheres, S) {
+function buildMonuments(D, G, groundAt, segs, spheres, S) { for (const _ of buildMonumentsGen(D, G, groundAt, segs, spheres, S)) { /* all at once */ } }
+function* buildMonumentsGen(D, G, groundAt, segs, spheres, S) {
   const LM = D.head.landmarks, list = LM && LM.models; if (!list) return;
   const std = (color, rough = 0.85, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const mk = (g, geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; g.add(m); return m; };
@@ -4827,7 +4877,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
   const prism = (g, w, h, len, x, y, z, mat, alongX = true) => {                                                               // a gable roof: ridge along X (or Z)
     const sh = new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(w / 2, 0), new THREE.Vector2(0, h)]), geo = new THREE.ExtrudeGeometry(sh, { depth: len, bevelEnabled: false }); geo.translate(0, 0, -len / 2);
     if (alongX) geo.rotateY(Math.PI / 2); return mk(g, geo, mat, x, y, z); };
-  const place = (g, M, sink = 0) => { if (STATIC_MONUMENTS.has(M.type)) compactGroup(g); g.scale.setScalar(1 / S); g.position.set(M.x / S, M.base / S - sink / S, M.z / S); g.rotation.y = Math.atan2(-M.ax[1], M.ax[0]); G.add(g); };
+  function* place(g, M, sink = 0) { if (STATIC_MONUMENTS.has(M.type)) { yield; compactGroup(g); } g.scale.setScalar(1 / S); g.position.set(M.x / S, M.base / S - sink / S, M.z / S); g.rotation.y = Math.atan2(-M.ax[1], M.ax[0]); G.add(g); yield; }
   const world = (M, lx, lz) => { const c = M.ax[0], s = M.ax[1]; return [(M.x + lx * c - lz * s) / S, (M.z + lx * s + lz * c) / S]; };          // model metres -> level axes (the frame turned so that +X is ax)
   const capsule = (M, x0, z0, x1, z1, y0, y1, r) => { const a = world(M, x0, z0), b = world(M, x1, z1); segs.push([a[0], a[1], b[0], b[1], (M.base + y0) / S, (M.base + y1) / S, r / S]); };
   const obb = (M, cx, cz, w, d, y0, y1) => { const p = world(M, cx, cz); segs.push(['obb', p[0], p[1], (M.base + y0) / S, (M.base + y1) / S, w * 0.5 / S, d * 0.5 / S, M.ax[0], M.ax[1]]); };
@@ -4859,16 +4909,16 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
 
   for (const M of list) {
     const g = new THREE.Group(), H = M.top - M.base; if (!M.ax) M.ax = [1, 0];
-    if (M.type === 'lcwing') { buildLongchampWing(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, prism, S }); place(g, M); continue; }
-    if (M.type === 'velodrome') { buildVelodrome(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
-    if (M.type === 'david') { buildDavid(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
-    if (M.type === 'tour') { buildTour(M, g, { std, mk, box, cyl, wall, faces, S }); place(g, M); continue; }
-    if (M.type === 'pharo') { buildPharo(M, g, { std, mk, box, cyl, wall, faces, prism, capsule, obb, S }); place(g, M); continue; }
-    if (M.type === 'mucem') { buildMucem(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
+    if (M.type === 'lcwing') { buildLongchampWing(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, prism, S }); yield* place(g, M); continue; }
+    if (M.type === 'velodrome') { buildVelodrome(M, g, { std, mk, box, cyl, capsule, obb, S }); yield* place(g, M); continue; }
+    if (M.type === 'david') { buildDavid(M, g, { std, mk, box, cyl, capsule, obb, S }); yield* place(g, M); continue; }
+    if (M.type === 'tour') { buildTour(M, g, { std, mk, box, cyl, wall, faces, S }); yield* place(g, M); continue; }
+    if (M.type === 'pharo') { buildPharo(M, g, { std, mk, box, cyl, wall, faces, prism, capsule, obb, S }); yield* place(g, M); continue; }
+    if (M.type === 'mucem') { yield* mucemNetGen(); buildMucem(M, g, { std, mk, box, cyl, capsule, obb, S }); yield* place(g, M); continue; }
     if (M.type === 'villamed') { if (!M.turned) { M.ax = [-M.ax[0], -M.ax[1]]; M.turned = true; }      // the footprint was measured with the overhang landward: it points out to sea
-      buildVillaMed(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
-    if (M.type === 'passerelle') { buildPasserelle(M, g, { std, mk, box, cyl, capsule, obb, S }); place(g, M); continue; }
-    if (M.type === 'longchamp') { buildLongchamp(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, S }); place(g, M); continue; }
+      buildVillaMed(M, g, { std, mk, box, cyl, capsule, obb, S }); yield* place(g, M); continue; }
+    if (M.type === 'passerelle') { buildPasserelle(M, g, { std, mk, box, cyl, capsule, obb, S }); yield* place(g, M); continue; }
+    if (M.type === 'longchamp') { buildLongchamp(M, g, { std, mk, box, cyl, wall, faces, capsule, obb, world, S }); yield* place(g, M); continue; }
     if (M.type === 'reformes') {
       // Saint-Vincent-de-Paul: neo-Gothic, two stone spires over the top of the Canebière
       const L = M.len, k = H / 69, stone = '#d6ccb8', sm = std(0xd6ccb8), slate = std(0x59626b, 0.6, 0.15), fx = L / 2, tw = 8.6, tz = 10.2, th = 37 * k, bh = 9.5 * k;
@@ -4888,6 +4938,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       }
       const cw = 2 * tz - tw, ch = 30 * k, front = wall(cw, ch, stone, [[cw / 2 - 2.6, 0.3, 5.2, 10.5 * k, 'door'], [cw / 2 - 3.4, 15.5 * k, 6.8, 6.8, 'rose'], ...[-4, -2.4, -0.8, 0.8, 2.4, 4].map((dx) => [cw / 2 + dx - 0.5, 12 * k, 1, 2.6 * k, 'lancet'])]);
       box(g, 3, ch, cw, fx - 2.6, -2, 0, faces(sm, front, sm)); prism(g, cw, 6.5 * k, 3, fx - 2.6, ch - 2, 0, sm);
+      yield;
       const nl = L - tw - 9, nx = fx - tw - nl / 2, nh = 25 * k, bay = 6.2, nb = Math.max(3, Math.floor(nl / bay));
       const clere = wall(nl, nh, stone, Array.from({ length: nb }, (_, i) => [(i + 0.5) * nl / nb - 1.1, 14 * k, 2.2, 8.5 * k, 'lancet'])), aisle = wall(nl, 12 * k, stone, Array.from({ length: nb }, (_, i) => [(i + 0.5) * nl / nb - 1, 3, 2, 6.5 * k, 'lancet']));
       box(g, nl, nh, 12.4, nx, -2, 0, [sm, sm, sm, sm, clere, clere]); prism(g, 13.2, 7.5 * k, nl + 0.6, nx, nh - 2, 0, slate);
@@ -4901,7 +4952,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       const ap = mk(g, new THREE.CylinderGeometry(6.2, 6.2, nh, 12, 1, true, Math.PI, Math.PI), apse, ax0, nh / 2 - 2, 0); ap.material.side = THREE.DoubleSide;
       mk(g, new THREE.ConeGeometry(6.6, 7 * k, 12, 1, true, Math.PI, Math.PI), slate, ax0, nh - 2 + 3.5 * k, 0).material.side = THREE.DoubleSide;
       const amb = mk(g, new THREE.CylinderGeometry(13.5, 13.5, 12 * k, 14, 1, false, Math.PI, Math.PI), sm, ax0, 6 * k - 2, 0); amb.material = [sm, slate, sm];
-      place(g, M);
+      yield* place(g, M);
     } else if (M.type === 'aix') {
       // Porte d'Aix: a single arch between two piers, columns on both faces, an attic on top; the passage is open
       const Wa = Math.min(M.len, 18.2), Dp = 8.6, body = H * 0.8, ow = 6.4, oy = body * 0.5, stone = '#d9cdb2', sm = std(0xd9cdb2);
@@ -4916,7 +4967,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       }
       for (const sx of [-1, 1]) obb(M, sx * (ow / 2 + pw / 2), 0, pw, Dp, -1.5, body + 0.7);
       obb(M, 0, 0, Wa, Dp, oy + ow / 2, body + 0.7); obb(M, 0, 0, Wa - 1.4, Dp - 1, body + 0.7, H);
-      place(g, { ...M, ax: M.ax });
+      yield* place(g, { ...M, ax: M.ax });
     } else if (M.type === 'cantini') {
       // Fontaine Cantini (1911), place Castellane, after Street View (October 2025, looked at): a low round basin inside an iron railing; in it an
       // octagonal plinth, a massif carrying four sculpted groups (a reclining colossal figure against the stone, a child beside it) over four
@@ -4965,14 +5016,14 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
       capsule(M, 0, 0, 0, 0, -0.3, 0.75, 9.9); capsule(M, 0, 0, 0, 0, 0, 1.4, 6.2); capsule(M, 0, 0, 0, 0, 1.4, 6.9 * k, 4.6);
       capsule(M, 0, 0, 0, 0, 6.9 * k, y0c, 2.5); capsule(M, 0, 0, 0, 0, y0c, yc, 1.1); capsule(M, 0, 0, 0, 0, yc, H, 1.45);
       const [bx0, bz0] = world(M, 0, 0);
-      compactGroup(g); g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g);                  // its still parts welded (the railing, the veils and the water stay as they are)
+      yield; compactGroup(g); g.scale.setScalar(1 / S); g.position.set(bx0, M.base / S, bz0); G.add(g); yield;                  // its still parts welded (the railing, the veils and the water stay as they are)
     } else if (M.type === 'mobiles') {
       // Monument des Mobiles: a stone pedestal, the armed figure of France on top, bronze soldiers at its foot
       const k = H / 14, sm = std(0xd2c8b4), bronze = std(0x3f4f47, 0.5, 0.6);
       box(g, 7, 1.2, 7, 0, -0.6, 0, sm); box(g, 4.4, 6.2 * k, 4.4, 0, 0.6, 0, wall(4.4, 6.2 * k, '#d2c8b4', [[0.7, 1.2, 3, 3.6 * k, 'panel']])); box(g, 5, 0.6, 5, 0, 0.6 + 6.2 * k, 0, sm);
       cyl(g, 0.9, 0.5, 4.6 * k, 0, 1.2 + 6.2 * k, 0, bronze, 8); mk(g, new THREE.SphereGeometry(0.5, 8, 6), bronze, 0, 1.2 + 11.2 * k, 0); const fl = box(g, 0.14, 3.4 * k, 0.14, 0.7, 1.2 + 9 * k, 0, bronze); fl.rotation.z = -0.25;
       for (const [dx, dz] of [[2.9, 0], [-2.9, 0], [0, 2.9], [0, -2.9]]) { cyl(g, 0.55, 0.4, 2.4, dx, 0.6, dz, bronze, 6); mk(g, new THREE.SphereGeometry(0.36, 6, 5), bronze, dx, 3.3, dz); }
-      obb(M, 0, 0, 7, 7, -0.6, 0.6); obb(M, 0, 0, 4.4, 4.4, 0.6, 1.2 + 6.2 * k); capsule(M, 0, 0, 0, 0, 1.2 + 6.2 * k, H, 0.85); place(g, M);
+      obb(M, 0, 0, 7, 7, -0.6, 0.6); obb(M, 0, 0, 4.4, 4.4, 0.6, 1.2 + 6.2 * k); capsule(M, 0, 0, 0, 0, 1.2 + 6.2 * k, H, 0.85); yield* place(g, M);
     } else if (M.type === 'major') {
       // Cathédrale de la Major: bands of white and green stone, two towers on the front, a tall dome over the crossing and smaller ones around.
       // After a photograph by Matthieu Colin (the cathedral seen from the MUCEM): the bands are narrow (some 65 cm each) and the dark ones much darker than
@@ -4998,19 +5049,22 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
         obb(M, fx - 5, sz * 14.5, 9, 9, -2, 44 * k - 1.2); capsule(M, fx - 5, sz * 14.5, fx - 5, sz * 14.5, 44 * k - 1.2, 47.5 * k - 1.2, 4.1);
         const [twx, twz] = world(M, fx - 5, sz * 14.5); spheres.push([twx, (M.base + 47.5 * k - 1.2) / S, twz, 4.0 / S]); }
       // nave and aisles
+      yield;
       const nl = L * 0.42, nx = fx - 12 - nl / 2, nave = striped(nl, 30 * k, Array.from({ length: 6 }, (_, i) => [(i + 0.5) * nl / 6 - 1.6, 19 * k, 3.2, 7.5 * k, 'arch'])), ais = striped(nl, 17 * k, Array.from({ length: 6 }, (_, i) => [(i + 0.5) * nl / 6 - 1.4, 5, 2.8, 8 * k, 'arch']));
       box(g, nl, 30 * k, 17, nx, -2, 0, [sm, sm, sm, sm, nave, nave]); prism(g, 17.8, 5.5 * k, nl, nx, 30 * k - 2, 0, lead); box(g, nl, 17 * k, 40, nx, -2, 0, [sm, sm, lead, sm, ais, ais]);
       // transept, crossing dome, the domes of the arms
+      yield;
       const tx = nx - nl / 2 - 11, tr = striped(22, 32 * k, [[6.5, 6, 9, 20 * k, 'arch']]), trs = striped(50, 32 * k); box(g, 22, 32 * k, 50, tx, -2, 0, [trs, trs, sm, sm, tr, tr]);
       dome(9.5, tx, 32 * k - 2, 0, 17 * k, 8, true); for (const sz of [-1, 1]) dome(5.6, tx, 32 * k - 2, sz * 17.5, 4 * k, 8);
       { const dBase = 32 * k - 2, dTop = dBase + 17 * k, [dxw, dzw] = world(M, tx, 0);
         capsule(M, tx, 0, tx, 0, dBase, dTop, 9.5); spheres.push([dxw, (M.base + dTop) / S, dzw, 9.3 / S]); capsule(M, tx, 0, tx, 0, dTop + 9.0, H, 1.7); }
       // choir, its dome, the apse and its chapels
+      yield;
       const cl = L * 0.2, cx = tx - 11 - cl / 2, ch = striped(cl, 28 * k, [[cl / 2 - 6, 17 * k, 3, 7 * k, 'arch'], [cl / 2 + 3, 17 * k, 3, 7 * k, 'arch']]); box(g, cl, 28 * k, 18, cx, -2, 0, [sm, sm, sm, sm, ch, ch]); box(g, cl, 15 * k, 40, cx, -2, 0, [sm, sm, lead, sm, striped(cl, 15 * k), striped(cl, 15 * k)]); dome(6.2, cx, 28 * k - 2, 0, 5 * k, 8);
       const ax0 = cx - cl / 2, apm = striped(63, 26 * k); mk(g, new THREE.CylinderGeometry(9, 9, 26 * k, 16, 1, false, Math.PI, Math.PI), apm, ax0, 13 * k - 2, 0); mk(g, new THREE.SphereGeometry(9, 16, 8, Math.PI * 1.5, Math.PI, 0, 1.5708), domeM, ax0, 26 * k - 2, 0);
       mk(g, new THREE.CylinderGeometry(20, 20, 13 * k, 20, 1, false, Math.PI, Math.PI), [striped(63, 13 * k), lead, sm], ax0, 6.5 * k - 2, 0);
       for (const a of [-1.1, -0.55, 0, 0.55, 1.1]) dome(4.2, ax0 - Math.cos(a) * 17, 13 * k - 2, Math.sin(a) * 17, 2 * k, 8);
-      place(g, M);
+      yield* place(g, M);
     } else if (M.type === 'escalier') {
       // the great staircase of Saint-Charles: treads laid across the outline, each strip at the height the terrain has there
       const ring = M.ring.map(([x, z]) => [x / S, z / S]), ux = M.ax[0], uz = M.ax[1], vx = -uz, vz = ux, tread = 0.62 / S, strip = 3.2 / S, cx = M.x / S, cz = M.z / S, half = M.len / 2 / S, wide = M.wid / 2 / S, M4 = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion().setFromAxisAngle(new V3(0, 1, 0), Math.atan2(-uz, ux)), p = new V3(), sc = new V3();
@@ -5020,7 +5074,7 @@ function buildMonuments(D, G, groundAt, segs, spheres, S) {
         M4.push(m4.compose(p.set(x, up - 0.3 / S, z), q, sc.set(tread * 1.02, 0.66 / S, strip * 1.01)).clone());
       }
       if (M4.length) { const steps = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), std(0xddd6c6, 0.9), M4.length); M4.forEach((m, i) => steps.setMatrixAt(i, m)); steps.castShadow = steps.receiveShadow = true; steps.computeBoundingSphere(); G.add(steps); }
-      continue;
+      yield; continue;
     }
   }
 }
@@ -5729,7 +5783,7 @@ function musicStream(M, F, pos, d, on, playing) {
   const A = audio.ctx; let S = F.mus; if (!A) return -1;
   const want = on && playing && d < M.R * 1.05;
   if (!S) { if (!want) return -1;
-    const el = new Audio(); el.loop = true; el.preload = 'auto'; el.src = M.url;
+    const el = new Audio(); el.loop = true; el.preload = 'auto'; if (ASSETS_BASE) el.crossOrigin = 'anonymous'; el.src = assetUrl(M.url);
     const lp = A.createBiquadFilter(), pan = A.createStereoPanner ? A.createStereoPanner() : null, gain = A.createGain(); lp.type = 'lowpass'; lp.Q.value = 0.4; gain.gain.value = 0;
     A.createMediaElementSource(el).connect(lp); lp.connect(pan || gain); if (pan) pan.connect(gain); gain.connect(audio.master || A.destination);
     S = F.mus = { el, lp, pan, gain, busy: false, failed: false, want: false }; el.addEventListener('error', () => { S.failed = true; });
@@ -6217,23 +6271,45 @@ function updateDeliveryHud(dt) {
    brighter points where the projectors stand along the ramps, while the glazed sides show the warm light of the rooms, floor by floor,
    and the five letters of the name stand high at the end of the entrance side. */
 const mucem = { net: null, glass: null, glow: null };
-function mucemNet() {                                                       // the fishnet: a tile of 12 m, panels of 3 m by 6 m, cells of half a metre with struts of a hand's width; alpha carries the holes
-  if (mucem.net) return mucem.net;
-  const N = 1024, G = 24, c = newCanvas(N), x = c.getContext('2d'), im = x.createImageData(N, N), px = im.data, pts = [];
+function mucemNet() { if (!mucem.net) for (const _ of mucemNetGen()) { /* all at once */ } return mucem.net; }
+function* mucemNetGen() {                                                   // the fishnet: a tile of 12 m, panels of 3 m by 6 m, cells of half a metre with struts of a hand's width; alpha carries the holes
+  if (mucem.net) return;
+  const N = LITE ? 512 : 1024, invN = 1 / N, G = 24, c = newCanvas(N), x = c.getContext('2d'), im = x.createImageData(N, N), px = im.data;
+  const pxs = new Float64Array(G * G), pys = new Float64Array(G * G);
   let s = 12345; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-  for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) pts.push([(i + 0.08 + rnd() * 0.84) / G, (j + 0.08 + rnd() * 0.84) / G]);
-  const joined = (a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b); let h = (lo * 73856093) ^ (hi * 19349663); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) % 100 < 24; };      // one wall in four is left out: two cells run into one long one
-  for (let yy = 0; yy < N; yy++) for (let xx = 0; xx < N; xx++) {
-    const u = xx / N, v = yy / N, ci = Math.floor(u * G), cj = Math.floor(v * G); let d1 = 9, d2 = 9, i1 = -1, i2 = -1;
-    for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
-      const id = ((cj + dj + G) % G) * G + ((ci + di + G) % G), p = pts[id]; let dx = Math.abs(p[0] - u), dy = Math.abs(p[1] - v); if (dx > 0.5) dx = 1 - dx; if (dy > 0.5) dy = 1 - dy;
-      const d = Math.hypot(dx * 1.2, dy); if (d < d1) { d2 = d1; i2 = i1; d1 = d; i1 = id; } else if (d < d2) { d2 = d; i2 = id; }                    // cells a little taller than wide, as on the building
+  for (let j = 0, idx = 0; j < G; j++) for (let i = 0; i < G; i++, idx++) { pxs[idx] = (i + 0.08 + rnd() * 0.84) / G; pys[idx] = (j + 0.08 + rnd() * 0.84) / G; }
+  const joined = (a, b) => { const lo = a < b ? a : b, hi = a < b ? b : a; let h = (lo * 73856093) ^ (hi * 19349663); h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) % 100 < 24; };      // one wall in four is left out: two cells run into one long one
+  const rows = new Int32Array(5), cols = new Int32Array(5);
+  for (let yy = 0; yy < N; yy++) {
+    const v = yy * invN, cj = (v * G) | 0, fv = (v * 2) % 1, jointV = (fv < 1 - fv ? fv : 1 - fv) * 6 < 0.045;
+    for (let q = 0; q < 5; q++) rows[q] = ((cj + q - 2 + G) % G) * G;
+    const rowK = yy * N;
+    for (let xx = 0; xx < N; xx++) {
+      const u = xx * invN, fu = (u * 4) % 1, joint = jointV || (fu < 1 - fu ? fu : 1 - fu) * 3 < 0.045;       // the edge of a panel: a straight strut all round
+      let strut = joint;
+      if (!strut) {
+        const ci = (u * G) | 0;
+        for (let q = 0; q < 5; q++) cols[q] = (ci + q - 2 + G) % G;
+        let d1 = 9, d2 = 9, i1 = -1, i2 = -1;
+        for (let dj = 0; dj < 5; dj++) {
+          const r = rows[dj];
+          for (let di = 0; di < 5; di++) {
+            const id = r + cols[di];
+            let dx = pxs[id] - u; if (dx < 0) dx = -dx; if (dx > 0.5) dx = 1 - dx;
+            let dy = pys[id] - v; if (dy < 0) dy = -dy; if (dy > 0.5) dy = 1 - dy;
+            const sx = dx * 1.2, d = sx * sx + dy * dy;                                                        // cells a little taller than wide, as on the building
+            if (d < d1) { d2 = d1; i2 = i1; d1 = d; i1 = id; } else if (d < d2) { d2 = d; i2 = id; }
+          }
+        }
+        const e = (Math.sqrt(d2) - Math.sqrt(d1)) * G;
+        strut = e < 0.24 && !joined(i1, i2);
+      }
+      const k = (rowK + xx) * 4, g = 86 + ((xx * 7 + yy * 13) % 11);
+      px[k] = g; px[k + 1] = g + 3; px[k + 2] = g + 8; px[k + 3] = strut ? 255 : 0;
     }
-    const e = (d2 - d1) * G, fu = (u * 4) % 1, fv = (v * 2) % 1, joint = Math.min(fu, 1 - fu) * 3 < 0.045 || Math.min(fv, 1 - fv) * 6 < 0.045;       // the edge of a panel: a straight strut all round
-    const k = (yy * N + xx) * 4, strut = joint || (e < 0.24 && !joined(i1, i2)), g = 86 + ((xx * 7 + yy * 13) % 11);
-    px[k] = g; px[k + 1] = g + 3; px[k + 2] = g + 8; px[k + 3] = strut ? 255 : 0;
+    if ((yy & 31) === 31) yield;
   }
-  x.putImageData(im, 0, 0); const t = toTex(c, true, true); t.anisotropy = ANISO; mucem.net = t; return t;
+  x.putImageData(im, 0, 0); const t = toTex(c, true, true); t.anisotropy = ANISO; mucem.net = t;
 }
 function mucemGlow() {                                                       // how the light falls on the net at night: a blue wash, brighter round each projector, in rows at the height of the ramps
   if (mucem.glow) return mucem.glow;
@@ -6883,7 +6959,7 @@ function departOpen() {
   if (!departOk() || depart.busy) return; const id = world.cityId, m = MAPS[id]; depart.open = true; $('startmap').hidden = false;
   const B = departBox(), V = depart.view; departFit(); V.k = depart.fit; V.x = (B[0] + B[2]) / 2; V.z = (B[1] + B[3]) / 2 + 60 / V.k;
   depart.pick = depart.at ? { ...depart.at } : null; departInfo(); ruesLoad();
-  if (depart.imgFor !== id) { depart.img = null; depart.imgFor = id; depart.imgFail = false; const im = new Image(); im.onload = () => { if (depart.imgFor === id) { depart.img = im; departDraw(); } }; im.onerror = () => { if (depart.imgFor === id) { depart.imgFail = true; departDraw(); } }; im.src = m.src; }
+  if (depart.imgFor !== id) { depart.img = null; depart.imgFor = id; depart.imgFail = false; const im = new Image(); if (ASSETS_BASE) im.crossOrigin = 'anonymous'; im.onload = () => { if (depart.imgFor === id) { depart.img = im; departDraw(); } }; im.onerror = () => { if (depart.imgFor === id) { depart.imgFail = true; departDraw(); } }; im.src = assetUrl(m.src); }
   departDraw(); $('sm-ok').focus?.();
 }
 function departClose() { depart.open = false; depart.ptr.clear(); $('startmap').hidden = true; $('btn-start').focus?.(); }
@@ -7033,14 +7109,16 @@ const LIEUX = [                                                      // slug, na
   ['montredon', 'La Madrague de Montredon', -428, 1845], ['mont-rose', 'Le Mont Rose', -490, 1890],
   ['goudes', 'Les Goudes', -608, 2205], ['callelongue', 'Callelongue', -452, 2378],
   ['marseilleveyre', 'Sommet de Marseilleveyre', -76.25, 2075.25], ['calanque-de-marseilleveyre', 'Calanque de Marseilleveyre', -62.75, 2474.25], ['podestat', 'Calanque de Podestat', 177.75, 2421.25], ['escu', 'Calanque de l\'Escu', 295.5, 2381.5],
-  ['jarre', 'Île de Jarre', -242.25, 2764.25], ['jarron', 'Jarron', -353.5, 2722.75]];
+  ['jarre', 'Île de Jarre', -242.25, 2764.25], ['jarron', 'Jarron', -353.5, 2722.75],
+  ['porte-d-aix', 'Porte d’Aix', -83.5, -98], ['semaphore', 'Sémaphore de Callelongue', -386, 2436], ['viaduc-des-auffes', 'Viaduc du Vallon des Auffes', -552, 372]];
 MAPS.global.rues = 'levels/maps/global-rues.json';
 const TELEPHONE_GRAND = false;                                      // true once the whole city has been seen to hold on real phones: links then open it there too
-const lien = { note: '', rues: null, ruesFor: '', ruesFail: false };
+const lien = { note: '', pending: null, rues: null, ruesFor: '', ruesFail: false };
 const plain = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 /* The address of the page says where to start: applied once, before the level played last is opened, then taken out of the address
-   so that a reload does not bring the player back there. A phone gets the small level: the whole city is too heavy to promise. */
+   so that a reload does not bring the player back there. On a phone, an explicit link to a place or circuit in Marseille global opens
+   the light rue d'Italie first and offers to load the requested spot in LITE via tutoLourdOk (unless the player already accepted it). */
 function lienBoot() {
   let q; try { q = new URLSearchParams(location.search); } catch { return; }
   const lieu = LIEUX.find((l) => l[0] === (q.get('lieu') || '').toLowerCase()), d = (q.get('d') || '').split(',').map(Number), ciel = q.get('ciel'); let cc = circDec(q.get('circuit') || '');
@@ -7050,11 +7128,21 @@ function lienBoot() {
   if (!niv && !ciel) {
     return;
   }
-  if (q.get('nouveau') === '1' && store.get('drone-bureau-niveau')) { strip(); return; }      // « for a first visit only »: a player who already has a level keeps it
+  const isNouveau = q.get('nouveau') === '1';
+  if (isNouveau && store.get('drone-bureau-niveau')) { strip(); return; }      // « for a first visit only »: a player who already has a level keeps it
   if (niv) {
-    if (LITE && !TELEPHONE_GRAND && (niv === 'bb' || niv === 'global') && q.get('grand') !== '1') { lien.note = cc ? "Ce circuit se court dans tout Marseille, trop lourd pour un téléphone : ouvrez son lien sur un ordinateur." : "Sur téléphone, on commence par le quartier de la rue d'Italie. Toute la ville est dans « Niveau » : elle est lourde, mieux vaut un ordinateur."; cc = null; niv = 'marseille'; pt = null; }
+    const t = parseFloat(q.get('t'));
+    const ex = cc ? { nom: q.get('nom') || '', id: q.get('c') || '', auteur: q.get('par') || '', pn: q.get('pn') ? q.get('pn').split('|') : null, pr: q.get('pr') ? q.get('pr').split('_').map(Number) : null, dep: q.get('dep') ? q.get('dep').split(',').map(Number) : null } : null;
+    const heavyOk = store.get('tarpin-telephone-lourd') === 'oui';
+    if (LITE && !TELEPHONE_GRAND && (niv === 'bb' || niv === 'global') && q.get('grand') !== '1' && !heavyOk) {
+      if (!isNouveau) {
+        lien.pending = { niv, pt, cc, ex, t: t > 0 && t < 36000 ? +t.toFixed(2) : 0, label: lieu ? lieu[1] : ex && ex.nom ? ex.nom : cc ? 'ce circuit' : '', ciel: ciel && AMB_ORDER.includes(ciel) ? ciel : '' };
+      } else {
+        lien.note = "Sur téléphone, on commence par le quartier de la rue d'Italie. Toute la ville est dans « Niveau ».";
+      }
+      cc = null; niv = 'marseille'; pt = null;
+    }
     if (cc && CIRC.LEVELS.includes(niv)) {                              // a circuit sent by someone: kept for this level, and raced as soon as it opens
-      const t = parseFloat(q.get('t')); const ex = { nom: q.get('nom') || '', id: q.get('c') || '', auteur: q.get('par') || '', pn: q.get('pn') ? q.get('pn').split('|') : null, pr: q.get('pr') ? q.get('pr').split('_').map(Number) : null, dep: q.get('dep') ? q.get('dep').split(',').map(Number) : null };      // what the editor adds: name, labels, sizes, start, community id
       store.set('drone-bureau-circuit-recu-' + niv, JSON.stringify({ c: circEnc(cc), t: t > 0 && t < 36000 ? +t.toFixed(2) : 0, ...circExtraOf(circExtra(cc, ex)) })); store.set('drone-bureau-circuit-ouvrir', niv); pt = null;
     }
     store.set('drone-bureau-niveau', niv); store.set('drone-bureau-niveau-essai', '');
@@ -7062,6 +7150,24 @@ function lienBoot() {
   }
   if (ciel && AMB_ORDER.includes(ciel)) amb.once = ciel;
   strip();
+}
+/* On a phone, when a shared link pointed into Marseille global / BB and the player has not yet accepted the heavy level,
+   offer to load the exact requested place or circuit (only its target district is fetched first via districtFirst). */
+async function lienOfferPending() {
+  const p = lien.pending; if (!p) return; lien.pending = null;
+  if (typeof tutoLourdOk !== 'function') return;
+  const ok = await tutoLourdOk(p.niv, p.label);
+  if (!ok) return;
+  if (p.cc && CIRC.LEVELS.includes(p.niv)) {
+    store.set('drone-bureau-circuit-recu-' + p.niv, JSON.stringify({ c: circEnc(p.cc), t: p.t, ...circExtraOf(circExtra(p.cc, p.ex)) }));
+    store.set('drone-bureau-circuit-ouvrir', p.niv);
+  } else if (p.pt && MAPS[p.niv]) {
+    store.set('drone-bureau-depart-' + p.niv, JSON.stringify({ x: +p.pt.x.toFixed(2), z: +p.pt.z.toFixed(2) }));
+    setPlay('libre', true);
+  }
+  if (p.ciel) amb.once = p.ciel;
+  store.set('drone-bureau-niveau', p.niv); store.set('drone-bureau-niveau-essai', '');
+  await setLevel(p.niv);
 }
 /* the address that opens the game where the craft is (in flight or paused), or at the chosen start (in the menu) */
 function lienHere() {
@@ -8060,7 +8166,7 @@ const GRAND_TOUR = {
   spawnFallbackY: -3.2,
   aiBestSec: 365,
   medals: {
-    quad: { or: 360, argent: 435, bronze: 540 },
+    quad: { or: 360, argent: 435, bronze: 540, fort: 334 },        // fort: the hidden Tarpin Fort (68-tarpin-fort.js), min(0.90 × the strong rival's 415.7 s, 0.93 × gold)
   },
   gates: [
     [-90.04, -2.65, 91.33, -1.831, "L'Ombrière"],
@@ -8112,7 +8218,7 @@ const CORNICHE_TOUR = {
   aiBestSec: 380,
   aiKeyV: 2,                                   // the 3 December 2026 route: AI times kept for the old one are not read
   medals: {
-    quad: { or: 365, argent: 435, bronze: 535 },
+    quad: { or: 365, argent: 435, bronze: 535, fort: 334 },        // fort: min(0.90 × 372.2 s, 0.93 × gold)
   },
   gates: [
     [370.0, 16.5, 771.0, -0.635, 'Envol du Vélodrome'],
@@ -8146,7 +8252,7 @@ const CORNICHE_TOUR = {
 /* Three sprints of about a minute (3 December 2026, after an outside review: « short tracks for the time trial »), each in one or two
    districts, designed and checked with tools/tests/k69.py (every hoop clear, every leg straight in clear air, trees included) and raced by
    the AI rivals with tools/tests/k65.py at every level without a crash. Medals from the strong rival's time (AI_STRONG_SEC of
-   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45. */
+   server/anticheat.ts): gold a little under it, silver × 1.17, bronze × 1.45; the hidden Tarpin Fort (68-tarpin-fort.js) min(T × 0.90, gold × 0.93). */
 const SPRINT_BONNE_MERE = {
   id: 'sprint-bonne-mere',
   title: 'Sprint · Descente de la Bonne Mère',
@@ -8157,7 +8263,7 @@ const SPRINT_BONNE_MERE = {
   spawnDistrict: 0,
   spawnFallbackY: 31.3,
   aiBestSec: 66,
-  medals: { quad: { or: 64, argent: 77, bronze: 95 } },
+  medals: { quad: { or: 64, argent: 77, bronze: 95, fort: 59 } },
   gates: [
     [-143.0, 31.5, 358.0, -2.930, 'Parvis de la Bonne Mère'],
     [-175.0, 23.0, 318.0, -2.467, "Montée de l'Oratoire"],
@@ -8178,7 +8284,7 @@ const SPRINT_PANIER = {
   spawnDistrict: 0,
   spawnFallbackY: -3.4,
   aiBestSec: 64,
-  medals: { quad: { or: 61, argent: 74, bronze: 92 } },
+  medals: { quad: { or: 61, argent: 74, bronze: 92, fort: 56 } },
   gates: [
     [-200.0, 3.5, 56.0, -1.546, 'Quai du Port'],
     [-198.0, 1.5, 38.0, 0.110, 'Place Villeneuve-Bargemon'],
@@ -8201,7 +8307,7 @@ const SPRINT_AUFFES = {
   spawnDistrict: 3,
   spawnFallbackY: 0.8,
   aiBestSec: 73,
-  medals: { quad: { or: 71, argent: 85, bronze: 106 } },
+  medals: { quad: { or: 71, argent: 85, bronze: 106, fort: 65 } },
   gates: [
     [-520.0, 2.8, 364.0, -2.152, 'Vallon des Auffes'],
     [-549.0, -1.8, 368.7, -2.119, 'Port du Vallon des Auffes'],
@@ -8214,7 +8320,34 @@ const SPRINT_AUFFES = {
     [-315.0, 0.0, 108.0, 1.575, 'Passe du Vieux-Port'],
   ],
 };
-const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR, SPRINT_BONNE_MERE, SPRINT_PANIER, SPRINT_AUFFES];
+/* The calanques sprint (4 December 2026, for the Steam release), all in global-cal1: from the quay of the port of Les Goudes over the village
+   and the col to the port of Callelongue, out of its calanque and west along the cliffs of the Croisette at 5 m over the sea (the sea is at
+   y −3.6 there), to Maïre and through the Passe des Croisettes between the cape and the island. Checked with k69 (every hoop clear, every
+   leg free at radius 0.2, lowest clearance 0.6 at the start, 1.1 to 2.2 elsewhere), raced by k65 without a crash or a respawn: strong
+   73.8 / 77.3 / 81.5 s, medium 96.2 / 101.1 / 106.7, easy 127.4 / 134.0 / 141.4 (route 2.12 km). Jarre does not fit: Callelongue → Jarron
+   is another 1.3 km, past 75 s. */
+const SPRINT_CALANQUES = {
+  id: 'sprint-goudes-callelongue',
+  title: 'Sprint · Les Goudes → Callelongue → Maïre',
+  shortTitle: 'Goudes → Maïre',
+  sprint: true,
+  km: 2.1,
+  spawn: [-613, 2288],
+  spawnDistrict: 13,
+  spawnFallbackY: -3.5,
+  aiBestSec: 74,
+  medals: { quad: { or: 72, argent: 86, bronze: 107, fort: 66 } },
+  gates: [
+    [-556.0, 3.5, 2322.0, 1.039, 'Village des Goudes'],
+    [-470.0, 11.0, 2372.0, 0.768, 'Col de Callelongue'],
+    [-455.0, -1.8, 2400.0, 0.063, 'Port de Callelongue'],
+    [-468.0, -2.4, 2434.0, -1.047, 'Calanque de Callelongue'],
+    [-600.0, -2.4, 2413.0, -1.704, 'Falaises de la Croisette'],
+    [-710.0, -2.4, 2401.0, -1.866, 'Île Maïre'],
+    [-752.0, -2.3, 2379.0, -2.053, 'Passe des Croisettes'],
+  ],
+};
+const OFFICIAL_COURSES = [GRAND_TOUR, CORNICHE_TOUR, SPRINT_BONNE_MERE, SPRINT_PANIER, SPRINT_AUFFES, SPRINT_CALANQUES];
 const officialCourse = { cur: GRAND_TOUR.id };
 function officialCourseById(id) {
   return OFFICIAL_COURSES.find((c) => c.id === id) || GRAND_TOUR;
@@ -8358,7 +8491,24 @@ function circSync() {
   const m = circDec(store.get(circStoreKey('')) || '', 1); if (m) circ.mine = m; if (typeof editEnrich === 'function') editEnrich();      // its names, sizes and start, kept by the editor (49-editeur.js)
   try { const r = JSON.parse(store.get(circStoreKey('recu-')) || 'null'), c = r && circDec(r.c); if (c) { c.t = r.t > 0 ? +r.t : 0; circ.recu = circExtra(c, r); } } catch { /* nothing kept */ }
   circDraft();
-  if (circ.recu && open === world.cityId) circRun(circ.recu, true); else circUi();
+  if (circ.recu && open === world.cityId) { circRun(circ.recu, true); circShowChallenge(circ.recu); } else circUi();
+}
+/* Pre-flight challenge card when arriving via a friend's shared link (?circuit= or ?parcours=):
+   shows the author, course name and time to beat, with a one-click « Relever le défi » launch button. */
+function circShowChallenge(c) {
+  const el = $('defi-ami'); if (!el || !c) return;
+  const gates = Array.isArray(c.gates) ? c.gates.length : Number(c.portes) || 0;
+  const sec = c.bestSec > 0 ? +c.bestSec : c.t > 0 ? +c.t : c.authorSec > 0 ? +c.authorSec : 0;
+  const auteur = c.auteur || '';
+  const nom = c.nom || (gates ? `Circuit · ${gates} portes` : 'Circuit partagé');
+  const kind = c.sol ? 'Trottinette' : 'Drone';
+  $('da-k').textContent = auteur ? `Défi de ${auteur}` : 'Défi partagé';
+  $('da-t').textContent = nom;
+  $('da-time').textContent = sec > 0 ? `Temps à battre : ${fmt(sec)}` : 'Premier temps à poser';
+  $('da-sub').textContent = `${kind} · ${gates} portes · Marseille${c.bestPilot ? ` · record : ${c.bestPilot}` : ''}`;
+  el.hidden = false;
+  $('da-go').onclick = () => { el.hidden = true; if (game.state !== 'play') startGame(); };
+  $('da-menu').onclick = () => { el.hidden = true; };
 }
 /* the gates being laid, as plain hoops in free roam: the first one orange, as the next gate of a course is */
 function circDraft() {
@@ -9342,7 +9492,7 @@ function fosdFrame(dt) {
 /* ---- the mini-map */
 function miniImage() {
   const id = world.cityId; if (!departOk()) return null; if (depart.img && depart.imgFor === id) return depart.img;
-  if (mini.imgFor !== id) { mini.imgFor = id; mini.img = null; const im = new Image(); im.onload = () => { if (mini.imgFor === id) mini.img = im; }; im.src = MAPS[id].src; }
+  if (mini.imgFor !== id) { mini.imgFor = id; mini.img = null; const im = new Image(); if (ASSETS_BASE) im.crossOrigin = 'anonymous'; im.onload = () => { if (mini.imgFor === id) mini.img = im; }; im.src = assetUrl(MAPS[id].src); }
   return mini.img;
 }
 /* Is the disc on the canvas already the one this frame would draw? Everything miniFrame reads is in the key. Exactly: the canvas (size,
@@ -9430,34 +9580,36 @@ function ecranFrame(dt) { fosdFrame(dt); miniFrame(dt); }
      the stacks near the middle, the box on stilts some 20 m south of the middle and the pool south of it.
    A building is dressed only if the pack's record still has the height expected of it. */
 const COLIN = { global: { frac: [[28477, 24, 38], [24746, 10, 20]], ndmont: [0, 7, 14], gare: [7766, 4816, 4815], victor: 21337, bourse: 347, opera: 21817, charite: [1693, 1782], silo: 28673, hoteldieu: 24714, prefecture: 24689 }, 'global-s3': { radieuse: 1558 }, 'global-n1': { tower: true, marseillaise: [32, 115, 140], porteBleue: 136 }, 'global-c2': { orient: [1716, 1717] }, 'global-s6': { borely: 478, callelongue: [55, 56] }, 'global-cal0': { village: 'montredon' }, 'global-cal1': { village: 'goudes', semaphore: 916 } };
-function colinExtras(D, G, S, Bs, segs) {
+const COLIN_K = LITE ? 0.5 : 1;                                                                                            // phones: half linear canvas resolution (1/4 VRAM, ~60 MB saved on centre)
+function colinExtras(D, G, S, Bs, segs) { for (const _ of colinExtrasGen(D, G, S, Bs, segs)) { /* all at once */ } }
+function* colinExtrasGen(D, G, S, Bs, segs) {
   const C = COLIN[D.head.id]; if (!C) return;
-  let n0 = G.children.length; const weld = () => { colinWeld(G, n0); n0 = G.children.length; };                      // what a builder just added: its still parts welded by material
-  for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinFrac(G, S, b); weld(); } }
+  let n0 = G.children.length; function* weld() { if (G.children.length > n0) { yield; colinWeld(G, n0); n0 = G.children.length; } yield; }                      // what a builder just added: its still parts welded by material
+  for (const [i, h0, h1] of C.frac || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinFrac(G, S, b); yield* weld(); } }
   if (C.tower) {                                                                                                         // the CMA CGM tower in its own district: the tallest building there, the glass bodies set round its outline
     let best = null; for (const b of Bs) { const h = (b.eave - b.base) * S; if (h > 125 && (!best || h > (best.eave - best.base) * S)) best = b; }
     if (best) { const R = best.rings[0]; let len = 0, th = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length], d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d > len) { len = d; th = Math.atan2(q[1] - p[1], q[0] - p[0]); } }
       const ca = Math.cos(th), sa = Math.sin(th); for (const p of R) { const u = p[0] * ca + p[1] * sa, v = -p[0] * sa + p[1] * ca; x0 = Math.min(x0, u); x1 = Math.max(x1, u); z0 = Math.min(z0, v); z1 = Math.max(z1, v); }
       const um = (x0 + x1) / 2, vm = (z0 + z1) / 2, hl = (x1 - x0) / 2 * S, hw = (z1 - z0) / 2 * S, g = towerModel((best.eave - best.base) * S + 1.5, 0.985);      // the model: 36 m over its two bodies (X, set along the long side, as seen from the sea), 30 m deep (Z)
-      g.scale.set(Math.max(1, hl * 2.2 / 36) / S, 1 / S, Math.max(1, hw * 2.2 / 30) / S); g.position.set(um * ca - vm * sa, best.base, um * sa + vm * ca); g.rotation.y = -th; G.add(g); farTower.real = true; if (farTower.g) farTower.g.visible = false; } }
+      g.scale.set(Math.max(1, hl * 2.2 / 36) / S, 1 / S, Math.max(1, hw * 2.2 / 30) / S); g.position.set(um * ca - vm * sa, best.base, um * sa + vm * ca); g.rotation.y = -th; G.add(g); farTower.real = true; if (farTower.g) farTower.g.visible = false; } yield; }
   n0 = G.children.length;
-  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); weld(); if ((D.head.landmarks.open || []).includes(C.radieuse)) colinUnite(G, S, b, segs); } } n0 = G.children.length;      // the Unité's body is not welded: the painted sides of its loggias overlap other parts at the same depth, and the pattern of that flicker would change
-  if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinNDMont(G, S, b, segs); } weld();
-  if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) colinGare(G, S, b, sh, hh, segs); } weld();
-  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) colinOrient(G, S, b1, b2, segs); } weld();
-  if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) colinMarseillaise(G, S, b); } weld();
-  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) colinVictor(G, S, b, segs); } weld();
-  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) colinBorely(G, S, b); } weld();
-  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) { colinCallelongue(G, S, b, i); weld(); } }
-  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) colinBourse(G, S, b, segs); } weld();
-  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) colinOpera(G, S, b, segs); } weld();
-  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); } weld();
-  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) colinSilo(G, S, b, segs); } weld();
-  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) colinHotelDieu(G, S, b, segs); } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
-  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) colinPrefecture(G, S, b, segs); } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
-  if (C.village) colinVillage(G, S, Bs, C.village); n0 = G.children.length;
-  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) colinSemaphore(G, S, b, segs); } n0 = G.children.length;
-  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); } weld();
+  if (C.radieuse !== undefined) { const b = Bs[C.radieuse]; if (b && (b.eave - b.base) * S > 48) { colinRadieuse(G, S, b, segs); yield* weld(); if ((D.head.landmarks.open || []).includes(C.radieuse)) { colinUnite(G, S, b, segs); yield; } } } n0 = G.children.length;      // the Unité's body is not welded: the painted sides of its loggias overlap other parts at the same depth, and the pattern of that flicker would change
+  if (C.ndmont) { const [i, h0, h1] = C.ndmont, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinNDMont(G, S, b, segs); yield* weld(); } }
+  if (C.gare) { const [i, j, k] = C.gare, b = Bs[i], sh = Bs[j], hh = Bs[k], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 20 && sh && hh) { colinGare(G, S, b, sh, hh, segs); yield* weld(); } }
+  if (C.orient) { const [i, j] = C.orient, b1 = Bs[i], b2 = Bs[j]; if (b1 && b2 && (b1.eave - b1.base) * S > 4 && (b1.eave - b1.base) * S < 9) { colinOrient(G, S, b1, b2, segs); yield* weld(); } }
+  if (C.marseillaise) { const [i, h0, h1] = C.marseillaise, b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > h0 && h < h1) { colinMarseillaise(G, S, b); yield* weld(); } }
+  if (C.victor !== undefined) { const b = Bs[C.victor], h = b ? (b.eave - b.base) * S : 0; if (h > 8 && h < 14) { colinVictor(G, S, b, segs); yield* weld(); } }
+  if (C.borely !== undefined) { const b = Bs[C.borely], h = b ? (b.eave - b.base) * S : 0; if (h > 10 && h < 17) { colinBorely(G, S, b); yield* weld(); } }
+  for (const i of C.callelongue || []) { const b = Bs[i], h = b ? (b.eave - b.base) * S : 0; if (h > 14 && h < 22) { colinCallelongue(G, S, b, i); yield* weld(); } }
+  if (C.bourse !== undefined) { const b = Bs[C.bourse], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 31) { colinBourse(G, S, b, segs); yield* weld(); } }
+  if (C.opera !== undefined) { const b = Bs[C.opera], h = b ? (b.eave - b.base) * S : 0; if (h > 17 && h < 25) { colinOpera(G, S, b, segs); yield* weld(); } }
+  if (C.charite) { const [i, j] = C.charite, b = Bs[i], ch = Bs[j], h = b ? (b.eave - b.base) * S : 0; if (h > 12 && h < 27) { colinCharite(G, S, b, ch && (ch.eave - ch.base) * S < 16 ? ch : null, segs); yield* weld(); } }
+  if (C.silo !== undefined) { const b = Bs[C.silo], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 12) { colinSilo(G, S, b, segs); yield* weld(); } }
+  if (C.hoteldieu !== undefined) { const b = Bs[C.hoteldieu], h = b ? (b.eave - b.base) * S : 0; if (h > 20 && h < 28) { colinHotelDieu(G, S, b, segs); yield; } } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
+  if (C.prefecture !== undefined) { const b = Bs[C.prefecture], h = b ? (b.eave - b.base) * S : 0; if (h > 22 && h < 30) { colinPrefecture(G, S, b, segs); yield; } } n0 = G.children.length;        // not welded: its parts overlap at the same depth over whole areas, and the pattern of that flicker would change
+  if (C.village) { colinVillage(G, S, Bs, C.village); yield; } n0 = G.children.length;
+  if (C.semaphore !== undefined) { const b = Bs[C.semaphore], h = b ? (b.eave - b.base) * S : 0; if (h > 6 && h < 11) { colinSemaphore(G, S, b, segs); yield; } } n0 = G.children.length;
+  if (C.porteBleue !== undefined) { const b = Bs[C.porteBleue]; colinPorteBleue(G, S, b && Math.abs(b.base * S + 10.2) < 2 ? b.base : -10.2 / S, segs); yield* weld(); }
 }
 /* The builders below hang a hundred small parts on the city, some straight on it, some in groups of their own (one a wall for the
    arcades of the Vieille Charité); none of them moves afterwards. What one builder added is put under one group, set at the place of the
@@ -9517,7 +9669,7 @@ function colinRadieuse(G, S, b, segs) {
    front of it on a second skin cut out by its alpha, the open crown in thin white bars, a few trees. The west front, towards the sea,
    was not seen in any picture: it is given blues and whites like the east one, paler. No collisions for the crown. */
 function colinMarseillaise(G, S, b) {
-  const R = b.rings[0], n = R.length, u = 1 / S, hW = b.eave - b.base, hM = hW * S, FL = 31, fh = hM / FL, BAY = 1.35, ppm = 8;
+  const R = b.rings[0], n = R.length, u = 1 / S, hW = b.eave - b.base, hM = hW * S, FL = 31, fh = hM / FL, BAY = 1.35, ppm = 8 * COLIN_K;
   const rnd = (k) => { const v = Math.sin(k * 12.9898 + 4.1414) * 43758.5453; return v - Math.floor(v); };
   const BLUE = ['#1f58b8', '#2a6fd0', '#3f86dc', '#6aa3e6', '#93bdec', '#b9d4f1'], WHITE = ['#f4f3ee', '#ecebe5', '#fafaf7', '#e4e6e6'], RED = ['#b9472f', '#c95a3c', '#d9764f', '#e39a72', '#a63d2c'];
   const pick = (A, r) => A[Math.min(A.length - 1, Math.floor(r * A.length))];
@@ -9573,7 +9725,7 @@ function colinNDMont(G, S, b, segs) {
   const u = 1 / S, A = [540, 650], dx = -0.124, dz = 0.992, nx = -0.992, nz = -0.124, yaw = Math.atan2(nx, nz), y0 = b.base;
   const at = (t, o, h) => new V3((A[0] + dx * t + nx * o) * u, y0 + h * u, (A[1] + dz * t + nz * o) * u);
   const stone = new THREE.MeshStandardMaterial({ color: 0xe6dcc6, roughness: 0.9 }), grey = new THREE.MeshStandardMaterial({ color: 0xb4b2aa, roughness: 0.6, metalness: 0.15 }), dark = new THREE.MeshStandardMaterial({ color: 0x2a2622, roughness: 0.8 });
-  const paint = (wM, hM, ppm, draw) => { const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#e8dfca'; x.fillRect(0, 0, c.width, c.height);
+  const paint = (wM, hM, ppm, draw) => { ppm *= COLIN_K; const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#e8dfca'; x.fillRect(0, 0, c.width, c.height);
     for (let r = 0; r * 0.42 < hM; r++) { x.fillStyle = 'rgba(120,105,80,0.10)'; x.fillRect(0, c.height - r * 0.42 * ppm, c.width, 1); }                                  // the courses of the stone
     const R = (X, Y, W, H, col) => { x.fillStyle = col; x.fillRect(X * ppm, c.height - (Y + H) * ppm, W * ppm, H * ppm); }, O = (X, Y, r, col) => { x.fillStyle = col; x.beginPath(); x.arc(X * ppm, c.height - Y * ppm, r * ppm, 0, 6.2832); x.fill(); };
     const arch = (X, Y, W, H, col) => { R(X - W / 2, Y, W, H - W / 2, col); O(X, Y + H - W / 2, W / 2, col); };
@@ -9621,7 +9773,7 @@ function colinNDMont(G, S, b, segs) {
    pack. Not seen: the forecourt side of the Halle Honnorat from close by, the shed from inside. */
 function colinGare(G, S, b, shed, hon, segs) {
   const u = 1 / S, inside = [100, 590];
-  const tex = (wM, hM, ppm, draw) => { const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#ece7db'; x.fillRect(0, 0, c.width, c.height);
+  const tex = (wM, hM, ppm, draw) => { ppm *= COLIN_K; const c = newCanvas(Math.round(wM * ppm), Math.round(hM * ppm)), x = c.getContext('2d'); x.fillStyle = '#ece7db'; x.fillRect(0, 0, c.width, c.height);
     const R = (X, Y, W, H, col) => { x.fillStyle = col; x.fillRect(X * ppm, c.height - (Y + H) * ppm, W * ppm, H * ppm); }, O = (X, Y, r, col) => { x.fillStyle = col; x.beginPath(); x.arc(X * ppm, c.height - Y * ppm, r * ppm, 0, 6.2832); x.fill(); };
     const joints = (Y0, Y1, step, a) => { for (let Y = Y0; Y < Y1; Y += step) R(0, Y, wM, 0.05, `rgba(110,100,84,${a})`); };
     const louvre = (X, Y, W, H) => { R(X - 0.25, Y - 0.15, W + 0.5, H + 0.4, '#f5f2ea'); R(X, Y, W, H, '#5d4332'); for (let k = 0.15; k < H; k += 0.28) R(X, Y + k, W, 0.07, '#3d2b20'); };
@@ -9723,7 +9875,7 @@ function colinOrient(G, S, bA, bB, segs) {
    behind it its reveal, a shade darker, its opening a little wider), the row of the crown with nothing behind, a flat roof. It collides as one box. */
 const PB_RING = [[-279.9, -657.0], [-271.9, -671.2], [-276.1, -673.8], [-268.6, -686.1], [-264.3, -683.7], [-255.6, -697.7], [-239.5, -690.5], [-259.6, -645.3]];
 function colinPorteBleue(G, S, y0, segs) {
-  const u = 1 / S, R = PB_RING.map(([x, y]) => [x * u, -y * u]), n = R.length, FL = 17, fh = 3.1, hM = FL * fh, hW = hM * u, CROWN = fh, ppm = 10;
+  const u = 1 / S, R = PB_RING.map(([x, y]) => [x * u, -y * u]), n = R.length, FL = 17, fh = 3.1, hM = FL * fh, hW = hM * u, CROWN = fh, ppm = 10 * COLIN_K;
   const rnd = (k) => { const v = Math.sin(k * 12.9898 + 7.233) * 43758.5453; return v - Math.floor(v); };
   const arch = (g, x0, y1, w, h) => { const r = w / 2; g.beginPath(); g.moveTo(x0, y1); g.lineTo(x0, y1 - h + r); g.arc(x0 + r, y1 - h + r, r, Math.PI, 0); g.lineTo(x0 + w, y1); g.closePath(); g.fill(); };      // a round-headed opening, its foot at y1
   const face = new THREE.MeshStandardMaterial({ color: 0xf4f2ec, roughness: 0.75, alphaTest: 0.5, side: THREE.DoubleSide }), reveal = new THREE.MeshStandardMaterial({ color: 0xd9d5cc, roughness: 0.85, alphaTest: 0.5, side: THREE.DoubleSide });
@@ -9770,9 +9922,10 @@ function colinPorteBleue(G, S, y0, segs) {
    block's walls. The towers collide. */
 function colinVictor(G, S, b, segs) {
   const u = 1 / S, th = 10 * DEG, ca = Math.cos(th), sa = Math.sin(th), R = b.rings[0], n = R.length;
-  const c = newCanvas(512, 512), x = c.getContext('2d'); x.fillStyle = '#b8a582'; x.fillRect(0, 0, 512, 512);           // pale limestone in courses of 40 cm, each block its own shade
+  let c = newCanvas(512, 512); const x = c.getContext('2d'); x.fillStyle = '#b8a582'; x.fillRect(0, 0, 512, 512);           // pale limestone in courses of 40 cm, each block its own shade
   for (let r = 0; r < 512; r += 20) for (let k = -((r / 20) % 2) * 28; k < 512; k += 56) { const v = Math.random(); x.fillStyle = `rgb(${206 + v * 18 | 0},${190 + v * 16 | 0},${156 + v * 16 | 0})`; x.fillRect(k + 1, r + 1, 55, 19); }
   for (let i = 0; i < 6000; i++) { const v = 120 + Math.random() * 80 | 0; x.fillStyle = `rgba(${v},${v - 8},${v - 24},0.25)`; x.fillRect(Math.random() * 512, Math.random() * 512, 1.5, 1.5); }
+  if (LITE) { const lo = newCanvas(256, 256); lo.getContext('2d').drawImage(c, 0, 0, 256, 256); c = lo; }
   const stoneTex = (w, h) => { const t = toTex(c, true, true); t.repeat.set(w / 10, h / 10); t.anisotropy = ANISO; return t; };
   const stone = new THREE.MeshStandardMaterial({ map: stoneTex(10, 10), roughness: 0.92 }), dark = new THREE.MeshStandardMaterial({ color: 0x1b1714, roughness: 0.9 });
   const M = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p3 = new V3(), sc = new V3();
@@ -9955,11 +10108,12 @@ function colinAshlar(W, H, ppm, base, jh = 0.55, jw = 1.3) {                    
   return [cv, x];
 }
 function colinSkinEdges(G, S, b, skip, draw, ppm = 10) {                           // a canvas skin on each wall of the outline that skip() leaves
-  const u = 1 / S, R = b.rings[0], n = R.length, hW = b.eave - b.base, hM = hW * S;
+  ppm *= COLIN_K;
+  const u = 1 / S, R = b.rings[0], n = R.length, hW = b.eave - b.base, hM = hW * S, maxW = LITE ? 1024 : 2048, maxH = LITE ? 512 : 1024;
   for (let i = 0; i < n; i++) {
     const a = R[i], c = R[(i + 1) % n], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz), lenM = len * S; if (lenM < 1.5 || skip(a, c)) continue;
     const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
-    const W = Math.min(2048, Math.max(8, Math.round(lenM * ppm))), H = Math.min(1024, Math.round(hM * ppm)), cv = draw(W, H, W / lenM, lenM, hM);
+    const W = Math.min(maxW, Math.max(8, Math.round(lenM * ppm))), H = Math.min(maxH, Math.round(hM * ppm)), cv = draw(W, H, W / lenM, lenM, hM);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(len, hW), new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.85 })); m.position.set((a[0] + c[0]) / 2 + nx * 0.05 * u, b.base + hW / 2, (a[1] + c[1]) / 2 + nz * 0.05 * u); m.rotation.y = Math.atan2(nx, nz); m.receiveShadow = true; G.add(m);
   }
 }
@@ -9984,7 +10138,7 @@ function colinBourse(G, S, b, segs) {
     return cv; };
   colinSkinEdges(G, S, b, (a, c) => { const A = F.loc(a), B = F.loc(c); return A[1] > F.hv - 3 && B[1] > F.hv - 3; }, (W, Hh, ppm, lenM) => order(W, Hh, ppm, lenM));
   // the front
-  const ppm = 14, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#e7ddc5'), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
+  const ppm = 14 * COLIN_K, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#e7ddc5'), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
   x.fillStyle = 'rgba(110,95,70,0.35)'; for (let y = Hp; y > Y(G0); y -= 0.5 * ppm) x.fillRect(0, y - 2, Wp, 2);
   for (let k = 0; k < 5; k++) colinArchWin(x, X(-C / 2 + (k + 0.5) * C / 5), C / 5 * 0.6 * ppm, Y(0.4), 7.4 * ppm, '#384046');
   for (const s of [-1, 1]) { const cx = X(s * (C / 2 + P / 2));                                   // the pavilions: a sculpted group below, an aedicule with its statue above
@@ -10015,7 +10169,7 @@ function colinOpera(G, S, b, segs) {
     const [cv, x] = colinAshlar(W, Hh, ppm, '#d8c8a3', 0.6, 1.4); x.fillStyle = '#e6d9bb'; x.fillRect(0, Hh - E1 * ppm, W, 0.9 * ppm);
     const n = Math.max(1, Math.round(lenM / 6)); for (let k = 0; k < n; k++) { const cx = (k + 0.5) * W / n; x.fillStyle = '#3c3f40'; x.fillRect(cx - 0.8 * ppm, Hh - 4.2 * ppm, 1.6 * ppm, 3.4 * ppm); x.fillRect(cx - 0.7 * ppm, Hh - 11 * ppm, 1.4 * ppm, 4.4 * ppm); }
     return cv; });
-  const ppm = 14, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#d9c9a4', 0.6, 1.4), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
+  const ppm = 14 * COLIN_K, Wp = Math.round(W2 * ppm), Hp = Math.round(H * ppm), [cv, x] = colinAshlar(Wp, Hp, ppm, '#d9c9a4', 0.6, 1.4), Y = (m) => Hp - m * ppm, X = (m) => (m + F.hu) * ppm;
   x.fillStyle = '#cdbb94'; x.fillRect(X(-C / 2), Y(C1), C * ppm, (C1 - S0) * ppm);                // the loggia: five bays, a glazed door below, a tall window with its red frame and its balcony above
   for (let k = 0; k < 5; k++) { const cx = X(-C / 2 + (k + 0.5) * C / 5), w = C / 5 * 0.55 * ppm;
     x.fillStyle = '#2f3437'; x.fillRect(cx - w / 2, Y(S0 + 5.4), w, 5.4 * ppm); x.fillStyle = '#7d8a90'; x.fillRect(cx - w / 2, Y(S0 + 5.4), w, 3); x.fillRect(cx - 2, Y(S0 + 5.4), 4, 5.4 * ppm);
@@ -10044,7 +10198,7 @@ function colinCharite(G, S, b, ch, segs) {
     const ux = dx / len, uz = dz / len; let nx = uz, nz = -ux; if (colinInside(R, (a[0] + c[0]) / 2 + nx * 0.6 * u, (a[1] + c[1]) / 2 + nz * 0.6 * u)) { nx = -nx; nz = -nz; }
     if (!colinInside(CR, (a[0] + c[0]) / 2 + nx * 1.5 * u, (a[1] + c[1]) / 2 + nz * 1.5 * u)) continue;
     const yaw = Math.atan2(nx, nz), g = new THREE.Group(); g.scale.setScalar(u); g.position.set((a[0] + c[0]) / 2, y0g, (a[1] + c[1]) / 2); g.rotation.y = yaw; G.add(g);
-    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), Hp = Math.min(1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.6)), bw = Wp / bays, Y = (m) => Hp - m * k;
+    const ppm = 12 * COLIN_K, Wp = Math.min(LITE ? 1024 : 2048, Math.round(lenM * ppm)), Hp = Math.min(LITE ? 512 : 1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.6)), bw = Wp / bays, Y = (m) => Hp - m * k;
     const [bc, bx] = colinAshlar(Wp, Hp, k, '#d9c8ab', 0.45, 1.1);                     // the back wall of the galleries: a door or a window in each bay, the vaults' shadow
     for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1] of [[0, L1], [L1, L2], [L2, L3]]) { bx.fillStyle = 'rgba(90,70,45,0.35)'; bx.fillRect(q * bw, Y(y1), bw, 0.9 * k);
         bx.fillStyle = '#f0e6d2'; bx.fillRect(cx - 0.75 * k, Y(y0 + (y0 ? 2.9 : 3.0)), 1.5 * k, (y0 ? 2.5 : 3.0) * k); bx.fillStyle = q % 3 === 1 && !y0 ? '#6a5a44' : '#3f4a52'; bx.fillRect(cx - 0.6 * k, Y(y0 + (y0 ? 2.8 : 2.9)), 1.2 * k, (y0 ? 2.3 : 2.9) * k); } }
@@ -10055,7 +10209,7 @@ function colinCharite(G, S, b, ch, segs) {
     for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1] of [[0, L1], [L1, L2], [L2, L3]]) { const w = bw * 0.72, r = w / 2, top = Y(y1 - 0.7), bot = Y(y0 + (y0 ? 1.0 : 0));
         f.beginPath(); f.moveTo(cx - r, bot); f.lineTo(cx - r, top + r); f.arc(cx, top + r, r, Math.PI, 0); f.lineTo(cx + r, bot); f.fill(); } }
     const fr = new THREE.Mesh(new THREE.PlaneGeometry(lenM, H), new THREE.MeshStandardMaterial({ map: toTex(fc, true, false), roughness: 0.88, alphaTest: 0.5, side: THREE.DoubleSide })); fr.position.set(0, H / 2, D); fr.castShadow = fr.receiveShadow = true; g.add(fr);
-    for (const y of [L1, L2, L3]) { const s = new THREE.Mesh(new THREE.BoxGeometry(lenM, 0.35, D), stone); s.position.set(0, y - 0.17, D / 2); s.castShadow = s.receiveShadow = true; g.add(s); }
+    for (const y of [L1, L2, L3]) { const s = new THREE.Mesh(new THREE.BoxGeometry(lenM, 0.35, D - 0.08), stone); s.position.set(0, y - 0.17, (D - 0.08) / 2); s.castShadow = s.receiveShadow = true; g.add(s); }
     const top = new THREE.Mesh(new THREE.BoxGeometry(lenM, H - L3 + 0.1, D + 0.3), stone); top.position.set(0, L3 + (H - L3) / 2, D / 2 + 0.15); top.castShadow = true; g.add(top);
     segs.push(['obb', (a[0] + c[0]) / 2 + nx * D / 2 * u, (a[1] + c[1]) / 2 + nz * D / 2 * u, y0g, b.eave, len / 2, D / 2 * u, Math.cos(yaw), -Math.sin(yaw)]);
   }
@@ -10088,12 +10242,13 @@ function colinCharite(G, S, b, ch, segs) {
    south-east corner with the hall's sign. Everything collides. */
 function colinSilo(G, S, b, segs) {
   const th = 80.7 * DEG, F = { th, cx: -1034.1 / S, cz: -1389.9 / S }, K = colinKit(G, S, F, b.base, segs);
-  const cc = newCanvas(512, 512), x = cc.getContext('2d'); x.fillStyle = '#e4ddcc'; x.fillRect(0, 0, 512, 512);              // pale concrete, its pours and stains
+  let cc = newCanvas(512, 512); const x = cc.getContext('2d'); x.fillStyle = '#e4ddcc'; x.fillRect(0, 0, 512, 512);              // pale concrete, its pours and stains
   for (let r = 0; r < 512; r += 16) { x.fillStyle = `rgba(120,110,90,${0.04 + Math.random() * 0.05})`; x.fillRect(0, r, 512, 2); }
   for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(110,100,85,${0.03 + Math.random() * 0.05})`; x.fillRect(Math.random() * 512, Math.random() * 200, 6 + Math.random() * 20, 200 + Math.random() * 300); }
+  if (LITE) { const lo = newCanvas(256, 256); lo.getContext('2d').drawImage(cc, 0, 0, 256, 256); cc = lo; }
   const conc = (w, h) => { const t = toTex(cc, true, true); t.repeat.set(w / 12, h / 12); t.anisotropy = ANISO; return new THREE.MeshStandardMaterial({ map: t, roughness: 0.9 }); };
   const winTex = (w, h, rows, cols, y0, y1, ww, wh) => {                            // a concrete front with a grid of windows between heights y0 and y1 (metres)
-    const ppm = 8, W = Math.min(1024, Math.round(w * ppm)), Hh = Math.round(h * ppm), k = W / w, cv = newCanvas(W, Hh), g = cv.getContext('2d'); g.drawImage(cc, 0, 0, W, Hh);
+    const ppm = 8 * COLIN_K, W = Math.min(LITE ? 512 : 1024, Math.round(w * ppm)), Hh = Math.round(h * ppm), k = W / w, cv = newCanvas(W, Hh), g = cv.getContext('2d'); g.drawImage(cc, 0, 0, W, Hh);
     for (let c = 0; c <= Math.round(w / 4); c++) { g.fillStyle = 'rgba(255,255,250,0.35)'; g.fillRect(c * W / Math.round(w / 4) - 3, 0, 6, Hh); }
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const cx = (c + 0.5) * W / cols, cy = Hh - (y0 + (r + 0.5) * (y1 - y0) / rows) * k; g.fillStyle = '#3b4248'; g.fillRect(cx - ww * k / 2, cy - wh * k / 2, ww * k, wh * k); g.fillStyle = 'rgba(200,215,225,0.35)'; g.fillRect(cx - ww * k / 2, cy - wh * k / 2, ww * k, 2); }
     const m = new THREE.MeshStandardMaterial({ map: toTex(cv, true, false), roughness: 0.88 }); return m; };
@@ -10144,7 +10299,7 @@ function colinHotelDieu(G, S, b, segs) {
   for (let i = 0; i < n; i++) {                                                     // the galleries round the court
     const a = R[i], c = R[(i + 1) % n], w = court(a, c); if (!w) continue; const [nx, nz, len] = w, lenM = len * S; if (lenM < 6) continue;
     const yaw = Math.atan2(nx, nz), g = new THREE.Group(); g.scale.setScalar(u); g.position.set((a[0] + c[0]) / 2, b.base, (a[1] + c[1]) / 2); g.rotation.y = yaw; G.add(g);
-    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), Hp = Math.min(1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.2)), bw = Wp / bays, Y = (m) => Hp - m * k;
+    const ppm = 12 * COLIN_K, Wp = Math.min(LITE ? 1024 : 2048, Math.round(lenM * ppm)), Hp = Math.min(LITE ? 512 : 1024, Math.round(H * ppm)), k = Wp / lenM, bays = Math.max(1, Math.round(lenM / 4.2)), bw = Wp / bays, Y = (m) => Hp - m * k;
     const tiers = [[0, L1, 0.74], [L1, L2, 0.7], [L2, L3, 0.7], [L3, L4, 0.42]];
     const [bc, bx] = colinAshlar(Wp, Hp, k, '#9d927d', 0.45, 1.1);                     // the back wall of the loggias, in their shade: a tall window in each bay, the darker shade under the vaults
     for (let q = 0; q < bays; q++) { const cx = (q + 0.5) * bw; for (const [y0, y1, f] of tiers) { bx.fillStyle = 'rgba(80,65,45,0.4)'; bx.fillRect(q * bw, Y(y1), bw, 1.2 * k);
@@ -10176,7 +10331,7 @@ function colinPrefecture(G, S, b, segs) {
   const stone = new THREE.MeshStandardMaterial({ color: 0xd2c6ae, roughness: 0.85 }), copper = new THREE.MeshStandardMaterial({ color: 0x5f8f7c, roughness: 0.55, metalness: 0.35 }), dark = new THREE.MeshStandardMaterial({ color: 0x3a3631, roughness: 0.7 });
   const B0 = 1.6, G1 = 7.6, M1 = 15.4, E1 = 17.2, T1 = 22.4, C1 = 23.6;          // base, ground floor, main floor, entablature, top floor, cornice; the balustrade above, to the roof line
   const front = (lenM, centre) => {
-    const ppm = 12, Wp = Math.min(2048, Math.round(lenM * ppm)), k = Wp / lenM, Hp = Math.round(H * k), [cv, x] = colinAshlar(Wp, Hp, k, '#cfc2a8', 0.55, 1.4), Y = (m) => Hp - m * k;
+    const ppm = 12 * COLIN_K, Wp = Math.min(LITE ? 1024 : 2048, Math.round(lenM * ppm)), k = Wp / lenM, Hp = Math.round(H * k), [cv, x] = colinAshlar(Wp, Hp, k, '#cfc2a8', 0.55, 1.4), Y = (m) => Hp - m * k;
     x.fillStyle = '#a99d88'; x.fillRect(0, Y(B0), Wp, B0 * k); x.fillStyle = 'rgba(90,75,55,0.3)'; for (let y = B0; y < G1; y += 0.6) x.fillRect(0, Y(y), Wp, 2);
     x.fillStyle = '#ddd2bb'; x.fillRect(0, Y(G1 + 0.5), Wp, 0.5 * k); x.fillRect(0, Y(E1), Wp, (E1 - M1) * k); x.fillRect(0, Y(C1), Wp, (C1 - T1) * k);
     x.fillStyle = 'rgba(90,75,55,0.35)'; x.fillRect(0, Y(E1 - 0.4), Wp, 2); x.fillRect(0, Y(C1 - 0.3), Wp, 3);
@@ -10194,7 +10349,7 @@ function colinPrefecture(G, S, b, segs) {
     if (along) K.plane(lenM, H, 0, 0, s * (F.hv + 0.4), s > 0 ? 0 : Math.PI, m); else K.plane(lenM, H, s * (F.hu + 0.4), 0, 0, s * Math.PI / 2, m);
     if (along) K.box(lenM + 1.4, 0.6, 1.2, 0, C1 - 0.6, s * (F.hv + 0.2), stone); else K.box(1.2, 0.6, lenM + 1.4, s * (F.hu + 0.2), C1 - 0.6, 0, stone); }
   // the avant-corps of the front: a block out of the wall with its door, its balcony and its windows; then the dome and its lantern
-  const k = 14, HA = H + 3, ac = newCanvas(Math.round(CW * k), Math.round(HA * k)), x = ac.getContext('2d'), Y = (m) => ac.height - m * k, cx = ac.width / 2;
+  const k = 14 * COLIN_K, HA = H + 3, ac = newCanvas(Math.round(CW * k), Math.round(HA * k)), x = ac.getContext('2d'), Y = (m) => ac.height - m * k, cx = ac.width / 2;
   x.drawImage(colinAshlar(ac.width, ac.height, k, '#d4c7ad', 0.55, 1.4)[0], 0, 0); x.fillStyle = '#a99d88'; x.fillRect(0, Y(B0), ac.width, B0 * k);
   for (const px of [1.2, 3.0, CW - 3.0, CW - 1.2]) { x.fillStyle = '#e3d9c4'; x.fillRect(px * k - 0.35 * k, Y(T1), 0.7 * k, (T1 - B0) * k); }
   colinArchWin(x, cx, 3.0 * k, Y(B0), 5.8 * k, '#4a2f22', '#e3d9c4'); x.fillStyle = '#ddd2bb'; x.fillRect(cx - 3.2 * k, Y(G1 + 0.9), 6.4 * k, 0.6 * k);
@@ -11518,7 +11673,8 @@ window.__tarpin = {
       cornicheAiBest: typeof officialAiBestSec === 'function' ? officialAiBestSec(CORNICHE_TOUR) : 380,
       // every official course (the two big ones and the sprints): the record on this device, the AI's best, the gold medal
       courses: OFFICIAL_COURSES.map((c) => { let best = 0; try { const r = JSON.parse(store.get(officialCourseBestKey(c.id, 'quad')) || 'null'); if (r && r.time > 0) best = r.time; } catch { /* none */ }
-        return { id: c.id, best, ai: officialAiBestSec(c), gold: c.medals.quad.or, gates: c.gates.length, km: c.km, sprint: !!c.sprint }; }),
+        const rev = typeof tfortRevealed === 'function' && tfortRevealed(c), held = rev && typeof tfortKept === 'function' ? tfortKept()[c.id] || 0 : 0;
+        return { id: c.id, best, ai: officialAiBestSec(c), gold: c.medals.quad.or, fort: rev ? c.medals.quad.fort || null : null, fortHeld: held, gates: c.gates.length, km: c.km, sprint: !!c.sprint }; }),      // fort: the hidden medal, null until gold is held (68-tarpin-fort.js)
       iaRivals: typeof ia !== 'undefined' ? ia.n : 0,
       iaRank: rankPair ? rankPair[0] : 1,
       iaTotal: rankPair ? rankPair[1] : 1,
@@ -11761,6 +11917,7 @@ window.__tarpin = {
   apiExtras(url) {
     const out = { deviceKey: viral.sync.deviceKey };
     if (/\/api\/(daily\/submit|runs)\b/.test(url)) { if (viral.proof.done) out.proof = viral.proof.done; out.flight = chrono.flight; }      // the way the run was flown (50-chrono.js)
+    if (/\/api\/daily\/submit\b/.test(url) && typeof rivgExtra === 'function') Object.assign(out, rivgExtra('daily'));      // the run's ghost (61-rival.js)
     return out;
   },
   exportPostcard: exportMarseillePostcard,
@@ -11891,7 +12048,8 @@ async function commSendRun(d) {
   if (L && L.courseId === d.courseId && Math.abs(L.timeSec - d.timeSec) < 1.5 && at - L.at < 5000) return;
   comm.lastRun = { courseId: d.courseId, timeSec: d.timeSec, at };
   if (!String(d.courseId).startsWith('c:') && d.craft !== 'quad') return;
-  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, flight: d.flight || chrono.flight, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof });
+  const r = await commCall('POST', 'runs', { ...commMe(), courseId: d.courseId, craft: d.craft, flight: d.flight || chrono.flight, timeSec: d.timeSec, maxKmh: d.maxKmh, proof: d.proof,
+    ...(typeof rivgExtra === 'function' ? rivgExtra(d.courseId, d.timeSec) : {}) });      // the run's ghost when it may be a new best (61-rival.js)
   if (r.ok) { if (r.data.status === 'suspect') toast('Temps reçu : en attente de vérification'); else if (r.data.rank === 1) toast('Record du parcours !'); else if (r.data.rank > 1) toast(`Temps classé ${r.data.rank}e`); }
   else if (r.reason === 'refus') toast(r.status === 422 ? 'Temps refusé par le contrôle du serveur' : r.message);
   if (r.ok && r.data.pilotId && r.data.pilotId !== viral.sync.pilotId) commAdopt(r.data.pilotId);
@@ -11958,14 +12116,26 @@ function commRestoreSync(d) {
 {
   const commSlug = new URLSearchParams(location.search).get('parcours');
   if (commSlug && /^[a-z0-9]{6,16}$/.test(commSlug) && commBase()) {
-    let tries = 0;
+    let tries = 0, switching = false;
     const tick = async () => {
       if (++tries > 360) return;
-      if (!world.city || !circOk() || game.state === 'play' || (typeof depart !== 'undefined' && depart.busy) || (typeof dist !== 'undefined' && dist.pending)) { setTimeout(tick, 500); return; }
+      if (!world.city || !circOk() || game.state === 'play' || levelBusy || (typeof depart !== 'undefined' && depart.busy) || (typeof dist !== 'undefined' && dist.pending)) { setTimeout(tick, 500); return; }
       const r = await commGet(commSlug);
       if (!r.ok) { toast(r.message || 'Circuit introuvable'); return; }
-      if (r.data.niveau && r.data.niveau !== world.cityId) { if (tries < 360) setTimeout(tick, 500); return; }
-      if (commRace(r.data)) toast(`Circuit « ${r.data.nom} » de ${r.data.auteur}`);
+      if (r.data.niveau && r.data.niveau !== world.cityId) {
+        if (!switching && ['marseille', 'bb', 'global'].includes(r.data.niveau)) {
+          switching = true;
+          if (typeof tutoLourdOk === 'function' && !(await tutoLourdOk(r.data.niveau, r.data.nom || 'ce circuit'))) return;
+          if (r.data.gates && r.data.gates.length && MAPS[r.data.niveau]) {
+            const g0 = r.data.gates[0];
+            store.set('drone-bureau-depart-' + r.data.niveau, JSON.stringify({ x: +g0[0].toFixed(2), z: +g0[2].toFixed(2) }));
+          }
+          await setLevel(r.data.niveau);
+          setTimeout(tick, 400);
+        } else if (tries < 360) setTimeout(tick, 500);
+        return;
+      }
+      if (commRace(r.data)) { toast(`Circuit « ${r.data.nom} » de ${r.data.auteur}`); if (typeof circShowChallenge === 'function') circShowChallenge(r.data); }
     };
     setTimeout(tick, 1000);
   }
@@ -13306,10 +13476,10 @@ function tutoLoading() {
 }
 
 /* ---- a phone before the whole of Marseille: warn, do not block, and remember a « yes » */
-function tutoLourdOk(level) {
+function tutoLourdOk(level, why) {
   if (!tutoSmall() || (level !== 'global' && level !== 'bb') || (world.city && world.cityId === level) || store.get(TUTO_HEAVY) === 'oui') return Promise.resolve(true);
   return new Promise((resolve) => {
-    const L = tutoEl('tuto-lourd'); tutoEl('tl-t').textContent = TT.heavy.t; tutoEl('tl-p').textContent = TT.heavy.p(level === 'bb' ? 40 : 50);
+    const L = tutoEl('tuto-lourd'); tutoEl('tl-t').textContent = why ? `${TT.heavy.t} · ${why}` : TT.heavy.t; tutoEl('tl-p').textContent = TT.heavy.p(level === 'bb' ? 40 : 50);
     tutoEl('tl-yes').textContent = TT.heavy.yes; tutoEl('tl-no').textContent = TT.heavy.no; L.hidden = false;
     const done = (ok) => { L.hidden = true; tutoEl('tl-yes').onclick = tutoEl('tl-no').onclick = null; if (ok) store.set(TUTO_HEAVY, 'oui'); else toast(TT.heavy.stay); tutoEvent('lourd', { step: ok ? 'oui' : 'non' }); resolve(ok); };
     tutoEl('tl-yes').onclick = () => done(true); tutoEl('tl-no').onclick = () => done(false);
@@ -13502,8 +13672,8 @@ function editImg() {
   if (edit.imgFor === id && (edit.img || edit.imgFail)) return Promise.resolve(edit.img);
   return new Promise((res) => {
     edit.imgWait.push(res); if (edit.imgFor === id) return; edit.imgFor = id; edit.img = null; edit.imgFail = false;
-    const im = new Image(); const done = (ok) => { if (edit.imgFor !== id) return; edit.img = ok ? im : null; edit.imgFail = !ok; const w = edit.imgWait.splice(0); for (const f of w) f(edit.img); editMapDraw(); };
-    im.onload = () => done(true); im.onerror = () => done(false); im.src = m.src;
+    const im = new Image(); if (ASSETS_BASE) im.crossOrigin = 'anonymous'; const done = (ok) => { if (edit.imgFor !== id) return; edit.img = ok ? im : null; edit.imgFail = !ok; const w = edit.imgWait.splice(0); for (const f of w) f(edit.img); editMapDraw(); };
+    im.onload = () => done(true); im.onerror = () => done(false); im.src = assetUrl(m.src);
   });
 }
 function editFitView(pad = 0.18) {
@@ -14045,8 +14215,8 @@ function chronoFrame(dt) {                                                 // fr
   const racing = game.state === 'play' && !freeRoam() && world.gates.length > 0 && !tuto.on;
   if (racing && game.running) {
     const m = chronoMode(); if (m !== chrono.flight && (m === 'trott' || chrono.flight === 'trott' || CHRONO.RANK[m] < CHRONO.RANK[chrono.flight])) chrono.flight = m;      // the most assisted mode of the run
-    if ((chrono.recT -= dt) <= 0 && chrono.rec.length < CHRONO.MAX) {
-      chrono.recT = CHRONO.DT; const p = drone.pos, q = drone.quat;
+    if (game.time >= chrono.recT && chrono.rec.length < CHRONO.MAX) {          // on race time (as the server's proof samples), whatever the frame rate
+      chrono.recT = game.time + CHRONO.DT; const p = drone.pos, q = drone.quat;
       chrono.rec.push([+game.time.toFixed(2), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)]);
     }
   }
@@ -14090,14 +14260,14 @@ chronoSetPb(chrono.pbOn);
    which is harmless (Steam keeps an unlocked achievement). */
 const SUCC_IDS = ['brevet', 'premier-parcours', 'premier-sprint', 'corniche-ia-fort', 'grand-tour-ia-fort', 'sprints-ia-fort', 'medaille-or', 'record-battu',
   'chrono-vert', 'defi-du-jour', 'rivaux-battus', 'parcours-publie', 'circuit-perso', 'acro-backflip', 'mistral-reel', 'sous-le-viaduc', 'porte-kiosque',
-  'porte-orient', 'sommet-cma', 'livraison'];
+  'porte-orient', 'sommet-cma', 'livraison', 'tarpin-fort', 'spots-10', 'spots-tous'];
 const SUCC_NAMES = {
   brevet: 'Brevet du Vieux-Port', 'premier-parcours': 'Tarpin loin', 'premier-sprint': 'Une minute chrono',
   'corniche-ia-fort': 'Roi de la Corniche', 'grand-tour-ia-fort': 'Plus fort que la machine', 'sprints-ia-fort': 'Sprinteur',
   'medaille-or': 'Médaille d\'or', 'record-battu': 'Encore mieux', 'chrono-vert': 'Tout au vert', 'defi-du-jour': 'Défi relevé',
   'rivaux-battus': 'Devant tout le monde', 'parcours-publie': 'Bâtisseur', 'circuit-perso': 'Fait maison', 'acro-backflip': 'Salto arrière',
   'mistral-reel': 'Contre le mistral', 'sous-le-viaduc': 'Sous les arches', 'porte-kiosque': 'Le Kiosque',
-  'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !',
+  'porte-orient': 'Porte de l\'Orient', 'sommet-cma': 'Tout là-haut', livraison: 'Livré !', 'tarpin-fort': 'Tarpin Fort', 'spots-10': 'Chasseur de spots', 'spots-tous': 'Légende de Marseille',
 };
 const succ_ = { sent: new Set(), kept: (() => { try { return new Set(JSON.parse(store.get('tarpin-succes') || '[]')); } catch { return new Set(); } })(),
   flip: 0, flipT: 0, mistralT: 0 };
@@ -14127,7 +14297,7 @@ function succFinish(daily) {
   if (!world.city || world.cityId !== 'global' || isCar() || world.isScan) return;
   const c = activeOfficialCourse(); if (c.gates.length !== world.gates.length) return;
   succ(c.sprint ? 'premier-sprint' : 'premier-parcours');
-  if (medalFor(game.time) === 'or') succ('medaille-or');
+  if (medalFor(game.time) === 'or' || medalFor(game.time) === 'fort') succ('medaille-or');
   const beat = (k) => { try { const r = JSON.parse(store.get(officialCourseBestKey(k.id, 'quad')) || 'null'); return !!r && r.time > 0 && r.time < officialAiBestSec(k); } catch { return false; } };
   if (c.id === CORNICHE_TOUR.id && game.time < officialAiBestSec(c)) succ('corniche-ia-fort');
   if (c.id === GRAND_TOUR.id && game.time < officialAiBestSec(c)) succ('grand-tour-ia-fort');
@@ -14417,7 +14587,7 @@ const SON = {
   K: 1.0,                                                 // the motors' overall level (at « Volume moteur » 1)
 };
 const son = { vol: (() => { const v = parseFloat(store.get('tarpin-volume-moteur')); return v >= 0 && v <= 1 ? v : 0.5; })(),
-  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
+  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, brush: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
 
 function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, LITE): one low-pass, no compressor of its own
   const g = (v = 0) => { const n = ctx.createGain(); n.gain.value = v; return n; };
@@ -14438,10 +14608,13 @@ function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, L
   const whBp = bq('bandpass', 900, 5), whLp = bq('lowpass', 1900, 0.5), whistle = g(0); n1.connect(whBp); whBp.connect(whLp); whLp.connect(whistle); whistle.connect(dest);
   const rumLp = bq('lowpass', 140, 0.7), gust = g(1), rumble = g(0); src(1.4).connect(rumLp); rumLp.connect(gust); gust.connect(rumble); rumble.connect(dest);
   for (const [f, a] of [[0.53, 0.28], [1.7, 0.16]]) { const l = ctx.createOscillator(); l.frequency.value = f; const lg = g(a); l.connect(lg); lg.connect(gust.gain); l.start(); }
+  // the needles of a crown brushed (65-canopee.js): dry noise through a band round 2 kHz, cut above 5 kHz; its level flickers by frame (crackle).
+  // Built the first time a crown is brushed (a noise source is never silent for the audio thread: it would cost in every level)
+  const mkRs = () => { const rsHp = bq('highpass', 700, 0.6), rsBp = bq('bandpass', 2000, 0.9), rsLp = bq('lowpass', 5200, 0.5), rustle = g(0); src(2.1).connect(rsHp); rsHp.connect(rsBp); rsBp.connect(rsLp); rsLp.connect(rustle); rustle.connect(dest); return { rustle, rsBp }; };
   // the rivals: a voice each, filtered by distance and panned; built the first time a rival is heard (never for a flight without rivals)
   const mkRiv = () => [0, 1, 2].map(() => { const o = ctx.createOscillator(); o.setPeriodicWave(W.motor); o.frequency.value = 150; const lp = bq('lowpass', 800, 0.6), lv = g(0);
     const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null; o.connect(lp); lp.connect(lv); if (pan) { lv.connect(pan); pan.connect(comp); } else lv.connect(comp); o.start(); return { o, lp, lv, pan }; });
-  return { W, osc, mg, lp1, lp2, lvl, send, wash, washBp, rush, rushBp, whistle, whBp, rumble, rumLp, riv: null, mkRiv, wave: 'motor', t0: -1, pSlow: 0, pPrev: 0, dyn: 0, last: new Float32Array(64).fill(NaN) };
+  return { W, osc, mg, lp1, lp2, lvl, send, wash, washBp, rush, rushBp, whistle, whBp, rumble, rumLp, rs: null, mkRs, riv: null, mkRiv, wave: 'motor', t0: -1, pSlow: 0, pPrev: 0, dyn: 0, last: new Float32Array(64).fill(NaN) };
 }
 /* an AudioParam moved only when its value changed by more than a hair (each call is an automation event for the audio thread) */
 function sonSet(G, k, param, v, t, tau) { const L = G.last[k]; if (L === L && Math.abs(v - L) <= 0.004 * Math.abs(L) + 1e-5) return; G.last[k] = v; param.setTargetAtTime(v, t, tau); }
@@ -14473,6 +14646,10 @@ function sonApply(G, S, t) {
   sonSet(G, 14, G.rush.gain, airK * 0.13 * s * s * (1 + 0.55 * prox), t, 0.1); sonSet(G, 15, G.rushBp.frequency, 280 + 820 * Math.min(1, s) + 260 * prox * Math.min(1, s), t, 0.1);
   sonSet(G, 16, G.rumble.gain, airK * 0.22 * Math.pow(s, 1.5) * (1 + 0.9 * gx + 0.35 * prox), t, 0.12); sonSet(G, 17, G.rumLp.frequency, 90 + 120 * Math.min(1, s), t, 0.2);
   sonSet(G, 18, G.whistle.gain, airK * 0.11 * x * x, t, 0.1); sonSet(G, 19, G.whBp.frequency, 620 + 760 * x, t, 0.1);
+  // a crown brushed: level by frame with a random flicker (dry crackle), brighter with the speed
+  const br = on && S.brush > 0 ? S.brush : 0;
+  if (br > 0 && !G.rs) G.rs = G.mkRs();
+  if (G.rs && (br > 0 || G.last[40] > 0)) { sonSet(G, 40, G.rs.rustle.gain, br > 0 ? 0.16 * br * (0.45 + 1.1 * Math.random()) : 0, t, br > 0 ? 0.012 : 0.08); sonSet(G, 41, G.rs.rsBp.frequency, 1500 + 1500 * Math.min(1, s), t, 0.05); }
   // the rivals
   if (!G.riv) { if (!on || !(S.riv[0].on || S.riv[1].on || S.riv[2].on)) return; G.riv = G.mkRiv(); }
   for (let i = 0; i < 3; i++) {
@@ -14502,6 +14679,7 @@ function sonRead(S, power, loud, high, rate) {
     if (world.city && typeof archUnder === 'function' && archUnder(d.pos.x, d.pos.y, d.pos.z) !== null) prox = 1;
   }
   S.prox = prox;
+  S.brush = typeof canop !== 'undefined' ? canop.snd : 0;
   if (ac) for (let i = 0; i < 4; i++) S.m[i] = acro.r[i];
   else { const MOT = ACRO.MOT, k = 0.012; for (let i = 0; i < 4; i++) S.m[i] = power * clamp(1 + k * (MOT[i][0] * d.rr - MOT[i][1] * d.pr) + 0.004 * MOT[i][2] * d.yawRate, 0.9, 1.1); }
   // the rivals, against the camera: distance, pan, Doppler (active in both play and replay)
@@ -16967,6 +17145,1614 @@ function loisFrame(dt) {
 }
 queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { lois, LOIS, loisFrame, loisFeuShow, loisAlt, loisY, loisCanAt, loisGround, LOIS_CAN, LOIS_KITE, LOIS_CERF, LOIS_PLONGE, LOIS_TRAIN, LOIS_BASE, LOIS_PORT, loisTrainAt, voilesSea }); });
 
+/* === 61-rival.js === */
+/* ------------------------------------------------------------------ « le fantôme du rival »: the ghost of the pilot just ahead of you on the course's online board
+   (as in Trackmania or Neon White), beside the green « VOTRE RECORD » (50-chrono.js) and the daily's « FANTÔME #1 » (41-viral.js).
+   - Before a run (chronoReset), the board of the run in hand ('daily', an official course's id, or 'c:<id>' of a community circuit:
+     viralProofCourse) asks GET /api/ghost/next (server/fantomes.ts) with the pilot's id and the device's record time; the answer is kept
+     three minutes a board (or until a run is sent). Never waits: the ghost appears when it has come. Silent without a server (GitHub Pages,
+     the test harness, no network): commCall answers 'hors-ligne'.
+   - It flies on race time like the record's ghost, coral, with « NAME · 01:23.45 » over it; faded within a few metres of the craft.
+     Switch « Fantôme du rival : oui / non » in the menu's circuit block (#ch-rival, tarpin-fantome-rival).
+   - Sending: a run that may be a new personal best carries `pbGhost` (the run sampled every quarter second, chronoEncodePb's format) to
+     POST /api/runs (commSendRun, 42-communaute.js) and POST /api/daily/submit (apiExtras, 41-viral.js); the server keeps it only if it is
+     the pilot's best on that board and the flight matches the run's own proof.
+   Top-level names start with rivg (one shared scope). */
+const RIVG = { TTL: 180000, SNAP_MS: 15 * 60000, COLOR: 0xff9a6b, CSS: '#ff9a6b' };
+const rivg = { on: store.get('tarpin-fantome-rival') !== '0', cache: new Map(), mine: new Map(), key: '', frames: null, info: null, idx: 0, mesh: null, mats: null,
+  cv: null, tex: null, label: '', snap: null, pending: new Set(), armed: false, told: new Set() };
+
+/** the board of the run in hand, as GET /api/ghost/next names it, or '' */
+function rivgCourse() {
+  if (typeof viral !== 'undefined' && viral.daily.active) return viral.daily.mode === 'race' ? 'daily' : '';
+  if (tuto.on || freeRoam() || !world.gates.length) return '';
+  return typeof viralProofCourse === 'function' ? viralProofCourse() || '' : '';
+}
+function rivgReset() {
+  rivg.frames = null; rivg.info = null; rivg.idx = 0; rivg.armed = false;
+  rivg.key = rivgCourse();
+  if (rivg.mesh) rivg.mesh.visible = false;
+  if (!rivg.key || !rivg.on) return;
+  const c = rivg.cache.get(rivg.key);
+  if (c && performance.now() - c.at < RIVG.TTL) rivgUse(rivg.key, c.data);
+  else rivgFetch(rivg.key);
+}
+async function rivgFetch(key) {
+  if (rivg.pending.has(key) || typeof commCall !== 'function') return;
+  rivg.pending.add(key);
+  try {
+    const q = new URLSearchParams({ course: key });
+    if (viral.sync.pilotId) q.set('pilotId', viral.sync.pilotId);
+    const b = game.best;
+    if (key !== 'daily' && b && b.time > 0) q.set('time', String(b.time));      // the device's own record (it may be better than the server's)
+    const r = await commCall('GET', 'ghost/next?' + q);
+    if (!r.ok) return;                                                           // hors-ligne or refus: no ghost, nothing said
+    rivg.cache.set(key, { at: performance.now(), data: r.data });
+    if (r.data.myBest) rivg.mine.set(key, r.data.myBest); else rivg.mine.delete(key);
+    if (rivg.key === key) rivgUse(key, r.data);
+  } finally { rivg.pending.delete(key); }
+}
+function rivgUse(key, data) {
+  const F = data && data.ghost ? chronoDecodePb(data.ghost) : null;
+  if (!F || F.length < 2) { rivg.frames = null; rivg.info = null; return; }
+  rivg.frames = F; rivg.idx = 0;
+  rivg.info = { name: String(data.pilotName || 'Pilote').slice(0, 24), t: +data.timeSec || F[F.length - 1][0], rank: data.rank | 0, kind: data.kind || '' };
+  rivgLabel();
+  if (!rivg.told.has(key) && game.state === 'play') {
+    rivg.told.add(key);
+    toast(`Fantôme du rival : ${rivg.info.name} · ${fmt(rivg.info.t)}${rivg.info.rank ? ` (${rivg.info.rank}${rivg.info.rank === 1 ? 'er' : 'e'})` : ''}`);
+  }
+}
+function rivgMesh() {
+  if (rivg.mesh) return rivg.mesh;
+  const g = new THREE.Group(), body = new THREE.MeshBasicMaterial({ color: RIVG.COLOR, transparent: true, opacity: 0.5, depthWrite: false }), ring = new THREE.MeshBasicMaterial({ color: 0xfff1e6, transparent: true, opacity: 0.7, depthWrite: false });
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.14), body));
+  const rg = new THREE.TorusGeometry(0.055, 0.008, 6, 16); rg.rotateX(Math.PI / 2);
+  for (const [x, z] of [[-0.075, -0.075], [0.075, -0.075], [-0.075, 0.075], [0.075, 0.075]]) { const r = new THREE.Mesh(rg, ring); r.position.set(x, 0.015, z); g.add(r); }
+  rivg.cv = newCanvas(512, 64); rivg.tex = toTex(rivg.cv, true, false);
+  const labelMat = new THREE.SpriteMaterial({ map: rivg.tex, transparent: true, depthTest: false });
+  const label = new THREE.Sprite(labelMat); label.scale.set(1.5, 0.19, 1); label.position.y = 0.48; g.add(label);      // above the record's own label (0.36)
+  g.userData.noAO = true; g.visible = false; scene.add(g); rivg.mesh = g; rivg.mats = { body, ring, label: labelMat }; rivg.label = '';
+  return g;
+}
+/** « NAME · 01:23.45 » on the label, drawn again only when the rival changes */
+function rivgLabel() {
+  if (!rivg.info) return;
+  rivgMesh();
+  const txt = `${rivg.info.name.toUpperCase()} · ${fmt(rivg.info.t)}`;
+  if (txt === rivg.label) return;
+  rivg.label = txt;
+  const c = rivg.cv.getContext('2d');
+  c.clearRect(0, 0, 512, 64);
+  c.fillStyle = 'rgba(11,26,42,0.85)'; c.fillRect(4, 8, 504, 48); c.strokeStyle = RIVG.CSS; c.lineWidth = 3; c.strokeRect(4, 8, 504, 48);
+  c.fillStyle = RIVG.CSS; c.textAlign = 'center'; c.textBaseline = 'middle';
+  let size = 26; c.font = `700 ${size}px "Share Tech Mono", monospace`;
+  while (size > 14 && c.measureText(txt).width > 480) { size -= 2; c.font = `700 ${size}px "Share Tech Mono", monospace`; }
+  c.fillText(txt, 256, 33);
+  rivg.tex.needsUpdate = true;
+}
+const _rvQ = new THREE.Quaternion(), _rvQ2 = new THREE.Quaternion();
+function rivgFrame() {
+  const racing = game.state === 'play' && !freeRoam() && world.gates.length > 0 && !tuto.on;
+  if (racing && game.running && !rivg.armed) {                                 // the board may be known only now (a circuit's id, the daily's start)
+    if (rivgCourse() !== rivg.key) rivgReset();
+    rivg.armed = true;
+  }
+  const F = rivg.frames, show = racing && rivg.on && F && game.time <= F[F.length - 1][0] + 2;
+  if (!show) { if (rivg.mesh) rivg.mesh.visible = false; return; }
+  const mesh = rivgMesh(), t = game.time;
+  let i = rivg.idx;
+  if (i >= F.length - 1 || F[i][0] > t) i = 0;
+  while (i < F.length - 2 && F[i + 1][0] < t) i++;
+  rivg.idx = i;
+  const a = F[i], b = F[i + 1], k = clamp((t - a[0]) / Math.max(0.01, b[0] - a[0]), 0, 1);
+  mesh.position.set(lerp(a[1], b[1], k), lerp(a[2], b[2], k), lerp(a[3], b[3], k));
+  _rvQ.set(a[4], a[5], a[6], a[7]); _rvQ2.set(b[4], b[5], b[6], b[7]); mesh.quaternion.slerpQuaternions(_rvQ, _rvQ2, k);
+  const scale = world.city && city.col ? city.col.S : 1, distM = mesh.position.distanceTo(drone.pos) * scale, vis = clamp((distM - 1.2) / 3.5, 0.08, 1);
+  rivg.mats.body.opacity = 0.5 * vis; rivg.mats.ring.opacity = 0.7 * vis; rivg.mats.label.opacity = vis;
+  mesh.visible = true;
+}
+
+/* ---- sending: the run just finished, sampled every quarter second (chrono.rec) with a last row at the finish */
+function rivgTake(key, timeSec) {
+  if (!key || !(chrono.rec && chrono.rec.length >= 4)) return null;
+  const rows = chrono.rec.slice(), T = Number(timeSec) > 0 ? Number(timeSec) : game.time, last = rows[rows.length - 1];
+  if (last[0] < T - 0.01) { const p = drone.pos, q = drone.quat; rows.push([+T.toFixed(2), +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3), +q.w.toFixed(3)]); }
+  return { key, t: T, rows, record: !!game.record, at: performance.now() };
+}
+/** what a run's POST carries: { pbGhost } when this run may be the pilot's best on that board, else {} */
+function rivgExtra(key, timeSec) {
+  let s = rivg.snap;
+  const fresh = s && s.key === key && performance.now() - s.at < RIVG.SNAP_MS && (!(timeSec > 0) || Math.abs(s.t - timeSec) < 0.05);
+  if (!fresh) { s = timeSec > 0 && Math.abs(game.time - timeSec) < 0.05 ? rivgTake(key, timeSec) : null; }
+  if (!s) return {};
+  rivg.snap = null; rivg.cache.delete(key);                                     // the board changes: asked again before the next run
+  const mine = rivg.mine.get(key);
+  const pb = s.record || !mine || key === 'daily' || !(mine.timeSec > 0) || s.t < mine.timeSec;
+  return pb ? { pbGhost: chronoEncodePb(s.rows) } : {};
+}
+window.addEventListener('tarpin:daily-finish', (ev) => { const d = ev.detail || {}; if (d.mode === 'race' && d.won) rivg.snap = rivgTake('daily', d.timeSec); });
+
+function rivgButton() { const b = $('ch-rival'); if (b) { b.setAttribute('aria-pressed', String(rivg.on)); b.textContent = `Fantôme du rival : ${rivg.on ? 'oui' : 'non'}`; } }
+function rivgSet(on) {
+  rivg.on = !!on; store.set('tarpin-fantome-rival', on ? '1' : '0'); rivgButton();
+  if (!rivg.on && rivg.mesh) rivg.mesh.visible = false;
+  if (rivg.on && !rivg.frames && game.state === 'play') rivgReset();
+}
+$('ch-rival')?.addEventListener('click', () => rivgSet(!rivg.on));
+rivgButton();                                                                   // (game, of 04-game.js, does not exist yet here)
+
+/* hooked on the time trial's own steps: a new run, and every frame */
+{
+  const rivgResetWas = chronoReset; chronoReset = function () { rivgResetWas(); rivgReset(); };
+  const rivgFrameWas = chronoFrame; chronoFrame = function (dt) { rivgFrameWas(dt); rivgFrame(); };
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { rivg, RIVG, rivgReset, rivgFetch, rivgExtra, rivgTake, rivgCourse, rivgSet }); });
+
+/* === 62-manette.js === */
+/* ------------------------------------------------------------------ the whole game with a gamepad alone (Steam Deck): menus, cards, windows
+   One focus that the pad moves over whatever is on top: a window of the shell (src/, `.fixed.inset-0`), a card or a page of the engine
+   (the list MNT_MODALS), else the menu (#menu, its three screens) or the replay's bar. D-pad or left stick: the nearest control that way;
+   A: press it; B: back (the window's own « Fermer » / « Annuler », else Échap, else close the « Réglages » fold, else resume from the pause);
+   LB / RB: the tabs of the window (`[role=tablist]`, `[data-pad-tabs]`); Start: pause and resume; right stick: scroll. Selects and sliders
+   take left / right; a text field asks Steam's keyboard on the desktop build (tarpinDesktop.textInput) or says how to type. A map (the start
+   map, the editor's) gets a cursor: A on it, the stick moves the cross, A clicks (held: drags), LB / RB zoom, B leaves it.
+   In flight the pad flies (02-drone.js readInput); Select (« View » on the Deck) lends the D-pad to the buttons on the screen (the tutorial's
+   box, the first-flight card, the editor's bar, a mission's « Quitter », the corner buttons) while the sticks keep flying.
+   Who has the pad: mntOwns() (asked by readInput) is 2 when a menu or a window has it (the flight reads no stick and no button), 1 while Select
+   lends the D-pad (sticks only), 0 in flight. Buttons held across a change are ignored until let go, on both sides, so a Start that pauses
+   does not also resume, nor the A of « Décoller » jump.
+   Only standard-mapping pads drive it: a radio (non-standard, 46-radio.js) never moves the focus, and nothing is read while the flight
+   settings listen to a radio (assignment, calibration, switches: pro.wiz, radio.wiz). The focus is moved only once the pad has been used, and
+   given back to the mouse and keyboard at their first move (html.pad-nav draws the ring). */
+const MNT = { dead: 0.5, rep0: 0.38, rep: 0.11, cursor: 620, scroll: 1100,
+  MODALS: '#loading, #carnet, #ed-pubbox, #tuto-lourd, #tuto-fin, #feug-choix, #feug-fin, #sec-fin, #bienvenue, #proset, #startmap, #place, #editeur, [role=dialog][aria-modal=true], #root .fixed.inset-0',
+  FOCUS: 'button, a[href], input:not([type=hidden]):not([type=file]), select, textarea, summary, [role=button], [role=tab], [tabindex], #sm-canvas, #ed-canvas',
+  HUD: ['#tuto-box', '#tuto-fin', '#bienvenue', '#ed-bar', '#feug-quit', '#sec-quit', '#osd .osd-btns'],
+  BACK: { startmap: ['sm-cancel'], editeur: ['ed-close'], 'ed-pubbox': ['ed-pub-cancel', 'ed-pub-close'], bienvenue: ['bv-close', 'bv-go'], 'tuto-lourd': ['tl-no'],
+    'feug-choix': ['fgc-fermer'], place: ['pl-cancel'], replay: ['rp-exit'], carnet: ['carnet-close'] },
+  FIRST: { menu: ['btn-play'], startmap: ['sm-canvas'], bienvenue: ['bv-go'], 'tuto-lourd': ['tl-no'], 'tuto-fin': ['tf-libre'], replay: ['rp-play'] },
+  CANVAS: ['sm-canvas', 'ed-canvas'] };
+const mnt = { on: false, own: 0, grace: 0, prev: [], axOk: true, dir: '', dirT: 0, scope: null, el: null, rect: null, mem: new WeakMap(), hud: false, cur: null, last: 0, pads: 0 };
+
+const mntBtn = (gp, i) => { const b = gp.buttons[i]; return !!b && (b.pressed || b.value > 0.5); };
+function mntPad() {
+  if ((typeof pro !== 'undefined' && pro.wiz) || (typeof radio !== 'undefined' && radio.wiz)) return null;      // a card of the flight settings is listening to a radio
+  let L = []; try { L = navigator.getGamepads ? [...navigator.getGamepads()] : []; } catch { return null; }
+  return L.find((g) => g && g.connected && g.mapping === 'standard') || null;
+}
+/* asked by readInput each frame of a flight: 2 = a menu has the pad, 1 = sticks only (Select), 0 = the flight has it */
+function mntOwns() { if (mnt.grace > 0) { mnt.grace--; return 2; } return mnt.own; }
+
+/* ---- what is on screen and on top */
+function mntVis(el) {
+  if (!el || !el.isConnected || !el.getClientRects().length) return false;
+  const s = getComputedStyle(el); if (s.visibility === 'hidden' || s.display === 'none') return false;
+  if (el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true })) return false;
+  for (let d = el.parentElement; d; d = d.parentElement) if (d.tagName === 'DETAILS' && !d.open && !(el.tagName === 'SUMMARY' && el.parentElement === d)) return false;      // inside a closed fold: only its title shows
+  return !el.closest('[inert],[aria-hidden="true"]');
+}
+function mntZ(el) { let z = 0; for (let e = el; e && e !== document.body; e = e.parentElement) { const v = parseInt(getComputedStyle(e).zIndex, 10); if (Number.isFinite(v)) z = Math.max(z, v); } return z; }
+function mntModal() {
+  let top = null, tz = -1;
+  for (const el of document.querySelectorAll(MNT.MODALS)) {
+    if (el.id === 'bienvenue' && !(typeof bienv !== 'undefined' && bienv.ctx === 'menu')) continue;      // the first-flight card does not stop the flight: Select reaches it
+    if (el.id === 'tuto-fin' && el.parentElement && el.parentElement.hidden) continue;
+    if (el.id !== 'loading' && getComputedStyle(el).pointerEvents === 'none' && !el.querySelector(MNT.FOCUS)) continue;
+    if (!mntVis(el)) continue;
+    const z = mntZ(el);
+    if (!top || z > tz || (z === tz && (top.contains(el) || (!el.contains(top) && top.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)))) { top = el; tz = z; }
+  }
+  return top;
+}
+function mntScopeNow() {
+  const m = mntModal(); if (m) return m;
+  const st = game.state;
+  if (st === 'menu' || st === 'paused' || st === 'finished') return mntVis($('menu')) ? $('menu') : null;
+  if (st === 'replay') return mntVis($('replay')) ? $('replay') : null;
+  if (st === 'play' && mnt.hud) return 'hud';
+  return null;
+}
+function mntItems(scope) {
+  const roots = scope === 'hud' ? MNT.HUD.map((s) => document.querySelector(s)).filter(mntVis) : [scope];
+  if (scope && scope !== 'hud' && (scope.id === 'menu' || scope.id === 'replay')) for (const x of document.querySelectorAll('[data-pad-extra]')) if (mntVis(x)) roots.push(x);
+  const out = [];
+  for (const r of roots) for (const el of [r, ...r.querySelectorAll(MNT.FOCUS)]) {
+    if (!el.matches || !el.matches(MNT.FOCUS) || out.includes(el)) continue;
+    if (el.disabled || (el.tabIndex < 0 && el.tagName !== 'CANVAS' && el.getAttribute('role') !== 'tab' && !el.hasAttribute('tabindex'))) continue;
+    if (el.getAttribute('tabindex') === '-1' && el.tagName !== 'CANVAS') continue;
+    if (scope !== 'hud' && scope.id === 'menu' && el.closest('#osd')) continue;
+    if (mntVis(el)) out.push(el);
+  }
+  return out;
+}
+function mntCurrent(scope, items) {
+  const a = document.activeElement; if (a && items.includes(a)) return a;
+  return mnt.el && items.includes(mnt.el) ? mnt.el : null;
+}
+function mntFirst(scope, items) {
+  const id = scope === 'hud' ? 'hud' : scope.id;
+  for (const k of MNT.FIRST[id] || []) { const e = $(k); if (e && items.includes(e)) return e; }
+  if (mnt.rect) {                                                      // the control that was focused went away (hidden after its click): the nearest one to where it was
+    const r = mnt.rect; let best = null, bd = Infinity;
+    for (const e of items) { const q = e.getBoundingClientRect(), d = Math.hypot(q.left + q.width / 2 - r.x, q.top + q.height / 2 - r.y); if (d < bd) { bd = d; best = e; } }
+    if (best && bd < 400) return best;
+  }
+  return items.find((e) => e.matches('[data-pad-first], .primary, [aria-selected="true"]') && !e.matches('[aria-label="Fermer"]'))
+    || items.find((e) => !e.matches('[aria-label="Fermer"]')) || items[0] || null;
+}
+function mntFocus(el, scroll = true) {
+  if (!el) return; mnt.el = el;
+  if (el.tagName === 'CANVAS') { try { if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); } catch { /* nothing */ } }
+  else { try { el.focus({ preventScroll: true }); } catch { /* not focusable */ } if (document.activeElement !== el) return false; }
+  if (scroll) try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch { /* old engine */ }
+  const r = el.getBoundingClientRect(); mnt.rect = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  mntRing(el); return true;
+}
+/* the ring: :focus draws it, except on a canvas (a map), which gets a class */
+function mntRing(el) { for (const c of document.querySelectorAll('.pad-focus')) if (c !== el) c.classList.remove('pad-focus'); if (el && el.tagName === 'CANVAS') el.classList.add('pad-focus'); }
+function mntSetOn(on) {
+  if (mnt.on === on) return; mnt.on = on; document.documentElement.classList.toggle('pad-nav', on);
+  if (!on) { mntRing(null); mntCursorOff(); }
+}
+for (const ev of ['mousemove', 'pointerdown', 'keydown', 'wheel', 'touchstart']) window.addEventListener(ev, (e) => {
+  if (!e.isTrusted || !mnt.on) return; if (ev === 'mousemove' && !(Math.abs(e.movementX) + Math.abs(e.movementY) > 2)) return;
+  mntSetOn(false);
+}, { capture: true, passive: true });
+
+/* ---- moving: the nearest control in a direction (centres beyond the current one's, overlap across preferred), else wrap round */
+function mntNext(cur, dir, items) {
+  const r = cur.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, H = dir === 'left' || dir === 'right', s = dir === 'down' || dir === 'right' ? 1 : -1;
+  let best = null, bs = Infinity;
+  for (const e of items) {
+    if (e === cur || e.contains(cur) || cur.contains(e)) continue;
+    const q = e.getBoundingClientRect(), qx = q.left + q.width / 2, qy = q.top + q.height / 2;
+    const main = H ? (qx - cx) * s : (qy - cy) * s; if (main <= 2) continue;
+    const gap = H ? Math.max(0, s > 0 ? q.left - r.right : r.left - q.right) : Math.max(0, s > 0 ? q.top - r.bottom : r.top - q.bottom);
+    const side = H ? Math.max(0, q.top - r.bottom, r.top - q.bottom) : Math.max(0, q.left - r.right, r.left - q.right);
+    const sc = gap + side * 3 + Math.abs(H ? qy - cy : qx - cx) * 0.08 + (H && side > 0 ? 400 : 0);
+    if (sc < bs) { bs = sc; best = e; }
+  }
+  if (best || H) return best;
+  let w = null, ws = Infinity;                                       // up from the top: the last control; down from the bottom: the first
+  for (const e of items) { const q = e.getBoundingClientRect(), v = s > 0 ? q.top : -q.bottom, sc = v * 4 + Math.abs(q.left + q.width / 2 - cx) * 0.1; if (sc < ws && e !== cur) { ws = sc; w = e; } }
+  return w;
+}
+const mntText = (el) => (el.tagName === 'INPUT' && /^(text|search|email|url|tel|password|)$/.test(el.type)) || el.tagName === 'TEXTAREA' || el.isContentEditable;
+function mntSetValue(el, v) {
+  const P = el.tagName === 'SELECT' ? HTMLSelectElement.prototype : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const d = Object.getOwnPropertyDescriptor(P, 'value'); if (d && d.set) d.set.call(el, v); else el.value = v;       // the native setter: React sees the change
+  el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+/* left / right on a select, a slider or a number: change its value instead of moving */
+function mntAdjust(el, d) {
+  if (el.tagName === 'SELECT') {
+    const o = [...el.options].filter((x) => !x.disabled && !x.hidden); if (!o.length) return true;
+    const i = o.findIndex((x) => x.value === el.value), n = o[Math.max(0, Math.min(o.length - 1, (i < 0 ? 0 : i) + d))];
+    if (n && n.value !== el.value) mntSetValue(el, n.value); return true;
+  }
+  if (el.tagName === 'INPUT' && (el.type === 'range' || el.type === 'number')) {
+    const old = el.value; try { if (d > 0) el.stepUp(); else el.stepDown(); } catch { return true; }
+    const v = el.value; el.value = old; if (v !== old) mntSetValue(el, v); return true;
+  }
+  return false;
+}
+async function mntTextEdit(el) {
+  const D = window.tarpinDesktop;
+  if (D && D.textInput) {
+    try {
+      const v = await D.textInput({ label: el.getAttribute('aria-label') || el.placeholder || 'Texte', max: el.maxLength > 0 ? el.maxLength : 120, value: el.value || '' });
+      if (typeof v === 'string') { mntSetValue(el, v); return; }
+    } catch { /* no Steam keyboard here */ }
+  }
+  try { el.focus(); } catch { /* gone */ }
+  if (typeof toast === 'function') toast(DESKTOP ? 'Champ de texte : tapez au clavier (Steam Deck : Steam + X ouvre le clavier) · B pour revenir' : 'Champ de texte : tapez au clavier · B pour revenir', 4200);
+}
+function mntPress(el) {
+  if (!el) return;
+  if (el.tagName === 'CANVAS') { mntCursorOn(el); return; }
+  if (el.tagName === 'SELECT') { mntAdjust(el, 1); return; }
+  if (el.tagName === 'INPUT' && (el.type === 'range' || el.type === 'number')) return;
+  if (mntText(el)) { mntTextEdit(el); return; }
+  el.click();
+}
+function mntEsc() {
+  const t = document.activeElement && document.activeElement !== document.body ? document.activeElement : window;
+  const o = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+  t.dispatchEvent(new KeyboardEvent('keydown', o)); t.dispatchEvent(new KeyboardEvent('keyup', o));
+}
+function mntBack(scope, items) {
+  if (mnt.cur) { mntCursorOff(); return; }
+  if (scope === 'hud') { mntHud(false); return; }
+  const cur = mntCurrent(scope, items), det = cur && cur.closest('details[open]');
+  if (det && scope.id === 'menu' && scope.contains(det)) { det.open = false; const s = det.querySelector('summary'); if (s) mntFocus(s); return; }      // the « Réglages » fold of the menu
+  if (scope.id === 'proset') { proClose(); return; }
+  for (const id of MNT.BACK[scope.id] || []) { const b = $(id); if (b && mntVis(b) && !b.disabled) { b.click(); return; } }
+  if (scope.id === 'menu') { if (game.state === 'paused') $('btn-play').click(); return; }
+  if (scope.id === 'loading') return;
+  const close = items.find((e) => e.matches('[aria-label="Fermer"], [data-pad-back]')) || items.find((e) => e.tagName === 'BUTTON' && /^(fermer|annuler|retour|close|cancel)$/i.test(e.textContent.trim()));
+  if (close) { close.click(); return; }
+  mntEsc();
+}
+function mntTabs(scope, d) {
+  if (scope === 'hud') return;
+  if (scope.id === 'replay') { replayKey(d > 0 ? 'ArrowRight' : 'ArrowLeft'); return; }
+  const g = [...scope.querySelectorAll('[role=tablist], [data-pad-tabs], #bv-tabs')].find(mntVis); if (!g) return;
+  const tabs = [...g.querySelectorAll('[role=tab], button')].filter((t) => mntVis(t) && !t.disabled); if (!tabs.length) return;
+  const i = tabs.findIndex((t) => t.getAttribute('aria-selected') === 'true' || t.getAttribute('aria-pressed') === 'true');
+  const n = tabs[((i < 0 ? 0 : i) + d + tabs.length) % tabs.length], had = tabs.includes(document.activeElement);
+  const k = tabs.indexOf(n); n.click();
+  if (had || !mntCurrent(scope, mntItems(scope))) requestAnimationFrame(() => {        // the tabs may have been drawn again by the click: the one now selected, else the same place
+    const G = [...scope.querySelectorAll('[role=tablist], [data-pad-tabs], #bv-tabs')].find(mntVis), T = G ? [...G.querySelectorAll('[role=tab], button')].filter(mntVis) : [];
+    const t = T.find((x) => x.getAttribute('aria-selected') === 'true' || x.getAttribute('aria-pressed') === 'true') || T[k] || (mntVis(n) ? n : null); if (t) mntFocus(t);
+  });
+}
+/* Select in flight: the D-pad to the buttons on the screen, the sticks still fly */
+function mntHud(on) {
+  if (on === mnt.hud) return;
+  if (on) { const it = mntItems('hud'); if (!it.length) return; mnt.hud = true; mntSetOn(true); mntFocus(mntFirst('hud', it), false); if (typeof toast === 'function') toast('Boutons à l\'écran : croix pour choisir, A pour valider, B ou Select pour revenir au vol', 2600); }
+  else { mnt.hud = false; mntRing(null); try { if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); } catch { /* nothing */ } canvas.focus?.(); }
+}
+
+/* ---- the cursor over a map (the start map, the editor's map): pointer events as a mouse would send them */
+function mntCursorEl() { let c = $('pad-cursor'); if (!c) { c = document.createElement('div'); c.id = 'pad-cursor'; c.setAttribute('aria-hidden', 'true'); document.body.append(c); } return c; }
+function mntCursorOn(cv) {
+  const r = cv.getBoundingClientRect(); mnt.cur = { cv, x: r.left + r.width / 2, y: r.top + r.height / 2, down: false };
+  const c = mntCursorEl(); c.hidden = false; mntCursorDraw();
+  if (typeof toast === 'function') toast('Viseur : stick ou croix pour viser, A pour choisir (maintenu : faire glisser), LB / RB pour zoomer, B pour revenir aux boutons', 4200);
+}
+function mntCursorOff() { const C = mnt.cur; if (!C) return; if (C.down) mntPtr('pointerup'); mnt.cur = null; const c = $('pad-cursor'); if (c) c.hidden = true; }
+function mntCursorDraw() { const C = mnt.cur, c = $('pad-cursor'); if (C && c) c.style.transform = `translate(${C.x}px,${C.y}px)`; }
+function mntPtr(type) {
+  const C = mnt.cur; if (!C) return; if (type === 'pointerdown') C.down = true; if (type === 'pointerup') C.down = false;
+  C.cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: C.x, clientY: C.y, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
+}
+for (const id of MNT.CANVAS) {                                     // a synthetic pointer has nothing to capture: the maps' setPointerCapture must not throw for it
+  const cv = $(id); if (!cv) continue; const f = cv.setPointerCapture;
+  cv.setPointerCapture = function (i) { try { return f.call(this, i); } catch { return undefined; } };
+}
+function mntCursorStep(gp, dt) {
+  const C = mnt.cur; if (!C || !mntVis(C.cv)) { mntCursorOff(); return; }
+  const ax = (v) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85), A = gp.axes;
+  let x = ax(A[0] || 0), y = ax(A[1] || 0); x += (mntBtn(gp, 15) ? 1 : 0) - (mntBtn(gp, 14) ? 1 : 0); y += (mntBtn(gp, 13) ? 1 : 0) - (mntBtn(gp, 12) ? 1 : 0);
+  if (!x && !y) return; const k = MNT.cursor * dt * (0.35 + 0.65 * Math.min(1, Math.hypot(x, y)));
+  const r = C.cv.getBoundingClientRect(); C.x = Math.max(r.left + 2, Math.min(r.right - 2, C.x + x * k)); C.y = Math.max(r.top + 2, Math.min(r.bottom - 2, C.y + y * k));
+  mntCursorDraw(); if (C.down) mntPtr('pointermove');
+}
+function mntZoom(cv, d) { const ids = cv.id === 'sm-canvas' ? ['sm-in', 'sm-out'] : ['ed-in', 'ed-out']; const b = $(ids[d > 0 ? 0 : 1]); if (b) b.click(); }
+
+/* right stick: scroll what holds the focus */
+function mntScroll(el, dy, dt) {
+  let s = el; while (s && s !== document.body) { const cs = getComputedStyle(s); if (/(auto|scroll)/.test(cs.overflowY) && s.scrollHeight > s.clientHeight + 2) break; s = s.parentElement; }
+  if (s && s !== document.body) s.scrollTop += dy * MNT.scroll * dt;
+}
+
+/* ---- each frame */
+function mntDir(gp) {
+  const A = gp.axes, x = A[0] || 0, y = A[1] || 0;
+  if (mntBtn(gp, 12)) return 'up'; if (mntBtn(gp, 13)) return 'down'; if (mntBtn(gp, 14)) return 'left'; if (mntBtn(gp, 15)) return 'right';
+  if (Math.max(Math.abs(x), Math.abs(y)) < MNT.dead) return '';
+  return Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : (y > 0 ? 'down' : 'up');
+}
+function mntFrame(now) {
+  requestAnimationFrame(mntFrame);
+  const dt = Math.min(0.1, Math.max(0, (now - (mnt.last || now)) / 1000)); mnt.last = now;
+  const gp = mntPad();
+  if (!gp) { if (mnt.own) { mnt.own = 0; mnt.grace = 3; } mnt.hud = false; mntCursorOff(); return; }
+  const b = gp.buttons.map((x, i) => mntBtn(gp, i));
+  // perf review: in flight the pad flies the craft and nothing is on top; the scope (querySelectorAll + computed styles) is looked at again
+  // every 200 ms, at once when the game's state changes or a button goes down
+  let scope;
+  if (!mnt.own && !mnt.hud && game.state === mnt.stLast && now - (mnt.scT || 0) < 200 && !b.some((v, i) => v && !mnt.prev[i])) scope = null;
+  else { scope = mntScopeNow(); mnt.scT = now; mnt.stLast = game.state; }
+  const own = scope ? (scope === 'hud' ? 1 : 2) : 0;
+  if (own !== mnt.own) {                                             // the pad changes hands: what is held now belongs to the other side
+    if (own && !mnt.own) { mnt.prev = b; mnt.axOk = false; } else if (!own) mnt.grace = 3;
+    mnt.own = own; if (!own) { mntCursorOff(); mntRing(null); }
+  }
+  if (!own) {
+    if (b[8] && !mnt.prev[8] && game.state === 'play') mntHud(true);     // Select in flight
+    mnt.prev = b; mnt.scope = null; return;
+  }
+  const hit = (i) => b[i] && !mnt.prev[i], dir = mntDir(gp), R = gp.axes;
+  if (!mnt.axOk && (!dir || [12, 13, 14, 15].some(hit))) mnt.axOk = true;      // a stick held across the change counts again once back to the centre; the D-pad at once
+  const any = b.some((v, i) => v && !mnt.prev[i]) || (mnt.axOk && dir) || Math.abs(R[2] || 0) > 0.5 || Math.abs(R[3] || 0) > 0.5;
+  if (any) mntSetOn(true);
+  // the scope changed: remember where the focus was in the one below, take it back when that one is on top again
+  let woke = false;
+  if (scope !== mnt.scope) {
+    const old = mnt.scope;
+    if (old && old !== 'hud' && mnt.el && old.contains(mnt.el)) mnt.mem.set(old, mnt.el);
+    if (old && mnt.cur && old !== scope) mntCursorOff();
+    mnt.scope = scope; mnt.rect = null;
+    if (scope === 'hud' || scope.id !== 'loading') { const it = mntItems(scope), m = scope !== 'hud' && mnt.mem.get(scope); if (mnt.on) { mntFocus(m && it.includes(m) ? m : mntFirst(scope, it)); woke = any; } }
+  }
+  if (scope !== 'hud' && scope.id === 'loading') { mnt.prev = b; return; }
+  // the controls are gathered again on a press, a move, a new scope or every 250 ms (not every frame: computed styles of every control)
+  const fresh = any || !mnt.itC || mnt.itC.scope !== scope || now - mnt.itC.t > 250;
+  const items = fresh ? (mnt.itC = { scope, t: now, items: mntItems(scope) }).items : mnt.itC.items; let cur = mntCurrent(scope, items);
+  if (mnt.on && !cur && items.length) { cur = mntFirst(scope, items); mntFocus(cur); woke = any; }      // the press that shows the ring does nothing else
+  if (mnt.hud && !items.length) { mntHud(false); mnt.prev = b; return; }
+  if (mnt.cur) {                                                     // a map's cursor
+    mntCursorStep(gp, dt);
+    if (hit(0)) mntPtr('pointerdown'); else if (!b[0] && mnt.prev[0] && mnt.cur && mnt.cur.down) mntPtr('pointerup');
+    if (hit(1)) mntCursorOff(); if (hit(4) && mnt.cur) mntZoom(mnt.cur.cv, -1); if (hit(5) && mnt.cur) mntZoom(mnt.cur.cv, 1);
+    mnt.prev = b; return;
+  }
+  // directions, repeated while held
+  if (woke) { mnt.dir = dir; mnt.dirT = 0; mnt.prev = b; return; }
+  if (dir && mnt.axOk) {
+    const fresh = dir !== mnt.dir; mnt.dirT = fresh ? 0 : mnt.dirT + dt;
+    if (fresh || mnt.dirT >= MNT.rep0) {
+      if (!fresh) mnt.dirT -= MNT.rep;
+      if (cur && (dir === 'left' || dir === 'right') && mntAdjust(cur, dir === 'right' ? 1 : -1)) { /* a value changed */ }
+      else if (cur) { let L = items; for (let k = 0; k < 4; k++) { const n = mntNext(cur, dir, L); if (!n || mntFocus(n) !== false) break; L = L.filter((e) => e !== n); } }      // a control that refuses the focus: the next one
+      else if (items.length) mntFocus(mntFirst(scope, items));
+    }
+  }
+  mnt.dir = mnt.axOk ? dir : '';
+  if (Math.abs(R[3] || 0) > 0.2 && scope !== 'hud') mntScroll(cur || scope, R[3], dt);
+  // buttons
+  if (hit(0)) { if (cur) { const wasHud = scope === 'hud'; mntPress(cur); if (wasHud) mntHud(false); } else if (items.length) mntFocus(mntFirst(scope, items)); }
+  else if (hit(1)) mntBack(scope, items);
+  else if (hit(4)) mntTabs(scope, -1);
+  else if (hit(5)) mntTabs(scope, 1);
+  else if (hit(9)) {
+    if (scope === 'hud') { mntHud(false); openMenu('pause'); }
+    else if (scope.id === 'menu' && game.state === 'paused') $('btn-play').click();
+    else if (scope.id === 'replay') replayKey('Space');
+  }
+  else if (hit(8) && scope === 'hud') mntHud(false);
+  else if (scope !== 'hud' && scope.id === 'replay') { if (hit(2)) replayKey('Space'); else if (hit(3)) replayKey('KeyC'); }
+  mnt.prev = b;
+}
+requestAnimationFrame(mntFrame);
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { mnt, MNT, mntOwns, mntScopeNow, mntItems, mntNext, mntHud }); });
+
+/* === 63-carnet.js === */
+/* ------------------------------------------------------------------ « Carnet de vol »: what the pilot has done, on this device
+   A page over the menu (home, pause and result: the button « Carnet de vol » of the menu, or window.__tarpin.openCarnet()), in tabs:
+   Résumé (the tutorial's badge `tarpin-brevet`, kilometres and time flown, districts seen, medals and achievements counted), Parcours (every
+   official course and sprint: record, medal, the AI's best and whether it is beaten), Succès (all the achievements of 51-succes.js, locked
+   or unlocked, French and English texts), Quartiers (the districts of Marseille global seen in flight, the quarter one flies for, 35-quartier).
+   Its own small tally is `tarpin-carnet` ({ km, s, vus }): real kilometres and seconds flown over every level, the global districts flown over;
+   sampled twice a second from the craft's place, a jump (respawn, teleport, place link) is not counted.
+   HOOK for a later section (a « spots / gaps » counter): call carnetSection({ id, title, order, count?, render(el) }) from a later module;
+   it gets its own tab, `count()` (optional) is shown in the tab's title and in the summary line, `render(el)` fills an empty element each time
+   the page or the tab is opened. The texts of the achievements (CARNET_SUCC) must stay the same as desktop/steam/achievements.json
+   (tools/tests/k86.py checks it). */
+const CARNET_SUCC = {
+  'brevet': ["Brevet du Vieux-Port", "Terminer le tutoriel et recevoir son brevet de pilote.", "Vieux-Port licence", "Finish the tutorial and get your pilot's licence."],
+  'premier-parcours': ["Tarpin loin", "Boucler La Corniche ou le Grand Tour de Marseille.", "Tarpin far", "Finish La Corniche or the Grand Tour of Marseille."],
+  'premier-sprint': ["Une minute chrono", "Boucler un des sprints officiels.", "One minute flat", "Finish one of the official sprints."],
+  'corniche-ia-fort': ["Roi de la Corniche", "Battre le meilleur temps de l'IA sur La Corniche.", "King of the Corniche", "Beat the AI's best time on La Corniche."],
+  'grand-tour-ia-fort': ["Plus fort que la machine", "Battre le meilleur temps de l'IA sur le Grand Tour de Marseille.", "Faster than the machine", "Beat the AI's best time on the Grand Tour of Marseille."],
+  'sprints-ia-fort': ["Sprinteur", "Battre le temps de l'IA sur tous les sprints officiels.", "Sprinter", "Beat the AI's time on every official sprint."],
+  'medaille-or': ["Médaille d'or", "Décrocher l'or sur un parcours officiel.", "Gold medal", "Win gold on an official course."],
+  'record-battu': ["Encore mieux", "Battre son propre record sur un parcours.", "Even better", "Beat your own record on a course."],
+  'chrono-vert': ["Tout au vert", "Passer chaque porte d'un parcours en avance sur son record.", "Green all the way", "Pass every gate of a course ahead of your record."],
+  'defi-du-jour': ["Défi relevé", "Gagner un défi du jour contre le chrono de l'IA.", "Challenge met", "Win a daily challenge against the AI's clock."],
+  'rivaux-battus': ["Devant tout le monde", "Finir premier contre trois rivaux IA de niveau fort.", "Ahead of them all", "Finish first against three strong AI rivals."],
+  'parcours-publie': ["Bâtisseur", "Publier son premier parcours pour la communauté.", "Course builder", "Publish your first course for the community."],
+  'circuit-perso': ["Fait maison", "Courir jusqu'au bout un circuit que l'on a posé soi-même.", "Home-made", "Race a circuit you laid yourself to the finish."],
+  'acro-backflip': ["Salto arrière", "Faire un flip arrière en mode acro.", "Backflip", "Do a backflip in acro mode."],
+  'mistral-reel': ["Contre le mistral", "Voler trente secondes dans le vrai mistral (Météo réelle).", "Into the mistral", "Fly thirty seconds in the real mistral (live weather)."],
+  'sous-le-viaduc': ["Sous les arches", "Passer sous le viaduc du Vallon des Auffes.", "Under the arches", "Fly under the Vallon des Auffes viaduct."],
+  'porte-kiosque': ["Le Kiosque", "Passer la porte du Kiosque, place Félix-Baret.", "The Fries Kiosk", "Fly through the Fries Kiosk gate, place Félix-Baret."],
+  'porte-orient': ["Porte de l'Orient", "Traverser l'arche du monument aux héros de l'Armée d'Orient.", "Gate of the East", "Fly through the arch of the monument to the Armée d'Orient."],
+  'sommet-cma': ["Tout là-haut", "Passer la porte au sommet de la tour CMA CGM.", "Top of the tower", "Pass the gate at the top of the CMA CGM tower."],
+  'livraison': ["Livré !", "Livrer sa première commande dans Marseille.", "Delivered!", "Deliver your first order in Marseille."],
+  'tarpin-fort': ["Tarpin Fort", "Décrocher la médaille cachée Tarpin Fort, au-delà de l'or, sur un parcours officiel.", "Tarpin Fort", "Win the hidden Tarpin Fort medal, beyond gold, on an official course."],
+};
+const CARNET_KEY = 'tarpin-carnet';
+const carnet = { km: 0, s: 0, vus: new Set(), p: null, at: 0, dirty: 0, open: false, tab: 'resume', sections: [], lang: /[?&]lang=en\b/.test(location.search) ? 'en' : 'fr' };
+(() => { try { const c = JSON.parse(store.get(CARNET_KEY) || 'null'); if (c) { carnet.km = +c.km || 0; carnet.s = +c.s || 0; for (const v of c.vus || []) carnet.vus.add(String(v)); } } catch { /* nothing kept */ } })();
+function carnetSave() { carnet.dirty = 0; store.set(CARNET_KEY, JSON.stringify({ km: +carnet.km.toFixed(3), s: Math.round(carnet.s), vus: [...carnet.vus] })); }
+/* twice a second: the distance flown (a jump is not counted) and the district under the craft */
+function carnetTick() {
+  const now = performance.now(), dt = carnet.at ? (now - carnet.at) / 1000 : 0; carnet.at = now;
+  const flying = game.state === 'play' && drone.state === 'fly' && !world.isScan && !(typeof cine !== 'undefined' && cine.on);
+  if (!flying) { carnet.p = null; return; }
+  const p = drone.pos, S = world.city && city.col ? city.col.S : 1;
+  if (carnet.p && dt > 0 && dt < 2) {
+    const d = Math.hypot(p.x - carnet.p.x, p.y - carnet.p.y, p.z - carnet.p.z) * S;
+    if (d / dt < 70) { carnet.km += d / 1000; carnet.s += dt; carnet.dirty += dt; }
+  }
+  carnet.p = { x: p.x, y: p.y, z: p.z };
+  if (world.cityId === 'global' && dist.list && dist.list[dist.cur] && city.col) { const id = dist.list[dist.cur].id; if (!carnet.vus.has(id)) { carnet.vus.add(id); carnet.dirty = 99; } }
+  if (carnet.dirty > 10) carnetSave();
+}
+setInterval(carnetTick, 500);
+window.addEventListener('pagehide', () => { if (carnet.dirty) carnetSave(); });
+
+/* ---- the sections: the four of the game, and whatever later modules add */
+function carnetSection(s) { carnet.sections = carnet.sections.filter((x) => x.id !== s.id).concat([s]).sort((a, b) => (a.order || 50) - (b.order || 50)); if (carnet.open) carnetRender(); }
+const cnEl = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const cnKm = (v) => (v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toString()).replace('.', ',');
+const cnDur = (s) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`; };
+function carnetBrevet() { try { return JSON.parse(store.get('tarpin-brevet') || 'null'); } catch { return null; } }
+function carnetCourses() {
+  return OFFICIAL_COURSES.map((c) => {
+    let best = 0; try { const r = JSON.parse(store.get(officialCourseBestKey(c.id, 'quad')) || 'null'); if (r && r.time > 0) best = r.time; } catch { /* none */ }
+    const M = c.medals.quad, ai = officialAiBestSec(c), medal = !best ? null : best <= M.or ? 'or' : best <= M.argent ? 'argent' : best <= M.bronze ? 'bronze' : null;
+    return { c, best, ai, medal, beat: best > 0 && best < ai, M };
+  });
+}
+const carnetSucc = () => SUCC_IDS.filter((id) => succ_.kept.has(id)).length;
+const CARNET_DISTRICTS = () => (DISTRICTS.global || []);
+function cnStat(root, big, small) { const d = cnEl('div', 'cn-stat'); d.tabIndex = 0; d.append(cnEl('b', '', big), cnEl('span', '', small)); root.append(d); }
+carnetSection({ id: 'resume', title: 'Résumé', order: 10, render(el) {
+  const b = carnetBrevet(), card = cnEl('div', 'cn-brevet' + (b ? '' : ' off')); card.tabIndex = 0;
+  if (b) {
+    card.append(cnEl('em', 'cn-badge', '★'), cnEl('b', '', b.where === 'rue-italie' || b.where === 'italie' ? 'Brevet de la rue d\'Italie' : 'Brevet du Vieux-Port'),
+      cnEl('span', '', `Obtenu le ${String(b.date || '').split('-').reverse().join('/')} · ${String(b.t ?? '').replace('.', ',')} s · ${b.crashes ? b.crashes + ' crash' + (b.crashes > 1 ? 's' : '') : 'sans un crash'}`));
+  } else {
+    card.append(cnEl('em', 'cn-badge', '☆'), cnEl('b', '', 'Brevet de pilote : pas encore'), cnEl('span', '', 'Une minute au-dessus du Vieux-Port : décoller, tourner, monter, plonger, se poser.'));
+    if (game.state === 'menu' && window.__tarpin && window.__tarpin.startTutorial) { const go = cnEl('button', 'btn btn-sm', 'Passer le brevet'); go.type = 'button'; go.addEventListener('click', () => { carnetClose(); window.__tarpin.startTutorial(); }); card.append(go); }
+  }
+  el.append(card);
+  const g = cnEl('div', 'cn-stats'), C = carnetCourses(), med = (m) => C.filter((x) => x.medal === m).length;
+  cnStat(g, cnKm(carnet.km) + ' km', 'volés (distance réelle)'); cnStat(g, cnDur(carnet.s), 'en vol');
+  cnStat(g, `${CARNET_DISTRICTS().filter((d) => carnet.vus.has(d.id)).length} / ${CARNET_DISTRICTS().length}`, 'quartiers de Marseille survolés');
+  cnStat(g, `${carnetSucc()} / ${SUCC_IDS.length}`, 'succès');
+  cnStat(g, `${med('or')} · ${med('argent')} · ${med('bronze')}`, 'médailles or · argent · bronze');
+  cnStat(g, `${C.filter((x) => x.beat).length} / ${C.length}`, 'parcours où l\'IA est battue');
+  for (const s of carnet.sections) if (s.count && !['resume', 'parcours', 'succes', 'quartiers'].includes(s.id)) { const n = s.count(); if (n) cnStat(g, n, s.title.toLowerCase()); }
+  el.append(g);
+} });
+carnetSection({ id: 'parcours', title: 'Parcours', order: 20, render(el) {
+  const list = cnEl('div', 'cn-courses');
+  for (const x of carnetCourses()) {
+    const row = cnEl('div', 'cn-course' + (x.medal ? ' m-' + x.medal : '')); row.tabIndex = 0;
+    const head = cnEl('div', 'cn-c-h'); head.append(cnEl('b', '', x.c.shortTitle || x.c.title), cnEl('small', '', `${x.c.sprint ? 'Sprint · ' : ''}${String(x.c.km).replace('.', ',')} km · ${x.c.gates.length} portes`));
+    const rec = cnEl('div', 'cn-c-r'); rec.append(cnEl('strong', '', x.best ? fmt(x.best) : '—'), cnEl('span', 'cn-medal', x.medal ? MEDAL_NAME[x.medal] : x.best ? 'Sans médaille' : 'Pas encore couru'));
+    const ai = cnEl('div', 'cn-c-ai'); ai.append(cnEl('span', '', `IA ${fmt(x.ai)}`), cnEl('span', x.beat ? 'cn-ok' : 'cn-no', x.beat ? 'IA battue' : x.best ? `à ${(x.best - x.ai).toFixed(1).replace('.', ',')} s` : 'à battre'));
+    const m = cnEl('small', 'cn-c-m', `Or ${fmt(x.M.or)} · Argent ${fmt(x.M.argent)} · Bronze ${fmt(x.M.bronze)}`);
+    row.append(head, rec, ai, m); list.append(row);
+  }
+  el.append(list);
+} });
+carnetSection({ id: 'succes', title: 'Succès', order: 30, count: () => `${carnetSucc()}/${SUCC_IDS.length}`, render(el) {
+  const g = cnEl('div', 'cn-succ'), en = carnet.lang === 'en';
+  for (const id of SUCC_IDS) {
+    const t = CARNET_SUCC[id] || [SUCC_NAMES[id] || id, '', SUCC_NAMES[id] || id, ''], on = succ_.kept.has(id), c = cnEl('div', 'cn-s' + (on ? ' on' : '')); c.tabIndex = 0;
+    c.setAttribute('aria-label', `${on ? 'Débloqué' : 'Verrouillé'} : ${en ? t[2] : t[0]}. ${en ? t[3] : t[1]}`);
+    c.append(cnEl('em', 'cn-s-i', on ? '★' : '🔒'), cnEl('b', '', en ? t[2] : t[0]), cnEl('span', '', en ? t[3] : t[1]));
+    g.append(c);
+  }
+  el.append(g);
+} });
+carnetSection({ id: 'quartiers', title: 'Quartiers', order: 40, render(el) {
+  const D = CARNET_DISTRICTS(), n = D.filter((d) => carnet.vus.has(d.id)).length;
+  el.append(cnEl('p', 'cn-p', `${n} des ${D.length} quartiers de « Marseille global » survolés.`));
+  const g = cnEl('div', 'cn-dist');
+  for (const d of D) { const on = carnet.vus.has(d.id), c = cnEl('div', 'cn-d' + (on ? ' on' : '')); c.tabIndex = 0; c.append(cnEl('em', '', on ? '✓' : '·'), cnEl('span', '', d.name || d.id)); g.append(c); }
+  el.append(g);
+  const q = QUARTIERS.find((k) => k[0] === quartier.id), box = cnEl('div', 'cn-brevet' + (q ? '' : ' off')); box.tabIndex = 0;
+  if (quartier.dirty) quartierSave();
+  box.append(cnEl('em', 'cn-badge', q ? '⚑' : '·'), cnEl('b', '', q ? `Vous volez pour ${q[1]}` : 'Aucun quartier choisi'), cnEl('span', '', q ? quartierLine() : 'Réglages → Quartier : kilomètres, livraisons et sardines compteront pour lui.'));
+  el.append(box);
+} });
+
+/* ---- the page */
+function carnetBuild() {
+  if ($('carnet')) return $('carnet');
+  const S = cnEl('section'); S.id = 'carnet'; S.hidden = true; S.setAttribute('role', 'dialog'); S.setAttribute('aria-modal', 'true'); S.setAttribute('aria-labelledby', 'carnet-t');
+  S.innerHTML = '<div class="cn-in"><header class="cn-head"><div><p class="kicker">Carnet de vol</p><h2 id="carnet-t"></h2><p class="cn-sum" id="carnet-sum"></p></div>'
+    + '<button type="button" id="carnet-close" aria-label="Fermer">×</button></header><div class="cn-tabs" role="tablist" id="carnet-tabs" aria-label="Rubriques du carnet"></div>'
+    + '<div class="cn-body" id="carnet-body" role="tabpanel"></div><p class="cn-foot">Sur cet appareil' + (DESKTOP ? ' (et Steam Cloud)' : '') + ' · Manette : LB / RB pour les rubriques, B pour fermer</p></div>';
+  document.body.append(S);
+  $('carnet-close').addEventListener('click', carnetClose);
+  S.addEventListener('click', (e) => { if (e.target === S) carnetClose(); });
+  return S;
+}
+function carnetRender() {
+  const S = carnetBuild(), name = (store.get('tarpin-pilot-name') || '').trim();
+  $('carnet-t').textContent = name ? `Pilote ${name}` : 'Votre carnet';
+  $('carnet-sum').textContent = `${cnKm(carnet.km)} km · ${carnetSucc()}/${SUCC_IDS.length} succès · ${CARNET_DISTRICTS().filter((d) => carnet.vus.has(d.id)).length}/${CARNET_DISTRICTS().length} quartiers${carnetBrevet() ? ' · breveté' : ''}`;
+  if (!carnet.sections.some((s) => s.id === carnet.tab)) carnet.tab = carnet.sections[0].id;
+  const T = $('carnet-tabs'); T.textContent = '';
+  for (const s of carnet.sections) {
+    const b = cnEl('button', 'cn-tab', s.title + (s.count ? ` · ${s.count()}` : '')); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.k = s.id;
+    b.setAttribute('aria-selected', String(s.id === carnet.tab)); b.addEventListener('click', () => { carnet.tab = s.id; carnetRender(); }); T.append(b);
+  }
+  const body = $('carnet-body'); body.textContent = ''; body.scrollTop = 0;
+  const s = carnet.sections.find((x) => x.id === carnet.tab); try { s.render(body); } catch (e) { body.append(cnEl('p', 'cn-p', 'Cette rubrique n\'a pas pu s\'afficher.')); console.warn('carnet', s.id, e); }
+  return S;
+}
+function carnetOpen(tab) {
+  if (carnet.dirty) carnetSave(); if (tab) carnet.tab = tab;
+  carnet.back = document.activeElement; carnet.open = true; const S = carnetRender(); S.hidden = false;
+  if (!(typeof mnt !== 'undefined' && mnt.on)) { const t = S.querySelector('.cn-tab[aria-selected="true"]'); if (t) t.focus({ preventScroll: true }); }
+  window.dispatchEvent(new CustomEvent('tarpin:carnet', { detail: { open: true } }));
+}
+function carnetClose() {
+  if (!carnet.open) return; carnet.open = false; $('carnet').hidden = true;
+  const b = carnet.back; if (b && b.isConnected && !(typeof mnt !== 'undefined' && mnt.on)) try { b.focus({ preventScroll: true }); } catch { /* gone */ }
+  window.dispatchEvent(new CustomEvent('tarpin:carnet', { detail: { open: false } }));
+}
+window.addEventListener('keydown', (e) => { if (carnet.open && e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); carnetClose(); } }, true);
+{                                                                    // its button in the menu, on the three screens (home, pause, result)
+  const b = cnEl('button', 'btn btn-sm', 'Carnet de vol'); b.type = 'button'; b.id = 'btn-carnet'; b.title = 'Succès, médailles, brevet, quartiers survolés, kilomètres';
+  b.addEventListener('click', () => carnetOpen()); const h = $('btn-help'); if (h) h.after(b);
+}
+if (window.__tarpin) { window.__tarpin.openCarnet = carnetOpen; window.__tarpin.carnetSection = carnetSection; }
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { carnet, carnetOpen, carnetClose, carnetSection, carnetTick, carnetSave, CARNET_SUCC }); });
+
+/* === 66-presence.js === */
+/* ------------------------------------------------------------------ Steam Rich Presence (desktop build only)
+   What the pilot is doing, for his Steam friends: « En course : La Corniche », « Vol libre : Vieux-Port », « Mission : Feu de garrigue »…
+   Every two seconds the state is read; when it changed, window.tarpinDesktop.presence({ token, vars, status }) hands it to the desktop app
+   (desktop/main.cjs → steamworks.js localplayer.setRichPresence): `steam_display` = token, one key per variable, and `status`, the plain line.
+   The tokens and their texts are in desktop/steam/rich_presence_{french,english}.vdf (to upload in Steamworks, Rich Presence localization).
+   On the web, or a desktop build without the bridge, nothing runs. */
+const PRES_LEVELS = { marseille: 'Rue d\'Italie', bb: 'Marseille BB', global: 'Marseille' };
+const pres = { last: '', on: !!(window.tarpinDesktop && window.tarpinDesktop.presence) };
+function presLieu() {
+  if (world.isScan) return 'Un scan';
+  if (!world.city) return 'Le bureau';
+  if (world.cityId === 'global') {
+    let best = null, bd = 260; for (const l of LIEUX) { const d = Math.hypot(drone.pos.x - l[2], drone.pos.z - l[3]); if (d < bd) { bd = d; best = l[1]; } }
+    if (best) return best.split(' · ')[0];
+    const d = dist.list && dist.list[dist.cur]; return d ? String(d.name || 'Marseille').split(' · ')[0] : 'Marseille';
+  }
+  return PRES_LEVELS[world.cityId] || 'Marseille';
+}
+function presCourse() {
+  if (circIsOn()) return (circ.cur && circ.cur.nom) || 'circuit perso';
+  if (world.cityId === 'global') { const c = activeOfficialCourse(); return c.shortTitle || c.title; }
+  return PRES_LEVELS[world.cityId] || 'parcours';
+}
+/* -> [token, vars, status] */
+function presNow() {
+  const st = game.state;
+  if (st === 'replay') return ['#Replay', {}, 'Revoit son vol'];
+  if (st === 'menu' && !(typeof edit !== 'undefined' && edit.open)) return ['#Menu', {}, 'Au menu'];
+  let r;
+  if (typeof feug !== 'undefined' && feug.on) r = ['#Mission', { mission: 'Feu de garrigue' }, 'Mission : Feu de garrigue'];
+  else if (typeof sec !== 'undefined' && sec.on) r = ['#Mission', { mission: 'Secours en calanques' }, 'Mission : Secours en calanques'];
+  else if (typeof tuto !== 'undefined' && tuto.on) r = ['#Tuto', {}, 'Tutoriel : brevet de pilote'];
+  else if (typeof edit !== 'undefined' && (edit.open || edit.on)) r = ['#Editeur', {}, 'Éditeur de parcours'];
+  else if (typeof viral !== 'undefined' && viral.daily.active) { const c = presCourse(); r = ['#Defi', { course: c }, 'Défi du jour : ' + c]; }
+  else if (livOn()) { const l = presLieu(); r = ['#Livraison', { lieu: l }, 'Livraisons : ' + l]; }
+  else if (!freeRoam() && world.gates.length) { const c = presCourse(); r = ['#Course', { course: c }, 'En course : ' + c]; }
+  else if (isCar()) { const l = presLieu(); r = ['#Trott', { lieu: l }, 'En trottinette : ' + l]; }
+  else { const l = presLieu(); r = ['#Libre', { lieu: l }, 'Vol libre : ' + l]; }
+  if (st === 'paused' || st === 'finished') r[2] += st === 'paused' ? ' (en pause)' : ' (arrivée)';
+  return r;
+}
+function presTick() {
+  if (!pres.on) return;
+  let r; try { r = presNow(); } catch { return; }
+  const k = JSON.stringify(r); if (k === pres.last) return; pres.last = k;
+  try { const p = window.tarpinDesktop.presence({ token: r[0], vars: r[1], status: r[2] }); if (p && p.catch) p.catch(() => {}); } catch { /* no Steam */ }
+}
+if (pres.on) setInterval(presTick, 2000);
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { pres, presNow, presLieu }); });
+
+/* === 67-relance.js === */
+/* ------------------------------------------------------------------ instant restart, as in Trackmania (4 December 2026, for the Steam release)
+   In a race (an official course, a sprint, a circuit of one's own or of the community, the daily challenge), R, the pad's Back / Share button
+   (8) or the touch button « ↺ » put the craft back before gate 1 at once: no fade, no menu, no loading. Same sky, same rivals, the timer armed
+   again for the first throttle (game.running waits for the take-off, 04-game.js). What is reset is what startGame resets (resetRun: gates,
+   splits, chrono's reference and record ghost, the daily challenge's clock and ghost, the rivals; recStart: the recorder and the vehicles'
+   records), plus the camera put behind the craft at once, so that the first frame of the new run already shows the start.
+   Where it does not apply (free roam, the tutorial, a delivery, a mission, the fire exercise) R keeps its old meaning: back to the last gate,
+   or to the start. In a race the old meaning moved to Backspace (and the pad's Square, as before).
+   relance.last: { how, ms (handler), frame (key to the end of the first frame drawn after it), at } for tools/tests/k87.py. */
+const relance = { n: 0, t0: 0, how: '', last: null, slow: false };
+function relanceOk() {
+  if (game.state !== 'play' && game.state !== 'finished') return false;
+  if (freeRoam() || !world.gates.length || depart.busy || levelBusy) return false;
+  if (tuto.on || livOn() || sec.on || feug.on) return false;
+  if (game.state === 'finished' && $('menu').hidden) return false;          // another screen took the end of the run (the editor's map after « Tester »)
+  return true;
+}
+/* the start's district: built (the city or a built neighbour) or not; not built means a jump, behind the fade */
+function relanceDistrict() {
+  if (!dist.list || world.cityId !== 'global' || !world.city) return -1;
+  const sp = world.spawn.pos, q = iaHere(sp.x, sp.z);
+  return q && q !== IA_OUT && q.j >= 0 && !iaBuilt(q.j) ? q.j : -1;
+}
+function relanceRun(how = 'R', t0 = performance.now()) {
+  if (!relanceOk()) return false;
+  const far = relanceDistrict();
+  if (far >= 0) {                                                            // the start's district was dropped (a long course): fetched and built behind the fade, then the same restart
+    if (relance.slow) return true; relance.slow = true;
+    districtGoto(far).then(() => { relance.slow = false; relanceRun(how, performance.now()); }, () => { relance.slow = false; });
+    return true;
+  }
+  const h0 = performance.now();
+  if (game.state !== 'play') {                                               // from the result screen: back in the air without the menu
+    $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; if (usesMouse()) lockMouse();
+  }
+  showCraft(); resetRun(); recStart(); game.state = 'play';
+  osd.staticLvl = 0; osd.bannerT = 0; $('banner').classList.remove('on'); game.fovPunch = 0;
+  const d = drone, view = viewOf();
+  if (view !== 'fpv') camPos.set(d.pos.x + Math.sin(d.yaw) * 1.15, d.pos.y + 0.4, d.pos.z + Math.cos(d.yaw) * 1.15);      // the chase camera behind the craft at once, not sliding back from where the run ended
+  else camPos.copy(d.pos);
+  input.throttle = input.yaw = input.pitch = input.roll = 0;
+  relanceUi(); circUi();
+  relance.n++; relance.t0 = t0; relance.how = how;
+  relance.last = { how, ms: +(performance.now() - h0).toFixed(2), frame: null, at: relance.n };
+  window.dispatchEvent(new CustomEvent('tarpin:relance', { detail: { how, n: relance.n } }));
+  return true;
+}
+/* from the frame loop, after the frame is drawn: how long from the key to the first frame of the new run */
+function relanceDrawn() {
+  if (!relance.t0) return;
+  if (relance.last) relance.last.frame = +(performance.now() - relance.t0).toFixed(2);
+  relance.t0 = 0;
+}
+/* the touch button, shown in a race only */
+function relanceUi() {
+  const b = $('tb-relance'); if (!b) return;
+  const show = touchAxes.active && game.state === 'play' && relanceOk();
+  if (b.hidden === show) b.hidden = !show;
+}
+$('tb-relance')?.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); relanceRun('touch', performance.now()); });
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { relance, relanceRun, relanceOk }); });
+
+/* === 68-tarpin-fort.js === */
+/* ------------------------------------------------------------------ the hidden fourth medal « Tarpin Fort » (4 December 2026, for the Steam release)
+   Trackmania's author medal: beyond bronze, silver and gold, a time set on a very clean run. Each official course carries it as
+   medals.quad.fort (32-circuit.js): the strong AI rival's base time on that course (k65, the time T the gold is drawn from) × 0.90,
+   rounded down to the second. It stays hidden (no time on the medal bar, nothing in the shell) until gold is held on that course on this
+   device: then the result screen gives it as the next medal, the bar shows it, and getState().courses carries it. Beating it is a medal
+   of its own (medalFor gives 'fort'), kept on the device by course (`tarpin-fort`: { courseId: best time }), and the Steam achievement
+   `tarpin-fort` (51-succes.js). */
+const TFORT_KEY = 'tarpin-fort';
+const tfortOf = (c) => (c && c.medals && c.medals.quad && c.medals.quad.fort) || 0;
+function tfortKept() { try { const o = JSON.parse(store.get(TFORT_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
+/* gold held on that course on this device (its record within the gold), or the medal itself already won */
+function tfortRevealed(c) {
+  if (!c || !tfortOf(c)) return false;
+  if (tfortKept()[c.id]) return true;
+  try { const r = JSON.parse(store.get(officialCourseBestKey(c.id, 'quad')) || 'null'); return !!r && r.time > 0 && r.time <= c.medals.quad.or; } catch { return false; }
+}
+/* the course raced now, when it is an official one in its own city (as activeMedals reads it) */
+function tfortCourse() {
+  if (world.isScan || circIsOn() || !world.city || world.cityId !== 'global' || isCar()) return null;
+  return activeOfficialCourse();
+}
+/* from finishRun: a run within the medal is kept, and the achievement */
+function tfortFinish() {
+  const c = tfortCourse(), f = tfortOf(c); if (!c || !f || !(game.time <= f) || c.gates.length !== world.gates.length) return false;
+  const kept = tfortKept(), was = kept[c.id];
+  if (!was || game.time < was) { kept[c.id] = +game.time.toFixed(2); try { store.set(TFORT_KEY, JSON.stringify(kept)); } catch { /* full device */ } }
+  if (!was) toast('Médaille Tarpin Fort · ' + (c.shortTitle || c.title), 4200);
+  succ('tarpin-fort');
+  window.dispatchEvent(new CustomEvent('tarpin:tarpin-fort', { detail: { id: c.id, time: game.time, fort: f, first: !was } }));
+  return true;
+}
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { tfortOf, tfortKept, tfortRevealed, tfortFinish, TFORT_KEY, officialCourseById, OFFICIAL_COURSES, viral }); });
+
+/* === 64-spots.js === */
+/* ------------------------------------------------------------------ « Spots »: legendary passages of free flight (4 December 2026)
+   For players who do not race: passages spread over Marseille global that light up once flown, as the gaps of Tony Hawk or Forza. Each is a
+   shape tested against the craft's path, never a plain hoop, and each was checked in the packs (tools/tests/k88.py: the line flown, near
+   misses refused, nothing through a wall or a model without collisions). Coordinates are level axes of « Marseille global », game units
+   (1 unit = 4 m), y as the world's (the sea at about -3.4).
+   Kinds:
+     portal  a rectangle crossed (centre c, facing yaw as the gates do, half width w across, half height h); `v` minimum speed (m/s)
+     seq     portals crossed in order within `t` seconds; `agl` the highest the craft may be over the ground between them, `ymax` an altitude
+     orbit   a whole turn round (c[0], c[1]) between radii rmin and r, altitudes y0..y1, within `t` seconds
+     zone    `L` units flown on end inside a circle (c, r) between y0 and y1, at `v` m/s or more
+     dive    from `top` or higher (inside the circle c, r0) down to `end` or lower inside the circle (c, r), at least `drop` units in `t` s;
+             `box` instead of a circle; `wet`: over the sea at the end
+     arch    under the viaduct of the Vallon des Auffes from one face to the other (36-arche.js); `n` different arches within `t` seconds
+   Only the drone counts (every mode, acro included): the scooter cannot leave the ground, and spots are its business no more than gates.
+   Only in free flight over Marseille global: never in a race, a circuit, the tutorial or a replay. Kept on the device (`tarpin-spots`:
+   { id: time it was first flown }), told to the page as 'tarpin:spot' ({ id, name, district, n, total }), listed for the « Carnet de vol »
+   by window.__tarpin.spots. Cost: the spots are sorted into 64-unit cells once; a frame looks up the craft's cell (one Map read) and runs
+   the few spots whose reach covers it, usually none. */
+const SPOT_CELL = 64;
+const SPOTS = [
+  { id: 'ombriere', d: 'Centre', fr: 'Sous l’Ombrière', en: 'Under the Ombrière', hint: 'Le miroir du Vieux-Port, par en dessous', hintEn: 'The Old Port’s mirror, from below',
+    k: 'zone', c: [-90.04, 91.34], r: 3, y0: -3.3, y1: -2.05, L: 4, v: 6 },
+  { id: 'vieux-port', d: 'Centre', fr: 'Le Vieux-Port au ras de l’eau', en: 'The Old Port, wave-top high', hint: 'Des Belges à la passe, jamais plus haut que les bateaux', hintEn: 'From the quay to the harbour mouth, never above the boats',
+    k: 'seq', t: 60, ymax: -1.6, p: [{ c: [-110, -2.3, 96], yaw: 1.378, w: 4, h: 0.7 }, { c: [-200, -2.3, 85], yaw: 1.62, w: 9, h: 0.7 }, { c: [-315, -2.3, 108], yaw: 1.575, w: 4, h: 0.7 }] },
+  { id: 'passerelle', d: 'Centre', fr: 'Sous la passerelle du fort Saint-Jean', en: 'Under the Fort Saint-Jean footbridge', hint: 'Entre le J4 et le fort, sous le pont de béton', hintEn: 'Between the J4 and the fort, under the concrete bridge',
+    k: 'portal', c: [-349.6, -1.3, 54.4], yaw: 2.193, w: 3.5, h: 1.5 },
+  { id: 'villa', d: 'Centre', fr: 'Sous le porte-à-faux de la Villa', en: 'Under the Villa’s cantilever', hint: 'La Villa Méditerranée avance sur l’eau : passez dessous', hintEn: 'The Villa Méditerranée hangs over the water: go under it',
+    k: 'portal', c: [-339.9, -1.8, 26.56], yaw: 2.155, w: 2.8, h: 1.0 },
+  { id: 'porte-aix', d: 'Centre', fr: 'Sous l’arc de la Porte d’Aix', en: 'Through the Porte d’Aix', hint: 'L’arc de triomphe a une arche ouverte', hintEn: 'The triumphal arch is open',
+    k: 'portal', c: [-83.5, 3.85, -109.1], yaw: 0.427, w: 0.6, h: 1.05 },
+  { id: 'reformes', d: 'Centre', fr: 'Entre les flèches des Réformés', en: 'Between the Réformés spires', hint: 'Deux clochers, un passage', hintEn: 'Two spires, one gap',
+    k: 'portal', c: [138.9, 13.0, -33.21], yaw: 1.413, w: 1.1, h: 0.6 },
+  { id: 'bonne-mere', d: 'Centre', fr: 'Le tour de la Bonne Mère', en: 'Round the Bonne Mère', hint: 'Un tour serré du clocher de la basilique', hintEn: 'A tight turn round the basilica’s bell tower',
+    k: 'orbit', c: [-144.2, 387], rmin: 1.6, r: 5, y0: 43, y1: 52, t: 12 },
+  { id: 'cantini', d: 'Centre', fr: 'Le manège de Castellane', en: 'The Castellane roundabout', hint: 'Un tour de la fontaine, sous la statue', hintEn: 'A lap of the fountain, below the statue',
+    k: 'orbit', c: [112.5, 328.1], rmin: 1.2, r: 3.5, y0: 2.4, y1: 7.5, t: 8 },
+  { id: 'cma-tour', d: 'Arenc', fr: 'Le tour de la tour CMA CGM', en: 'Round the CMA CGM tower', hint: 'Un tour complet de la plus haute tour de Marseille', hintEn: 'A full lap of Marseille’s tallest tower',
+    k: 'orbit', c: [-277.5, -472], rmin: 7, r: 18, y0: 8, y1: 60, t: 20 },
+  { id: 'cma-saut', d: 'Arenc', fr: 'Le saut de la tour', en: 'The tower jump', hint: 'Du sommet de la tour CMA CGM jusqu’au sol, d’une traite', hintEn: 'From the top of the CMA CGM tower to the ground, in one go',
+    k: 'dive', c: [-277.5, -472], r0: 12, r: 32, top: 32, end: -1.4, drop: 30, t: 6 },
+  { id: 'roi-rene', d: 'Centre', fr: 'Le tour du Roi René', en: 'Round King René’s tower', hint: 'La tour carrée du fort Saint-Jean, de près', hintEn: 'Fort Saint-Jean’s square tower, up close',
+    k: 'orbit', c: [-353.6, 71.7], rmin: 2.2, r: 4.6, y0: 1.5, y1: 8.4, t: 8 },
+  { id: 'escalier', d: 'Centre', fr: 'La descente de Saint-Charles', en: 'Down the Saint-Charles steps', hint: 'Le grand escalier de la gare, à ras des marches', hintEn: 'The station’s grand staircase, skimming the steps',
+    k: 'seq', t: 6, agl: 2.2, p: [{ c: [33.3, 9.6, -116.6], yaw: 0.117, w: 3, h: 3 }, { c: [34.8, 5.6, -104.1], yaw: 0.117, w: 3, h: 3 }] },
+  { id: 'cma-toit', d: 'Arenc', fr: 'Le toit de la tour CMA CGM', en: 'The CMA CGM rooftop', hint: 'Raser le sommet de la tour, à 147 m', hintEn: 'Skim the top of the tower, 147 m up',
+    k: 'zone', c: [-277.5, -472], r: 6, y0: 32.6, y1: 34.2, L: 6, v: 6 },
+  { id: 'auffes', d: 'Corniche', fr: 'Sous le viaduc des Auffes', en: 'Under the Auffes viaduct', hint: 'Le pont de la Corniche a des arches', hintEn: 'The Corniche bridge has arches',
+    k: 'arch', n: 1, t: 30 },
+  { id: 'auffes-3', d: 'Corniche', fr: 'Le slalom des trois arches', en: 'The three-arch slalom', hint: 'Les trois arches du viaduc, en moins de 20 s', hintEn: 'All three arches of the viaduct, in under 20 s',
+    k: 'arch', n: 3, t: 20 },
+  { id: 'orient', d: 'Corniche', fr: 'Sous l’arche de l’Armée d’Orient', en: 'Through the Armée d’Orient arch', hint: 'Le monument de la Corniche a une porte ronde', hintEn: 'The Corniche monument has a round door',
+    k: 'portal', c: [-564.3, 1.05, 345.41], yaw: 1.443, w: 0.42, h: 0.7 },
+  { id: 'semaphore', d: 'Calanques', fr: 'Le tour du sémaphore', en: 'Round the semaphore', hint: 'Le mât de Callelongue, au plus près', hintEn: 'The Callelongue mast, as close as you dare',
+    k: 'orbit', c: [-392.7, 2432.6], rmin: 0.8, r: 3.2, y0: 25, y1: 30, t: 9 },
+  { id: 'veyre', d: 'Calanques', fr: 'Le plongeon de Marseilleveyre', en: 'The Marseilleveyre plunge', hint: 'Des hauteurs du massif jusqu’à la mer, en piqué', hintEn: 'From the massif’s heights down to the sea, nose first',
+    k: 'dive', box: [-225, 2025, 325, 2550], top: 22, end: -2.4, drop: 22, t: 5, wet: true },
+  { id: 'jarron', d: 'Calanques', fr: 'Le détroit de Jarron', en: 'The Jarron strait', hint: 'Entre Jarre et Jarron, au ras de l’eau', hintEn: 'Between Jarre and Jarron, on the water',
+    k: 'portal', c: [-326, -3.0, 2740], yaw: 0, w: 1.6, h: 0.45 },
+];
+const spot = { on: false, grid: new Map(), prev: new V3(), have: false, st: [], done: {}, hinted: new Set(), pop: 0, frameMs: 0,
+  arch: { side: 0, under: -1, underT: 9, hits: [] } };
+try { spot.done = JSON.parse(store.get('tarpin-spots') || '{}') || {}; } catch { spot.done = {}; }
+const spotLang = typeof tutoLang !== 'undefined' ? tutoLang : 'fr';
+const spotName = (s) => (spotLang === 'en' ? s.en : s.fr);
+const spotCount = () => SPOTS.filter((s) => spot.done[s.id]).length;
+const spotKey = (cx, cz) => (cx + 2048) * 4096 + (cz + 2048);
+/* each spot's reach (a circle round what it tests) sorted into the cells it covers, once */
+(function spotIndex() {
+  SPOTS.forEach((s, i) => {
+    let x0, z0, x1, z1;
+    if (s.k === 'portal' || s.k === 'seq') { const P = s.k === 'portal' ? [s] : s.p; x0 = Math.min(...P.map((p) => p.c[0] - p.w)); x1 = Math.max(...P.map((p) => p.c[0] + p.w)); z0 = Math.min(...P.map((p) => p.c[2] - p.w)); z1 = Math.max(...P.map((p) => p.c[2] + p.w)); }
+    else if (s.k === 'arch') { x0 = -600; x1 = -520; z0 = 320; z1 = 400; }
+    else if (s.box) [x0, z0, x1, z1] = s.box;
+    else { x0 = s.c[0] - s.r; x1 = s.c[0] + s.r; z0 = s.c[1] - s.r; z1 = s.c[1] + s.r; }
+    const m = 12; s.bx = [x0 - m, z0 - m, x1 + m, z1 + m]; s.mx = (x0 + x1) / 2; s.mz = (z0 + z1) / 2;
+    for (let cx = Math.floor(s.bx[0] / SPOT_CELL); cx <= Math.floor(s.bx[2] / SPOT_CELL); cx++) for (let cz = Math.floor(s.bx[1] / SPOT_CELL); cz <= Math.floor(s.bx[3] / SPOT_CELL); cz++) {
+      const k = spotKey(cx, cz); let L = spot.grid.get(k); if (!L) spot.grid.set(k, (L = [])); L.push(i); }
+    spot.st[i] = { i: 0, t: 0, acc: 0, a: 0, top: -1e9, in: false };
+  });
+})();
+const spotOn = () => game.state === 'play' && !!world.city && world.cityId === 'global' && drone.state === 'fly' && !drone.landed && !isCar() && freeRoam()
+  && !(typeof tuto !== 'undefined' && tuto.on) && !(typeof circIsOn === 'function' && circIsOn());
+/* a portal crossed between a and b (x, y, z of each), or not */
+function spotCross(p, ax, ay, az, bx, by, bz) {
+  const nx = Math.sin(p.yaw), nz = Math.cos(p.yaw), s0 = (ax - p.c[0]) * nx + (az - p.c[2]) * nz, s1 = (bx - p.c[0]) * nx + (bz - p.c[2]) * nz;
+  if (s0 * s1 > 0 || s0 === s1) return false;
+  const t = s0 / (s0 - s1), x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t, u = (x - p.c[0]) * nz - (z - p.c[2]) * nx;
+  return Math.abs(u) <= p.w && Math.abs(y - p.c[1]) <= p.h;
+}
+function spotStep(s, st, dt, a, b, vms) {
+  if (s.k === 'portal') return (!s.v || vms >= s.v) && spotCross(s, a.x, a.y, a.z, b.x, b.y, b.z);
+  if (s.k === 'seq') {
+    if (st.i > 0) { st.t += dt; const low = s.ymax !== undefined ? b.y <= s.ymax : b.y - world.groundAt(b.x, b.z) <= s.agl; if (!low || st.t > s.t) st.i = 0; }
+    if (spotCross(s.p[st.i], a.x, a.y, a.z, b.x, b.y, b.z)) { if (st.i === 0) st.t = 0; if (++st.i >= s.p.length) { st.i = 0; return true; } }
+    else if (st.i > 0 && spotCross(s.p[0], a.x, a.y, a.z, b.x, b.y, b.z)) { st.i = 1; st.t = 0; }
+    return false;
+  }
+  if (s.k === 'orbit') {
+    const dx = b.x - s.c[0], dz = b.z - s.c[1], r = Math.hypot(dx, dz), inside = r >= s.rmin && r <= s.r && b.y >= s.y0 && b.y <= s.y1, an = Math.atan2(dz, dx);
+    if (!inside) { st.in = false; st.acc = 0; return false; }
+    if (!st.in) { st.in = true; st.acc = 0; st.t = 0; st.a = an; return false; }
+    let da = an - st.a; if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI; st.a = an; st.acc += da; st.t += dt;
+    if (st.t > s.t) { st.acc = 0; st.t = 0; }                                                     // too slow: the turn starts again from here
+    if (Math.abs(st.acc) >= 2 * Math.PI) { st.in = false; st.acc = 0; return true; }
+    return false;
+  }
+  if (s.k === 'zone') {
+    const inside = Math.hypot(b.x - s.c[0], b.z - s.c[1]) <= s.r && b.y >= s.y0 && b.y <= s.y1 && vms >= s.v;
+    if (!inside) { st.acc = 0; return false; } st.acc += Math.hypot(b.x - a.x, b.z - a.z); if (st.acc >= s.L) { st.acc = 0; return true; } return false;
+  }
+  if (s.k === 'dive') {
+    const inBox = (x, z, r) => (s.box ? x >= s.box[0] && x <= s.box[2] && z >= s.box[1] && z <= s.box[3] : Math.hypot(x - s.c[0], z - s.c[1]) <= r);
+    if (b.y >= s.top && inBox(b.x, b.z, s.r0)) { st.top = st.in ? Math.max(st.top, b.y) : b.y; st.t = 0; st.in = true; return false; }
+    if (!st.in) return false; st.t += dt;
+    if (st.t > s.t || !inBox(b.x, b.z, s.r)) { st.in = false; st.top = -1e9; return false; }
+    if (b.y <= s.end && st.top - b.y >= s.drop && (!s.wet || world.groundAt(b.x, b.z) <= -3.2)) { st.in = false; st.top = -1e9; return true; }
+    return false;
+  }
+  return false;
+}
+/* the viaduct: a crossing is under an arch from one face to the other; both arch spots read it */
+function spotArch(dt, b) {
+  const A = city.col && city.col.arche, R = spot.arch; if (!A) { R.side = 0; R.under = -1; return -1; }
+  const o = city.off, sw = archLocal(A, b.x - o.x, b.z - o.z), sLoc = sw[0], w = sw[1]; R.underT += dt; let hit = -1;
+  if (archUnder(b.x, b.y, b.z) !== null) { R.under = archOf(A, sLoc); R.underT = 0; }
+  else if (Math.abs(w) > A.K.half + 1 && sLoc > A.SA0 && sLoc < A.SA1) {
+    const side = w < 0 ? -1 : 1;
+    if (R.side && side !== R.side && R.under >= 0 && R.underT < 1.5) hit = R.under;
+    R.side = side; R.under = -1;
+  } else if (sLoc <= A.SA0 || sLoc >= A.SA1) { R.side = 0; R.under = -1; }
+  return hit;
+}
+function spotFrame(dt) {
+  const t0 = performance.now();
+  if (!spotOn()) { spot.have = false; return; }
+  const b = drone.pos; if (!spot.have || spot.prev.distanceToSquared(b) > 36) { spot.prev.copy(b); spot.have = true; return; }      // a respawn or a jump is not a path
+  const L = spot.grid.get(spotKey(Math.floor(b.x / SPOT_CELL), Math.floor(b.z / SPOT_CELL)));
+  if (L) {
+    const S = city.col ? city.col.S : 4, vms = drone.vel.length() * S;
+    let archHit = -2;
+    for (const i of L) {
+      const s = SPOTS[i]; if (b.x < s.bx[0] || b.x > s.bx[2] || b.z < s.bx[1] || b.z > s.bx[3]) continue;
+      let ok;
+      if (s.k === 'arch') {
+        if (archHit === -2) { archHit = spotArch(dt, b); const H = spot.arch.hits, now = performance.now() / 1000; if (archHit >= 0) H.push([archHit, now]); while (H.length && now - H[0][1] > 30) H.shift(); }
+        const now = performance.now() / 1000; ok = archHit >= 0 && new Set(spot.arch.hits.filter((h) => now - h[1] <= s.t).map((h) => h[0])).size >= s.n;
+      } else ok = spotStep(s, spot.st[i], dt, spot.prev, b, vms);
+      if (ok) spotHit(s);
+      else if (!spot.done[s.id] && !spot.hinted.has(s.id) && Math.hypot(b.x - s.mx, b.z - s.mz) < 14) { spot.hinted.add(s.id); spotHint(s); }
+    }
+  }
+  spot.prev.copy(b);
+  spot.frameMs = performance.now() - t0;
+}
+function spotHint(s) {                                                    // first time near an undiscovered spot this visit: a faint line, never its name
+  const el = $('spot-hint'); if (!el) return; el.textContent = (spotLang === 'en' ? 'A spot hides here · ' : 'Un spot se cache ici · ') + (spotLang === 'en' ? s.hintEn : s.hint);
+  el.classList.add('on'); clearTimeout(spotHint.t); spotHint.t = setTimeout(() => el.classList.remove('on'), 4200);
+}
+function spotHit(s) {
+  const fresh = !spot.done[s.id];
+  if (fresh) { spot.done[s.id] = Date.now(); store.set('tarpin-spots', JSON.stringify(spot.done)); }
+  const n = spotCount(), el = $('spot-pop');
+  if (el && (fresh || performance.now() - spot.pop > 4000)) {
+    spot.pop = performance.now(); el.querySelector('b').textContent = spotName(s);
+    el.querySelector('small').textContent = fresh ? `${n} / ${SPOTS.length} spots` : (spotLang === 'en' ? 'Spot flown again' : 'Spot refait');
+    el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); clearTimeout(spotHit.t); spotHit.t = setTimeout(() => el.classList.remove('on'), 2800);
+    if (typeof audio !== 'undefined' && audio.ctx && typeof blip === 'function') { blip(587, 0.08, 'triangle', 0.09, 784, 0, 0.5); blip(880, 0.1, 'triangle', 0.1, 1175, 0.07, 0.5); if (fresh) blip(1319, 0.22, 'sine', 0.08, 1760, 0.15, 0.6); }
+  }
+  if (fresh) {
+    if (typeof succ === 'function') { if (n >= 10) succ('spots-10'); if (n >= SPOTS.length) succ('spots-tous'); }
+    window.dispatchEvent(new CustomEvent('tarpin:spot', { detail: { id: s.id, name: s.fr, nameEn: s.en, district: s.d, n, total: SPOTS.length, date: spot.done[s.id] } }));
+  }
+}
+/* for the « Carnet de vol » (another page): every spot, with its name only once flown (a hint before) */
+function spotList() { return SPOTS.map((s) => ({ id: s.id, name: spot.done[s.id] ? s.fr : null, nameEn: spot.done[s.id] ? s.en : null, hint: s.hint, hintEn: s.hintEn, district: s.d, done: !!spot.done[s.id], date: spot.done[s.id] || null })); }
+if (window.__tarpin) Object.defineProperty(window.__tarpin, 'spots', { get: spotList, configurable: true, enumerable: true });
+/* the « Carnet de vol » (another branch) takes a tab through carnetSection when both are there; nothing happens without it */
+function spotCarnet() {
+  if (typeof carnetSection !== 'function' || spotCarnet.done) return; spotCarnet.done = true;
+  carnetSection({ id: 'spots', title: spotLang === 'en' ? 'Spots' : 'Spots', order: 30, count: () => `${spotCount()} / ${SPOTS.length}`,
+    render(el) { el.innerHTML = ''; const ul = document.createElement('ul'); ul.className = 'carnet-spots'; for (const s of spotList()) { const li = document.createElement('li'); li.className = s.done ? 'fait' : 'cache';
+      li.textContent = s.done ? `${spotLang === 'en' ? s.nameEn : s.name} · ${s.district}` : `? · ${s.district} · ${spotLang === 'en' ? s.hintEn : s.hint}`; ul.appendChild(li); } el.appendChild(ul); } });
+}
+spotCarnet(); addEventListener('tarpin:carnet-pret', spotCarnet);
+
+/* === 65-canopee.js === */
+/* ------------------------------------------------------------------ canopée: crowns one can brush (4 December 2026)
+   The owner: the Aleppo pines of the calanques were either ghosts or hard walls. Before, every tree of every district was, in the collision
+   grid of buildCityGen (07-city.js), a hard sphere of 0.9 × min(crown radius, crown half-height) round the crown's centre (well inside the
+   drawn crown, 1.12 to 1.24 × its radius: the outer leaves were a ghost, the middle a wall) and a capsule of 0.3 m from the ground to the
+   crown's centre (the trunk). In the districts of CANOP.ids the crown is no longer in the collision grid: it is a soft zone, an ellipsoid
+   the size of the drawn crown, kept in a grid of its own (city.col.can); only the trunk stays solid, up to 0.35 of the crown's half-height
+   under its centre (the top of the crown can be flown through), with the game's usual crash rule when it is hit hard.
+   Inside a crown, for the player's craft (canopStep, from updateDrone after its collisions; every flight mode, acro included):
+   - drag: the velocity is multiplied by exp(-k dt), k = depth × (KL + KQ × speed) capped at KMAX, depth 0 at the crown's skin and 1 at
+     its centre (normalised ellipsoid distance, grown by the craft's radius): a pass through slows, never stops (a multiplication), and the
+     loss per crossing hardly depends on the speed until the cap;
+   - a small rate jolt (pitch, roll, yaw) that the flight controller takes back, and a short camera shake (drone.shake, none when the
+     system asks for reduced motion);
+   - a dry rustle of needles (53-son.js: noise through a band-pass, level and colour by frame from canop.snd, no audio file);
+   - a few needles and bits of bark flying (burst into fxSmoke of 09-cannon.js: the shared pool of soft particles, no new draw call);
+   - the crown brushed sways and settles (its instance matrix turned about the trunk's foot, two crowns at most at a time, one instance
+     sent to the card: addUpdateRange).
+   Nothing when no crown is within reach: one grid cell looked up a step (CANOP.CELL = 8 m).
+   Rivals (41-ia.js) use cityCollide like the craft: in these districts they and their planner see the trunk only, and get no drag.
+   Top-level names start with canop / CANOP (one shared scope). */
+const CANOP = {
+  ids: new Set(['global-cal0', 'global-cal1', 'global-cal2', 'global-ile1']),      // the calanques; the city's plane trees keep their hard crowns (courses and AI times there were made with them)
+  CELL: 8,               // metres: the crowns' grid
+  GROW: 1.15,            // the soft zone against the pack's crown radius and half-height (the drawn crown is 1.12 to 1.24 × them)
+  TRUNK: 0.35,           // the solid trunk ends this many crown half-heights under the crown's centre
+  KL: 0.6,               // drag rate (1/s) at depth 1, at rest
+  KQ: 0.35,              // more drag (1/s per unit/s of speed) at depth 1
+  VCAP: 9,               // speed (units/s) beyond which the drag rate stops growing
+  KMAX: 3.2,             // drag rate cap (1/s)
+  JOLT: 50,              // rate jolt (rad/s per second at full brush): random each step, taken back by the controller
+  SHAKE: 0.2,            // camera shake at full brush (drone.shake: 1 is a hard knock)
+  BITS: 70,              // needles a second at full brush
+};
+const canop = { I: 0, snd: 0, depth: 0, emit: 0, sway: [null, null], n: 0, stepMs: 0, steps: 0, lost: 0 };      // lost: speed taken by the crowns (units/s, summed; read by k85)
+
+function canopOn(Hd) { return !!Hd && CANOP.ids.has(Hd.id); }
+
+/* the crowns' grid, built once per district at the end of buildCityGen: list = [x, cy, z, rx, ry, tile, slot] per crown (city units of the
+   district), sets = the tiles' instanced meshes (for the sway) */
+function canopIndex(list, hg, S, sets) {
+  const N = list.length / 7; if (!N) return null; const t0 = performance.now();
+  const cell = CANOP.CELL / S, gw = Math.ceil(2 * hg / cell), pad = DRONE_R + 0.05, d = Float32Array.from(list), off = new Uint32Array(gw * gw + 1);
+  const each = (i, fn) => { const x = d[i * 7], z = d[i * 7 + 2], r = d[i * 7 + 3] + pad;
+    const j0 = clamp(Math.floor((x - r + hg) / cell), 0, gw - 1), j1 = clamp(Math.floor((x + r + hg) / cell), 0, gw - 1), k0 = clamp(Math.floor((z - r + hg) / cell), 0, gw - 1), k1 = clamp(Math.floor((z + r + hg) / cell), 0, gw - 1);
+    for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) fn(k * gw + j); };
+  const cnt = (c) => { off[c + 1]++; }; for (let i = 0; i < N; i++) each(i, cnt);
+  for (let c = 0; c < gw * gw; c++) off[c + 1] += off[c];
+  const idx = new Uint32Array(off[gw * gw]), fill = off.slice(0, gw * gw);
+  let cur = 0; const put = (c) => { idx[fill[c]++] = cur; }; for (cur = 0; cur < N; cur++) each(cur, put);
+  return { N, d, off, idx, gw, cell, hg, sets, ms: performance.now() - t0 };      // ms: its build time (k85; the perf reviewer's budget: under 5 ms on the M1, else slice it)
+}
+
+/* ---- a step of the player's craft */
+/* the bits that fly (burst options kept, not made a step): needles, and now and then a flake of bark */
+const CANOP_NEEDLE = { speed: 1, life: 1.3, size: [0.014, 0.009], c0: [0.17, 0.2, 0.09], drag: 2.2, grav: G * 0.3, up: 0.25, jitter: 0.06, alpha: 0.95 }, CANOP_BARK = { ...CANOP_NEEDLE, c0: [0.32, 0.24, 0.13] };
+const _cpM = new THREE.Matrix4(), _cpR = new THREE.Matrix4(), _cpT = new THREE.Matrix4(), _cpA = new V3(), _cpV = new V3();
+function canopStep(dt) {
+  const d = drone;
+  canop.I = 0;
+  const C = world.city && city.col && city.col.can; if (!C || d.state === 'held' || dt <= 0) { canop.snd = 0; canop.depth = 0; canopSwayStep(dt); return; }
+  const t0 = performance.now();
+  const o = city.off, px = d.pos.x - o.x, py = d.pos.y - o.y, pz = d.pos.z - o.z;
+  const j = Math.floor((px + C.hg) / C.cell), k = Math.floor((pz + C.hg) / C.cell);
+  let depth = 0, best = -1, bx = 0, bz = 0;
+  if (j >= 0 && k >= 0 && j < C.gw && k < C.gw) {
+    const D = C.d, R = craftR(), c = k * C.gw + j;
+    for (let q = C.off[c], qe = C.off[c + 1]; q < qe; q++) {
+      const i = C.idx[q] * 7, dx = px - D[i], dy = py - D[i + 1], dz = pz - D[i + 2], ex = D[i + 3] + R, ey = D[i + 4] + R;
+      const q2 = (dx * dx + dz * dz) / (ex * ex) + dy * dy / (ey * ey); if (q2 >= 1) continue;
+      const dep = 1 - Math.sqrt(q2); if (dep > depth) { depth = dep; best = C.idx[q]; bx = dx; bz = dz; }
+    }
+  }
+  canop.depth = depth;
+  if (depth > 0) {
+    canop.steps++;
+    const sp = d.vel.length(), car = isCar(), kd = Math.min(CANOP.KMAX, depth * (CANOP.KL + CANOP.KQ * Math.min(sp, CANOP.VCAP)));
+    if (!car) { const e = Math.exp(-kd * dt); canop.lost += sp * (1 - e); d.vel.multiplyScalar(e); }               // the scooter's speed is its own (vF): it only rustles
+    const I = clamp(depth * 1.6, 0, 1) * (0.25 + 0.75 * Math.min(1, sp / 4)); canop.I = I;
+    if (!car && d.state === 'fly') { const a = CANOP.JOLT * I * dt; d.pr += rand(-1, 1) * a; d.rr += rand(-1, 1) * a; d.yawRate += rand(-1, 1) * a * 0.4; }
+    if (typeof reduceMotion === 'undefined' || !reduceMotion) d.shake = Math.max(d.shake, CANOP.SHAKE * I);
+    canop.emit += dt * CANOP.BITS * (LITE ? 0.5 : 1) * I;
+    if (canop.emit >= 1) { const n = Math.min(6, canop.emit | 0); canop.emit -= n;
+      _cpV.copy(d.vel).multiplyScalar(0.35);
+      const B = Math.random() < 0.7 ? CANOP_NEEDLE : CANOP_BARK; B.speed = 0.5 + 0.12 * Math.min(sp, 9); burst(fxSmoke, d.pos, n, B);
+      for (let m = 0; m < n; m++) { const s = ((fxSmoke.next - 1 - m) % fxSmoke.max + fxSmoke.max) % fxSmoke.max; fxSmoke.vel[s * 3] += _cpV.x; fxSmoke.vel[s * 3 + 1] += _cpV.y; fxSmoke.vel[s * 3 + 2] += _cpV.z; } }      // they leave with the craft's wake
+    if (best >= 0) canopSwayKick(C, best, bx, bz, I, d.vel);
+  }
+  canop.snd = canop.I;
+  canopSwayStep(dt);
+  const ms = performance.now() - t0; canop.stepMs += ms; canop.n++;
+}
+
+/* ---- the crown brushed sways: a damped spring on an angle about a horizontal axis through the trunk's foot */
+function canopSwayKick(C, i, dx, dz, I, vel) {
+  if (!C.sets) return;
+  let s = canop.sway.find((w) => w && w.C === C && w.i === i);
+  if (!s) {
+    const slot = canop.sway[0] === null ? 0 : canop.sway[1] === null ? 1 : (Math.abs(canop.sway[0].a) < Math.abs(canop.sway[1].a) ? 0 : 1);
+    if (canop.sway[slot]) canopSwayEnd(slot);
+    const D = C.d, set = C.sets[D[i * 7 + 5]]; if (!set) return;
+    const si = D[i * 7 + 6], m0 = [new THREE.Matrix4(), new THREE.Matrix4()]; set.crowns.getMatrixAt(si, m0[0]); set.cores.getMatrixAt(si, m0[1]);
+    s = canop.sway[slot] = { C, i, set, si, m0, a: 0, w: 0, ax: 0, az: 1, fx: D[i * 7], fy: D[i * 7 + 1] - D[i * 7 + 4] * 1.6, fz: D[i * 7 + 2] };
+  }
+  // pushed the way the craft goes, harder the deeper and faster
+  const hx = vel.x, hz = vel.z, hl = Math.hypot(hx, hz);
+  if (hl > 1e-3) { s.ax = hz / hl; s.az = -hx / hl; }                    // axis ⟂ to the travel, horizontal: the crown leans along it
+  s.w += I * Math.min(hl, 9) * 0.02;
+}
+function canopSwayStep(dt) {
+  const cur = world.city && city.col ? city.col.can : null;
+  for (let k = 0; k < 2; k++) { const s = canop.sway[k]; if (!s) continue;
+    if (s.C !== cur) { canopSwayEnd(k); continue; }                      // another district became the city: the crown is put back at once, nothing of the old district kept
+    s.w += (-38 * s.a - 3.2 * s.w) * dt; s.a += s.w * dt; s.a = clamp(s.a, -0.12, 0.12);
+    if (Math.abs(s.a) < 4e-4 && Math.abs(s.w) < 4e-3) { canopSwayEnd(k); continue; }
+    _cpA.set(s.ax, 0, s.az); _cpR.makeRotationAxis(_cpA, s.a);
+    _cpT.makeTranslation(s.fx, s.fy, s.fz).multiply(_cpR).multiply(_cpM.makeTranslation(-s.fx, -s.fy, -s.fz));
+    canopSwaySet(s, _cpT); }
+}
+function canopSwaySet(s, M) {
+  // one instance sent: three r180 merges the ranges, sends each with bufferSubData and clears them after the upload. Nothing else sets
+  // needsUpdate on these instanceMatrix after the build; if something did while a range waits, only the range would be sent.
+  for (let m = 0; m < 2; m++) { const mesh = m ? s.set.cores : s.set.crowns; _cpM.multiplyMatrices(M, s.m0[m]); mesh.setMatrixAt(s.si, _cpM);
+    const A = mesh.instanceMatrix; if (A.addUpdateRange) A.addUpdateRange(s.si * 16, 16); A.needsUpdate = true; }
+}
+function canopSwayEnd(k) { const s = canop.sway[k]; if (!s) return; _cpT.identity(); canopSwaySet(s, _cpT); canop.sway[k] = null; }
+
+queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { canop, CANOP, canopOn, canopStep, canopIndex }); });
+
+/* === 69-i18n.js === */
+/* ------------------------------------------------------------------ FR / EN internationalisation + 3-step first-load progress bar (69-i18n.js)
+   Self-contained module:
+   - Enhances #loading with a 3-step visual indicator (Download -> 3D Build -> Shaders & Ready).
+   - Provides FR / EN switching (?lang=en|fr, localStorage 'tarpin-lang', or browser language for real users; stays FR under webdriver unless explicitly requested).
+   - Zero overhead in FR (no MutationObserver attached). In EN, translates text nodes & accessible attributes reversibly (never replaces DOM elements, safe with React #root).
+   - Exposes window.__tarpin.i18n and window.__game.i18n ({ get, set, t }). */
+(() => {
+  const KEY = 'tarpin-lang';
+  const readLang = () => {
+    try {
+      const q = new URLSearchParams(location.search).get('lang');
+      if (q === 'en' || q === 'fr') { try { localStorage.setItem(KEY, q); } catch { /* private mode */ } return q; }
+      const saved = localStorage.getItem(KEY);
+      if (saved === 'en' || saved === 'fr') return saved;
+      if (!navigator.webdriver && /^en\b/i.test(navigator.language || '')) return 'en';
+    } catch { /* no storage */ }
+    return 'fr';
+  };
+  let curLang = readLang();
+
+  /* ---- CSS for the FR|EN pill and 3-step loading bar (self-contained, no style.css edits) */
+  if (!document.getElementById('i18n-style')) {
+    const st = document.createElement('style');
+    st.id = 'i18n-style';
+    st.textContent = `
+      .ld-steps{display:flex;justify-content:center;gap:8px;margin:0 0 12px;font-family:var(--font-osd,monospace);font-size:11px;letter-spacing:.06em;text-transform:uppercase;flex-wrap:wrap}
+      .ld-step{padding:3px 9px;border-radius:999px;border:1px solid rgba(243,239,228,.22);color:rgba(243,239,228,.45);transition:color .2s,border-color .2s,background .2s}
+      .ld-step.now{color:#f3efe4;border-color:rgba(255,122,26,.85);background:rgba(255,122,26,.22)}
+      .ld-step.done{color:#86efac;border-color:rgba(134,239,172,.5);background:rgba(134,239,172,.1)}
+      .i18n-btn{position:fixed;top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));z-index:260;
+        display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;
+        background:rgba(12,24,34,.78);border:1px solid rgba(243,239,228,.28);backdrop-filter:blur(6px);
+        font-family:var(--font-osd,monospace);font-size:11px;letter-spacing:.08em;color:#f3efe4}
+      .i18n-btn button{border:0;background:transparent;color:rgba(243,239,228,.62);padding:4px 8px;border-radius:999px;cursor:pointer;font:inherit;line-height:1}
+      .i18n-btn button[aria-pressed="true"]{background:#ff7a1a;color:#0c1822;font-weight:700}
+      .i18n-btn[hidden]{display:none}
+    `;
+    document.head.appendChild(st);
+  }
+
+  /* ---- Exact FR -> EN dictionary (menus, Acro/Radio wizard, welcome, loading, OSD, editor, missions, React overlay) */
+  const DICT = new Map([
+    // Loading & stages
+    ['Marseille arrive', 'Loading Marseille'],
+    ['Connexion…', 'Connecting…'],
+    ['En attendant, les commandes :', 'While it loads — controls:'],
+    ['Construction des rues et des immeubles…', 'Building streets and buildings…'],
+    ['Préparation…', 'Preparing…'],
+    ['Compilation…', 'Compiling shaders…'],
+    ['Chargement…', 'Loading…'],
+    ['1. Téléchargement', '1. Download'],
+    ['2. Construction 3D', '2. 3D Build'],
+    ['3. Shaders & vol', '3. Shaders & Ready'],
+
+    // Main menu & flight controls
+    ['Niveau', 'Map'],
+    ['Libre', 'Free Roam'],
+    ['Sans portes ni chrono, où vous voulez', 'No gates or timer, fly anywhere'],
+    ['Course', 'Race'],
+    ["Les portes dans l'ordre, au chrono", 'Pass gates in order against the clock'],
+    ['Missions', 'Missions'],
+    ['expérimental · fictions', 'experimental · fictional'],
+    ['Feu de garrigue', 'Wildfire Exercise'],
+    ["Exercice fictif · un feu poussé par le vent dans les calanques : on largue des capsules d'eau, on écope en rasant la mer.", 'Fictional exercise · wind-driven brush fire in the Calanques: drop water capsules, scoop by skimming the sea.'],
+    ['Secours en calanques', 'Calanques Rescue'],
+    ["Départ : point d'origine", 'Start: default spot'],
+    ['Départ : chargement du quartier…', 'Start: loading district…'],
+    ['Choisir sur la carte', 'Pick on map'],
+    ['Drone', 'Drone'],
+    ['Cinewhoop', 'Cinewhoop'],
+    ["Trott'", 'Scooter'],
+    ['Trottinette électrique : dérapages et turbo', 'Electric scooter: drifts and turbo'],
+    ['Assisté', 'Assisted'],
+    ['Clavier, freine seul', 'Keyboard, auto-brakes'],
+    ['Souris', 'Mouse'],
+    ['Va où vous regardez', 'Flies where you aim'],
+    ['Manuel', 'Manual'],
+    ['Gaz directs', 'Direct throttle'],
+    ['Acro', 'Acro'],
+    ['Rates, sans remise à plat', 'Rates, no self-leveling'],
+    ['Décoller', 'Take off'],
+    ['Reprendre', 'Resume'],
+    ['Recommencer', 'Restart'],
+    ['Revoir le vol', 'Watch replay'],
+    ['Partager ce lieu', 'Share this spot'],
+    ['Partager mon temps', 'Share my time'],
+    ['Commandes', 'Controls'],
+    ['Accueil', 'Home'],
+    ['Charger un scan', 'Load a 3D scan'],
+    ['Ajouter un scan au niveau', 'Add a scan to map'],
+    ['Réglages', 'Settings'],
+    ['son, image, aides au vol, options', 'audio, graphics, flight aids, options'],
+    ['Chien : il se réveille et vous chasse', 'Dog: wakes up and chases you'],
+    ['Chien : endormi', 'Dog: asleep'],
+    ['Combat : désactivé', 'Combat: off'],
+    ['Combat : activé', 'Combat: on'],
+    ['Livraison (expérimental) : désactivée', 'Delivery (experimental): off'],
+    ['Livraison (expérimental) : activée', 'Delivery (experimental): on'],
+    ['Ambiance', 'Sky & Weather'],
+    ['Quartier', 'District'],
+    ['Partager', 'Share'],
+    ['Réglages de vol · radio, acro, rates, PID…', 'Flight settings · USB radio, Acro, rates, PID…'],
+    ['Adresse : rue et numéro affichés', 'Street address: shown'],
+    ['Adresse : masquée', 'Street address: hidden'],
+    ['Mini-carte : masquée', 'Minimap: hidden'],
+    ['Mini-carte : affichée', 'Minimap: shown'],
+    ["Caméra d'atterrissage : coupée", 'Landing camera: off'],
+    ["Caméra d'atterrissage : active", 'Landing camera: on'],
+    ['Auto', 'Auto'],
+    ["S'adapte à l'appareil", 'Adapts to device'],
+    ['Ultra', 'Ultra'],
+    ['Version de bureau', 'Desktop edition'],
+    ['Haute', 'High'],
+    ['Ombres fines, effets', 'Crisp shadows & FX'],
+    ['Moyenne', 'Medium'],
+    ['Plus fluide', 'Smoother FPS'],
+    ['Basse', 'Low'],
+    ['Petits appareils', 'Lightweight devices'],
+    ['Conseils pour la fluidité', 'Performance tips'],
+    ['Volume', 'Volume'],
+    ['Moteur', 'Motors'],
+    ['Plein écran', 'Fullscreen'],
+    ['Quitter le jeu', 'Quit game'],
+    ['Un café pour le prochain quartier', 'Buy a coffee for the next district'],
+    ['Scan expérimental.', 'Experimental 3D scan.'],
+
+    // Welcome / Controls modal
+    ['Premier vol', 'First flight'],
+    ['Avant de décoller', 'Before take-off'],
+    ['Clavier', 'Keyboard'],
+    ['Touches', 'Keys'],
+    ['Elle dirige', 'Aims the drone'],
+    ['Manette', 'Gamepad'],
+    ['Ou radio', 'Or USB radio'],
+    ['Tactile', 'Touch'],
+    ['Deux sticks', 'Twin sticks'],
+    ["C'est parti", "Let's fly"],
+    ['Tutoriel · 1 min', 'Tutorial · 1 min'],
+    ['Retour au menu', 'Back to menu'],
+
+    // Phone heavy-city & friend-challenge dialogs
+    ['Téléphone', 'Mobile'],
+    ['Tout Marseille sur téléphone', 'Full Marseille on mobile'],
+    ['Charger quand même', 'Load anyway'],
+    ['Rester léger', 'Stay lightweight'],
+    ["Défi d'un pilote", 'Pilot challenge'],
+    ['Circuit partagé', 'Shared circuit'],
+    ['Relever le défi', 'Accept challenge'],
+    ['Voir le menu', 'Open menu'],
+
+    // OSD, Replay & Touch
+    ['Revoir', 'Replay'],
+    ['Porte', 'Gate'],
+    ['Vue FPV', 'FPV View'],
+    ['Vue poursuite', 'Chase View'],
+    ['Photo', 'Photo'],
+    ['Clip', 'Clip'],
+    ['Son', 'Sound'],
+    ['Muet', 'Muted'],
+    ['Menu', 'Menu'],
+    ['Atterrissage', 'Landing'],
+    ['Gaz · lacet', 'Throttle · Yaw'],
+    ['Tangage · roulis', 'Pitch · Roll'],
+    ['Style', 'Style'],
+    ['Turbo', 'Turbo'],
+    ['Replay', 'Replay'],
+    ['Pause', 'Pause'],
+    ['Lecture', 'Play'],
+    ['Filmer', 'Record'],
+    ['Export 4K', '4K Export'],
+    ['Quitter', 'Exit'],
+    ['Saut', 'Jump'],
+    ['Tirer', 'Fire'],
+    ['Lancer', 'Throw'],
+    ['Ciel', 'Sky'],
+    ['↺ Départ', '↺ Start'],
+    ['↺ Porte', '↺ Gate'],
+
+    // Circuits, AI rivals & Ghosts
+    ['Courir ce circuit', 'Race this circuit'],
+    ['Renvoyer avec mon temps', 'Send back with my time'],
+    ["L'oublier", 'Dismiss'],
+    ['Éditeur de parcours', 'Course editor'],
+    ['Courir mon circuit', 'Race my circuit'],
+    ['Partager le lien', 'Share link'],
+    ['Retirer la dernière porte', 'Remove last gate'],
+    ['Effacer', 'Clear'],
+    ['Course du niveau', 'Official course'],
+    ['Garder', 'Save'],
+    ['Supprimer', 'Delete'],
+    ['Rivaux IA : aucun', 'AI rivals: none'],
+    ['Niveau : moyen', 'Skill: medium'],
+    ['Niveau : facile', 'Skill: easy'],
+    ['Niveau : difficile', 'Skill: hard'],
+    ['Fantôme de mon record : oui', 'PB Ghost: on'],
+    ['Fantôme de mon record : non', 'PB Ghost: off'],
+    ['Fantôme du rival : oui', 'Rival ghost: on'],
+    ['Fantôme du rival : non', 'Rival ghost: off'],
+    ['Nom du circuit', 'Circuit name'],
+
+    // Acro & USB Radio settings (#proset / 38-pro.js / 46-radio.js)
+    ['Radio et mode acro', 'USB Radio & Acro mode'],
+    ['Réglages de vol', 'Flight settings'],
+    ["Pour voler à la radio comme sur un vrai quad. Le mode « Acro » ne remet rien à plat : les manches règlent des vitesses de rotation, les gaz la poussée.", 'Fly with a USB radio like a real FPV quad. Acro mode disables self-leveling: sticks control angular rates, throttle controls thrust.'],
+    ['Radio', 'Radio / Controller'],
+    ['Type', 'Type'],
+    ['Assigner les manches…', 'Assign sticks…'],
+    ["Annuler l'assignation", 'Cancel assignment'],
+    ['Calibrer…', 'Calibrate…'],
+    ['Inverser :', 'Invert:'],
+    ['Gaz', 'Throttle'],
+    ['Lacet', 'Yaw'],
+    ['Tangage', 'Pitch'],
+    ['Roulis', 'Roll'],
+    ['Gaz à ressort (revient au centre : DJI…)', 'Spring-centered throttle (DJI, gamepad…)'],
+    ['Zone morte', 'Deadzone'],
+    ['Modèle sélectionné', 'Rates model'],
+    ['Vitesse max', 'Max rate'],
+    ['Nom du profil', 'Profile name'],
+    ['Enregistrer', 'Save'],
+    ['Profils', 'Profiles'],
+    ['Profils de rates', 'Rate profiles'],
+    ['Quad', 'Quadcopter'],
+    ['Quad (mode Acro)', 'Quad (Acro mode)'],
+    ['Caméra FPV', 'FPV Camera'],
+    ['Inclinaison', 'Camera tilt'],
+    ['Champ de vision', 'FOV'],
+    ['Seuil gaz', 'Throttle breakpoint'],
+    ['Mode stabilisé (Manuel)', 'Angle mode (Manual)'],
+    ['Angle limite', 'Max tilt angle'],
+    ['Ralenti des moteurs en vol', 'Air-mode motor idle'],
+    ['Début', 'Min'],
+    ['Fin', 'Max'],
+    ['Fermer', 'Close'],
+    ['Réinitialiser', 'Reset defaults'],
+    ["La boucle de Betaflight, mêmes échelles. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre le vent et les turbulences ; F donne d'avance le couple que demande le manche. TPA retire du D à plein gaz.", 'Betaflight PID loop, same scales. Low P: sluggish; high P with low D: oscillation. I holds against wind and gusts; F (feedforward) boosts stick response. TPA reduces D at high throttle.'],
+
+    // Start map & Course Editor
+    ["D'où partir ?", 'Pick your start'],
+    ['Annuler', 'Cancel'],
+    ["Départ d'origine", 'Default start'],
+    ["Partir d'ici", 'Start here'],
+    ['Votre rue, une place, un monument…', 'Search a street, square, landmark…'],
+    ['Nom du parcours', 'Course name'],
+    ['Ajouter sur la carte', 'Add on map'],
+    ['Placer le départ', 'Place start'],
+    ['Rétablir', 'Redo'],
+    ['Monter', 'Raise'],
+    ['Descendre', 'Lower'],
+    ['Plus petite', 'Smaller'],
+    ['Plus grande', 'Larger'],
+    ['Insérer après', 'Insert after'],
+    ['Voler et poser des portes', 'Fly & drop gates'],
+    ['Tester', 'Test run'],
+    ["Vérifier avec l'IA", 'Verify with AI'],
+    ['Publier', 'Publish'],
+    ['Tout effacer', 'Clear all'],
+    ["Fermer l'éditeur", 'Close editor'],
+    ['Votre parcours', 'Your course'],
+    ['Votre nom de pilote', 'Pilot name'],
+    ['Un pseudo suffit', 'A handle is enough'],
+    ['Seulement le lien', 'Link only'],
+    ["Télécharger l'image", 'Download card'],
+    ['Prendre', 'Grab'],
+    ['Carte', 'Map'],
+    ["Retour à l'éditeur", 'Back to editor'],
+
+    // Missions (Feu & Secours)
+    ['exercice · mission expérimentale', 'exercise · experimental mission'],
+    ["Quitter l'exercice", 'Exit exercise'],
+    ['Rejouer', 'Play again'],
+    ['Autre scénario', 'Other scenario'],
+    ['Voler ici', 'Free fly here'],
+    ['État du randonneur', 'Hiker condition'],
+    ['Treuil', 'Winch'],
+    ['Quitter la mission', 'Exit mission'],
+
+    // React overlay (App.tsx, Communaute.tsx, Pilotage.tsx, PiloteDonnees.tsx)
+    ['Jouer dans Marseille', 'Fly over Marseille'],
+    ['Vol libre où vous voulez', 'Free roam anywhere'],
+    ['Décoller ici', 'Take off here'],
+    ['Contre la montre : Défi du jour', 'Time Trial: Daily Challenge'],
+    ['Les 10 meilleurs du jour', 'Today’s Top 10'],
+    ['Classement des pilotes', 'Pilot Leaderboard'],
+    ['Classement du parcours', 'Course Leaderboard'],
+    ['Meilleur temps IA', 'Best AI time'],
+    ['Temps IA à battre', 'AI time to beat'],
+    ['Médaille d’or', 'Gold medal'],
+    ['Votre record', 'Your PB'],
+    ['Vitesse max.', 'Top speed'],
+    ['Ou à votre façon :', 'Or fly your way:'],
+    ['Avec vous', 'With you'],
+    ['Carte postale', 'Postcard'],
+    ['Parcours', 'Courses'],
+    ['Sprint', 'Sprint'],
+    ['Revanche', 'Rematch'],
+    ['Scores gardés sur cet appareil seulement', 'Scores saved on this device only'],
+    ['Circuits de la communauté', 'Community Circuits'],
+    ['Communauté', 'Community'],
+    ['Parcours créés par les pilotes', 'Player-made courses'],
+    ['Parcours des pilotes', 'Community courses'],
+    ['Créer un parcours', 'Create a course'],
+    ['Crée le premier parcours', 'Create the first course'],
+    ['Plus de parcours', 'Load more'],
+    ['Éditeur · tester · publier', 'Editor · test · publish'],
+    ['Voler', 'Fly'],
+    ['Lien', 'Link'],
+    ['Modifier', 'Edit'],
+    ['Remixer', 'Remix'],
+    ['Signaler', 'Report'],
+    ['Mes données', 'My data'],
+    ['Confidentialité', 'Privacy'],
+    ['Jouer sur un autre appareil', 'Play on another device'],
+    ['Afficher un code', 'Show transfer code'],
+    ['Lier', 'Link'],
+    ['Retirer', 'Remove'],
+    ['Télécharger mes données', 'Download my data'],
+    ['Effacer mes données', 'Delete my data'],
+    ['Tout effacer du serveur, sans retour ?', 'Permanently delete everything from the server?'],
+    ['Oui, effacer', 'Yes, delete'],
+    ['Non', 'No'],
+    ['Carnet de vol', 'Flight Log'],
+  ]);
+
+  /* ---- Pattern-based translations for dynamic counters & statuses */
+  const PATTERNS = [
+    [/^Tout Marseille sur téléphone · (.+)$/, 'Full Marseille on mobile · $1'],
+    [/^Défi de (.+)$/, 'Challenge from $1'],
+    [/^Temps à battre : (.+)$/, 'Time to beat: $1'],
+    [/^(\d+)\s*%\s*·\s*([\d.,]+)\s*\/\s*([\d.,]+)\s*Mo$/, '$1% · $2 / $3 MB'],
+    [/^([\d.,]+)\s*Mo reçus$/, '$1 MB received'],
+    [/^Rivaux IA : (\d+)$/, 'AI rivals: $1'],
+    [/^Départ : (.+)$/, 'Start: $1'],
+    [/^Vitesse (\d+(?:\.\d+)?×)$/, 'Speed $1'],
+    [/^Porte (\d+)\/(\d+)$/, 'Gate $1/$2'],
+    [/^Alt ([\d.]+ m)$/, 'Alt $1'],
+    [/^Vit ([\d.]+ m\/s)$/, 'Spd $1'],
+    [/^Cibles (\d+\/\d+)$/, 'Targets $1'],
+    [/^Aucune radio ni manette vue\. (.+)$/, 'No USB radio or gamepad detected. Plug it in via USB, power it on, and move a stick to full throw (Safari does not expose USB radios — use Chrome, Edge, or Firefox).'],
+    [/^(\d+) sur 4 · relâchez les manches…$/, '$1 of 4 · release the sticks…'],
+    [/^(\d+) sur 4 · (.+), et tenez-le une demi-seconde$/, '$1 of 4 · move $2 and hold for half a second'],
+    [/^(\d+) g · (\d+) g de poussée par moteur · vol stationnaire vers (\d+) % de gaz · (.+)$/, '$1 g · $2 g thrust/motor · hover around $3% throttle · $4'],
+    [/^Votre circuit : (\d+) portes \((drone|trottinette)\)(.*)$/, 'Your circuit: $1 gates ($2)$3'],
+    [/^Circuit reçu : (\d+) portes \((drone|trottinette)\)(.*)$/, 'Shared circuit: $1 gates ($2)$3'],
+  ];
+
+  function translateStr(s) {
+    if (!s || typeof s !== 'string') return s;
+    const trimmed = s.trim();
+    if (!trimmed) return s;
+    const exact = DICT.get(trimmed);
+    if (exact !== undefined) return s.replace(trimmed, exact);
+    for (const [re, rep] of PATTERNS) {
+      if (re.test(trimmed)) return s.replace(trimmed, trimmed.replace(re, rep));
+    }
+    return s;
+  }
+
+  /* ---- Reversible DOM translator (only mutates textNode.nodeValue & attrs, never replaces elements) */
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'TEXTAREA', 'CANVAS', 'SVG']);
+  const ATTRS = ['placeholder', 'title', 'aria-label'];
+  const translatedNodes = new Set();
+  const translatedAttrs = new Set();
+  let obs = null, mutating = false;
+
+  function applyTextNode(n) {
+    const p = n.parentElement;
+    if (!p || SKIP_TAGS.has(p.tagName) || p.closest('.i18n-btn')) return;
+    const raw = n.nodeValue;
+    if (!raw || !/[A-Za-zÀ-ÿ]/.test(raw)) return;      // perf review: the race clock and numbers change every frame and have nothing to translate
+    const en = translateStr(raw);
+    if (en !== raw) {
+      if (n._fr === undefined) n._fr = raw;
+      else if (en !== raw && raw !== n._en) n._fr = raw; // French text changed dynamically
+      n._en = en;
+      n.nodeValue = en;
+      translatedNodes.add(n);
+      if (translatedNodes.size > 4000) for (const t of translatedNodes) if (!t.isConnected) translatedNodes.delete(t);      // nodes gone from the page are not kept
+    }
+  }
+
+  function applyElementAttrs(el) {
+    if (!el || el.nodeType !== 1 || SKIP_TAGS.has(el.tagName) || el.closest('.i18n-btn')) return;
+    for (const a of ATTRS) {
+      const v = el.getAttribute(a);
+      if (!v) continue;
+      const en = translateStr(v);
+      if (en !== v) {
+        if (!el._frA) el._frA = {};
+        if (el._frA[a] === undefined) el._frA[a] = v;
+        el.setAttribute(a, en);
+        translatedAttrs.add(el);
+      }
+    }
+  }
+
+  function translateSubtree(root) {
+    if (!root || curLang !== 'en') return;
+    mutating = true;
+    try {
+      if (root.nodeType === 3) { applyTextNode(root); return; }
+      if (root.nodeType === 1) applyElementAttrs(root);
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = w.nextNode())) {
+        if (node.nodeType === 3) applyTextNode(node);
+        else applyElementAttrs(node);
+      }
+    } finally { mutating = false; }
+  }
+
+  function restoreFrench() {
+    mutating = true;
+    try {
+      for (const n of translatedNodes) {
+        if (n._fr !== undefined && n.nodeValue === n._en) n.nodeValue = n._fr;
+      }
+      translatedNodes.clear();
+      for (const el of translatedAttrs) {
+        if (el._frA) for (const [a, v] of Object.entries(el._frA)) el.setAttribute(a, v);
+      }
+      translatedAttrs.clear();
+    } finally { mutating = false; }
+  }
+
+  function startObserver() {
+    if (obs || !document.body) return;
+    obs = new MutationObserver((list) => {
+      if (mutating || curLang !== 'en') return;
+      for (const m of list) {
+        if (m.type === 'characterData') { const v = m.target.nodeValue; if (v && /[A-Za-zÀ-ÿ]/.test(v)) translateSubtree(m.target); }
+        else if (m.type === 'childList') for (const n of m.addedNodes) translateSubtree(n);
+        else if (m.type === 'attributes') applyElementAttrs(m.target);
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+  }
+  function stopObserver() { if (obs) { obs.disconnect(); obs = null; } }
+
+  /* ---- 3-step first-load progress bar inside #loading */
+  function setupLoadSteps() {
+    const bar = document.getElementById('ld-bar'), sub = document.getElementById('ld-sub');
+    if (!bar || !sub || document.getElementById('ld-steps')) return;
+    const row = document.createElement('div');
+    row.id = 'ld-steps'; row.className = 'ld-steps'; row.setAttribute('aria-hidden', 'true');
+    const labels = ['1. Téléchargement', '2. Construction 3D', '3. Shaders & vol'];
+    const els = labels.map((t) => { const s = document.createElement('span'); s.className = 'ld-step'; s.textContent = t; row.appendChild(s); return s; });
+    bar.parentElement.insertBefore(row, bar);
+    const sync = () => {
+      const txt = (sub.textContent || '').toLowerCase();
+      let step = 0;
+      if (/shader|compil|prép|prep|env/i.test(txt)) step = 2;
+      else if (/construc|build|rues|immeub/i.test(txt)) step = 1;
+      els.forEach((e, i) => { e.classList.toggle('done', i < step); e.classList.toggle('now', i === step); });
+    };
+    sync();
+    new MutationObserver(sync).observe(sub, { childList: true, characterData: true, subtree: true });
+  }
+
+  /* ---- Language switcher pill (visible on menu/welcome, hidden while actively flying) */
+  let pill = null;
+  function syncPillVisibility() {
+    if (!pill) return;
+    const osd = document.getElementById('osd');
+    const inFlight = osd && !osd.hidden;
+    pill.hidden = !!inFlight;
+  }
+  function setupPill() {
+    if (pill || !document.body) return;
+    pill = document.createElement('div');
+    pill.className = 'i18n-btn';
+    pill.setAttribute('role', 'group');
+    pill.setAttribute('aria-label', 'Language / Langue');
+    for (const code of ['fr', 'en']) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.lang = code; b.textContent = code.toUpperCase();
+      b.setAttribute('aria-pressed', String(curLang === code));
+      b.addEventListener('click', () => i18nSet(code));
+      pill.appendChild(b);
+    }
+    document.body.appendChild(pill);
+    const osd = document.getElementById('osd');
+    if (osd) new MutationObserver(syncPillVisibility).observe(osd, { attributes: true, attributeFilter: ['hidden'] });
+    syncPillVisibility();
+  }
+
+  function i18nSet(lang) {
+    const next = lang === 'en' ? 'en' : 'fr';
+    curLang = next;
+    try { localStorage.setItem(KEY, next); } catch { /* ignore */ }
+    document.documentElement.lang = next;
+    if (pill) for (const b of pill.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.lang === next));
+    if (next === 'en') { translateSubtree(document.body); startObserver(); }
+    else { stopObserver(); restoreFrench(); }
+    try { window.dispatchEvent(new CustomEvent('tarpin:lang', { detail: { lang: next } })); } catch { /* ignore */ }
+    return next;
+  }
+
+  const i18n = { get: () => curLang, set: i18nSet, t: (s) => (curLang === 'en' ? translateStr(s) : s) };
+  queueMicrotask(() => {
+    setupLoadSteps();
+    setupPill();
+    document.documentElement.lang = curLang;
+    if (curLang === 'en') { translateSubtree(document.body); startObserver(); }
+    if (window.__game) window.__game.i18n = i18n;
+    if (window.__tarpin) window.__tarpin.i18n = i18n;
+    else window.__tarpinI18n = i18n;
+  });
+})();
+
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
    A Gaussian-splat file is loaded with Spark, then the level is derived from it:
@@ -17311,6 +19097,7 @@ async function setLevel(id) {
     catch (e) { console.error(e); scanStatus(`Le niveau Marseille n'a pas pu être chargé (${e.message}).`); if (world.city) { leaveCity(); backToOffice(); } }
     finally { if (far) loadEnd(); }
     levelBusy = false;
+    if (typeof lienOfferPending === 'function' && lien.pending) lienOfferPending();
   } else if (world.city || world.isScan) { if (world.isScan) leaveScan(); leaveCity(); backToOffice(); }
 }
 const droneBlob = new THREE.Mesh(new THREE.CircleGeometry(0.15, 20), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.25, depthWrite: false }));
@@ -17321,13 +19108,13 @@ const game = { state: 'menu', next: 0, time: 0, running: false, caught: 0, crash
 const fmt = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`; };
 const bestKey = () => (circIsOn() ? circRecKey(circ.cur) : world.city && world.cityId === 'global' && !world.isScan ? officialCourseBestKey(activeOfficialCourse().id, settings.craft) : `drone-bureau-record-${world.isScan ? 'scan-' + scan.name : world.city ? (world.cityId === 'marseille' ? 'marseille-italie' : 'ville-' + world.cityId) : LEVEL_BUREAU.id}-${settings.craft}`);      // one record per level, official course, and craft
 function loadBest() { try { const b = JSON.parse(store.get(bestKey()) || 'null'); return b && b.time > 0 && Array.isArray(b.splits) ? b : null; } catch { return null; } }
-const MEDAL_NAME = { or: 'Médaille d\'or', argent: 'Médaille d\'argent', bronze: 'Médaille de bronze' };
+const MEDAL_NAME = { fort: 'Médaille Tarpin Fort', or: 'Médaille d\'or', argent: 'Médaille d\'argent', bronze: 'Médaille de bronze' };      // fort: the hidden fourth one (68-tarpin-fort.js)
 function activeMedals() {
   if (world.isScan || circIsOn()) return null;
   if (world.city) return world.cityId === 'global' && !isCar() ? activeOfficialCourse().medals[settings.craft] || null : null;
   return LEVEL_BUREAU.medals[settings.craft] || null;
 }
-function medalFor(t) { const m = activeMedals(); if (!m) return null; return t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
+function medalFor(t) { const m = activeMedals(); if (!m) return null; return m.fort && t <= m.fort ? 'fort' : t <= m.or ? 'or' : t <= m.argent ? 'argent' : t <= m.bronze ? 'bronze' : null; }
 
 function resetRun() {
   Object.assign(game, { next: 0, time: 0, running: false, caught: 0, crashes: 0, splits: [], best: loadBest(), hasSafe: false, safeT: 0, lastDelta: null });
@@ -17352,6 +19139,7 @@ function startGame() {
   if (depart.busy) return;                                   // the district of the chosen start is still on its way
   if (world.city && settings.weather && amb.played) { const id = rollAmbiance(); if (id !== amb.id || settings.ambChoice === 'alea') setAmbiance(id); } amb.played = true;      // a new flight, another sky
   showCraft(); resetRun(); recStart(); game.state = 'play';
+  if ($('defi-ami')) $('defi-ami').hidden = true;
   $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
   initAudioSoon(); if (usesMouse()) lockMouse(); canvas.focus?.();
   const [a, b] = startHint(); showBanner(a, b, 2.4);
@@ -17380,7 +19168,7 @@ function openMenu(kind) {
     res.hidden = false; $('res-time').textContent = fmt(game.time); if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; } else medal.textContent = 'Parcours bouclé';
     if (game.record) { $('res-delta').textContent = d === null ? 'Premier temps sur ce parcours' : `Nouveau record · ${fmtDelta(d)}`; $('res-delta').className = 'good'; }
     else if (d !== null && best) { $('res-delta').textContent = `${fmtDelta(d)} sur votre record (${fmt(best.time)})`; $('res-delta').className = 'bad'; }
-    const next = mm && m !== 'or' ? (m === 'argent' ? ['or', mm.or] : m === 'bronze' ? ['argent', mm.argent] : ['bronze', mm.bronze]) : null;
+    const next = mm && m !== 'fort' ? (m === 'or' ? (mm.fort && tfortRevealed(tfortCourse()) ? ['fort', mm.fort] : null) : m === 'argent' ? ['or', mm.or] : m === 'bronze' ? ['argent', mm.argent] : ['bronze', mm.bronze]) : null;      // after gold, the hidden Tarpin Fort shows itself
     const parts = []; if (next) parts.push(`${MEDAL_NAME[next[0]]} à ${(game.time - next[1]).toFixed(1).replace('.', ',')} s`);
     if (!world.city || world.monde) parts.push(`attrapé ${game.caught} fois`);
     parts.push(game.crashes ? `${game.crashes} crash${game.crashes > 1 ? 's' : ''}` : 'sans un crash');
@@ -17389,7 +19177,7 @@ function openMenu(kind) {
     const m = medalFor(best.time); res.hidden = false; $('res-time').textContent = fmt(best.time); $('res-detail').textContent = 'Votre meilleur temps sur ce parcours';
     if (m) { res.className = 'medal-' + m; medal.textContent = MEDAL_NAME[m]; }
   } else res.hidden = true;
-  const md = $('medals'), mm = freeRoam() ? null : activeMedals(); md.hidden = !mm; if (mm) { md.innerHTML = `<span class="m-or">Or ${fmt(mm.or)}</span><span class="m-argent">Argent ${fmt(mm.argent)}</span><span class="m-bronze">Bronze ${fmt(mm.bronze)}</span>`; }
+  const md = $('medals'), mm = freeRoam() ? null : activeMedals(); md.hidden = !mm; if (mm) { md.innerHTML = `<span class="m-or">Or ${fmt(mm.or)}</span><span class="m-argent">Argent ${fmt(mm.argent)}</span><span class="m-bronze">Bronze ${fmt(mm.bronze)}</span>` + (mm.fort && tfortRevealed(tfortCourse()) ? `<span class="m-fort">Tarpin Fort ${fmt(mm.fort)}</span>` : ''); }
   circUi(); quartierUi(); proUi();
 }
 const fmtDelta = (d) => `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} s`;
@@ -17399,6 +19187,7 @@ function finishRun() {
   sfx.finish(); if (game.record && best) fanfare(); recPush(); rec.on = false; openMenu('finished');
   const medal = $('res-medal').textContent; iaResult(); if (medal && $('res-medal').textContent !== medal) $('res-medal').textContent = medal + ' · ' + $('res-medal').textContent;      // the rivals' verdict after the medal, not instead of it
   succFinish(false);                                                     // achievements of the Steam edition (51-succes.js)
+  tfortFinish();                                                         // the hidden fourth medal (68-tarpin-fort.js)
 }
 /* a new record: three rising notes over the finish */
 function fanfare() { if (!audio.ctx) return; blip(523.25, 0.14, 'triangle', 0.18, 659.25, 0, 0.5); setTimeout(() => blip(783.99, 0.16, 'triangle', 0.18, 1046.5, 0, 0.55), 120); setTimeout(() => blip(1046.5, 0.32, 'triangle', 0.2, 1318.5, 0, 0.6), 250); }
@@ -17494,7 +19283,7 @@ function setDogAsleep(on) {
   $('btn-dog').setAttribute('aria-pressed', String(on)); $('btn-dog').textContent = on ? 'Chien : il dort, quoi qu\'il arrive' : 'Chien : il se réveille et vous chasse';
 }
 /* The key list in the menu follows the craft and the mode. Letters are given for AZERTY, then QWERTY. */
-const backWord = () => (freeRoam() ? 'revenir au départ' : 'revenir à la dernière porte');
+const backWord = () => (freeRoam() ? 'revenir au départ' : tuto.on ? 'revenir à la dernière porte' : 'recommencer la course (Retour arrière : la dernière porte)');      // R in a race: the instant restart (67-relance.js)
 function renderKeys() {
   const rows = isCar() ? [
     ['Flèches', 'Accélérer, freiner (puis reculer), tourner. Jusqu\'à 90 km/h en ville'], ['Z Q S D', 'Font la même chose (W A S D)'], ['Espace', 'Saut ; maintenu, il monte plus haut : de quoi passer une voiture'], ['Espace + virage', 'Dérapage. Guidon dans le virage : plus d\'angle, ça charge plus vite (bleu, jaune, rose). Trop : tête-à-queue. Relâchez : mini-turbo'], ['Frein + virage', 'À vive allure, l\'arrière décroche : dérapage au frein'], ['Espace en l\'air', 'Figure : tailwhip, 360 avec une flèche, backflip avec le frein. À finir avant de retomber'], ['A / E', 'Wheelie (Q / E) : A penché en arrière avec les gaz lève la roue avant ; on le tient aux gaz, on le rattrape au frein ou avec E. E penché en avant avec le frein lève la roue arrière. Dans la bande verte, les points doublent ; la chute les efface'], ['Maj', 'Turbo, tant que la jauge en a'], ['B', 'Sonnette'], ['C · R', 'Vue, ' + backWord()],
@@ -17506,7 +19295,7 @@ function renderKeys() {
   ] : [
     ['Z / S', 'Gaz : monter, descendre (W / S)'], ['Q / D', 'Pivoter à gauche, à droite (A / D)'], ['Flèches', 'Incliner : avancer, reculer, glisser'], ['C · M · R', 'Vue, mode, ' + backWord()],
   ];
-  const pad = (isCar() ? [['R2 · L2', 'Accélérer · freiner, reculer'], ['Stick gauche', 'Tourner'], ['Croix', 'Saut (maintenue : plus haut), dérapage (maintenue en virage), figure en l\'air'], ['Stick droit haut · bas', 'Se pencher : en arrière pour le wheelie, en avant pour la roue avant'], ['L1', 'Turbo']] : [['Stick gauche', 'Gaz (haut, bas) et rotation (gauche, droite)'], ['Stick droit', 'Tangage et roulis : avancer, reculer, glisser']]).concat([['Croix · Options', 'Décoller, reprendre · pause'], ['Carré · Triangle', 'Revenir à la dernière porte · changer de vue']], settings.combat ? [[isCar() ? 'R1' : 'R2', 'Tirer (verrouillage auto près du viseur)'], ['Croix directionnelle ↑ ↓', 'Incliner le canon']] : []);
+  const pad = (isCar() ? [['R2 · L2', 'Accélérer · freiner, reculer'], ['Stick gauche', 'Tourner'], ['Croix', 'Saut (maintenue : plus haut), dérapage (maintenue en virage), figure en l\'air'], ['Stick droit haut · bas', 'Se pencher : en arrière pour le wheelie, en avant pour la roue avant'], ['L1', 'Turbo']] : [['Stick gauche', 'Gaz (haut, bas) et rotation (gauche, droite)'], ['Stick droit', 'Tangage et roulis : avancer, reculer, glisser']]).concat([['Croix · Options', 'Décoller, reprendre · pause'], ['Carré · Triangle', 'Revenir à la dernière porte · changer de vue'], ['Share · Select', 'Recommencer la course']], settings.combat ? [[isCar() ? 'R1' : 'R2', 'Tirer (verrouillage auto près du viseur)'], ['Croix directionnelle ↑ ↓', 'Incliner le canon']] : []);
   if (world.city) rows.push(['Vent', 'Par mistral ou par orage, le vent pousse le drone, par rafales : calme à l\'abri des immeubles, fort sur les quais, les toits et les crêtes, plus fort en altitude']);
   if (world.city) rows.push(['L', 'Ambiances activées : passer à la suivante (heure dorée, plein jour, mistral, aube, orage, nuit)']);
   if (settings.craft === 'quad' && settings.mode === 'acro') rows.push(['Acro', 'Les manches règlent des vitesses de rotation, les gaz la poussée ; rien ne remet le drone à plat. Radio, rates, PID et gaz : « Pilote Pro » dans le menu']);
@@ -17756,9 +19545,10 @@ function frame(now) {
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
   pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); secFrame(dt); });
   if (typeof viralFrame === 'function') viralFrame(dt, now);
+  spotFrame(dt);                                                         // the spots of free flight (64-spots.js)
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
   ghostDrone(((game.state === 'play' || game.state === 'paused') && viewOf() === 'fpv' && drone.state !== 'held') || (game.state === 'replay' && rp.onboard));      // in « Vue pilote », onboard = the recorded view was FPV
-  pf('render', () => renderFrame(dt, now)); if (photo.want) photoTake(); if (clip.on) clipFrame(dt); pf('atterr', () => atterrDraw(dt)); if (rp.film) rpFilmFrame();     // the landing camera goes over the finished frame, after a photo has been taken of it
+  pf('render', () => renderFrame(dt, now)); if (photo.want) photoTake(); if (clip.on) clipFrame(dt); pf('atterr', () => atterrDraw(dt)); if (rp.film) rpFilmFrame(); relanceDrawn();     // the landing camera goes over the finished frame, after a photo has been taken of it
   if (!film) { if (IS_SOFTWARE_GL) afterDraw(frame); else requestAnimationFrame(frame); }
 }
 function ghostDrone(on) {
@@ -17843,4 +19633,4 @@ function start(saved) {
 }
 window.claude?.hot?.snapshot?.(() => ({ mode: settings.mode, cam: settings.cam, craft: settings.craft }));
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-window.__game = { teinte, TEINTE, paintGates, succ, succ_, succFrame, succFinish, iaSurf, chrono, chronoFrame, chronoSetPb, chronoRef, chronoReset, rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, iaFrame, iaZones, iaHere, iaSolid, iaCollide, iaJobNeed, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, districtDrop, districtWalls, districtFar, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };
+window.__game = { spot, SPOTS, spotFrame, spotHit, spotList, spotCross, teinte, TEINTE, paintGates, succ, succ_, succFrame, succFinish, iaSurf, chrono, chronoFrame, chronoSetPb, chronoRef, chronoReset, rpSetCam, showBanner, rpSetPilot, rpFilm, rpFilmStop, rec, farSea, ia, IA, iaTick, iaFree, iaTrailPush, cine, citySurf, iaPrepare, iaBuildRoute, iaTrainGen, iaStep, iaLap, iaSetN, iaSetLvl, iaParams, iaResult, iaPlace1, iaFrame, iaZones, iaHere, iaSolid, iaCollide, iaJobNeed, STEP, toggleCam, proExport, proBf, proActual, proThr, proPid, proOpen, proClose, proPad, fosd, mini, atterr, ecranAlt, setMini, setAtterr, atterrWanted, miniFrame, fosdFrame, atterrDraw, startReplay, pro, PRO, proRate, proRadio, flyAcro, proWizard, setMode, readInput, voit, trafic, recTick, stopReplay, hasReplay, livAgain, livReplayCam, rp, rec, livFlight, livThrow, districtFirst, districtGoto, districtDrop, districtWalls, districtFar, DISTRICTS, groundUnder, ARCHE, archUnder, archBlocked, archCollide, archFloor, archDeckAt, archPt, collideSphere, pointBlocked, quartier, quartierTick, quartierUi, quartierAdd, QUARTIERS, LIV_PLATS, LIV_MOTS, livDeliver, livNewOrder, vent, VENT, ventPush, ventFrame, ventOn, updateDrone, free, FREE, updateFreestyle, trott, checkGate, finishRun, circ, circDrop, circRun, circEnc, circDec, circUrl, circIsOn, circSync, circBest, fmt, touchBtn, touchSync, touchRelease, openMenu, resumeGame, THREE, LITE, clip, clipToggle, clipStop, trafic, updateTrafic, bus, updateBus, lampes, updateBateaux, boats, BATEAU, updateTram, port, tram, PAQUEBOT, TRAM, lien, lienHere, lienShare, photo, photoAsk, loadUi, watchFrameRate, LIEUX, ruesFind, setAmbChoice, AMBIANCES, FLOCK, amb, FEU, concert, CONCERT, VELO_M, musicStream, camera, audio, depart, departApply, departSpot, departOpen, departRects, setPlay, settings, districtGoto, velo, DISTRICTS, dist, districtUpdate, districtBuild, districtSwap, loadCityData, streetAt, scene, touchAxes, FEU_M, longchamp, liv, LIV, livReset, livNewOrder, setDelivery, updateDelivery, livStreet, pointAt, livThrow, WH, trott, updateFacadeLod, citySurf, collide: collideSphere, sard, fete, feu, FETE, FEU, feuHit, explode, updateFeu, updateFete, audio, initAudio, tick, trott, setAmbiance, setAmbChoice2: setAmbChoice, amb, fx, setQuality, QUALITY, frame, cine, lights, setCombat, cannon, canvas, applyAmbiance, respawnDrone, updateHud, renderer, pointBlocked, camera, scene, readInput, aim, mouse, setCraft, setMode, setDogAsleep, rec, rp, startReplay, stopReplay, seekReplay, updateReplay, replayCamera, game, drone, dog, world, input, keys, scan, settings, fx, lights, startGame, loadScanFile, setLevel, city, recents, readInput, cannon, targets, setCombat, place, startPlacement, applyPlacement, drawPlacement, tick, placeDrone, findPath, navFree, setQuality, camera };
