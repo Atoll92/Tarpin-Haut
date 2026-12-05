@@ -1410,6 +1410,7 @@ function placeDrone(pos, yaw, onGround) {
   d.thrust = onGround ? 0 : G; d.state = 'fly'; d.landed = !!onGround; d.grounded = !!onGround; d.airT = onGround ? 0 : 1; d.t = 0; d.autoLift = 0; d.launchCd = 0; d.stall = false;
   aim.yaw = yaw; aim.pitch = 0; mouse.dx = mouse.dy = 0; d.steer = 0; d.slip = 0; d.camYaw = yaw; d.drift = 0; d.driftT = 0; d.tier = 0; d.miniT = 0; d.wheelie = 0; d.wh = 0; d.whV = 0; d.whT = 0; d.whPts = 0; d.whZone = false; d.leanWas = 0; d.hopV = 0; d.turbo = false; d.vF = 0; d.trick = null; d.tricks = 0; d.kickV = 0; d.stumble = 0; d.holdSpent = false; d.miniK = 1; d.driftBy = ''; d.driftPts = 0; d.driftMax = 0; d.driftAge = 0; d.slipDeg = 0; d.near = 0; d.jump = 0; d.launch = 0; d.brakeK = 0; d.braking = 0; d.revT = 0; d.trickPts = 0; d.gy0 = undefined; d.gr0 = 0; d.over = null; d.lastDrift = null;
   input.throttle = input.yaw = input.pitch = input.roll = 0; proPidReset();
+  if (typeof realismeRepair === 'function') realismeRepair();
 }
 function crashDrone() {
   if (drone.state !== 'fly') return;
@@ -1831,27 +1832,72 @@ const LensShader = {
     tDiffuse: { value: null }, uK: { value: 0 }, uCA: { value: 0.001 }, uVig: { value: 0.3 }, uGrain: { value: 0.03 }, uTime: { value: 0 },
     uBlur: { value: 0 }, uSpeed: { value: 0 }, uAspect: { value: 1 }, uLetter: { value: 0 }, uDanger: { value: 0 }, uFade: { value: 0 },
     uHi: { value: new THREE.Vector3(1.04, 1.0, 0.95) }, uLo: { value: new THREE.Vector3(-0.012, 0.002, 0.026) }, uSat: { value: 1 }, uCon: { value: 0.14 },
+    uSunPos: { value: new THREE.Vector2(0.5, 0.5) }, uSunVis: { value: 0 }, uRainLens: { value: 0 },
+    uVtxMode: { value: 0 }, uVtxLoss: { value: 0 }, uNdBlur: { value: new THREE.Vector2(0, 0) },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `precision highp float;
-    uniform sampler2D tDiffuse; uniform float uK, uCA, uVig, uGrain, uTime, uBlur, uSpeed, uAspect, uLetter, uDanger, uFade, uSat, uCon; uniform vec3 uHi, uLo; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float uK, uCA, uVig, uGrain, uTime, uBlur, uSpeed, uAspect, uLetter, uDanger, uFade, uSat, uCon;
+    uniform float uSunVis, uRainLens, uVtxMode, uVtxLoss; uniform vec2 uSunPos, uNdBlur; uniform vec3 uHi, uLo; varying vec2 vUv;
     float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     vec2 lens(vec2 uv, float k){ vec2 c = uv - 0.5; c.x *= uAspect; float r2 = dot(c, c), rm = 0.25 * uAspect * uAspect + 0.25; c *= (1.0 + k * r2) / (1.0 + k * rm); c.x /= uAspect; return c + 0.5; }
+    // Procedural rain/spray droplet refraction cell (zero extra textures)
+    vec3 lensDrops(vec2 uv, float t, float scale) {
+      vec2 g = uv * vec2(uAspect, 1.0) * scale;
+      float colId = floor(g.x);
+      float sp = 0.45 + 0.55 * hash(vec2(colId, scale));
+      g.y += t * sp;
+      vec2 id = floor(g);
+      vec2 f = fract(g) - 0.5;
+      float rnd = hash(id + scale * 13.7);
+      if (rnd < 0.46) return vec3(0.0);
+      float ox = (hash(id + 4.1) - 0.5) * 0.44 + sin(t * 2.2 + rnd * 19.0) * 0.04;
+      float oy = (hash(id + 9.3) - 0.5) * 0.34;
+      vec2 dp = f - vec2(ox, oy);
+      dp.y *= 0.72;
+      float r = 0.13 + 0.14 * fract(rnd * 7.3);
+      float d = length(dp);
+      float m = smoothstep(r, r * 0.18, d);
+      return vec3(dp * m * 0.095, m);
+    }
     void main(){
-      vec2 c = vUv - 0.5; vec2 ca = c * vec2(uAspect, 1.0); float r2 = dot(ca, ca) / (0.25 * uAspect * uAspect + 0.25);
+      vec2 uvIn = vUv;
+      float dropSpec = 0.0;
+      if (uRainLens > 0.01) {
+        vec3 d1 = lensDrops(uvIn, uTime * 0.55, 7.0);
+        vec3 d2 = lensDrops(uvIn + vec2(0.37, 0.19), uTime * 0.32, 14.0);
+        vec2 off = (d1.xy + d2.xy * 0.55) * uRainLens;
+        uvIn = clamp(uvIn - off, 0.001, 0.999);
+        dropSpec = clamp((d1.z + d2.z * 0.6) * uRainLens, 0.0, 1.0);
+      }
+      vec2 c = uvIn - 0.5; vec2 ca = c * vec2(uAspect, 1.0); float r2 = dot(ca, ca) / (0.25 * uAspect * uAspect + 0.25);
+      // Physical VTX link UV artifacts: Digital O3 edge macroblocking (mode 1) or Analog 5.8 GHz sync tear (mode 2)
+      if (uVtxMode > 1.5 && uVtxLoss > 0.04) {
+        float row = floor(uvIn.y * 140.0);
+        float rollBand = smoothstep(0.86, 1.0, sin(uvIn.y * 9.0 - uTime * 5.5) * 0.5 + 0.5);
+        float tear = (hash(vec2(row, floor(uTime * 30.0))) - 0.5) * (0.018 + 0.065 * rollBand) * uVtxLoss * uVtxLoss;
+        uvIn.x = fract(uvIn.x + tear);
+      } else if (uVtxMode > 0.5 && uVtxMode < 1.5 && uVtxLoss > 0.08) {
+        float edge = smoothstep(max(0.05, 0.85 - uVtxLoss * 0.82), 1.05, r2);
+        if (edge > 0.02) {
+          float cells = mix(110.0, 26.0, clamp(edge * uVtxLoss, 0.0, 1.0));
+          vec2 blk = (floor(uvIn * vec2(cells * uAspect, cells)) + 0.5) / vec2(cells * uAspect, cells);
+          uvIn = mix(uvIn, blk, smoothstep(0.15, 0.75, edge * uVtxLoss));
+        }
+      }
       vec3 col = vec3(0.0);
       if (uBlur < 0.001 && uCA < 0.0005) {
-        col = texture2D(tDiffuse, lens(vUv, uK)).rgb;
+        col = texture2D(tDiffuse, lens(uvIn, uK)).rgb;
       } else {
         // Fast 3-tap radial speed blur + 1-pass chromatic fringe (5 texture fetches instead of 15)
         vec2 o = c * uCA * (0.45 + r2 * 3.8);
-        vec2 uv0 = lens(vUv, uK);
+        vec2 uv0 = lens(uvIn, uK);
         vec2 uv1 = lens(0.5 + c * (1.0 - uBlur * 0.5 * r2), uK);
         vec2 uv2 = lens(0.5 + c * (1.0 - uBlur * r2), uK);
         vec3 base = vec3(
-          texture2D(tDiffuse, lens(vUv + o, uK)).r,
+          texture2D(tDiffuse, lens(uvIn + o, uK)).r,
           texture2D(tDiffuse, uv0).g,
-          texture2D(tDiffuse, lens(vUv - o, uK)).b
+          texture2D(tDiffuse, lens(uvIn - o, uK)).b
         );
         if (uBlur >= 0.001) {
           col = base * 0.52 + texture2D(tDiffuse, uv1).rgb * 0.30 + texture2D(tDiffuse, uv2).rgb * 0.18;
@@ -1859,11 +1905,33 @@ const LensShader = {
           col = base;
         }
       }
+      // GoPro ND-filter directional angular motion blur (4 symmetric taps, skipped when off/still)
+      if (dot(uNdBlur, uNdBlur) > 1e-6) {
+        vec3 mb = col * 0.34;
+        mb += texture2D(tDiffuse, lens(clamp(uvIn + uNdBlur * 0.45, 0.001, 0.999), uK)).rgb * 0.20;
+        mb += texture2D(tDiffuse, lens(clamp(uvIn - uNdBlur * 0.45, 0.001, 0.999), uK)).rgb * 0.20;
+        mb += texture2D(tDiffuse, lens(clamp(uvIn + uNdBlur, 0.001, 0.999), uK)).rgb * 0.13;
+        mb += texture2D(tDiffuse, lens(clamp(uvIn - uNdBlur, 0.001, 0.999), uK)).rgb * 0.13;
+        col = mb;
+      }
+      if (dropSpec > 0.01) col += vec3(0.06, 0.075, 0.09) * dropSpec;
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(col, col * uHi, smoothstep(0.45, 1.0, l));                                // the grade of the hour: highlights,
       col += uLo * (1.0 - smoothstep(0.0, 0.55, l));                                      // shadows,
       col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, uSat);                 // saturation
       col = mix(col, col * col * (3.0 - 2.0 * col), uCon);                                // and a little contrast
+      // Optical sun veiling glare & subtle spherical lens ghosts (zero extra texture fetches)
+      if (uSunVis > 0.01) {
+        vec2 ds = (vUv - uSunPos) * vec2(uAspect, 1.0);
+        float sd = length(ds);
+        float veil = exp(-sd * 3.1) * 0.26 + exp(-sd * 11.0) * 0.22;
+        float streak = exp(-abs(ds.y) * 28.0) * exp(-abs(ds.x) * 2.2) * 0.11;
+        vec2 axis = vec2(0.5) - uSunPos;
+        vec2 g1p = vec2(0.5) + axis * 0.55, g2p = vec2(0.5) + axis * 1.15;
+        float g1 = smoothstep(0.11, 0.0, length((vUv - g1p) * vec2(uAspect, 1.0))) * 0.085;
+        float g2 = smoothstep(0.065, 0.0, length((vUv - g2p) * vec2(uAspect, 1.0))) * 0.07;
+        col += (vec3(1.0, 0.88, 0.68) * (veil + streak) + vec3(0.65, 0.85, 1.0) * g1 + vec3(1.0, 0.72, 0.45) * g2) * uSunVis;
+      }
       // Kinetic peripheral speed streaks at high velocity (zero extra texture fetches)
       if (uSpeed > 0.02) {
         float ang = atan(ca.y, ca.x);
@@ -1871,6 +1939,17 @@ const LensShader = {
         float s2 = pow(max(0.0, sin(ang * 41.0 - floor(uTime * 24.0) * 2.3)), 18.0);
         float edge = smoothstep(0.42, 1.08, r2);
         col += vec3(1.0, 0.94, 0.86) * (s1 * 0.65 + s2 * 0.45) * edge * uSpeed * 0.14;
+      }
+      // Analog 5.8 GHz RF static snow, multipath streaks & chroma fade
+      if (uVtxMode > 1.5 && uVtxLoss > 0.02) {
+        float nSnow = hash(vec2(floor(vUv.x * 380.0), floor(vUv.y * 220.0)) + fract(uTime * 19.3) * 97.0);
+        float streakRow = hash(vec2(floor(vUv.y * 160.0), floor(uTime * 28.0)));
+        float whiteHit = step(1.0 - uVtxLoss * 0.48, nSnow) * (0.35 + 0.65 * step(0.55, streakRow));
+        float gray = dot(col, vec3(0.3, 0.59, 0.11));
+        col = mix(col, vec3(gray), clamp(uVtxLoss * 0.72, 0.0, 0.82));
+        col = mix(col, vec3(0.86, 0.89, 0.92), clamp(whiteHit * uVtxLoss * 0.92, 0.0, 0.88));
+        float hum = sin(vUv.y * 320.0 + uTime * 34.0) * 0.045 * uVtxLoss;
+        col *= 1.0 - hum;
       }
       col *= 1.0 - uVig * smoothstep(0.22, 1.2, r2);
       col = mix(col, col * vec3(1.2, 0.55, 0.45) + vec3(0.1, 0.0, 0.0), uDanger * smoothstep(0.25, 1.0, r2));
@@ -1956,7 +2035,8 @@ function setQualityChoice(nx) {
 function syncFx() { const Q = QUALITY[fx.quality];
   if (fx.gtao) { fx.gtao.enabled = !IS_SOFTWARE_GL && Q.ao && !world.isScan && (!world.city || !!Q.cityAo);
     const r = world.city ? 0.7 : 0.32; if (fx.gtao._aoR !== r) { fx.gtao._aoR = r; fx.gtao.updateGtaoMaterial({ radius: r, thickness: world.city ? 2.4 : 1.3 }); } }      // over a city a unit is four metres: contact shadows of streets and courtyards, not of a desk
-  fx.bloom.strength = world.isScan && !world.city ? 0.16 : world.city ? AMBIANCES[amb.id].bloom * (world.isScan ? 0.7 : 1) : 0.26; }
+  fx.bloom.strength = world.isScan && !world.city ? 0.16 : world.city ? AMBIANCES[amb.id].bloom * (world.isScan ? 0.7 : 1) : 0.26;
+  if (typeof amb !== 'undefined' && amb.uni && amb.uni.uFoam) amb.uni.uFoam.value = (LITE || fx.quality === 'low' || fx.quality === 'medium') ? 0 : 1; }   // the shoreline foam: « haute » and « ultra » only (+0.3 ms of GPU on an M1 Pro)
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix();
@@ -2020,6 +2100,7 @@ function renderFrame(dt, now) {
   u.uLetter.value = fx.letter; u.uDanger.value = fx.danger; u.uFade.value = fx.fade; u.uTime.value = now * 0.001;
   u.uGrain.value = fpv ? 0.034 : 0.024; u.uVig.value = (fpv ? 0.34 : 0.24) + fx.speed * 0.12;
   if (typeof acroLens === 'function') acroLens(u, fpv);                                          // acro: its own lens and picture (45-acro.js)
+  if (typeof realismeLens === 'function') realismeLens(u, fpv);                                  // VTX link, rain/spray drops, sun flare, ND blur (72-realisme.js)
   if (fx.composer) fx.composer.render(dt); else renderer.render(scene, camera);
 }
 /* Compile the shaders of `obj` as the frame will draw them. A program's key holds the output colour space and tone mapping, which three
@@ -2579,10 +2660,10 @@ float seaCrest(vec2 p, float t) { return sin(p.x * 0.31 + t * 0.9) * sin(p.y * 0
 function seaMaterial(col, R, sky, land, S = 4) {
   const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(col[0] / 255, col[1] / 255, col[2] / 255, THREE.SRGBColorSpace), roughness: 0.34, metalness: 0.08 }), U = sky.uniforms;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uSeaR: { value: R }, uSeaLand: { value: land }, uSeaPlain: { value: new THREE.Color(0x56708a) }, uSun: U.uSun, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uDisc: U.uDisc, uTime: amb.uni.uTime, uWind: amb.uni.uWind, uSeaS: { value: S } });
+    Object.assign(sh.uniforms, { uSeaR: { value: R }, uSeaLand: { value: land }, uSeaPlain: { value: new THREE.Color(0x56708a) }, uSun: U.uSun, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uDisc: U.uDisc, uTime: amb.uni.uTime, uWind: amb.uni.uWind, uFoam: amb.uni.uFoam, uSeaS: { value: S } });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSeaW; varying vec2 vSeaL;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeaW = (modelMatrix * vec4(position, 1.0)).xyz; vSeaL = position.xy;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uSeaLand; uniform float uSeaR, uDisc, uTime, uWind, uSeaS; uniform vec3 uSeaPlain, uSun, uSunCol, uHorizon, uZenith; varying vec3 vSeaW; varying vec2 vSeaL; float gSeaLand = 0.0;\n' + SEA_WAVES)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uSeaLand; uniform float uSeaR, uDisc, uTime, uWind, uFoam, uSeaS; uniform vec3 uSeaPlain, uSun, uSunCol, uHorizon, uZenith; varying vec3 vSeaW; varying vec2 vSeaL; float gSeaLand = 0.0;\n' + SEA_WAVES)
       .replace('#include <map_fragment>', `#include <map_fragment>
       gSeaLand = texture2D(uSeaLand, vSeaL / (2.0 * uSeaR) + 0.5).r;
       vec3 deepMed = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.76, 0.96, 1.12), 0.45);
@@ -2608,14 +2689,24 @@ function seaMaterial(col, R, sky, land, S = 4) {
           float glint = pow(ndh, 420.0) * 3.2 + pow(ndh, 48.0) * 0.28;
           gl_FragColor.rgb += uSunCol * glint * uDisc * seaMask * (0.45 + 0.55 * dampFar);
           float foam = smoothstep(0.86, 0.98, seaCrest(wp, uTime) * 0.5 + 0.5 + length(sl) * 0.6) * smoothstep(0.45, 0.9, uWind) * dampFar;
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.85, 0.88, 0.9) * (0.5 + 0.5 * uDisc), foam * 0.55 * seaMask);   // whitecaps when the wind is up
+          // Animated coastal surf band only on the narrow coastline rim (skipped over open sea, in low quality & LITE)
+          float coastFoam = 0.0;
+          if (uFoam > 0.5) {
+            float coastRim = smoothstep(0.01, 0.28, gSeaLand) * (1.0 - smoothstep(0.28, 0.82, gSeaLand));
+            if (coastRim > 0.01) {
+              float surfWave = sin(uTime * 1.65 - gSeaLand * 14.0 + seaCrest(wp * 0.45, uTime * 0.8) * 2.2) * 0.5 + 0.5;
+              coastFoam = coastRim * smoothstep(0.32, 0.88, surfWave + 0.25 * uWind) * (0.45 + 0.55 * dampFar);
+            }
+          }
+          float allFoam = clamp(foam * 0.55 + coastFoam * 0.72, 0.0, 0.85);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.86, 0.90, 0.93) * (0.5 + 0.5 * uDisc), allFoam * seaMask);   // whitecaps & coastal surf
         }
         float s = max(dot(d, uSun), 0.0);
         vec3 c = uHorizon + uSunCol * (pow(s, 5.0) * 0.22 + pow(s, 900.0) * 30.0 + pow(s, 40.0) * 0.5 + pow(s, 6.0) * 0.16) * uDisc;
         c = mix(c, uHorizon * 0.92, smoothstep(0.0, -0.06, d.y)) * 1.15;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, c, smoothstep(0.58, 0.96, length(vSeaL) / uSeaR)); }`);
   };
-  mat.customProgramCacheKey = () => 'open-sea4'; mat.addEventListener('dispose', () => land.dispose());
+  mat.customProgramCacheKey = () => 'open-sea6'; mat.addEventListener('dispose', () => land.dispose());
   return mat;
 }
 /* Where the disc of the sea lies under land: a small picture of the disc, north at the top, white for land. Inside the square of the
@@ -2677,10 +2768,10 @@ function* farSeaGen(D, C) {                                                  // 
 function groundLayers(mat, mask, span, paint, seaY = -1e9, pave = 1) {
   groundTextures();
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uPave = { value: pave }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight; sh.uniforms.uWind = amb.uni.uWind; sh.uniforms.uSeaY = { value: seaY };
+    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uPave = { value: pave }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight; sh.uniforms.uWind = amb.uni.uWind; sh.uniforms.uFoam = amb.uni.uFoam; sh.uniforms.uSeaY = { value: seaY };
     const U = city.sky && city.sky.material.uniforms; sh.uniforms.uHorizon = U ? U.uHorizon : { value: new THREE.Color(0.7, 0.8, 0.9) }; sh.uniforms.uZenith = U ? U.uZenith : { value: new THREE.Color(0.3, 0.5, 0.8) };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGW = (modelMatrix * vec4(position, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uPave; uniform float uSpan, uWet, uTime, uNight, uWind, uSeaY; uniform vec3 uHorizon, uZenith; varying vec3 vGW; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0, gSea = 0.0;\n' + SEA_WAVES)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uPave; uniform float uSpan, uWet, uTime, uNight, uWind, uFoam, uSeaY; uniform vec3 uHorizon, uZenith; varying vec3 vGW; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0, gSea = 0.0;\n' + SEA_WAVES)
       .replace('#include <map_fragment>', `#include <map_fragment>
       { vec3 photo = sqrt(max(diffuseColor.rgb, 0.0)); vec3 lay = texture2D(uRoad, vMapUv).rgb; vec2 m = vMapUv * uSpan; float water = 0.0; ${paint ? 'water = lay.g; lay.g = texture2D(uPaint, vMapUv).r;' : ''}
         float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), shade = clamp(0.74 + lum * 1.2, 0.74, 1.15);
@@ -2708,9 +2799,19 @@ function groundLayers(mat, mask, span, paint, seaY = -1e9, pave = 1) {
         normal = normalize(normal + (viewMatrix * vec4(-sl.x, 0.0, -sl.y, 0.0)).xyz); }`)
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
       if (gSea > 0.01) { vec3 d = normalize(vGW - cameraPosition), Nw = normalize((vec4(normal, 0.0) * viewMatrix).xyz); float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(Nw, -d), 0.0, 1.0), 5.0);
-        vec3 Rf = reflect(d, Nw); gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uHorizon * 1.05, uZenith * 0.95, pow(clamp(Rf.y, 0.0, 1.0), 0.55)) * (1.0 - 0.85 * uNight), f * 0.6 * gSea); }`);
+        vec3 Rf = reflect(d, Nw); gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uHorizon * 1.05, uZenith * 0.95, pow(clamp(Rf.y, 0.0, 1.0), 0.55)) * (1.0 - 0.85 * uNight), f * 0.6 * gSea);
+        // Animated Mediterranean shoreline surf strictly on the shore transition band (skipped over flat open sea, low quality & LITE)
+        if (uFoam > 0.5) {
+          float shoreEdge = gSea * (1.0 - gSea) * 4.0;
+          if (shoreEdge > 0.04) {
+            vec2 shP = vMapUv * uSpan;
+            float sw = sin(uTime * 1.75 - (shP.x + shP.y) * 0.16 + seaCrest(shP * 0.85, uTime * 0.85) * 2.4) * 0.5 + 0.5;
+            float lace = smoothstep(0.28, 0.84, sw + 0.22 * uWind + shoreEdge * 0.22);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.88, 0.92, 0.95) * (1.0 - 0.72 * uNight), shoreEdge * lace * 0.68);
+          }
+        } }`);
   };
-  mat.customProgramCacheKey = () => 'ground-layers4' + (paint ? '-p' : '');
+  mat.customProgramCacheKey = () => 'ground-layers6' + (paint ? '-p' : '');
 }
 
 /* Real facades: street-level photos (Panoramax, open licence) projected on the walls the cameras saw, in a few atlas pages kept
@@ -3669,6 +3770,7 @@ async function enterCity(which = 'marseille', first = 0) {
      begun in a hidden page. What was not done is done as it always was, by each module's own update and at first sight. */
   if (typeof transPrebuild === 'function') await citySeen(() => transPrebuild());      // trams, buses and lamps built behind the loading screen (27-tram.js, 29-lampes.js, 30-bus.js), when those modules offer it
   if (typeof viePrebuild === 'function') await citySeen(() => viePrebuild());          // the same for the walkers and the boats (43-vie.js)
+  if (typeof realismeWarm === 'function') realismeWarm();                              // pre-compile downwash particle shader off-scene (72-realisme.js)
   /* Shaders before the menu. The probe asked for by applyAmbiance above is awaited (seven frames behind the loading screen), then whatever
      the frames drawn meanwhile did not compile is compiled in the background (compileAsync), with the environment the frames will have.
      It used to be one synchronous compile here, with the studio's environment still in place (another height: another key): every program
@@ -5430,7 +5532,7 @@ const AMBIANCES = {
     cloud: [0.2, [0.14, 0.16, 0.28], [0.02, 0.025, 0.065], 0.004], stars: 1, exposure: 1.24, bloom: 0.52, env: 0.62, grade: { hi: [1.02, 0.99, 1.03], lo: [-0.004, 0.005, 0.034], sat: 1.04, con: 0.16 }, wet: 0.15, rain: 0, wind: 0.2, night: 1, glow: 0.06, sound: { crickets: 0.5 } },
 };
 const AMB_ORDER = ['doree', 'jour', 'mistral', 'aube', 'orage', 'nuit'], AMB_ODDS = { doree: 3, jour: 2, mistral: 2, aube: 1.5, orage: 1.5, nuit: 1.5 };
-const amb = { id: 'doree', uni: { uTime: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 }, uWind: { value: 0.3 }, uWindDir: { value: new THREE.Vector2(0.55, 0.83) }, uFlash: { value: 0 } },
+const amb = { id: 'doree', uni: { uTime: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 }, uWind: { value: 0.3 }, uWindDir: { value: new THREE.Vector2(0.55, 0.83) }, uFlash: { value: 0 }, uFoam: { value: LITE ? 0 : 1 } },
   sky: null, pass: null, rain: null, dust: null, gulls: null, flock: null, flash: 0, nextFlash: 8, thunder: 0, audio: null, gullT: 4, on: false, night: [] };
 settings.ambChoice = (() => { const v = store.get('drone-bureau-ambiance'); return v === 'off' || v === 'reel' || AMB_ORDER.includes(v) ? v : v === 'alea' ? 'alea' : store.get('drone-bureau-meteo') === 'non' ? 'off' : 'alea'; })();      // 'alea': another sky at each flight; an ambiance by name; 'off': no weather at all, the lighter rendering
 settings.weather = settings.ambChoice !== 'off'; if (!settings.weather) amb.id = 'base';
@@ -8660,24 +8762,59 @@ function updateFreestyle(dt) {
    the drone leans into it by itself and still drifts a little; in manual it is all the pilot's. The scooter is spared. A line of the
    display gives the wind, its direction against the view, and says when a gust is on or when one is in the lee. */
 const VENT = { MIN: 0.5, A: 1.0, KMH: 55 };
-const vent = { t: 0, gust: 1, lee: 1, leeT: 1, probe: 0, k: 0, hud: 0, shown: '' };
+const vent = { t: 0, gust: 1, lee: 1, leeT: 1, leeTurb: 0, leeTurbT: 0, venturi: 1, venturiT: 1, eddyT: 0, eddyX: 0, eddyY: 0, eddyZ: 0, probe: 0, k: 0, hud: 0, shown: '' };
 const ventOn = () => !!world.city && !!city.col && amb.on && AMBIANCES[amb.id].wind >= VENT.MIN;
 const ventLoud = () => (ventOn() ? 0.6 + 0.45 * vent.gust : 1);                          // the sound of the wind follows the gusts
 /* per physics step, for a craft in the air */
 function ventPush(dt) {
-  const d = drone; if (!ventOn() || isCar() || d.state !== 'fly' || d.landed) { vent.k = 0; return; }
+  const d = drone; if (!ventOn() || isCar() || d.state !== 'fly' || d.landed) { vent.k = 0; vent.leeTurb = 0; vent.venturi = 1; return; }
   const P = AMBIANCES[amb.id], W = amb.uni.uWindDir.value, S = city.col.S, p = d.pos;
-  if ((vent.probe -= dt) <= 0) { vent.probe = 0.15; vent.leeT = 1; for (const [m, k] of [[5, 0.12], [12, 0.3], [24, 0.55]]) if (pointBlocked(p.x - W.x * m / S, p.y, p.z - W.y * m / S)) { vent.leeT = k; break; } }
+  if ((vent.probe -= dt) <= 0) {
+    vent.probe = 0.15; vent.leeT = 1; vent.leeTurbT = 0; vent.venturiT = 1;
+    let hitM = 0;
+    for (const [m, k] of [[5, 0.12], [12, 0.3], [24, 0.55]]) {
+      if (pointBlocked(p.x - W.x * m / S, p.y, p.z - W.y * m / S)) { vent.leeT = k; hitM = m; break; }
+    }
+    if (hitM > 0) {
+      // Lee-side detached rotor zone: strongest 10-24 m behind tall structures/ridges
+      vent.leeTurbT = hitM >= 12 ? 0.85 : 0.42;
+    } else {
+      // Urban canyon Venturi corridor: wind accelerates when channelled between two close walls
+      const lx = -W.y * 9 / S, lz = W.x * 9 / S;
+      if (pointBlocked(p.x + lx, p.y, p.z + lz) && pointBlocked(p.x - lx, p.y, p.z - lz)) vent.venturiT = 1.38;
+    }
+  }
   vent.lee += (vent.leeT - vent.lee) * Math.min(1, dt * 3);
-  const agl = (p.y - world.groundAt(p.x, p.z)) * S; vent.k = P.wind * vent.gust * vent.lee * clamp(0.65 + agl / 110, 0.65, 1.3);
+  vent.leeTurb += (vent.leeTurbT - vent.leeTurb) * Math.min(1, dt * 2.5);
+  vent.venturi += (vent.venturiT - vent.venturi) * Math.min(1, dt * 3);
+  const agl = (p.y - world.groundAt(p.x, p.z)) * S;
+  vent.k = P.wind * vent.gust * vent.lee * vent.venturi * clamp(0.65 + agl / 110, 0.65, 1.3);
   const a = VENT.A * vent.k * 1; d.vel.x += W.x * a * dt; d.vel.z += W.y * a * dt;
-  // Calanques ridge lift: wind deflected upward along steep limestone walls (rewards low cliff-hugging lines)
+  // Detached lee-side rotor turbulence: gentle vertical & angular eddies behind buildings and cliffs
+  if (vent.leeTurb > 0.05) {
+    if ((vent.eddyT -= dt) <= 0) {
+      vent.eddyT = 0.08 + Math.random() * 0.14;
+      vent.eddyX = (Math.random() - 0.5) * 2;
+      vent.eddyY = (Math.random() - 0.55) * 2;       // slight downward bias (lee sink)
+      vent.eddyZ = (Math.random() - 0.5) * 2;
+    }
+    const tb = vent.leeTurb * P.wind * vent.gust;
+    d.vel.y += vent.eddyY * 0.42 * tb * dt;
+    if (settings.mode === 'acro' || settings.mode === 'manual') {
+      d.rr += vent.eddyX * 0.75 * tb * dt;
+      d.pr += vent.eddyZ * 0.65 * tb * dt;
+    }
+  }
+  // Calanques ridge lift (upwind face) & lee downdraft (downwind face) along steep limestone walls
   if (typeof natureOn === 'function' && city.data && natureOn(city.data.head) && agl > 1 && agl < 38) {
     const g0 = world.groundAt(p.x - W.x * 10 / S, p.z - W.y * 10 / S), g1 = world.groundAt(p.x + W.x * 10 / S, p.z + W.y * 10 / S);
     const slope = (g1 - g0) * S / 20;
     if (slope > 0.35) {
       const lift = clamp((slope - 0.35) * 1.4, 0, 1.2) * (1 - agl / 38) * P.wind * vent.gust;
       d.vel.y += lift * dt;
+    } else if (slope < -0.35) {
+      const sink = clamp((-slope - 0.35) * 1.1, 0, 0.95) * (1 - agl / 38) * P.wind * vent.gust;
+      d.vel.y -= sink * dt;
     }
   }
 }
@@ -8686,10 +8823,10 @@ function ventFrame(dt) {
   const el = $('osd-wind'), on = ventOn() && hudLive();
   if (ventOn()) { vent.t += dt; const t = vent.t; vent.gust = 0.75 + 0.3 * Math.sin(t * 0.7) * Math.sin(t * 0.23 + 1.3) + 0.6 * Math.max(0, Math.sin(t * 0.31 + 2.1)) ** 6; amb.uni.uWind.value = AMBIANCES[amb.id].wind * (0.55 + 0.45 * vent.gust); }
   if (el.hidden === on) el.hidden = !on; if (!on || (vent.hud -= dt) > 0) return; vent.hud = 0.2;
-  const W = amb.uni.uWindDir.value, P = AMBIANCES[amb.id], air = !isCar() && !drone.landed, kmh = Math.round(VENT.KMH * P.wind * vent.gust * (air ? vent.lee : 1) / 5) * 5;
+  const W = amb.uni.uWindDir.value, P = AMBIANCES[amb.id], air = !isCar() && !drone.landed, kmh = Math.round(VENT.KMH * P.wind * vent.gust * (air ? vent.lee * vent.venturi : 1) / 5) * 5;
   camera.getWorldDirection(_fu); const fl = Math.hypot(_fu.x, _fu.z) || 1, fx = _fu.x / fl, fz = _fu.z / fl, ang = Math.atan2(W.x * -fz + W.y * fx, W.x * fx + W.y * fz);
-  const word = isCar() ? '' : air && vent.lee < 0.45 ? ' · à l\'abri' : vent.gust > 1.2 ? ' · rafale' : '', txt = `${P.storm ? 'Vent d\'orage' : 'Mistral'} ${kmh} km/h${word}`;
-  if (txt !== vent.shown) { vent.shown = txt; el.lastChild.textContent = ' ' + txt; el.classList.toggle('hot', word === ' · rafale'); }
+  const word = isCar() ? '' : air && vent.venturi > 1.15 ? ' · venturi' : air && vent.leeTurb > 0.55 && vent.lee > 0.2 ? ' · remous' : air && vent.lee < 0.45 ? ' · à l\'abri' : vent.gust > 1.2 ? ' · rafale' : '', txt = `${P.storm ? 'Vent d\'orage' : 'Mistral'} ${kmh} km/h${word}`;
+  if (txt !== vent.shown) { vent.shown = txt; el.lastChild.textContent = ' ' + txt; el.classList.toggle('hot', word === ' · rafale' || word === ' · venturi'); }
   el.firstChild.style.transform = `rotate(${ang.toFixed(2)}rad)`;
 }
 
@@ -8903,10 +9040,10 @@ const PRO = { AXES: ['roll', 'pitch', 'yaw'], AXIS_FR: { roll: 'Roulis', pitch: 
   PID: { KP: { roll: 0.9, pitch: 0.9, yaw: 0.35 }, KI: { roll: 0.12, pitch: 0.12, yaw: 0.06 }, KD: 0.02, LIM: { roll: 180, pitch: 180, yaw: 50 }, TAU: 0.02 } };
 const proDefaults = () => ({ radio: 'pad', map: null, dev: '', model: 'bf', bf: { roll: [1.15, 0.7, 0], pitch: [1.15, 0.7, 0], yaw: [1.15, 0.7, 0] }, act: { roll: [70, 670, 0], pitch: [70, 670, 0], yaw: [70, 670, 0] },
   pid: { roll: [58, 50, 22], pitch: [44, 40, 20], yaw: [70, 45, 0] }, thr: [0, 100, 50, 0], idle: 0.04, angle: 55, tilt: 25, twr: 8.8, drag: 1, wash: 1,
-  // the acro model of 45-acro.js (fm 2): the quad, feedforward, TPA, air mode, the pack, real scale, how hard a knock breaks her, turtle by itself
-  fm: 2, quad: '5', ff: { roll: 120, pitch: 125, yaw: 120 }, tpa: [65, 1350], air: 1, batt: 1, reel: 1, solid: 11, turtle: 1,
-  // the camera: field of view across a 16:9 picture, lens, a digital or an analogue picture
-  fov: 126, lens: 'fpv', look: 'hd',
+  // the acro model of 45-acro.js (fm 2): the quad, feedforward, TPA, air mode, the pack, real scale, how hard a knock breaks her, turtle by itself, progressive prop bend (off by default)
+  fm: 2, quad: '5', ff: { roll: 120, pitch: 125, yaw: 120 }, tpa: [65, 1350], air: 1, batt: 1, reel: 1, solid: 11, turtle: 1, dmg: 0,
+  // the camera: field of view across a 16:9 picture, lens, a digital or an analogue picture, physical VTX link, ND motion blur, visible FPV prop tips (off by default), CMOS auto-exposure
+  fov: 126, lens: 'fpv', look: 'hd', vtx: 'off', nd: 0, props: 0, autoExp: 1,
   // the radio: a sprung gas stick (DJI), the dead band round the centre, axes turned round, switches (46-radio.js)
   spring: 0, dead: 0.02, inv: { roll: 0, pitch: 0, yaw: 0, thr: 0 }, sw: { arm: null, turtle: null } });
 const pro = { on: false, cfg: proDefaults(), thr: null, radio: false, wiz: null, tiltQ: new THREE.Quaternion(), ui: null, seen: '', profs: {},
@@ -8931,7 +9068,7 @@ const proMapOk = (m) => !!m && typeof m === 'object' && ['thr', 'yaw', 'pitch', 
   const c = JSON.parse(store.get('drone-bureau-pro-reglages') || 'null'); if (c && typeof c === 'object') { pro.cfg = proTake(proDefaults(), c); pro.cfg.map = proMapOk(c.map) ? c.map : null;
     pro.cfg.sw = { arm: proSwOk(c.sw && c.sw.arm), turtle: proSwOk(c.sw && c.sw.turtle) };
     if (c.fm !== 2) { pro.cfg.twr = proDefaults().twr; pro.cfg.fm = 2; } }                       // settings of the first acro model: its thrust ratio meant another thing
-  if (!['5', '3', '65'].includes(pro.cfg.quad)) pro.cfg.quad = '5'; if (!['rect', 'fpv', 'fish'].includes(pro.cfg.lens)) pro.cfg.lens = 'fpv'; if (!['hd', 'dvr'].includes(pro.cfg.look)) pro.cfg.look = 'hd';
+  if (!['5', '3', '65'].includes(pro.cfg.quad)) pro.cfg.quad = '5'; if (!['rect', 'fpv', 'fish'].includes(pro.cfg.lens)) pro.cfg.lens = 'fpv'; if (!['hd', 'dvr'].includes(pro.cfg.look)) pro.cfg.look = 'hd'; if (!['off', 'o3', 'analog'].includes(pro.cfg.vtx)) pro.cfg.vtx = 'off'; pro.cfg.nd = [0, 1, 2].includes(pro.cfg.nd) ? pro.cfg.nd : 0;
   if (!PRO.RADIOS[pro.cfg.radio] || (pro.cfg.radio === 'custom' && !pro.cfg.map)) pro.cfg.radio = 'pad'; if (pro.cfg.model !== 'act') pro.cfg.model = 'bf';
   const p = JSON.parse(store.get('drone-bureau-pro-profils') || 'null'); if (p && typeof p === 'object') for (const k of Object.keys(p).slice(0, 24)) { const v = p[k]; if (v && (v.model === 'bf' || v.model === 'act') && Array.isArray(v.r) && v.r.length === 3 && v.r.every((a) => Array.isArray(a) && a.length === 3 && a.every((x) => Number.isFinite(x)))) pro.profs[k.slice(0, 28)] = v; } } catch { /* defaults */ } })();
 function proSave() { store.set('drone-bureau-pro-reglages', JSON.stringify(pro.cfg)); pro.tiltQ.setFromAxisAngle(_rt.set(1, 0, 0), pro.cfg.tilt * DEG); }
@@ -9068,9 +9205,15 @@ function proBuild() {
     card('Radio', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Type' }), U.radio), radioBtns, U.step, U.sticks, U.live, U.sw, U.hid,
       el('div', { className: 'pro-chks' }, chk('Gaz à ressort (revient au centre : DJI…)', () => C().spring, (v) => { C().spring = v; }, 'Le centre du manche de gaz tient le quad en l\'air, comme au clavier'), el('label', { className: 'pro-chk' }, el('span', { textContent: 'Zone morte' }), num('Zone morte des manches', 0, 0.2, 0.01, () => C().dead, (v) => { C().dead = v; }))), inv),
     card('Quad (mode Acro)', '', quad, U.hover, slide('Poussée pour le poids', 1.5, 14, 0.1, () => C().twr, (v) => { C().twr = v; }, ' ×'), slide('Traînée', 0.4, 1.6, 0.05, () => C().drag, (v) => { C().drag = v; }, ' ×'), slide('Turbulences en descente', 0, 2, 0.1, () => C().wash, (v) => { C().wash = v; }, ' ×'), slide('Résiste aux chocs jusqu\'à', 4, 30, 1, () => C().solid, (v) => { C().solid = v; }, ' m/s'),
-      el('div', { className: 'pro-chks' }, chk('Échelle réelle', () => C().reel, (v) => { C().reel = v; }, 'La ville est à 1:4 : en acro, le quad y vole en mètres réels (gravité, poussée, traînée)'), chk('Air mode', () => C().air, (v) => { C().air = v; }, 'Toute l\'autorité des moteurs gardée à gaz coupés'), chk('Batterie (chute de tension)', () => C().batt, (v) => { C().batt = v; acroNewPack(); }), chk('Turtle sans interrupteur', () => C().turtle, (v) => { C().turtle = v; }, 'Sur le dos au sol : le manche de roulis ou de tangage la retourne'))),
+      el('div', { className: 'pro-chks' }, chk('Échelle réelle', () => C().reel, (v) => { C().reel = v; }, 'La ville est à 1:4 : en acro, le quad y vole en mètres réels (gravité, poussée, traînée)'), chk('Air mode', () => C().air, (v) => { C().air = v; }, 'Toute l\'autorité des moteurs gardée à gaz coupés'), chk('Batterie (chute de tension)', () => C().batt, (v) => { C().batt = v; acroNewPack(); }), chk('Turtle sans interrupteur', () => C().turtle, (v) => { C().turtle = v; }, 'Sur le dos au sol : le manche de roulis ou de tangage la retourne'), chk('Dégâts d\'hélice progressifs', () => C().dmg, (v) => { C().dmg = v; if (!v && typeof realismeRepair === 'function') realismeRepair(); }, 'Un frottement appuyé tord une pale (vibrations et sifflement jusqu\'au retour ou au sol)'))),
     card('Caméra FPV', '', slide('Inclinaison', 0, 60, 1, () => C().tilt, (v) => { C().tilt = v; }, '°'), slide('Champ de vision (16:9)', 80, 160, 1, () => C().fov, (v) => { C().fov = v; }, '°'),
-      pick('Objectif', [['rect', 'Rectiligne'], ['fpv', 'Grand-angle FPV'], ['fish', 'Fisheye']], () => C().lens, (v) => { C().lens = v; }), pick('Image', [['hd', 'Numérique HD'], ['dvr', 'Analogique (DVR)']], () => C().look, (v) => { C().look = v; })),
+      pick('Objectif', [['rect', 'Rectiligne'], ['fpv', 'Grand-angle FPV'], ['fish', 'Fisheye']], () => C().lens, (v) => { C().lens = v; }),
+      pick('Image', [['hd', 'Numérique HD'], ['dvr', 'Analogique (DVR)']], () => C().look, (v) => { C().look = v; }),
+      pick('Liaison vidéo (VTX)', [['off', 'Parfaite (sans perte)'], ['o3', 'Numérique O3 (débit adaptatif)'], ['analog', 'Analogique 5,8 GHz (neige & obstacles)']], () => C().vtx, (v) => { C().vtx = v; }),
+      pick('Flou cinéma (filtre ND)', [['0', 'Coupé'], ['1', 'ND16 · léger'], ['2', 'ND32 · cinéma']], () => String(C().nd || 0), (v) => { C().nd = +v; }),
+      el('div', { className: 'pro-chks' },
+        chk('Hélices dans le champ (FPV)', () => C().props, (v) => { C().props = v; }, 'Bouts d\'hélices avant et entretoises visibles dans les coins bas selon l\'inclinaison'),
+        chk('Exposition automatique (CMOS)', () => C().autoExp, (v) => { C().autoExp = v; if (!v && typeof realisme !== 'undefined' && realisme.expActive) { realisme.expActive = false; if (world.city && amb.on) renderer.toneMappingExposure = AMBIANCES[amb.id].exposure; } }, 'Adapte l\'exposition en sortant de l\'ombre ou face au soleil'))),
     card('Rates', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Modèle sélectionné' }), U.model), U.rates, U.curve),
     card('Profils de rates', '', U.prof, el('div', { className: 'circ-btns' }, U.papply), U.pname, el('div', { className: 'circ-btns' }, U.psave, U.pdel)),
     card('PID', '', pid, tpa, el('p', { className: 'pro-note', textContent: 'La boucle de Betaflight, mêmes échelles. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre le vent et les turbulences ; F donne d\'avance le couple que demande le manche. TPA retire du D à plein gaz.' })),
@@ -9469,9 +9612,22 @@ function fosdFrame(dt) {
   { const gates = world.gates.length, lv = livOn(), t = lv ? liv.clock : gates ? game.time : fosd.air, lap = gates ? game.time - (game.splits[game.splits.length - 1] || 0) : 0;
     fosdText(g, fosdClock(Math.max(0, t)), cx, 34 * u, 26 * u, 'center');
     fosdText(g, lv ? `SERVICE · ${liv.n} LIVRÉ${liv.n > 1 ? 'S' : ''}` : gates ? `PORTE ${Math.min(game.next + 1, gates)}/${gates}   ${fosdClock(lap)}` : 'VOL LIBRE', cx, 62 * u, 15 * u, 'center'); }
-  // what Betaflight's OSD says in the middle: disarmed, the arming refused for the gas, turtle, a pack at its end
-  { const warn = game.state === 'replay' ? '' : acro.turtle ? 'TURTLE' : acro.block ? 'ARMEMENT : GAZ EN BAS' : !acro.armed ? 'DÉSARMÉ' : batt && fosd.volt < Q.cells * 3.3 ? 'BATTERIE FAIBLE' : '';
-    if (warn) fosdText(g, warn, cx, H * 0.33, 24 * u, 'center', acro.armed ? '#ffd23a' : '#fff'); }
+  // top right (when physical VTX link is active): LQ / RSSI dBm (or O3 bitrate)
+  if (typeof realisme !== 'undefined' && pro.cfg.vtx && pro.cfg.vtx !== 'off' && game.state !== 'replay') {
+    const xR = W - 22 * u, yR = 34 * u, lq = realisme.lq, rssi = realisme.rssi;
+    const col = lq < 45 ? '#ff5a4a' : lq < 72 ? '#ffd23a' : '#fff';
+    if (pro.cfg.vtx === 'o3') {
+      const mbps = Math.max(4, Math.round(50 * (1 - realisme.vtxLoss * 0.88)));
+      fosdText(g, `O3 ${mbps} Mbps  ${rssi} dBm`, xR, yR + u, 15 * u, 'right', col);
+    } else {
+      fosdText(g, `LQ ${lq}%  ${rssi} dBm`, xR, yR + u, 15 * u, 'right', col);
+    }
+  }
+  // what Betaflight's OSD says in the middle: disarmed, the arming refused for the gas, turtle, low VTX signal, bent prop, a pack at its end
+  { const vtxLow = typeof realisme !== 'undefined' && pro.cfg.vtx !== 'off' && realisme.vtxLoss > 0.55;
+    const bentProp = typeof realisme !== 'undefined' && realisme.bent > 0.25;
+    const warn = game.state === 'replay' ? '' : acro.turtle ? 'TURTLE' : acro.block ? 'ARMEMENT : GAZ EN BAS' : !acro.armed ? 'DÉSARMÉ' : vtxLow ? 'SIGNAL FAIBLE' : batt && fosd.volt < Q.cells * 3.3 ? 'BATTERIE FAIBLE' : bentProp ? 'HÉLICE TORDUE' : '';
+    if (warn) fosdText(g, warn, cx, H * 0.33, 24 * u, 'center', vtxLow ? '#ff5a4a' : acro.armed ? '#ffd23a' : '#fff'); }
   // the compass tape: the heading at its middle, a mark every 15 degrees, the four winds named
   { const hd = ((-d.yaw / DEG) % 360 + 360) % 360, y = Math.max(104 * u, H * 0.17), half = 150 * u, pxDeg = half / 67.5, N = { 0: 'N', 90: 'E', 180: 'S', 270: 'O' };
     for (let a = Math.ceil((hd - 67.5) / 15) * 15; a <= hd + 67.5; a += 15) { const x = cx + (a - hd) * pxDeg, n = ((a % 360) + 360) % 360, big = n % 90 === 0;
@@ -12673,8 +12829,21 @@ function acroFly(dt) {
   const tsw = typeof radioSw === 'function' ? radioSw('turtle') : null, turtleOk = tsw === null ? !!C.turtle : tsw;
   // the height of the props over what is under her, in metres (ground effect)
   acro.agl = typeof ecranAlt === 'function' ? ecranAlt() * u : 99;
-  // the battery between two flights: a fresh pack once she has sat still on the ground for four seconds
-  if (d.landed && (thr < 0.05 || !acro.armed)) { acro.restT += dt; if (acro.restT > 4 && acro.soc < 0.97) { acroNewPack(); if (C.batt && game.state === 'play') toast('Batterie neuve'); } } else acro.restT = 0;
+  // the battery & props between two flights: a fresh pack (and straight props) once she has sat still on the ground for four seconds
+  if (d.landed && (thr < 0.05 || !acro.armed)) {
+    acro.restT += dt;
+    const hadBent = typeof realisme !== 'undefined' && realisme.bent > 0.05;
+    if (acro.restT > 4 && (acro.soc < 0.97 || hadBent)) {
+      const needPack = acro.soc < 0.97;
+      if (needPack) acroNewPack();
+      if (hadBent) realismeRepair();
+      if (game.state === 'play') {
+        if (C.batt && needPack && hadBent) toast('Batterie et hélices neuves');
+        else if (C.batt && needPack) toast('Batterie neuve');
+        else if (hadBent) toast('Hélices neuves');
+      }
+    }
+  } else acro.restT = 0;
   // setpoints in degrees per second, as before (stick right / forward / right = negative body rates)
   const sp = _acSp; sp.roll = -proRate(input.roll, 'roll'); sp.pitch = -proRate(input.pitch, 'pitch'); sp.yaw = -proRate(input.yaw, 'yaw');
   const w = acro.w.set(d.pr, d.yawRate, d.rr), n = Math.max(1, Math.ceil(dt * ACRO.HZ - 1e-6)), h = dt / n;
@@ -12743,11 +12912,14 @@ function acroStep(h, sp, thr, Tmax, u) {
   const washS = acro.washS = C.wash * clamp((sink - 0.3) / 0.5, 0, 1) * clamp((2.4 - sink) / 0.9, 0, 1) * clamp(1 - vPl / (1.6 * vh), 0, 1);
   const kN = _acC.kN, ge = Math.min(1.3, 1 / (1 - Math.pow(Q.rp / (4 * Math.max(acro.agl, Q.rp * 0.6)), 2)));     // ground effect (Cheeseman and Bennett)
   let T = 0; const tq = _acT.set(0, yawRotor, 0);
+  const bent = typeof realisme !== 'undefined' ? realisme.bent : 0, bentM = bent > 0.02 ? realisme.bentMot : -1;
+  const bentVib = bentM >= 0 ? Math.sin(performance.now() * 0.21) * 0.06 * bent : 0;
   for (let i = 0; i < 4; i++) {
     const M = ACRO.MOT[i], r = acro.r[i], vp = Math.max(1, r * Q.vps);
     let k = vAx > 0 ? clamp(1 - vAx / (1.25 * vp), 0, 1) : 1 + Math.min(0.12, -vAx / vp * 0.3);                  // the blades unload as the air comes faster (a little past their pitch speed)
     k *= 1 + 0.08 * Math.min(1, vPl / (0.5 * vp));                                                                  // translational lift
     if (washS > 0) { if ((acro.wt[i] -= h) <= 0) { acro.wt[i] = 0.02 + Math.random() * 0.05; acro.wh[i] = Math.random(); } acro.wn[i] += (acro.wh[i] - acro.wn[i]) * kN; k *= 1 - washS * (0.1 + 0.45 * acro.wn[i]); } else acro.wn[i] *= 1 - kN;     // gusts of her own wake, a few hundredths of a second each, each prop its own
+    if (i === bentM) k *= 1 - 0.14 * bent + bentVib;                                                                 // progressive bent-prop efficiency loss & flutter (72-realisme.js)
     const Ti = Tmax * r * r * k * Math.min(1.25, ge); T += Ti;
     tq.x += -M[1] * Q.arm * Ti; tq.z += M[0] * Q.arm * Ti; tq.y += -M[2] * Q.kq * Ti;
   }
@@ -12778,13 +12950,16 @@ function acroHit(n, vn) {
   }
   if (imp > 2.5) { const k = Math.min(15, imp * 1.2); d.pr += rand(-1, 1) * k; d.rr += rand(-1, 1) * k; d.yawRate += rand(-1, 1) * k * 0.4; }
   if (imp > 1.1) { sfx.bump(clamp(imp / 2, 1, 5)); d.shake = Math.max(d.shake, Math.min(1, imp / 8)); }
+  if (typeof realismeBentProp === 'function') realismeBentProp(imp);
 }
 
-/* the FPV camera of acro: a fixed lens (no field of view that breathes with speed), tilted up, shaken only by knocks */
+/* the FPV camera of acro: a fixed lens (no field of view that breathes with speed), tilted up, shaken by knocks and bent-prop / propwash micro-jello */
 function acroCam() {
   const C = pro.cfg, d = drone; setFov(clamp(2 * Math.atan(Math.tan(C.fov * DEG / 2) / (16 / 9)) / DEG, 30, 150));
   camera.quaternion.copy(d.quat).multiply(pro.tiltQ);
   if (d.shake > 0) camera.quaternion.multiply(_q.setFromEuler(_e.set(rand(-1, 1) * d.shake * 0.03, 0, rand(-1, 1) * d.shake * 0.05)));
+  const j = !reduceMotion && typeof realisme !== 'undefined' ? realisme.jello : 0;
+  if (j > 0.02) { const t = performance.now() * 0.17; camera.quaternion.multiply(_q.setFromEuler(_e.set(Math.sin(t * 1.13) * j * 0.0042, 0, Math.sin(t) * j * 0.0065))); }
   camera.position.copy(d.pos).addScaledVector(_up.set(0, 1, 0).applyQuaternion(d.quat), 0.03); camPos.copy(camera.position);
   return true;
 }
@@ -14591,7 +14766,7 @@ const SON = {
   K: 1.0,                                                 // the motors' overall level (at « Volume moteur » 1)
 };
 const son = { vol: (() => { const v = parseFloat(store.get('tarpin-volume-moteur')); return v >= 0 && v <= 1 ? v : 0.5; })(),
-  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, brush: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
+  st: { p: 0, loud: 0, high: false, rate: 1, sp: 0, vmax: SON.VMAX, load: 1, w: 0, wash: 0, prox: 0, brush: 0, canyon: 0, fpv: true, vol: 0.5, m: new Float32Array(4), riv: [0, 1, 2].map(() => ({ on: false, d: 99, dop: 1, pan: 0, p: 0 })) } };
 
 function sonBuild(ctx, dest, wet, noise, lite = false) {      // lite (phones, LITE): one low-pass, no compressor of its own
   const g = (v = 0) => { const n = ctx.createGain(); n.gain.value = v; return n; };
@@ -14636,10 +14811,11 @@ function sonApply(G, S, t) {
     sonSet(G, i, G.osc[i].frequency, Math.max(20, f), t, 0.03);
     sonSet(G, 4 + i, G.mg[i].gain, hi ? SON.TROTT_MIX[i] : 0.25 * (0.75 + 0.25 * Math.min(1.4, m / Math.max(0.05, p))), t, 0.05);
   }
-  const fc = (hi ? 700 + 1100 * p : 520 + 1600 * p) * (fpv ? 1 : 0.68) * Math.min(1, 0.5 + 0.5 * rate);
+  const can = S.canyon > 0 ? S.canyon : 0;
+  const fc = ((hi ? 700 + 1100 * p : 520 + 1600 * p) + can * 190) * (fpv ? 1 : 0.68) * Math.min(1, 0.5 + 0.5 * rate);
   sonSet(G, 8, G.lp1.frequency, fc, t, 0.05); if (G.lp2) sonSet(G, 9, G.lp2.frequency, fc * 1.15, t, 0.05);
   sonSet(G, 10, G.lvl.gain, level, t, 0.06);
-  sonSet(G, 11, G.send.gain, fpv ? 0.12 : 0.5, t, 0.2);
+  sonSet(G, 11, G.send.gain, (fpv ? 0.12 : 0.5) + can * (fpv ? 0.44 : 0.28), t, 0.16);
   const washS = S.wash > 0 ? S.wash : 0;
   sonSet(G, 12, G.wash.gain, on && !hi ? vol * S.loud * (p * p * 0.05 + washS * 0.14) : 0, t, 0.05);
   sonSet(G, 13, G.washBp.frequency, (260 + 900 * p + washS * 340) * rate, t, 0.05);
@@ -14684,8 +14860,11 @@ function sonRead(S, power, loud, high, rate) {
   }
   S.prox = prox;
   S.brush = typeof canop !== 'undefined' ? canop.snd : 0;
-  if (ac) for (let i = 0; i < 4; i++) S.m[i] = acro.r[i];
-  else { const MOT = ACRO.MOT, k = 0.012; for (let i = 0; i < 4; i++) S.m[i] = power * clamp(1 + k * (MOT[i][0] * d.rr - MOT[i][1] * d.pr) + 0.004 * MOT[i][2] * d.yawRate, 0.9, 1.1); }
+  S.canyon = typeof realisme !== 'undefined' ? realisme.canyon : 0;
+  if (ac) {
+    for (let i = 0; i < 4; i++) S.m[i] = acro.r[i];
+    if (typeof realisme !== 'undefined' && realisme.bent > 0.05 && realisme.bentMot >= 0) S.m[realisme.bentMot] *= 1 + 0.12 * realisme.bent;
+  } else { const MOT = ACRO.MOT, k = 0.012; for (let i = 0; i < 4; i++) S.m[i] = power * clamp(1 + k * (MOT[i][0] * d.rr - MOT[i][1] * d.pr) + 0.004 * MOT[i][2] * d.yawRate, 0.9, 1.1); }
   // the rivals, against the camera: distance, pan, Doppler (active in both play and replay)
   const bots = (game.state === 'play' || game.state === 'replay') && typeof ia !== 'undefined' && ia.bots ? ia.bots : null, c = 343 / scale;
   _sonR.setFromMatrixColumn(camera.matrixWorld, 0);
@@ -18489,9 +18668,24 @@ queueMicrotask(() => { if (window.__game) Object.assign(window.__game, { canop, 
     ['Profils de rates', 'Rate profiles'],
     ['Quad', 'Quadcopter'],
     ['Quad (mode Acro)', 'Quad (Acro mode)'],
+    ["Dégâts d'hélice progressifs", 'Progressive prop damage'],
     ['Caméra FPV', 'FPV Camera'],
     ['Inclinaison', 'Camera tilt'],
     ['Champ de vision', 'FOV'],
+    ['Liaison vidéo (VTX)', 'Video link (VTX)'],
+    ['Parfaite (sans perte)', 'Perfect (no loss)'],
+    ['Numérique O3 (débit adaptatif)', 'Digital O3 (adaptive bitrate)'],
+    ['Analogique 5,8 GHz (neige & obstacles)', 'Analog 5.8 GHz (static & obstacles)'],
+    ['Flou cinéma (filtre ND)', 'Cinema blur (ND filter)'],
+    ['Coupé', 'Off'],
+    ['ND16 · léger', 'ND16 · subtle'],
+    ['ND32 · cinéma', 'ND32 · cinema'],
+    ['Hélices dans le champ (FPV)', 'Props in view (FPV)'],
+    ['Exposition automatique (CMOS)', 'Auto-exposure (CMOS)'],
+    ['Batterie et hélices neuves', 'Fresh battery & props'],
+    ['Hélices neuves', 'Fresh props'],
+    ['SIGNAL FAIBLE', 'LOW SIGNAL'],
+    ['HÉLICE TORDUE', 'BENT PROP'],
     ['Seuil gaz', 'Throttle breakpoint'],
     ['Mode stabilisé (Manuel)', 'Angle mode (Manual)'],
     ['Angle limite', 'Max tilt angle'],
@@ -19448,6 +19642,579 @@ function arcUi() {
 }
 queueMicrotask(() => { arcUi(); if (window.__game) Object.assign(window.__game, { arc, ARC_PLACES, ARC_RULES, ARC_CALC, arcStart, arcStop, arcTick, arcFrame, arcKnock, arcEnd, arcClock, arcStore, arcNextOrder, placeDrone, crashDrone }); });
 
+/* === 72-realisme.js === */
+/* ------------------------------------------------------------------ réalisme (72-realisme.js)
+   Five realism layers designed to stay zero-GC per frame and near-zero cost when idle:
+   1. Physical FPV VTX link (Analog 5.8 GHz / Digital O3): line-of-sight RF attenuation & building/cliff occlusion -> RSSI, LQ, shader breakup.
+   2. Surface interaction & wet optics: pooled rotor downwash particles (sea spray over water, dust over dry ground) + rain/spray lens wetness.
+   3. Urban canyon acoustics: throttled lateral/overhead enclosure probes modulating 53-son.js's existing reverb send (`G.send`).
+   4. Real camera optics: analytical CMOS auto-exposure adaptation (no GPU readback), sun-in-lens flare projection & occlusion, ND-filter blur vector.
+   5. Physical quad presence in FPV: tilt-reactive front prop tips & standoffs in bottom corners, progressive bent-prop damage, ESC chime & LiPo buzzer. */
+const REALISME = {
+  DW_POOL: LITE ? 48 : 96,                  // pooled downwash particles (0 draw calls when inactive)
+  DW_AGL: 4.2,                              // metres AGL under which rotor downwash kicks up spray/dust
+  VTX_PROBE: 0.10,                          // seconds between VTX line-of-sight RF probes
+  CANYON_PROBE: 0.12,                       // seconds between acoustic enclosure probes
+  SUN_PROBE: 0.10,                          // seconds between sun occlusion probes
+  SUN_STEPS: [12, 34, 80],                  // hoisted ray steps (m) for sun occlusion probe
+  ESC_NOTES: [[1318, 0.055, 0], [1568, 0.055, 0.068], [2093, 0.065, 0.136], [1760, 0.065, 0.255], [2349, 0.095, 0.335]],
+};
+
+const realisme = {
+  // 1. VTX link
+  home: new V3(), homeSet: false,
+  vtxT: 0, vtxLoss: 0, vtxLossT: 0, rssi: -44, lq: 100, distM: 0, occ: 0,
+  // 2. Surface downwash & wet lens
+  dw: null, dwActive: 0, dwEmit: 0, overWater: false, aglM: 99,
+  rainLens: 0, sprayLens: 0,
+  // 3. Urban canyon acoustics (read by 53-son.js)
+  canyon: 0, canyonT: 0, canyonP: 0,
+  // 4. Camera optics (auto-exposure, sun flare, ND motion blur)
+  autoExp: 1, expBase: 1.2, expActive: false,
+  sunT: 0, sunVis: 0, sunVisT: 0, sunPos: new THREE.Vector2(0.5, 0.5),
+  ndBlur: new THREE.Vector2(0, 0), prevCamQ: new THREE.Quaternion(), prevCamOk: false,
+  // 5. Physical quad presence (FPV prop tips, bent prop, ESC/LiPo audio)
+  propHud: null, propDiscs: null, propPhase: [0, 0],
+  bent: 0, bentMot: -1, jello: 0,
+  wasArmed: true, chimeCd: 0, beepT: 0,
+};
+
+const _rlA = new V3(), _rlB = new V3(), _rlC = new V3(), _rlQ = new THREE.Quaternion();
+
+/* ---- helper: is the craft over open sea or Vieux-Port harbour water? (O(1), zero texture read) */
+function realismeSeaTopY() {
+  if (!world.city || !city.col || !city.data || !city.data.head) return -1e9;
+  return (1.25 - city.data.head.alt0) / city.col.S + city.off.y;
+}
+function realismeIsOverWater(pos) {
+  if (!world.city || !world.groundAt) return false;
+  const seaTop = realismeSeaTopY();
+  const g = typeof groundUnder === 'function' ? groundUnder(pos) : world.groundAt(pos.x, pos.z);
+  return g <= seaTop;
+}
+
+/* ---- 5c. Audio signatures: ESC BLHeli startup chime, LiPo low-voltage piezo buzzer, prop-graze clack */
+function realismeEscChime() {
+  if (!audio.ctx || !settings.sound || isCar()) return;
+  const now = performance.now();
+  if (now - realisme.chimeCd < 1400) return;
+  realisme.chimeCd = now;
+  // Classic 3-ascending + 2-confirming BLHeli_S tones, soft & crisp
+  for (const [f, dur, dly] of REALISME.ESC_NOTES) blip(f, dur, 'triangle', 0.055, f * 1.01, dly, 0.2);
+}
+function realismeLipoBeep(critical) {
+  if (!audio.ctx || !settings.sound) return;
+  blip(3750, 0.055, 'sine', critical ? 0.042 : 0.028, 3720, 0, 0.1);
+  blip(3750, 0.055, 'sine', critical ? 0.042 : 0.028, 3720, 0.09, 0.1);
+}
+function realismePropClack(imp) {
+  if (!audio.ctx || !settings.sound) return;
+  const v = clamp(imp / 10, 0.04, 0.16);
+  blip(260 + Math.random() * 140, 0.032, 'triangle', v, 95, 0, 0.25);
+  blip(1450 + Math.random() * 450, 0.02, 'sine', v * 0.45, 720, 0.005, 0.15);
+}
+
+/* ---- 5b. Progressive bent-prop damage (Acro) */
+function realismeBentProp(imp) {
+  if (!pro.cfg.dmg || settings.mode !== 'acro' || isCar()) return;
+  if (imp < 2.2) return;
+  realismePropClack(imp);
+  const add = clamp((imp - 2.0) * 0.13, 0.08, 0.42);
+  realisme.bent = clamp(realisme.bent + add, 0, 1);
+  if (realisme.bentMot < 0) realisme.bentMot = Math.floor(Math.random() * 4);
+}
+function realismeRepair() {
+  realisme.bent = 0;
+  realisme.bentMot = -1;
+  realisme.jello = 0;
+}
+
+/* ---- Reset on placeDrone / resetRun / startGame */
+function realismeReset(keepHome) {
+  if (!keepHome) {
+    realisme.home.copy(world.spawn ? world.spawn.pos : drone.pos);
+    const S = world.city && city.col ? city.col.S : 1;
+    realisme.home.y += 1.7 / S;
+    realisme.homeSet = true;
+  }
+  realisme.vtxLoss = 0; realisme.vtxLossT = 0; realisme.rssi = -44; realisme.lq = 100; realisme.occ = 0; realisme.distM = 0;
+  realisme.rainLens = 0; realisme.sprayLens = 0;
+  realisme.canyon = 0; realisme.canyonT = 0;
+  realisme.autoExp = 1; realisme.prevCamOk = false;
+  realisme.ndBlur.set(0, 0);
+  realisme.sunVis = 0; realisme.sunVisT = 0;
+  realisme.beepT = 0;
+  realismeRepair();
+  if (realisme.dw) {
+    realisme.dw.life.fill(0);
+    realisme.dw.mesh.visible = false;
+    realisme.dwActive = 0;
+  }
+}
+
+/* ---- 2b. Pooled rotor downwash particle system (sea spray & dry dust) */
+function realismeInitDownwash() {
+  if (realisme.dw) return realisme.dw;
+  const N = REALISME.DW_POOL;
+  const pos = new Float32Array(N * 3);
+  const vel = new Float32Array(N * 3);
+  const col = new Float32Array(N * 3);
+  const life = new Float32Array(N);
+  const maxL = new Float32Array(N);
+  const size = new Float32Array(N);
+  const geo = new THREE.BufferGeometry();
+  const aPos = new THREE.BufferAttribute(pos, 3); aPos.setUsage(THREE.DynamicDrawUsage);
+  const aCol = new THREE.BufferAttribute(col, 3); aCol.setUsage(THREE.DynamicDrawUsage);
+  const aAlpha = new THREE.BufferAttribute(new Float32Array(N), 1); aAlpha.setUsage(THREE.DynamicDrawUsage);
+  const aSize = new THREE.BufferAttribute(size, 1); aSize.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', aPos);
+  geo.setAttribute('aColor', aCol);
+  geo.setAttribute('aAlpha', aAlpha);
+  geo.setAttribute('aSize', aSize);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: false,
+    uniforms: { uScale: { value: 360 } },
+    vertexShader: `attribute vec3 aColor; attribute float aAlpha, aSize; uniform float uScale; varying vec3 vCol; varying float vAlp;
+      void main(){
+        vCol = aColor; vAlp = aAlpha;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSize * uScale / max(0.35, -mv.z), 1.0, 56.0);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `precision mediump float; varying vec3 vCol; varying float vAlp;
+      void main(){
+        if (vAlp <= 0.005) discard;
+        vec2 p = gl_PointCoord - 0.5;
+        float r2 = dot(p, p);
+        if (r2 > 0.25) discard;
+        float a = smoothstep(0.25, 0.02, r2) * vAlp;
+        gl_FragColor = vec4(vCol, a);
+      }`,
+  });
+  const mesh = new THREE.Points(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 4;
+  mesh.userData.noAO = true;
+  mesh.visible = false;
+  scene.add(mesh);
+  return (realisme.dw = { N, pos, vel, col, life, maxL, size, aPos, aCol, aAlpha, aSize, mat, mesh, cursor: 0 });
+}
+
+/* Pre-compile the downwash particle shader off-scene on entering a city (zero first-sight hitch in flight) */
+function realismeWarm() {
+  if (IS_SOFTWARE_GL || fx.quality === 'low') return;
+  const W = realismeInitDownwash();
+  if (typeof fxCompile !== 'function') return;
+  const dummy = new THREE.Points(W.mesh.geometry, W.mesh.material);
+  try {
+    const pr = fxCompile(dummy, scene, !!renderer.compileAsync);
+    if (pr && pr.catch) pr.catch(() => { /* compiled on first sight then */ });
+  } catch { /* compiled on first sight then */ }
+}
+
+function realismeUpdateDownwash(dt, live, aglM, overWater, thr) {
+  if (fx.quality === 'low') {
+    if (realisme.dw && (realisme.dwActive > 0 || realisme.dw.mesh.visible)) {
+      realisme.dw.life.fill(0);
+      realisme.dw.aAlpha.array.fill(0);
+      realisme.dw.mesh.visible = false;
+      realisme.dwActive = 0;
+    }
+    return;
+  }
+  const wantEmit = live && !isCar() && drone.state === 'fly' && !drone.landed && aglM < REALISME.DW_AGL && thr > 0.14;
+  if (!wantEmit && (!realisme.dw || realisme.dwActive === 0)) return;
+  const W = realismeInitDownwash();
+  const S = world.city && city.col ? city.col.S : 1;
+  const night = world.city && amb.on ? AMBIANCES[amb.id].night : 0;
+  const shade = 1 - 0.68 * night;
+  W.mat.uniforms.uScale.value = (window.innerHeight * renderer.getPixelRatio()) * 0.52;
+
+  if (wantEmit) {
+    const prox = clamp(1 - aglM / REALISME.DW_AGL, 0, 1);
+    const rate = (LITE ? 24 : 52) * prox * clamp(thr * 1.4, 0.25, 1.25);
+    realisme.dwEmit += rate * dt;
+    const gY = (typeof groundUnder === 'function' && world.city) ? groundUnder(drone.pos) : 0;
+    const baseY = overWater ? Math.max(gY, realismeSeaTopY() - 0.4 / S) : gY;
+    const sp = drone.vel.length() * S;
+    while (realisme.dwEmit >= 1) {
+      realisme.dwEmit -= 1;
+      const idx = W.cursor; W.cursor = (W.cursor + 1) % W.N;
+      const ang = Math.random() * 6.2832;
+      const rad = (0.25 + Math.random() * 0.95) / S;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      W.pos[idx * 3] = drone.pos.x + ca * rad;
+      W.pos[idx * 3 + 1] = baseY + (0.12 + Math.random() * 0.35) / S;
+      W.pos[idx * 3 + 2] = drone.pos.z + sa * rad;
+      const outV = (2.2 + 4.8 * thr * prox + Math.random() * 2.0) / S;
+      W.vel[idx * 3] = ca * outV + drone.vel.x * 0.28;
+      W.vel[idx * 3 + 1] = (0.7 + 1.8 * prox + Math.random() * 0.9) / S;
+      W.vel[idx * 3 + 2] = sa * outV + drone.vel.z * 0.28;
+      W.maxL[idx] = overWater ? 0.38 + Math.random() * 0.36 : 0.48 + Math.random() * 0.45;
+      W.life[idx] = W.maxL[idx];
+      W.size[idx] = (overWater ? 0.55 + Math.random() * 0.55 : 0.65 + Math.random() * 0.7) / S * (0.75 + 0.45 * Math.min(1, sp / 18));
+      if (overWater) {
+        W.col[idx * 3] = 0.88 * shade; W.col[idx * 3 + 1] = 0.95 * shade; W.col[idx * 3 + 2] = 1.0 * shade;
+      } else {
+        // Warm Marseille limestone / ochre dust
+        W.col[idx * 3] = 0.84 * shade; W.col[idx * 3 + 1] = 0.78 * shade; W.col[idx * 3 + 2] = 0.68 * shade;
+      }
+    }
+  }
+
+  let active = 0;
+  const alp = W.aAlpha.array;
+  const drag = Math.exp(-2.8 * dt);
+  const grav = (overWater ? 3.2 : 1.4) * dt / S;
+  for (let i = 0; i < W.N; i++) {
+    let l = W.life[i];
+    if (l <= 0) { alp[i] = 0; continue; }
+    l -= dt;
+    if (l <= 0) { W.life[i] = 0; alp[i] = 0; continue; }
+    W.life[i] = l;
+    active++;
+    const k = i * 3;
+    W.vel[k] *= drag; W.vel[k + 1] = W.vel[k + 1] * drag - grav; W.vel[k + 2] *= drag;
+    W.pos[k] += W.vel[k] * dt; W.pos[k + 1] += W.vel[k + 1] * dt; W.pos[k + 2] += W.vel[k + 2] * dt;
+    const t = l / W.maxL[i];
+    W.size[i] += 0.42 * dt / S;
+    alp[i] = Math.sin(t * Math.PI) * (overWater ? 0.44 : 0.34);
+  }
+  realisme.dwActive = active;
+  W.mesh.visible = active > 0;
+  if (active > 0) {
+    W.aPos.needsUpdate = true;
+    W.aCol.needsUpdate = true;
+    W.aAlpha.needsUpdate = true;
+    W.aSize.needsUpdate = true;
+  }
+}
+
+/* ---- 5a. Camera-attached FPV front prop tips & frame standoffs (tilt-reactive!) */
+function realismeInitPropHud() {
+  if (realisme.propHud) return realisme.propHud;
+  const g = new THREE.Group();
+  g.name = 'fpv-prop-hud';
+  g.userData.noAO = true;
+  g.visible = false;
+
+  // Radial blurred prop-disc canvas texture (generated once, tiny 64x64)
+  const c = newCanvas(64, 64), x = c.getContext('2d');
+  const gr = x.createRadialGradient(32, 32, 4, 32, 32, 31);
+  gr.addColorStop(0.0, 'rgba(20,22,26,0.55)');
+  gr.addColorStop(0.22, 'rgba(30,33,38,0.22)');
+  gr.addColorStop(0.76, 'rgba(28,32,38,0.14)');
+  gr.addColorStop(0.88, 'rgba(255,122,26,0.28)');
+  gr.addColorStop(0.97, 'rgba(255,122,26,0.42)');
+  gr.addColorStop(1.0, 'rgba(255,122,26,0.0)');
+  x.fillStyle = gr; x.beginPath(); x.arc(32, 32, 31, 0, Math.PI * 2); x.fill();
+  // Two faint motion-blurred blade streaks
+  x.fillStyle = 'rgba(18,20,24,0.26)';
+  x.beginPath(); x.ellipse(32, 32, 30, 5.5, 0.3, 0, Math.PI * 2); x.fill();
+  x.beginPath(); x.ellipse(32, 32, 30, 5.5, 1.87, 0, Math.PI * 2); x.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+
+  const discMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.72, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+  const armMat = new THREE.MeshBasicMaterial({ color: 0x11151b, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false });
+  const discGeo = new THREE.CircleGeometry(0.068, 22);
+  const armGeo = new THREE.BoxGeometry(0.014, 0.005, 0.055);
+  const standGeo = new THREE.CylinderGeometry(0.0038, 0.0038, 0.055, 8);
+
+  const discs = [];
+  for (const sx of [-1, 1]) {
+    const d = new THREE.Mesh(discGeo, discMat);
+    d.rotation.x = -Math.PI / 2;
+    d.position.set(sx * 0.088, -0.044, -0.105);
+    d.renderOrder = 8;
+    d.userData.noAO = true;
+    g.add(d);
+    discs.push(d);
+
+    const arm = new THREE.Mesh(armGeo, armMat);
+    arm.position.set(sx * 0.072, -0.052, -0.095);
+    arm.rotation.y = sx * -0.58;
+    arm.renderOrder = 7;
+    arm.userData.noAO = true;
+    g.add(arm);
+
+    // Tiny anodized aluminum front standoff corner
+    const st = new THREE.Mesh(standGeo, armMat);
+    st.position.set(sx * 0.056, -0.036, -0.062);
+    st.renderOrder = 7;
+    st.userData.noAO = true;
+    g.add(st);
+  }
+  camera.add(g);
+  if (!camera.parent) scene.add(camera);
+  realisme.propHud = g;
+  realisme.propDiscs = discs;
+  return g;
+}
+
+function realismeUpdatePropHud(dt, fpv) {
+  const show = fpv && !isCar() && !!pro.cfg.props && drone.state === 'fly' && (game.state === 'play' || (game.state === 'replay' && rp.onboard));
+  if (!show) { if (realisme.propHud) realisme.propHud.visible = false; return; }
+  const g = realismeInitPropHud();
+  g.visible = true;
+  // Authentic tilt response: at low tilt (10–25°) front props sit visibly in the lower corners; at high racing tilt (45°+) they tuck lower
+  const tiltDeg = settings.mode === 'acro' ? pro.cfg.tilt : 18;
+  const tiltRad = clamp(tiltDeg, 0, 60) * DEG;
+  const drop = clamp((tiltDeg - 20) * 0.0011, -0.015, 0.036);
+  const thr = settings.mode === 'acro' ? (acro.r[1] + acro.r[3]) * 0.5 : clamp(drone.thrust / (G * 2.2), 0, 1);
+  const vib = game.state === 'play' ? (0.0005 * thr + 0.0022 * realisme.bent * thr) : 0;
+  const pt = performance.now() * 0.14;
+  g.position.set(
+    Math.sin(pt * 1.17) * vib,
+    -drop + Math.cos(pt) * vib,
+    0
+  );
+  g.rotation.set(-tiltRad * 0.55, 0, 0);
+  // Spin the two front discs (Motor 4 front-left, Motor 2 front-right)
+  const rL = settings.mode === 'acro' ? acro.r[3] : thr;
+  const rR = settings.mode === 'acro' ? acro.r[1] : thr;
+  realisme.propPhase[0] = (realisme.propPhase[0] + (8 + 65 * rL) * dt) % 6.2832;
+  realisme.propPhase[1] = (realisme.propPhase[1] - (8 + 65 * rR) * dt) % 6.2832;
+  realisme.propDiscs[0].rotation.z = realisme.propPhase[0];
+  realisme.propDiscs[1].rotation.z = realisme.propPhase[1];
+  realisme.propDiscs[0].material.opacity = clamp(0.28 + 0.42 * thr, 0.25, 0.72);
+}
+
+/* ---- 1. Physical FPV VTX radio link simulation (throttled ~10 Hz, 0 cost when vtx === 'off') */
+function realismeUpdateVtx(dt, live) {
+  const mode = pro.cfg.vtx || 'off';
+  if (!live || mode === 'off' || isCar() || settings.mode !== 'acro') {
+    realisme.vtxLoss = damp(realisme.vtxLoss, 0, 8, dt);
+    realisme.lq = 100; realisme.rssi = -44; realisme.occ = 0;
+    return;
+  }
+  const S = world.city && city.col ? city.col.S : 1;
+  if (!realisme.homeSet) {
+    realisme.home.copy(world.spawn ? world.spawn.pos : drone.pos);
+    realisme.home.y += 1.7 / S;
+    realisme.homeSet = true;
+  }
+  if ((realisme.vtxT -= dt) <= 0) {
+    realisme.vtxT = REALISME.VTX_PROBE;
+    const p = drone.pos, h = realisme.home;
+    const distM = p.distanceTo(h) * S;
+    realisme.distM = distM;
+    let occ = 0;
+    if (distM > 6) {
+      // 5 sample points along line-of-sight from pilot goggles to quad
+      for (let i = 1; i <= 5; i++) {
+        const f = i / 6;
+        const x = h.x + (p.x - h.x) * f;
+        const y = h.y + (p.y - h.y) * f;
+        const z = h.z + (p.z - h.z) * f;
+        let blk = false;
+        if (typeof pointBlocked === 'function' && pointBlocked(x, y, z)) blk = true;
+        else if (world.city && world.groundAt && world.groundAt(x, z) > y + 0.2 / S) blk = true;
+        if (blk) occ++;
+      }
+    }
+    realisme.occ = occ;
+    // Free-space path loss (gentle urban range: clean up to ~350 m LOS, degrades behind concrete/cliffs)
+    const pathDb = Math.log10(Math.max(12, distM) / 12) * (mode === 'analog' ? 16.5 : 14.5);
+    const occDb = occ * (mode === 'analog' ? 9.5 : 8.5);
+    const jitter = (Math.random() - 0.5) * (2.0 + occ * 1.4);
+    const rssi = clamp(-42 - pathDb - occDb + jitter, -110, -38);
+    realisme.rssi = Math.round(rssi);
+    realisme.lq = clamp(Math.round(100 - Math.max(0, (-rssi - 70) * 2.1) - occ * 5), 10, 100);
+    realisme.vtxLossT = clamp((-rssi - 66) / 36, 0, 0.94);
+  }
+  // Fast breakup on occlusion, slightly smoother recovery
+  const rate = realisme.vtxLossT > realisme.vtxLoss ? 9 : 4.5;
+  realisme.vtxLoss = damp(realisme.vtxLoss, realisme.vtxLossT, rate, dt);
+}
+
+/* ---- 3b. Urban canyon enclosure probe (throttled ~8 Hz -> modulates 53-son.js reverb send) */
+function realismeUpdateCanyon(dt, live) {
+  if (!live || !world.city || !city.col || typeof pointBlocked !== 'function') {
+    realisme.canyon = damp(realisme.canyon, 0, 4, dt);
+    return;
+  }
+  if ((realisme.canyonP -= dt) <= 0) {
+    realisme.canyonP = REALISME.CANYON_PROBE;
+    const S = city.col.S, p = drone.pos, r = 8 / S, ru = 7 / S;
+    let hits = 0;
+    if (pointBlocked(p.x + r, p.y, p.z)) hits++;
+    if (pointBlocked(p.x - r, p.y, p.z)) hits++;
+    if (pointBlocked(p.x, p.y, p.z + r)) hits++;
+    if (pointBlocked(p.x, p.y, p.z - r)) hits++;
+    if (pointBlocked(p.x, p.y + ru, p.z)) hits += 2;
+    if (typeof archUnder === 'function' && archUnder(p.x, p.y, p.z) !== null) hits += 2.5;
+    realisme.canyonT = clamp(hits / 4.5, 0, 1);
+  }
+  realisme.canyon = damp(realisme.canyon, realisme.canyonT, 4.5, dt);
+}
+
+/* ---- 4a & 4b. Analytical CMOS auto-exposure + optical sun flare projection/occlusion */
+function realismeUpdateOptics(dt, live) {
+  const canOptics = live && world.city && amb.on && city.sky && city.sky.material && city.sky.material.uniforms;
+  if (!canOptics) {
+    realisme.sunVis = damp(realisme.sunVis, 0, 8, dt);
+    if (realisme.expActive) {
+      realisme.expActive = false;
+      if (world.city && amb.on) renderer.toneMappingExposure = AMBIANCES[amb.id].exposure;
+    }
+    return;
+  }
+  const P = AMBIANCES[amb.id], U = city.sky.material.uniforms;
+  const sunDir = U.uSun.value, disc = U.uDisc.value;
+  camera.getWorldDirection(_rlA);
+  const sunDot = _rlA.dot(sunDir);
+
+  // Project sun direction onto screen UV [0..1]
+  _rlB.copy(camera.position).addScaledVector(sunDir, 100);
+  _rlB.project(camera);
+  realisme.sunPos.set(_rlB.x * 0.5 + 0.5, _rlB.y * 0.5 + 0.5);
+
+  // Throttled 3-step occlusion test toward the sun (for flare & auto-exposure)
+  if ((realisme.sunT -= dt) <= 0) {
+    realisme.sunT = REALISME.SUN_PROBE;
+    let vis = 0;
+    if (disc > 0.12 && sunDir.y > 0.02 && sunDot > 0.25 && _rlB.z < 1) {
+      vis = clamp((sunDot - 0.32) / 0.62, 0, 1) * clamp(disc, 0, 1);
+      if (vis > 0.02 && typeof pointBlocked === 'function' && city.col) {
+        const S = city.col.S, cp = camera.position, steps = REALISME.SUN_STEPS;
+        for (let i = 0; i < steps.length; i++) {
+          const m = steps[i];
+          if (pointBlocked(cp.x + sunDir.x * m / S, cp.y + sunDir.y * m / S, cp.z + sunDir.z * m / S)) { vis = 0; break; }
+        }
+      }
+    }
+    realisme.sunVisT = vis;
+  }
+  realisme.sunVis = damp(realisme.sunVis, realisme.sunVisT, 9, dt);
+
+  // Analytical CMOS auto-exposure (no GPU readback; toggleable in Réglages de vol -> pro.cfg.autoExp):
+  if (!pro.cfg.autoExp) {
+    if (realisme.expActive) {
+      realisme.expActive = false;
+      realisme.autoExp = 1;
+      renderer.toneMappingExposure = P.exposure;
+    }
+    return;
+  }
+  const shadeLift = realisme.canyon * 0.13 * (1 - P.night);
+  const sunDuck = realisme.sunVis * 0.22 * (1 - P.night);
+  const pitchSky = clamp(_rlA.y, -0.5, 0.8) * 0.07 * (1 - P.night);
+  const targetK = clamp(1 + shadeLift - sunDuck - pitchSky, 0.76, 1.16);
+  // Real CMOS adapts slightly faster to bright light than to darkness
+  const tau = targetK < realisme.autoExp ? 3.2 : 1.7;
+  realisme.autoExp = damp(realisme.autoExp, targetK, tau, dt);
+  if (amb.flash < 0.02) {
+    renderer.toneMappingExposure = P.exposure * realisme.autoExp;
+    realisme.expActive = true;
+  }
+}
+
+/* ---- 4c. ND-filter directional angular motion blur vector */
+function realismeUpdateNdBlur(dt, live) {
+  const nd = pro.cfg.nd || 0;
+  if (!live || !nd || reduceMotion || dt <= 1e-4) {
+    realisme.ndBlur.set(0, 0);
+    realisme.prevCamOk = false;
+    return;
+  }
+  if (!realisme.prevCamOk) {
+    realisme.prevCamQ.copy(camera.quaternion);
+    realisme.prevCamOk = true;
+    realisme.ndBlur.set(0, 0);
+    return;
+  }
+  // Compute camera local angular velocity from quaternion delta
+  _rlQ.copy(realisme.prevCamQ).invert().multiply(camera.quaternion);
+  if (_rlQ.w < 0) { _rlQ.x = -_rlQ.x; _rlQ.y = -_rlQ.y; _rlQ.z = -_rlQ.z; _rlQ.w = -_rlQ.w; }
+  const halfAng = Math.acos(clamp(_rlQ.w, -1, 1));
+  const s = Math.sin(halfAng);
+  const k = (nd >= 2 ? 0.011 : 0.0055);
+  if (s > 1e-5) {
+    const rate = (2 * halfAng) / dt;
+    const wx = (_rlQ.x / s) * rate;
+    const wy = (_rlQ.y / s) * rate;
+    // Yaw rotates screen horizontally, pitch rotates vertically
+    realisme.ndBlur.x = clamp(-wy * k, -0.028, 0.028);
+    realisme.ndBlur.y = clamp(wx * k, -0.028, 0.028);
+  } else {
+    realisme.ndBlur.multiplyScalar(0.5);
+  }
+  realisme.prevCamQ.copy(camera.quaternion);
+}
+
+/* ---- Per-frame master update (called from 04-game.js frame()) */
+function realismeFrame(dt, now) {
+  const live = game.state === 'play' || (game.state === 'replay' && rp.pilot);
+  const fpv = live && (game.state === 'replay' ? rp.onboard : viewOf() === 'fpv') && drone.state !== 'held';
+  const S = world.city && city.col ? city.col.S : 1;
+
+  // Height above surface + water check
+  const aglM = typeof ecranAlt === 'function' ? ecranAlt() * S : 99;
+  realisme.aglM = aglM;
+  const overWater = realisme.overWater = realismeIsOverWater(drone.pos);
+  const thr = settings.mode === 'acro' ? (acro.r[0] + acro.r[1] + acro.r[2] + acro.r[3]) * 0.25 : clamp(drone.thrust / (G * 2.2), 0, 1);
+
+  // 1. VTX radio link
+  realismeUpdateVtx(dt, live);
+
+  // 2. Downwash particles & wet lens droplets
+  realismeUpdateDownwash(dt, live, aglM, overWater, thr);
+  const spM = drone.vel.length() * S;
+  const inRain = live && world.city && amb.on && AMBIANCES[amb.id].rain > 0.1 && realisme.canyon < 0.72;
+  const inSpray = live && !isCar() && drone.state === 'fly' && !drone.landed && overWater && aglM < 3.0 && thr > 0.15;
+  const targetRain = inRain ? AMBIANCES[amb.id].rain * (0.72 + 0.28 * Math.min(1, spM / 18)) : 0;
+  const targetSpray = inSpray ? clamp((1 - aglM / 3.0) * (0.55 + 0.6 * Math.min(1, spM / 14)), 0, 1) : 0;
+  const dryRate = 0.45 + 0.09 * Math.min(25, spM);           // airflow clears droplets off the lens faster at speed
+  realisme.rainLens = damp(realisme.rainLens, targetRain, targetRain > realisme.rainLens ? 1.8 : dryRate, dt);
+  realisme.sprayLens = damp(realisme.sprayLens, targetSpray, targetSpray > realisme.sprayLens ? 3.5 : dryRate * 1.4, dt);
+
+  // 3. Urban canyon reverb enclosure
+  realismeUpdateCanyon(dt, live);
+
+  // 4. Camera optics (auto-exposure, sun flare, ND motion blur)
+  realismeUpdateOptics(dt, live);
+  realismeUpdateNdBlur(dt, live);
+
+  // 5. FPV prop tips + ESC arming chime + LiPo low-voltage buzzer + micro-jello level
+  realismeUpdatePropHud(dt, fpv);
+  if (settings.mode === 'acro' && game.state === 'play' && !isCar()) {
+    if (!realisme.wasArmed && acro.armed) realismeEscChime();
+    realisme.wasArmed = acro.armed;
+    // LiPo buzzer when battery simulation is active and voltage sags under 3.45 V/cell
+    if (pro.cfg.batt && drone.state === 'fly' && !drone.landed) {
+      const Q = acroQuad(), vCell = acro.volt / Q.cells;
+      if (vCell < 3.45) {
+        const crit = vCell < 3.30;
+        realisme.beepT -= dt;
+        if (realisme.beepT <= 0) {
+          realismeLipoBeep(crit);
+          realisme.beepT = crit ? 1.5 : 3.4;
+        }
+      } else realisme.beepT = 0;
+    } else realisme.beepT = 0;
+    realisme.jello = clamp(realisme.bent * thr * 0.9 + acro.washS * 0.22, 0, 1);
+  } else {
+    realisme.jello = 0;
+  }
+}
+
+/* ---- Push realism uniforms into LensShader (05-fx.js, called right after acroLens) */
+function realismeLens(U, fpv) {
+  const wet = clamp(Math.max(realisme.rainLens, realisme.sprayLens), 0, 1);
+  U.uRainLens.value = reduceMotion ? 0 : (fpv ? wet : wet * 0.45);
+  U.uSunPos.value.copy(realisme.sunPos);
+  U.uSunVis.value = reduceMotion ? 0 : realisme.sunVis;
+  const vtxM = fpv && settings.mode === 'acro' && !isCar() ? (pro.cfg.vtx === 'analog' ? 2 : pro.cfg.vtx === 'o3' ? 1 : 0) : 0;
+  U.uVtxMode.value = vtxM;
+  U.uVtxLoss.value = vtxM ? realisme.vtxLoss : 0;
+  U.uNdBlur.value.copy(realisme.ndBlur);
+}
+
+queueMicrotask(() => {
+  if (window.__game) Object.assign(window.__game, { realisme, REALISME, realismeReset, realismeWarm, realismeBentProp, realismeRepair, realismeEscChime });
+});
+
 /* === 04-game.js === */
 /* ------------------------------------------------------------------ scanned levels (experimental)
    A Gaussian-splat file is loaded with Spark, then the level is derived from it:
@@ -19819,6 +20586,7 @@ function resetRun() {
     D.won = false; D.finished = false; D.lastTickStep = -1; D.lastWarnMark = 999; D.recFrames = []; D.recTimer = 0;
   }
   placeDrone(world.spawn.pos, world.spawn.yaw, true); game.prev.copy(drone.pos);
+  if (typeof realismeReset === 'function') realismeReset(false);
   dog.held = false; placeDog(); paintGates(0); updatePips(); resetTargets(); livReset(); iaPrepare(); chronoReset(); secReset(); arcReset();
 }
 function startHint() {
@@ -19837,6 +20605,7 @@ function startGame() {
   if ($('defi-ami')) $('defi-ami').hidden = true;
   $('menu').hidden = true; $('osd').hidden = false; $('touch').hidden = !touchAxes.active; labelSticks(); circUi();      // the « Porte » button follows Libre / Course even when a launcher changed it quietly
   initAudioSoon(); if (usesMouse()) lockMouse(); canvas.focus?.();
+  if (typeof realismeEscChime === 'function' && settings.mode === 'acro' && !isCar()) setTimeout(realismeEscChime, 140);
   const [a, b] = startHint(); showBanner(a, b, 2.4);
   bienvFlight();                                             // the very first flight of this device: the controls and what to do first (47-accueil.js)
 }
@@ -20239,6 +21008,7 @@ function frame(now) {
   if (!world.city) droneBlob.position.set(drone.pos.x, 0.014, drone.pos.z);
   pf('sun', () => { if (world.city) { const c = game.state === 'play' || game.state === 'replay' || game.state === 'paused' ? drone.pos : world.spawn.pos; citySun(c.x, c.y, c.z); } });
   pf('camera', () => updateCamera(dt)); pf('ia', () => iaFrame(dt)); pf('hud', () => { updateHud(dt); ventFrame(dt); ecranFrame(dt); bienvTick(dt); tutoTick(dt); secFrame(dt); arcFrame(dt); });
+  if (typeof realismeFrame === 'function') pf('realisme', () => realismeFrame(dt, now));
   if (typeof viralFrame === 'function') viralFrame(dt, now);
   spotFrame(dt);                                                         // the spots of free flight (64-spots.js)
   // in FPV the camera sits inside the airframe: stop drawing it but keep its shadow
