@@ -20,7 +20,7 @@ const AMBIANCES = {
     cloud: [0.2, [0.14, 0.16, 0.28], [0.02, 0.025, 0.065], 0.004], stars: 1, exposure: 1.24, bloom: 0.52, env: 0.62, grade: { hi: [1.02, 0.99, 1.03], lo: [-0.004, 0.005, 0.034], sat: 1.04, con: 0.16 }, wet: 0.15, rain: 0, wind: 0.2, night: 1, glow: 0.06, sound: { crickets: 0.5 } },
 };
 const AMB_ORDER = ['doree', 'jour', 'mistral', 'aube', 'orage', 'nuit'], AMB_ODDS = { doree: 3, jour: 2, mistral: 2, aube: 1.5, orage: 1.5, nuit: 1.5 };
-const amb = { id: 'doree', uni: { uTime: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 }, uWind: { value: 0.3 }, uWindDir: { value: new THREE.Vector2(0.55, 0.83) }, uFlash: { value: 0 } },
+const amb = { id: 'doree', uni: { uTime: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 }, uWind: { value: 0.3 }, uWindDir: { value: new THREE.Vector2(0.55, 0.83) }, uFlash: { value: 0 }, uFoam: { value: LITE ? 0 : 1 } },
   sky: null, pass: null, rain: null, dust: null, gulls: null, flock: null, flash: 0, nextFlash: 8, thunder: 0, audio: null, gullT: 4, on: false, night: [] };
 settings.ambChoice = (() => { const v = store.get('drone-bureau-ambiance'); return v === 'off' || v === 'reel' || AMB_ORDER.includes(v) ? v : v === 'alea' ? 'alea' : store.get('drone-bureau-meteo') === 'non' ? 'off' : 'alea'; })();      // 'alea': another sky at each flight; an ambiance by name; 'off': no weather at all, the lighter rendering
 settings.weather = settings.ambChoice !== 'off'; if (!settings.weather) amb.id = 'base';

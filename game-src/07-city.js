@@ -151,10 +151,10 @@ float seaCrest(vec2 p, float t) { return sin(p.x * 0.31 + t * 0.9) * sin(p.y * 0
 function seaMaterial(col, R, sky, land, S = 4) {
   const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(col[0] / 255, col[1] / 255, col[2] / 255, THREE.SRGBColorSpace), roughness: 0.34, metalness: 0.08 }), U = sky.uniforms;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uSeaR: { value: R }, uSeaLand: { value: land }, uSeaPlain: { value: new THREE.Color(0x56708a) }, uSun: U.uSun, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uDisc: U.uDisc, uTime: amb.uni.uTime, uWind: amb.uni.uWind, uSeaS: { value: S } });
+    Object.assign(sh.uniforms, { uSeaR: { value: R }, uSeaLand: { value: land }, uSeaPlain: { value: new THREE.Color(0x56708a) }, uSun: U.uSun, uSunCol: U.uSunCol, uHorizon: U.uHorizon, uZenith: U.uZenith, uDisc: U.uDisc, uTime: amb.uni.uTime, uWind: amb.uni.uWind, uFoam: amb.uni.uFoam, uSeaS: { value: S } });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSeaW; varying vec2 vSeaL;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeaW = (modelMatrix * vec4(position, 1.0)).xyz; vSeaL = position.xy;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uSeaLand; uniform float uSeaR, uDisc, uTime, uWind, uSeaS; uniform vec3 uSeaPlain, uSun, uSunCol, uHorizon, uZenith; varying vec3 vSeaW; varying vec2 vSeaL; float gSeaLand = 0.0;\n' + SEA_WAVES)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uSeaLand; uniform float uSeaR, uDisc, uTime, uWind, uFoam, uSeaS; uniform vec3 uSeaPlain, uSun, uSunCol, uHorizon, uZenith; varying vec3 vSeaW; varying vec2 vSeaL; float gSeaLand = 0.0;\n' + SEA_WAVES)
       .replace('#include <map_fragment>', `#include <map_fragment>
       gSeaLand = texture2D(uSeaLand, vSeaL / (2.0 * uSeaR) + 0.5).r;
       vec3 deepMed = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.76, 0.96, 1.12), 0.45);
@@ -180,10 +180,15 @@ function seaMaterial(col, R, sky, land, S = 4) {
           float glint = pow(ndh, 420.0) * 3.2 + pow(ndh, 48.0) * 0.28;
           gl_FragColor.rgb += uSunCol * glint * uDisc * seaMask * (0.45 + 0.55 * dampFar);
           float foam = smoothstep(0.86, 0.98, seaCrest(wp, uTime) * 0.5 + 0.5 + length(sl) * 0.6) * smoothstep(0.45, 0.9, uWind) * dampFar;
-          // Animated coastal surf band where the open sea meets rocky coasts and jetties
-          float coastRim = smoothstep(0.01, 0.28, gSeaLand) * (1.0 - smoothstep(0.28, 0.82, gSeaLand));
-          float surfWave = sin(uTime * 1.65 - gSeaLand * 14.0 + seaCrest(wp * 0.45, uTime * 0.8) * 2.2) * 0.5 + 0.5;
-          float coastFoam = coastRim * smoothstep(0.32, 0.88, surfWave + 0.25 * uWind) * (0.45 + 0.55 * dampFar);
+          // Animated coastal surf band only on the narrow coastline rim (skipped over open sea, in low quality & LITE)
+          float coastFoam = 0.0;
+          if (uFoam > 0.5) {
+            float coastRim = smoothstep(0.01, 0.28, gSeaLand) * (1.0 - smoothstep(0.28, 0.82, gSeaLand));
+            if (coastRim > 0.01) {
+              float surfWave = sin(uTime * 1.65 - gSeaLand * 14.0 + seaCrest(wp * 0.45, uTime * 0.8) * 2.2) * 0.5 + 0.5;
+              coastFoam = coastRim * smoothstep(0.32, 0.88, surfWave + 0.25 * uWind) * (0.45 + 0.55 * dampFar);
+            }
+          }
           float allFoam = clamp(foam * 0.55 + coastFoam * 0.72, 0.0, 0.85);
           gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.86, 0.90, 0.93) * (0.5 + 0.5 * uDisc), allFoam * seaMask);   // whitecaps & coastal surf
         }
@@ -192,7 +197,7 @@ function seaMaterial(col, R, sky, land, S = 4) {
         c = mix(c, uHorizon * 0.92, smoothstep(0.0, -0.06, d.y)) * 1.15;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, c, smoothstep(0.58, 0.96, length(vSeaL) / uSeaR)); }`);
   };
-  mat.customProgramCacheKey = () => 'open-sea5'; mat.addEventListener('dispose', () => land.dispose());
+  mat.customProgramCacheKey = () => 'open-sea6'; mat.addEventListener('dispose', () => land.dispose());
   return mat;
 }
 /* Where the disc of the sea lies under land: a small picture of the disc, north at the top, white for land. Inside the square of the
@@ -254,10 +259,10 @@ function* farSeaGen(D, C) {                                                  // 
 function groundLayers(mat, mask, span, paint, seaY = -1e9, pave = 1) {
   groundTextures();
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uPave = { value: pave }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight; sh.uniforms.uWind = amb.uni.uWind; sh.uniforms.uSeaY = { value: seaY };
+    sh.uniforms.uRoad = { value: mask }; sh.uniforms.uPaint = { value: paint || mask }; sh.uniforms.uAsphalt = { value: city.tex.asphalt }; sh.uniforms.uPaving = { value: city.tex.paving }; sh.uniforms.uPave = { value: pave }; sh.uniforms.uSpan = { value: span }; sh.uniforms.uWet = amb.uni.uWet; sh.uniforms.uTime = amb.uni.uTime; sh.uniforms.uNight = amb.uni.uNight; sh.uniforms.uWind = amb.uni.uWind; sh.uniforms.uFoam = amb.uni.uFoam; sh.uniforms.uSeaY = { value: seaY };
     const U = city.sky && city.sky.material.uniforms; sh.uniforms.uHorizon = U ? U.uHorizon : { value: new THREE.Color(0.7, 0.8, 0.9) }; sh.uniforms.uZenith = U ? U.uZenith : { value: new THREE.Color(0.3, 0.5, 0.8) };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGW = (modelMatrix * vec4(position, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uPave; uniform float uSpan, uWet, uTime, uNight, uWind, uSeaY; uniform vec3 uHorizon, uZenith; varying vec3 vGW; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0, gSea = 0.0;\n' + SEA_WAVES)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uRoad, uPaint, uAsphalt, uPaving; uniform float uPave; uniform float uSpan, uWet, uTime, uNight, uWind, uFoam, uSeaY; uniform vec3 uHorizon, uZenith; varying vec3 vGW; float gWater = 0.0, gPuddle = 0.0, gPool = 0.0, gSea = 0.0;\n' + SEA_WAVES)
       .replace('#include <map_fragment>', `#include <map_fragment>
       { vec3 photo = sqrt(max(diffuseColor.rgb, 0.0)); vec3 lay = texture2D(uRoad, vMapUv).rgb; vec2 m = vMapUv * uSpan; float water = 0.0; ${paint ? 'water = lay.g; lay.g = texture2D(uPaint, vMapUv).r;' : ''}
         float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), shade = clamp(0.74 + lum * 1.2, 0.74, 1.15);
@@ -286,16 +291,18 @@ function groundLayers(mat, mask, span, paint, seaY = -1e9, pave = 1) {
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
       if (gSea > 0.01) { vec3 d = normalize(vGW - cameraPosition), Nw = normalize((vec4(normal, 0.0) * viewMatrix).xyz); float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(Nw, -d), 0.0, 1.0), 5.0);
         vec3 Rf = reflect(d, Nw); gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uHorizon * 1.05, uZenith * 0.95, pow(clamp(Rf.y, 0.0, 1.0), 0.55)) * (1.0 - 0.85 * uNight), f * 0.6 * gSea);
-        // Animated Mediterranean shoreline surf & foam along beaches, rocks and Calanques coves
-        float shoreEdge = clamp(gSea * (1.0 - gSea) * 3.8 + smoothstep(uSeaY - 0.06, uSeaY + 0.14, vGW.y) * (1.0 - smoothstep(uSeaY + 0.14, uSeaY + 0.44, vGW.y)) * gSea, 0.0, 1.0);
-        if (shoreEdge > 0.02) {
-          vec2 shP = vMapUv * uSpan;
-          float sw = sin(uTime * 1.75 - (shP.x + shP.y) * 0.16 + seaCrest(shP * 0.85, uTime * 0.85) * 2.4) * 0.5 + 0.5;
-          float lace = smoothstep(0.26, 0.84, sw + 0.22 * uWind + shoreEdge * 0.25);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.88, 0.92, 0.95) * (1.0 - 0.72 * uNight), shoreEdge * lace * 0.68);
+        // Animated Mediterranean shoreline surf strictly on the shore transition band (skipped over flat open sea, low quality & LITE)
+        if (uFoam > 0.5) {
+          float shoreEdge = gSea * (1.0 - gSea) * 4.0;
+          if (shoreEdge > 0.04) {
+            vec2 shP = vMapUv * uSpan;
+            float sw = sin(uTime * 1.75 - (shP.x + shP.y) * 0.16 + seaCrest(shP * 0.85, uTime * 0.85) * 2.4) * 0.5 + 0.5;
+            float lace = smoothstep(0.28, 0.84, sw + 0.22 * uWind + shoreEdge * 0.22);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.88, 0.92, 0.95) * (1.0 - 0.72 * uNight), shoreEdge * lace * 0.68);
+          }
         } }`);
   };
-  mat.customProgramCacheKey = () => 'ground-layers5' + (paint ? '-p' : '');
+  mat.customProgramCacheKey = () => 'ground-layers6' + (paint ? '-p' : '');
 }
 
 /* Real facades: street-level photos (Panoramax, open licence) projected on the walls the cameras saw, in a few atlas pages kept
@@ -1254,6 +1261,7 @@ async function enterCity(which = 'marseille', first = 0) {
      begun in a hidden page. What was not done is done as it always was, by each module's own update and at first sight. */
   if (typeof transPrebuild === 'function') await citySeen(() => transPrebuild());      // trams, buses and lamps built behind the loading screen (27-tram.js, 29-lampes.js, 30-bus.js), when those modules offer it
   if (typeof viePrebuild === 'function') await citySeen(() => viePrebuild());          // the same for the walkers and the boats (43-vie.js)
+  if (typeof realismeWarm === 'function') realismeWarm();                              // pre-compile downwash particle shader off-scene (72-realisme.js)
   /* Shaders before the menu. The probe asked for by applyAmbiance above is awaited (seven frames behind the loading screen), then whatever
      the frames drawn meanwhile did not compile is compiled in the background (compileAsync), with the environment the frames will have.
      It used to be one synchronous compile here, with the studio's environment still in place (another height: another key): every program

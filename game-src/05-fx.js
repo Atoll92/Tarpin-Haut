@@ -209,7 +209,8 @@ function setQualityChoice(nx) {
 function syncFx() { const Q = QUALITY[fx.quality];
   if (fx.gtao) { fx.gtao.enabled = !IS_SOFTWARE_GL && Q.ao && !world.isScan && (!world.city || !!Q.cityAo);
     const r = world.city ? 0.7 : 0.32; if (fx.gtao._aoR !== r) { fx.gtao._aoR = r; fx.gtao.updateGtaoMaterial({ radius: r, thickness: world.city ? 2.4 : 1.3 }); } }      // over a city a unit is four metres: contact shadows of streets and courtyards, not of a desk
-  fx.bloom.strength = world.isScan && !world.city ? 0.16 : world.city ? AMBIANCES[amb.id].bloom * (world.isScan ? 0.7 : 1) : 0.26; }
+  fx.bloom.strength = world.isScan && !world.city ? 0.16 : world.city ? AMBIANCES[amb.id].bloom * (world.isScan ? 0.7 : 1) : 0.26;
+  if (typeof amb !== 'undefined' && amb.uni && amb.uni.uFoam) amb.uni.uFoam.value = (LITE || fx.quality === 'low') ? 0 : 1; }
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix();

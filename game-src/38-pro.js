@@ -22,8 +22,8 @@ const proDefaults = () => ({ radio: 'pad', map: null, dev: '', model: 'bf', bf: 
   pid: { roll: [58, 50, 22], pitch: [44, 40, 20], yaw: [70, 45, 0] }, thr: [0, 100, 50, 0], idle: 0.04, angle: 55, tilt: 25, twr: 8.8, drag: 1, wash: 1,
   // the acro model of 45-acro.js (fm 2): the quad, feedforward, TPA, air mode, the pack, real scale, how hard a knock breaks her, turtle by itself, progressive prop bend (off by default)
   fm: 2, quad: '5', ff: { roll: 120, pitch: 125, yaw: 120 }, tpa: [65, 1350], air: 1, batt: 1, reel: 1, solid: 11, turtle: 1, dmg: 0,
-  // the camera: field of view across a 16:9 picture, lens, a digital or an analogue picture, physical VTX link, ND motion blur, visible FPV prop tips (off by default)
-  fov: 126, lens: 'fpv', look: 'hd', vtx: 'off', nd: 0, props: 0,
+  // the camera: field of view across a 16:9 picture, lens, a digital or an analogue picture, physical VTX link, ND motion blur, visible FPV prop tips (off by default), CMOS auto-exposure
+  fov: 126, lens: 'fpv', look: 'hd', vtx: 'off', nd: 0, props: 0, autoExp: 1,
   // the radio: a sprung gas stick (DJI), the dead band round the centre, axes turned round, switches (46-radio.js)
   spring: 0, dead: 0.02, inv: { roll: 0, pitch: 0, yaw: 0, thr: 0 }, sw: { arm: null, turtle: null } });
 const pro = { on: false, cfg: proDefaults(), thr: null, radio: false, wiz: null, tiltQ: new THREE.Quaternion(), ui: null, seen: '', profs: {},
@@ -191,7 +191,9 @@ function proBuild() {
       pick('Image', [['hd', 'Numérique HD'], ['dvr', 'Analogique (DVR)']], () => C().look, (v) => { C().look = v; }),
       pick('Liaison vidéo (VTX)', [['off', 'Parfaite (sans perte)'], ['o3', 'Numérique O3 (débit adaptatif)'], ['analog', 'Analogique 5,8 GHz (neige & obstacles)']], () => C().vtx, (v) => { C().vtx = v; }),
       pick('Flou cinéma (filtre ND)', [['0', 'Coupé'], ['1', 'ND16 · léger'], ['2', 'ND32 · cinéma']], () => String(C().nd || 0), (v) => { C().nd = +v; }),
-      el('div', { className: 'pro-chks' }, chk('Hélices dans le champ (FPV)', () => C().props, (v) => { C().props = v; }, 'Bouts d\'hélices avant et entretoises visibles dans les coins bas selon l\'inclinaison'))),
+      el('div', { className: 'pro-chks' },
+        chk('Hélices dans le champ (FPV)', () => C().props, (v) => { C().props = v; }, 'Bouts d\'hélices avant et entretoises visibles dans les coins bas selon l\'inclinaison'),
+        chk('Exposition automatique (CMOS)', () => C().autoExp, (v) => { C().autoExp = v; if (!v && typeof realisme !== 'undefined' && realisme.expActive) { realisme.expActive = false; if (world.city && amb.on) renderer.toneMappingExposure = AMBIANCES[amb.id].exposure; } }, 'Adapte l\'exposition en sortant de l\'ombre ou face au soleil'))),
     card('Rates', 'wide', el('label', { className: 'pro-row' }, el('span', { textContent: 'Modèle sélectionné' }), U.model), U.rates, U.curve),
     card('Profils de rates', '', U.prof, el('div', { className: 'circ-btns' }, U.papply), U.pname, el('div', { className: 'circ-btns' }, U.psave, U.pdel)),
     card('PID', '', pid, tpa, el('p', { className: 'pro-note', textContent: 'La boucle de Betaflight, mêmes échelles. P bas : mou ; P haut avec peu de D : elle vibre. I tient contre le vent et les turbulences ; F donne d\'avance le couple que demande le manche. TPA retire du D à plein gaz.' })),

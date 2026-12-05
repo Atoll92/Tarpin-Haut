@@ -11,6 +11,8 @@ const REALISME = {
   VTX_PROBE: 0.10,                          // seconds between VTX line-of-sight RF probes
   CANYON_PROBE: 0.12,                       // seconds between acoustic enclosure probes
   SUN_PROBE: 0.10,                          // seconds between sun occlusion probes
+  SUN_STEPS: [12, 34, 80],                  // hoisted ray steps (m) for sun occlusion probe
+  ESC_NOTES: [[1318, 0.055, 0], [1568, 0.055, 0.068], [2093, 0.065, 0.136], [1760, 0.065, 0.255], [2349, 0.095, 0.335]],
 };
 
 const realisme = {
@@ -34,10 +36,10 @@ const realisme = {
 
 const _rlA = new V3(), _rlB = new V3(), _rlC = new V3(), _rlQ = new THREE.Quaternion();
 
-/* ---- helper: is the craft over open sea / harbour water? (O(1), zero texture read) */
+/* ---- helper: is the craft over open sea or Vieux-Port harbour water? (O(1), zero texture read) */
 function realismeSeaTopY() {
   if (!world.city || !city.col || !city.data || !city.data.head) return -1e9;
-  return (0.75 - city.data.head.alt0) / city.col.S + city.off.y;
+  return (1.25 - city.data.head.alt0) / city.col.S + city.off.y;
 }
 function realismeIsOverWater(pos) {
   if (!world.city || !world.groundAt) return false;
@@ -53,8 +55,7 @@ function realismeEscChime() {
   if (now - realisme.chimeCd < 1400) return;
   realisme.chimeCd = now;
   // Classic 3-ascending + 2-confirming BLHeli_S tones, soft & crisp
-  const notes = [[1318, 0.055, 0], [1568, 0.055, 0.068], [2093, 0.065, 0.136], [1760, 0.065, 0.255], [2349, 0.095, 0.335]];
-  for (const [f, dur, dly] of notes) blip(f, dur, 'triangle', 0.055, f * 1.01, dly, 0.2);
+  for (const [f, dur, dly] of REALISME.ESC_NOTES) blip(f, dur, 'triangle', 0.055, f * 1.01, dly, 0.2);
 }
 function realismeLipoBeep(critical) {
   if (!audio.ctx || !settings.sound) return;
@@ -126,7 +127,7 @@ function realismeInitDownwash() {
   geo.setAttribute('aAlpha', aAlpha);
   geo.setAttribute('aSize', aSize);
   const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, fog: true,
+    transparent: true, depthWrite: false, fog: false,
     uniforms: { uScale: { value: 360 } },
     vertexShader: `attribute vec3 aColor; attribute float aAlpha, aSize; uniform float uScale; varying vec3 vCol; varying float vAlp;
       void main(){
@@ -154,8 +155,29 @@ function realismeInitDownwash() {
   return (realisme.dw = { N, pos, vel, col, life, maxL, size, aPos, aCol, aAlpha, aSize, mat, mesh, cursor: 0 });
 }
 
+/* Pre-compile the downwash particle shader off-scene on entering a city (zero first-sight hitch in flight) */
+function realismeWarm() {
+  if (IS_SOFTWARE_GL || fx.quality === 'low') return;
+  const W = realismeInitDownwash();
+  if (typeof fxCompile !== 'function') return;
+  const dummy = new THREE.Points(W.mesh.geometry, W.mesh.material);
+  try {
+    const pr = fxCompile(dummy, scene, !!renderer.compileAsync);
+    if (pr && pr.catch) pr.catch(() => { /* compiled on first sight then */ });
+  } catch { /* compiled on first sight then */ }
+}
+
 function realismeUpdateDownwash(dt, live, aglM, overWater, thr) {
-  const wantEmit = live && !isCar() && drone.state === 'fly' && !drone.landed && aglM < REALISME.DW_AGL && thr > 0.14 && fx.quality !== 'low';
+  if (fx.quality === 'low') {
+    if (realisme.dw && (realisme.dwActive > 0 || realisme.dw.mesh.visible)) {
+      realisme.dw.life.fill(0);
+      realisme.dw.aAlpha.array.fill(0);
+      realisme.dw.mesh.visible = false;
+      realisme.dwActive = 0;
+    }
+    return;
+  }
+  const wantEmit = live && !isCar() && drone.state === 'fly' && !drone.landed && aglM < REALISME.DW_AGL && thr > 0.14;
   if (!wantEmit && (!realisme.dw || realisme.dwActive === 0)) return;
   const W = realismeInitDownwash();
   const S = world.city && city.col ? city.col.S : 1;
@@ -410,8 +432,9 @@ function realismeUpdateOptics(dt, live) {
     if (disc > 0.12 && sunDir.y > 0.02 && sunDot > 0.25 && _rlB.z < 1) {
       vis = clamp((sunDot - 0.32) / 0.62, 0, 1) * clamp(disc, 0, 1);
       if (vis > 0.02 && typeof pointBlocked === 'function' && city.col) {
-        const S = city.col.S, cp = camera.position;
-        for (const m of [12, 34, 80]) {
+        const S = city.col.S, cp = camera.position, steps = REALISME.SUN_STEPS;
+        for (let i = 0; i < steps.length; i++) {
+          const m = steps[i];
           if (pointBlocked(cp.x + sunDir.x * m / S, cp.y + sunDir.y * m / S, cp.z + sunDir.z * m / S)) { vis = 0; break; }
         }
       }
@@ -420,8 +443,15 @@ function realismeUpdateOptics(dt, live) {
   }
   realisme.sunVis = damp(realisme.sunVis, realisme.sunVisT, 9, dt);
 
-  // Analytical CMOS auto-exposure (no GPU readback):
-  // Bright sun in view -> exposure dips naturally; deep alley/arch shade -> exposure lifts slightly; exiting shade -> crisp recovery
+  // Analytical CMOS auto-exposure (no GPU readback; toggleable in Réglages de vol -> pro.cfg.autoExp):
+  if (!pro.cfg.autoExp) {
+    if (realisme.expActive) {
+      realisme.expActive = false;
+      realisme.autoExp = 1;
+      renderer.toneMappingExposure = P.exposure;
+    }
+    return;
+  }
   const shadeLift = realisme.canyon * 0.13 * (1 - P.night);
   const sunDuck = realisme.sunVis * 0.22 * (1 - P.night);
   const pitchSky = clamp(_rlA.y, -0.5, 0.8) * 0.07 * (1 - P.night);
@@ -537,5 +567,5 @@ function realismeLens(U, fpv) {
 }
 
 queueMicrotask(() => {
-  if (window.__game) Object.assign(window.__game, { realisme, REALISME, realismeReset, realismeBentProp, realismeRepair, realismeEscChime });
+  if (window.__game) Object.assign(window.__game, { realisme, REALISME, realismeReset, realismeWarm, realismeBentProp, realismeRepair, realismeEscChime });
 });

@@ -244,6 +244,7 @@
     ['ND16 · léger', 'ND16 · subtle'],
     ['ND32 · cinéma', 'ND32 · cinema'],
     ['Hélices dans le champ (FPV)', 'Props in view (FPV)'],
+    ['Exposition automatique (CMOS)', 'Auto-exposure (CMOS)'],
     ['Batterie et hélices neuves', 'Fresh battery & props'],
     ['Hélices neuves', 'Fresh props'],
     ['SIGNAL FAIBLE', 'LOW SIGNAL'],
