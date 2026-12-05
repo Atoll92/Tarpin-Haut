@@ -57,7 +57,7 @@ function trottWheelie(dt, vF, K, dk, bk, ok) {
 function trottWheelieEnd(how) {
   const d = drone, front = d.whKind === 'front', t = d.whT || 0, pts = Math.round(d.whPts || 0), zt = d.whZoneT || 0; d.wh = 0; d.whV = 0; d.whT = 0; d.whPts = 0; d.whZone = false;
   if (how === 'back' || how === 'front') {                                                                      // over backwards, or over the bars
-    d.stumble = 1; trott.combo = 0; d.shake = Math.max(d.shake, 0.65); sfx.oops(); livKnock(true);
+    d.stumble = 1; trott.combo = 0; d.shake = Math.max(d.shake, 0.65); sfx.oops(); livKnock(true); arcKnock(true);
     if (game.state === 'play') showBanner(how === 'back' ? 'Sur le dos !' : 'Soleil !', pts > 40 ? `${pts} points perdus` : front ? 'trop de frein' : 'trop de gaz', 1.4, 'bad'); return;
   }
   if (t < 0.6 || pts <= 0) return;
@@ -71,7 +71,7 @@ function trottScore(pts, what, chain = true) {                                  
   const el = $('style'); if (el) { $('style-pts').textContent = String(T.style); $('style-what').textContent = label; $('style-combo').textContent = T.combo > 1 ? `×${T.combo}` : ''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
 }
 function trottOuch(impact) {                                                           // head on into something solid
-  livKnock(impact > 3);
+  livKnock(impact > 3); arcKnock(impact > 3);
   const d = drone; if (d.t - (d.ouchT ?? -9) < 0.8 && d.t >= (d.ouchT ?? 0)) return; d.ouchT = d.t; d.stumble = 1; trott.combo = 0; d.shake = Math.max(d.shake, 0.6); sfx.oops();
   if (game.state === 'play') showBanner('Aïe !', 'Ça, ça ne bouge pas', 800, 'bad');
 }

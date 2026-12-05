@@ -18,6 +18,7 @@ import { dailyChallengeFor, dailyRaceScore, parisDayKey } from './daily.ts';
 import { acceptName } from './names.ts';
 import { ipKey, makeLimits, type Buckets, type Limits } from './ratelimit.ts';
 import { makeCircuits } from './circuits.ts';
+import { makeArcade } from './arcade.ts';
 import { identityStore, mountIdentity } from './identity.ts';
 import { makeGhosts, unpackGhost } from './fantomes.ts';
 import { hasShareQuery, injectOgHtml, resolveOgMeta } from './og.ts';
@@ -191,7 +192,8 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
 
   const ctx: Ctx = { db, game, cfg, limits, now, iso, limited, pilotFor, courseTop, ipOf, dirty, renameTx };
   const circuits = makeCircuits(ctx);
-  const ghosts = makeGhosts(ctx);                                       // « le fantôme du rival » (server/fantomes.ts)
+  const ghosts = makeGhosts(ctx);
+  const arcade = makeArcade(ctx);                                       // « Livraison Tarpin Chaud » (server/arcade.ts)                                       // « le fantôme du rival » (server/fantomes.ts)
 
   api.get('/health', (_req, res) => {
     const v = db.pragma('user_version', { simple: true });
@@ -416,6 +418,9 @@ export function createApp({ cfg, db, game, limits = makeLimits(undefined, cfg), 
 
   /* ---------------------------------------------------------------- community circuits (server/circuits.ts) */
   circuits.mount(api);
+
+  /* ---------------------------------------------------------------- « Livraison Tarpin Chaud »: the arcade boards (server/arcade.ts) */
+  arcade.mount(api);
 
   /* ---------------------------------------------------------------- the rival's ghost (server/fantomes.ts): course id, 'c:<id>' or 'daily' (today's race) */
   ghosts.mount(api, (id) => {

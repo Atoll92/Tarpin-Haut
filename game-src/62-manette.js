@@ -14,12 +14,12 @@
    settings listen to a radio (assignment, calibration, switches: pro.wiz, radio.wiz). The focus is moved only once the pad has been used, and
    given back to the mouse and keyboard at their first move (html.pad-nav draws the ring). */
 const MNT = { dead: 0.5, rep0: 0.38, rep: 0.11, cursor: 620, scroll: 1100,
-  MODALS: '#loading, #carnet, #ed-pubbox, #tuto-lourd, #tuto-fin, #feug-choix, #feug-fin, #sec-fin, #bienvenue, #proset, #startmap, #place, #editeur, [role=dialog][aria-modal=true], #root .fixed.inset-0',
+  MODALS: '#loading, #carnet, #ed-pubbox, #tuto-lourd, #tuto-fin, #feug-choix, #feug-fin, #sec-fin, #arc-fin, #bienvenue, #proset, #startmap, #place, #editeur, [role=dialog][aria-modal=true], #root .fixed.inset-0',
   FOCUS: 'button, a[href], input:not([type=hidden]):not([type=file]), select, textarea, summary, [role=button], [role=tab], [tabindex], #sm-canvas, #ed-canvas',
   HUD: ['#tuto-box', '#tuto-fin', '#bienvenue', '#ed-bar', '#feug-quit', '#sec-quit', '#osd .osd-btns'],
   BACK: { startmap: ['sm-cancel'], editeur: ['ed-close'], 'ed-pubbox': ['ed-pub-cancel', 'ed-pub-close'], bienvenue: ['bv-close', 'bv-go'], 'tuto-lourd': ['tl-no'],
-    'feug-choix': ['fgc-fermer'], place: ['pl-cancel'], replay: ['rp-exit'], carnet: ['carnet-close'] },
-  FIRST: { menu: ['btn-play'], startmap: ['sm-canvas'], bienvenue: ['bv-go'], 'tuto-lourd': ['tl-no'], 'tuto-fin': ['tf-libre'], replay: ['rp-play'] },
+    'feug-choix': ['fgc-fermer'], 'arc-fin': ['arc-fin-quit'], place: ['pl-cancel'], replay: ['rp-exit'], carnet: ['carnet-close'] },
+  FIRST: { menu: ['btn-play'], startmap: ['sm-canvas'], bienvenue: ['bv-go'], 'tuto-lourd': ['tl-no'], 'tuto-fin': ['tf-libre'], 'arc-fin': ['arc-fin-again'], replay: ['rp-play'] },
   CANVAS: ['sm-canvas', 'ed-canvas'] };
 const mnt = { on: false, own: 0, grace: 0, prev: [], axOk: true, dir: '', dirT: 0, scope: null, el: null, rect: null, mem: new WeakMap(), hud: false, cur: null, last: 0, pads: 0 };
 

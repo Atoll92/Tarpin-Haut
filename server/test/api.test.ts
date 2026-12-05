@@ -12,6 +12,7 @@ import { communityCourse, loadGameData, type Course } from '../gamedata.ts';
 import { ipKey, ipPrefix, makeLimits } from '../ratelimit.ts';
 import { acceptName, acceptText } from '../names.ts';
 import { GHOST, mergeGhosts } from '../fantomes.ts';
+import { checkArcade } from '../arcade.ts';
 import { dailyChallengeFor as themeOfDay } from '../../src/daily.ts';
 
 const game = loadGameData();
@@ -360,6 +361,112 @@ describe('official course records', () => {
     const f = fly(CORNICHE, 9);
     const r = await call(s, 'POST', '/api/runs', { pilotId: 'p-gt2', deviceKey: 'key-gt2-0123456789', courseId: GT.id, timeSec: f.timeSec, proof: { v: 1, course: CORNICHE.id, gates: f.gates, frames: f.frames } });
     assert.equal(r.status, 422);
+  });
+});
+
+/** a run of « Livraison Tarpin Chaud » as the game would send it: orders the game could give (the nearest restaurant in range, then the
+   nearest landmark in range), each leg flown at
+   `speed` units a second (plus the zone's hold), `crashAt`: delivery numbers (1-based) with a crash before them; `n` deliveries */
+function arcadeRun(n: number, speed: number, o: { trott?: boolean; crashAt?: number[]; hold?: number } = {}) {
+  const A = game.arcade, P = A.places, R = A.rules, d = (i: number, j: number) => Math.hypot(P[i][2] - P[j][2], P[i][3] - P[j][3]);
+  const inR = (a: number, j: number, r: [number, number], k: string) => j !== a && P[j][5] === k && d(a, j) >= r[0] + 0.5 && d(a, j) <= r[1] - 0.5;
+  const near = (a: number, r: [number, number], k: string, av: number[]) => { let best = -1; for (let j = 0; j < P.length; j++) if (inR(a, j, r, k) && !av.includes(j) && (best < 0 || d(a, j) < d(a, best))) best = j; return best; };
+  const rows: number[][] = []; let anchor = R.START, t = 0; const recent: number[] = [];
+  for (let k = 0; k < n; k++) {
+    let from = near(anchor, R.PICK, 'r', recent); if (from < 0) from = near(anchor, R.PICK, 'r', []);
+    let to = near(from, R.DROP, 'l', [anchor, ...recent]); if (to < 0) to = near(from, R.DROP, 'l', []);
+    const tp = +(t + Math.max(0.5, (d(anchor, from) - R.R) / speed) + (o.hold ?? 0.4)).toFixed(2), td = +(tp + Math.max(0.5, (d(from, to) - 2 * R.R) / speed) + (o.hold ?? 0.4)).toFixed(2);
+    rows.push([from, to, tp, td, o.crashAt?.includes(k + 1) ? 1 : 0]); recent.push(from, to); if (recent.length > 8) recent.splice(0, 2); anchor = to; t = td;
+  }
+  const calc = A.calc(P, R, !!o.trott, rows);
+  return { deliveries: rows, elapsed: +(t + 0.1).toFixed(2), scoreCents: calc.score, bestChain: calc.best, calc };
+}
+
+describe('« Livraison Tarpin Chaud »: the arcade boards', () => {
+  let s: Srv;
+  before(async () => { s = await start(); });
+  after(() => s.close());
+  const who = (id: string) => ({ pilotId: id, deviceKey: 'key-' + id + '-0123456789' });
+  const body = (r: ReturnType<typeof arcadeRun>) => ({ deliveries: r.deliveries, elapsed: r.elapsed, scoreCents: r.scoreCents, bestChain: r.bestChain });
+
+  test('the places, rules and scoring function are read from the engine; every place leads somewhere', () => {
+    const A = game.arcade, P = A.places, R = A.rules;
+    assert.ok(P.filter((p) => p[5] === 'l').length >= 20 && P.filter((p) => p[5] === 'r').length >= 100 && typeof A.calc === 'function');
+    assert.equal(R.T0, 180); assert.equal(P[R.START][5], 'l');
+    const d = (i: number, j: number) => Math.hypot(P[i][2] - P[j][2], P[i][3] - P[j][3]);
+    for (let i = 0; i < P.length; i++) {
+      // after a drop (a landmark) a restaurant to pick up from; after a pick-up (a restaurant) a landmark to deliver to
+      if (P[i][5] === 'l') assert.ok(P.some((_, j) => P[j][5] === 'r' && d(i, j) > R.PICK[0] + 0.5 && d(i, j) < R.PICK[1] - 0.5), 'a pick-up near ' + P[i][0]);
+      else assert.ok(P.filter((_, j) => P[j][5] === 'l' && d(i, j) > R.DROP[0] + 0.5 && d(i, j) < R.DROP[1] - 0.5).length >= 2, 'drops from ' + P[i][0]);
+    }
+  });
+
+  test('the multiplier grows along a chain, falls back to ×1 on a crash, and the time bonus shrinks along the run', () => {
+    const r = arcadeRun(8, 6, { crashAt: [5] }), L = r.calc.legs;
+    assert.deepEqual(L.map((x) => x[3]), [1, 1.25, 1.5, 1.75, 1, 1.25, 1.5, 1.75]);
+    assert.equal(r.calc.best, 4);
+    assert.ok(r.calc.tips > 0 && r.calc.score === L.reduce((a, x) => a + x[4], 0));
+    assert.ok(L[7][5] / (4 + L[7][0] / 8) < L[0][5] / (4 + L[0][0] / 8), 'later bonuses are smaller');
+    const v = checkArcade(game.arcade, 'drone', body(r));
+    assert.equal(v.status, 'ok', v.reasons.join());
+  });
+
+  test('a drone run is computed again, ranked with its way of flying, and kept apart from the scooter board', async () => {
+    const r = arcadeRun(10, 6);
+    const a = await call(s, 'POST', '/api/arcade', { ...who('p-arc1'), craft: 'drone', flight: 'manual', ...body(r) });
+    assert.equal(a.status, 200, JSON.stringify(a.json));
+    assert.equal(a.json.rank, 1);
+    assert.equal(a.json.score, r.scoreCents / 100);
+    const t = arcadeRun(4, 6, { trott: true });
+    const b = await call(s, 'POST', '/api/arcade', { ...who('p-arc2'), craft: 'trott', flight: 'manual', ...body(t) });
+    assert.equal(b.status, 200, JSON.stringify(b.json));
+    const gd = await call(s, 'GET', '/api/arcade?craft=drone'), gt = await call(s, 'GET', '/api/arcade?craft=trott');
+    assert.deepEqual(gd.json.runs.map((x: { pilotId: string }) => x.pilotId), ['p-arc1']);
+    assert.equal(gd.json.runs[0].flight, 'manual');
+    assert.equal(gd.json.runs[0].deliveries, 10);
+    assert.deepEqual(gt.json.runs.map((x: { pilotId: string; flight: string }) => [x.pilotId, x.flight]), [['p-arc2', 'trott']]);
+    const acro = await call(s, 'GET', '/api/arcade?craft=drone&flight=acro');
+    assert.equal(acro.json.runs.length, 0);
+    // only a pilot's best run is on the board
+    const c = await call(s, 'POST', '/api/arcade', { ...who('p-arc1'), craft: 'drone', flight: 'assist', ...body(arcadeRun(3, 6)) });
+    assert.equal(c.status, 200);
+    assert.equal(c.json.isBest, false);
+    const again = await call(s, 'GET', '/api/arcade?craft=drone');
+    assert.equal(again.json.runs.length, 1);
+    assert.equal(again.json.runs[0].score, r.scoreCents / 100);
+  });
+
+  test('impossible runs are refused: a score or chain not the computed one, a teleport, the clock run out, an order the game never gives', async () => {
+    const r = arcadeRun(5, 6);
+    const lie = await call(s, 'POST', '/api/arcade', { ...who('p-arc3'), craft: 'drone', ...body(r), scoreCents: r.scoreCents * 3 });
+    assert.equal(lie.status, 422); assert.ok(lie.json.reasons.some((x: string) => x.startsWith('score-mismatch')));
+    const chain = await call(s, 'POST', '/api/arcade', { ...who('p-arc3'), craft: 'drone', ...body(r), bestChain: 12 });
+    assert.equal(chain.status, 422);
+    const tp = await call(s, 'POST', '/api/arcade', { ...who('p-arc3'), craft: 'drone', ...body(arcadeRun(5, 80)) });
+    assert.equal(tp.status, 422); assert.ok(tp.json.reasons.some((x: string) => x.startsWith('leg-speed')), JSON.stringify(tp.json.reasons));
+    const late = await call(s, 'POST', '/api/arcade', { ...who('p-arc3'), craft: 'drone', ...body(arcadeRun(3, 0.6)) });      // 2.4 m/s: a drop after the clock is out
+    assert.equal(late.status, 422); assert.ok(late.json.reasons.some((x: string) => x.startsWith('clock-out')), JSON.stringify(late.json.reasons));
+    const far = arcadeRun(2, 6), P = game.arcade.places, a = far.deliveries[0][1];
+    far.deliveries[1][0] = P.findIndex((_, j) => P[j][5] === 'r' && Math.hypot(P[j][2] - P[a][2], P[j][3] - P[a][3]) > 300);
+    const fc = game.arcade.calc(P, game.arcade.rules, false, far.deliveries);
+    const order = await call(s, 'POST', '/api/arcade', { ...who('p-arc3'), craft: 'drone', ...body(far), scoreCents: fc.score, bestChain: fc.best });
+    assert.equal(order.status, 422); assert.ok(order.json.reasons.some((x: string) => x.startsWith('pick-range')), JSON.stringify(order.json.reasons));
+    const bad = await call(s, 'POST', '/api/arcade', { ...who('p-arc3'), craft: 'drone', ...body(r), deliveries: [[0, 0, 1, 2, 0]] });
+    assert.equal(bad.status, 422);
+    const swap = r.deliveries.map((e) => e.slice()); [swap[0][0], swap[0][1]] = [swap[0][1], swap[0][0]];      // picked up at a landmark
+    assert.deepEqual(checkArcade(game.arcade, 'drone', { ...body(r), deliveries: swap }).reasons, ['delivery-kind']);
+    const board = await call(s, 'GET', '/api/arcade?craft=drone');
+    assert.ok(!board.json.runs.some((x: { pilotId: string }) => x.pilotId === 'p-arc3'));
+  });
+
+  test('speeds by craft: a run flown faster than the game\'s own settings is « suspect », and the drone\'s pace is too fast for the scooter', async () => {
+    const q = await call(s, 'POST', '/api/arcade', { ...who('p-arc4'), craft: 'drone', flight: 'acro', ...body(arcadeRun(4, 24)) });      // 96 m/s: only Pilote Pro at its extremes
+    assert.equal(q.status, 202, JSON.stringify(q.json)); assert.equal(q.json.status, 'suspect');
+    const t = arcadeRun(4, 18, { trott: true });
+    const tr = await call(s, 'POST', '/api/arcade', { ...who('p-arc4'), craft: 'trott', ...body(t) });
+    assert.equal(tr.status, 422, JSON.stringify(tr.json));
+    const none = await call(s, 'POST', '/api/arcade', { ...who('p-arc4'), craft: 'avion', ...body(t) });
+    assert.equal(none.status, 400);
   });
 });
 

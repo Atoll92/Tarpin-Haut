@@ -31,6 +31,10 @@ const CARNET_SUCC = {
   'sommet-cma': ["Tout là-haut", "Passer la porte au sommet de la tour CMA CGM.", "Top of the tower", "Pass the gate at the top of the CMA CGM tower."],
   'livraison': ["Livré !", "Livrer sa première commande dans Marseille.", "Delivered!", "Deliver your first order in Marseille."],
   'tarpin-fort': ["Tarpin Fort", "Décrocher la médaille cachée Tarpin Fort, au-delà de l'or, sur un parcours officiel.", "Tarpin Fort", "Win the hidden Tarpin Fort medal, beyond gold, on an official course."],
+  'spots-10': ["Chasseur de spots", "Réussir 10 spots en vol libre dans Marseille.", "Spot hunter", "Fly 10 spots in free flight over Marseille."],
+  'spots-tous': ["Légende de Marseille", "Réussir tous les spots de Marseille.", "Legend of Marseille", "Fly every spot in Marseille."],
+  'arcade-150': ["Tarpin chaud", "Gagner 150 € en une partie de Livraison Tarpin Chaud (drone ou trottinette).", "Tarpin hot", "Earn €150 in one game of Tarpin Chaud deliveries (drone or scooter)."],
+  'arcade-serie-10': ["Dix à la suite", "Enchaîner 10 livraisons sans un crash dans Livraison Tarpin Chaud.", "Ten in a row", "Chain 10 deliveries without a crash in Tarpin Chaud deliveries."],
 };
 const CARNET_KEY = 'tarpin-carnet';
 const carnet = { km: 0, s: 0, vus: new Set(), p: null, at: 0, dirty: 0, open: false, tab: 'resume', sections: [], lang: /[?&]lang=en\b/.test(location.search) ? 'en' : 'fr' };

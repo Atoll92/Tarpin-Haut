@@ -23,6 +23,8 @@
     { "id": "livraison", "fr": { "name": "Livré !", "desc": "Livrer sa première commande dans Marseille." }, "en": { "name": "Delivered!", "desc": "Deliver your first order in Marseille." } },
     { "id": "tarpin-fort", "fr": { "name": "Tarpin Fort", "desc": "Décrocher la médaille cachée Tarpin Fort, au-delà de l'or, sur un parcours officiel." }, "en": { "name": "Tarpin Fort", "desc": "Win the hidden Tarpin Fort medal, beyond gold, on an official course." } },
     { "id": "spots-10", "fr": { "name": "Chasseur de spots", "desc": "Réussir 10 spots en vol libre dans Marseille." }, "en": { "name": "Spot hunter", "desc": "Fly 10 spots in free flight over Marseille." } },
-    { "id": "spots-tous", "fr": { "name": "Légende de Marseille", "desc": "Réussir tous les spots de Marseille." }, "en": { "name": "Legend of Marseille", "desc": "Fly every spot in Marseille." } }
+    { "id": "spots-tous", "fr": { "name": "Légende de Marseille", "desc": "Réussir tous les spots de Marseille." }, "en": { "name": "Legend of Marseille", "desc": "Fly every spot in Marseille." } },
+    { "id": "arcade-150", "fr": { "name": "Tarpin chaud", "desc": "Gagner 150 € en une partie de Livraison Tarpin Chaud (drone ou trottinette)." }, "en": { "name": "Tarpin hot", "desc": "Earn €150 in one game of Tarpin Chaud deliveries (drone or scooter)." } },
+    { "id": "arcade-serie-10", "fr": { "name": "Dix à la suite", "desc": "Enchaîner 10 livraisons sans un crash dans Livraison Tarpin Chaud." }, "en": { "name": "Ten in a row", "desc": "Chain 10 deliveries without a crash in Tarpin Chaud deliveries." } }
   ]
 }

@@ -10,6 +10,7 @@
 const relance = { n: 0, t0: 0, how: '', last: null, slow: false };
 function relanceOk() {
   if (game.state !== 'play' && game.state !== 'finished') return false;
+  if (arcOn()) return !arc.busy && !depart.busy && !levelBusy;              // « Livraison Tarpin Chaud » (71-arcade.js): R and « Rejouer » start the run again, its countdown included
   if (freeRoam() || !world.gates.length || depart.busy || levelBusy) return false;
   if (tuto.on || livOn() || sec.on || feug.on) return false;
   if (game.state === 'finished' && $('menu').hidden) return false;          // another screen took the end of the run (the editor's map after « Tester »)

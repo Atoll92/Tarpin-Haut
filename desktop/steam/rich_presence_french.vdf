@@ -9,6 +9,7 @@
 		"#Course"	"En course : %course%"
 		"#Defi"	"Défi du jour : %course%"
 		"#Livraison"	"Livraisons : %lieu%"
+		"#Arcade"	"Livraison Tarpin Chaud (%engin%) : %score%"
 		"#Mission"	"Mission : %mission%"
 		"#Tuto"	"Tutoriel : brevet de pilote"
 		"#Editeur"	"Éditeur de parcours"

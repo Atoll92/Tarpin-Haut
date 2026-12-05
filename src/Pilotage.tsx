@@ -53,6 +53,60 @@ function fmt(sec: number): string {
 }
 
 /** the server's board of an official course; without a server (GitHub Pages) a line says the record stays on the device */
+interface ArcadeRun { pilotId: string | null; pilotName: string; score: number; deliveries: number; bestChain: number; flight?: string; createdAt: string }
+const eur = (v: number) => v.toFixed(2).replace('.', ',') + ' €';
+
+/** « Livraison Tarpin Chaud »: the server's board of a craft (top 10, each pilot's best), else the device's own best */
+export function ArcadeBoard({ craft, pilotId }: { craft: 'drone' | 'trott'; pilotId?: string }) {
+  const [flight, setFlight] = useState<'' | Flight>('');
+  const [runs, setRuns] = useState<ArcadeRun[] | null | 'off'>(null);
+  useEffect(() => {
+    let live = true;
+    setRuns(null);
+    fetchJsonSafe<{ runs: ArcadeRun[] }>(`./api/arcade?craft=${craft}${flight && craft === 'drone' ? '&flight=' + flight : ''}`).then((j) => {
+      if (live) setRuns(j && Array.isArray(j.runs) ? j.runs : 'off');
+    });
+    return () => { live = false; };
+  }, [craft, flight]);
+  const mine = typeof window !== 'undefined' ? window.__tarpin?.arcade?.best(craft === 'trott' ? 'car' : 'quad') : null;
+  const empty = 'rounded border border-[#2b4558] bg-[#0c1822] p-3 text-center text-xs text-[#9fb2bf]';
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="font-osd text-xs uppercase tracking-wider text-[#9fb2bf]">Classement {craft === 'trott' ? 'trottinette' : 'drone'}</div>
+        {craft === 'drone' ? <FlightFilter value={flight} onChange={setFlight} /> : null}
+      </div>
+      {runs === 'off' || runs === null || runs.length === 0 ? (
+        <div className={empty}>
+          {runs === null
+            ? 'Chargement…'
+            : `${runs === 'off' ? 'Classement en ligne indisponible ici. ' : ''}${mine ? `Votre meilleur score : ${eur(mine.s / 100)} (${mine.n} livraisons, série de ${mine.best}).` : 'Aucun score pour l’instant.'}`}
+        </div>
+      ) : (
+        <div className="space-y-1">
+          {runs.slice(0, 10).map((r, i) => (
+            <div
+              key={`${r.pilotId}-${r.createdAt}`}
+              className={`flex items-center justify-between rounded border px-3 py-1.5 font-osd text-sm tabular-nums ${
+                pilotId && r.pilotId === pilotId ? 'border-[#86dba8] bg-[#10241c]' : 'border-[#2b4558] bg-[#0c1822]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <span className={i === 0 ? 'text-[#ffd23a]' : 'text-[#9fb2bf]'}>#{i + 1}</span>
+                <span className="font-body font-semibold text-[#f3efe4]">{r.pilotName}</span>
+                <FlightBadge flight={r.flight} />
+              </div>
+              <span className="text-[#ffd23a]">
+                {eur(r.score)} <span className="text-[11px] text-[#9fb2bf]">· {r.deliveries} liv.</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CourseBoard({ courseId, pilotId }: { courseId: string; pilotId?: string }) {
   const [flight, setFlight] = useState<'' | Flight>('');
   const [runs, setRuns] = useState<CourseRun[] | null | 'off'>(null);
